@@ -79,13 +79,16 @@ test("dial policy 'confirm': country limit, premium block, rate cap, cooldown", 
   assert.match(checkDial("+13105550123", { env, now, history: busy }).reason, /Hourly cap/);
 });
 
-test("callback context and greeting name the business and the open items", () => {
+test("callback context names the business and open items; the greeting stays neutral", () => {
   const match = { callId: "CA1", businessName: "Harbor Hotel", whenText: "Sunday, November 29", objective: "Ask about a room for Dec 6", mustConfirm: "the rate", openItems: ["Rate was not given"], shortTopic: "ask about a room for Dec 6" };
   const ctx = callbackContextInstruction(match, "Alex");
   assert.match(ctx, /Harbor Hotel/);
   assert.match(ctx, /Rate was not given/);
   assert.match(ctx, /Share no details beyond/);
-  assert.match(callbackGreetingInstruction(match, "Alex"), /thank them for calling back from Harbor Hotel/);
+  assert.match(ctx, /Do NOT open by naming the business/);
+  const greet = callbackGreetingInstruction(match, "Alex");
+  assert.equal(greet, inboundGreetingInstruction("Alex"));          // neutral hello, context used later
+  assert.doesNotMatch(greet, /Harbor Hotel|room/);
 });
 
 test("default callback number is this provider's number (unless set, anonymous, or disabled)", async () => {

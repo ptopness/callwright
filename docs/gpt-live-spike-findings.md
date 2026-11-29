@@ -177,6 +177,9 @@ chat), then `get_call_outcome`.
    offered the caller ID as the callback number. Extraction: `is_callback: true`, open item marked
    answered ("open Sunday, December 6th, from 10 to 6"), and attached to the outbound call's
    `get_call_outcome.callbacks`.
+   - **Changed later:** naming the business in the hello felt presumptuous, and caller ID can be
+     shared or spoofed. Callbacks now open with the same neutral greeting as any inbound call, and
+     the agent uses the context only after the caller says who they are or what it's about.
    - Minor: `message_complete: false` because no caller name was given; for callbacks,
      "open items answered" should count as complete.
 
