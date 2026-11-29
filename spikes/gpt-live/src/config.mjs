@@ -6,6 +6,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { REPO_ROOT } from "./brief.mjs";
 import { parseMcpTokens } from "./tokens.mjs";
+import { parseWebhookConfig } from "./webhook.mjs";
 
 dotenv.config({ path: path.join(REPO_ROOT, ".env"), quiet: true });
 // Our .env uses Callwright's names; Agent Connect reads its own.
@@ -58,6 +59,8 @@ export const config = {
   mcpTokens: parseMcpTokens(env),
   // Reading stored texts (may contain one-time codes) is a separate, opt-in permission.
   smsReadEnabled: env.SPIKE_ENABLE_SMS_READ === "1",
+  // Push inbound texts and finished calls to SPIKE_WEBHOOK_URL (signed with SPIKE_WEBHOOK_SECRET). Off when unset.
+  webhook: parseWebhookConfig(env),
 };
 
 export const REQUIRED_ENV = [

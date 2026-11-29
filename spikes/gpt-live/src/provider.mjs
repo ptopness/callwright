@@ -22,7 +22,7 @@ import {
 } from "./inbound.mjs";
 import { createHangupWatcher } from "./hangup.mjs";
 import { isSpeech } from "./audio.mjs";
-import { saveCall, getCall, findRecentOutboundTo } from "./store.mjs";
+import { saveCall, getCall, findRecentOutboundTo, sameNumber } from "./store.mjs";
 import { CAPABILITIES } from "./config.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import { endReason } from "./endrules.mjs";
@@ -40,7 +40,8 @@ const MAX_CALL_MS = Number(process.env.SPIKE_MAX_CALL_MS || 600000);
 const VOICEMAIL_DONE_SILENCE_MS = Number(process.env.SPIKE_VOICEMAIL_DONE_SILENCE_MS || 3000);
 const VOICEMAIL_MAX_MS = 60000;
 
-export async function createGptLiveProvider(config, { log = console.log } = {}) {
+// onCallFinished(record): runs once per call after its record is saved (e.g. the webhook push).
+export async function createGptLiveProvider(config, { log = console.log, onCallFinished = null } = {}) {
   // ---- per-call state (one live call at a time) ------------------------
   let active = null;
   let liveProvider = null;   // the GPTLiveProvider instance (captured from its dispatcher)
@@ -246,6 +247,7 @@ export async function createGptLiveProvider(config, { log = console.log } = {}) 
       provider: CAPABILITIES.provider,
       callerId: call.callerId || null,
       to: call.dialTo || null,
+      testCall: call.direction === "outbound" ? Boolean(call.testCall) : undefined,
       placedBy: call.placedBy || null,   // which MCP client placed it (per-assistant tokens)
       job: call.job || null,
       startedAt: call.startedAt,
@@ -276,6 +278,7 @@ export async function createGptLiveProvider(config, { log = console.log } = {}) 
     }
     const file = saveCall(record);
     log(`[spike] result written: ${file}`);
+    if (onCallFinished) { try { onCallFinished(record); } catch { /* never affect call handling */ } }
     if (active && active.callSid === call.callSid) active = null;
     pendingBySid.delete(call.callSid);
     resetCallState();
@@ -373,6 +376,8 @@ export async function createGptLiveProvider(config, { log = console.log } = {}) 
           if_they_call_back: ifTheyCallBack,
         },
         dialTo, brief, placedBy, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
+        // Dialed somewhere other than the business (test_to / --to): never a callback source.
+        testCall: !sameNumber(dialTo, job.target?.phone_number),
       };
       pendingBySid.set(callSid, active);
       note("outbound.placed", { callSid, placedBy: placedBy || undefined });

@@ -10,7 +10,8 @@ import { parseArgs } from "node:util";
 import { config, missingEnv } from "./config.mjs";
 import { createGptLiveProvider } from "./provider.mjs";
 import { registerSmsRoute } from "./sms.mjs";
-import { registerMcpRoute } from "./mcp.mjs";
+import { registerMcpRoute, toOutcome } from "./mcp.mjs";
+import { createWebhookSender, callEvent, smsEvent } from "./webhook.mjs";
 import { assertDialAllowed } from "./guard.mjs";
 import { SMS_DIR, listCalls } from "./store.mjs";
 
@@ -20,14 +21,24 @@ if (missing.length) {
   process.exit(2);
 }
 
-const provider = await createGptLiveProvider(config);
+const logEvt = (evt, data) => console.log(`[spike] ${evt}`, JSON.stringify(data));
+const webhook = createWebhookSender(config.webhook, { log: logEvt });
+if (config.webhook.problem) console.log(`[spike] webhooks OFF: ${config.webhook.problem}`);
+
+const provider = await createGptLiveProvider(config, {
+  onCallFinished: (record) => {
+    const ev = callEvent(record, { outcome: (r) => toOutcome(r, { smsReadEnabled: config.smsReadEnabled }) });
+    if (ev) void webhook.emit(...ev);
+  },
+});
 
 const smsUrl = registerSmsRoute(provider.fastify, {
   authToken: config.twilio.authToken,
   publicDomain: config.twilio.publicDomain,
   dir: SMS_DIR,
   callbackWindowDays: config.callbackWindowDays,
-  log: (evt, data) => console.log(`[spike] ${evt}`, JSON.stringify(data)),
+  log: logEvt,
+  onStored: (s) => void webhook.emit("sms.received", smsEvent(s, { includeBody: config.smsReadEnabled })),
 });
 registerMcpRoute(provider.fastify, { provider, config });
 // Liveness for Fly's health check. Reveals nothing beyond "up".
@@ -40,6 +51,7 @@ console.log(`[spike]   voice webhook  https://${d}/twiml`);
 console.log(`[spike]   SMS webhook    ${smsUrl}`);
 const mcpClients = [...new Set(Object.values(config.mcpTokens))];
 console.log(`[spike]   MCP endpoint   ${mcpClients.length ? `https://${d}/mcp  (token clients: ${mcpClients.join(", ")})` : `http://localhost:${config.port}/mcp  (local only; set SPIKE_MCP_TOKENS for remote)`}`);
+if (webhook.enabled) console.log(`[spike]   webhooks       ${config.webhook.urls.map((u) => new URL(u).host).join(", ")}`);
 if (!config.principalName) console.log("[spike]   note: no principal name set (SPIKE_PRINCIPAL_NAME or config.json); inbound agent says 'an AI assistant'");
 
 // ---- optional one-off outbound call from the command line ----------------

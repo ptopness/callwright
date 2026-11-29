@@ -50,6 +50,30 @@ test("signed SMS webhook is stored and answered with empty TwiML", async () => {
   await app.close(); rmSync(dir, { recursive: true });
 });
 
+test("onStored fires exactly once per valid text, never for rejected ones", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "sms-"));
+  const stored = [];
+  const app = Fastify();
+  await app.register(formbody);
+  registerSmsRoute(app, { authToken: AUTH, publicDomain: DOMAIN, dir, findRelated: () => null, onStored: (r) => stored.push(r) });
+  await app.ready();
+  const headers = { "content-type": "application/x-www-form-urlencoded" };
+  await app.inject({ method: "POST", url: SMS_PATH, payload: form, headers });   // unsigned
+  assert.equal(stored.length, 0);
+  const signature = twilio.getExpectedTwilioSignature(AUTH, URL, params);
+  await app.inject({ method: "POST", url: SMS_PATH, payload: form, headers: { ...headers, "x-twilio-signature": signature } });
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].body, "Your code is 123456");
+  // A throwing hook doesn't break the Twilio reply.
+  const app2 = Fastify();
+  await app2.register(formbody);
+  registerSmsRoute(app2, { authToken: AUTH, publicDomain: DOMAIN, dir, findRelated: () => null, onStored: () => { throw new Error("boom"); } });
+  await app2.ready();
+  const res = await app2.inject({ method: "POST", url: SMS_PATH, payload: form, headers: { ...headers, "x-twilio-signature": signature } });
+  assert.equal(res.statusCode, 200);
+  await app.close(); await app2.close(); rmSync(dir, { recursive: true });
+});
+
 test("a signature for different content is rejected", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "sms-"));
   const app = await makeApp(dir);

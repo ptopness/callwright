@@ -12,7 +12,8 @@ export const SMS_PATH = "/sms";
 
 // A text from a number we called within `callbackWindowDays` is linked to that
 // call (relatedCallId), like an inbound callback. `findRelated` is injectable for tests.
-export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callbackWindowDays = 14, findRelated = findRecentOutboundTo, log = () => {} }) {
+// `onStored(record)` runs after a valid text is saved (e.g. the webhook push); errors are ignored.
+export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callbackWindowDays = 14, findRelated = findRecentOutboundTo, log = () => {}, onStored = null }) {
   const publicUrl = `https://${publicDomain}${SMS_PATH}`;
 
   fastify.post(SMS_PATH, async (req, reply) => {
@@ -43,6 +44,7 @@ export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callba
     const file = path.join(dir, `${record.receivedAt.replace(/[:.]/g, "-")}_${record.messageSid || "nosid"}.json`);
     writeFileSync(file, JSON.stringify(record, null, 2));
     log("sms.received", { messageSid: record.messageSid, chars: record.body.length, numMedia, relatedCallId: record.relatedCallId || undefined });
+    if (onStored) { try { onStored(record); } catch { /* never affect the Twilio reply */ } }
 
     // Empty TwiML: acknowledge without sending a reply text.
     return reply.code(200).type("text/xml").send("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response></Response>");

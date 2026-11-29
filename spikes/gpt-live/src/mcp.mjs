@@ -76,7 +76,7 @@ function toInboundMessage(r) {
   };
 }
 
-function toOutcome(r, { smsReadEnabled = false } = {}) {
+export function toOutcome(r, { smsReadEnabled = false } = {}) {
   return {
     provider: r.provider,
     call_id: r.callSid,

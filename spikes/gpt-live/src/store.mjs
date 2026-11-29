@@ -46,11 +46,13 @@ export function sameNumber(a, b) {
 }
 
 // Most recent outbound call we placed TO this number within `days`, or null.
+// Test calls (dialed somewhere other than the business, e.g. via test_to) are
+// skipped: that number is the owner's own phone, not the business calling back.
 export function findRecentOutboundTo(number, { days = 14, now = Date.now() } = {}) {
   if (!number) return null;
   const cutoff = now - days * 86400000;
   return readJsonDir(RESULTS_DIR).find((r) =>
-    r.direction === "outbound" && sameNumber(r.to, number) && Date.parse(r.startedAt || r.endedAt) >= cutoff,
+    r.direction === "outbound" && !r.testCall && sameNumber(r.to, number) && Date.parse(r.startedAt || r.endedAt) >= cutoff,
   ) || null;
 }
 
