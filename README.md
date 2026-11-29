@@ -2,7 +2,7 @@
 
 A voice agent that places phone calls — reservations, appointments, confirmations, general inquiries — **on your behalf**, shaped by an LLM's direction + grounding. It discloses it's an AI, negotiates within bounds you set, never fabricates, and reports the outcome.
 
-Built on [Retell](https://retellai.com). Exposed as an **MCP server** so any MCP-capable assistant (Claude, ChatGPT, Cursor, Copilot) can place calls for you — combining callwright (the *actuator*) with your other MCPs (WorkIQ, Gmail, calendar — the *sensors*) for context.
+Built on [Retell](https://retellai.com), with an **experimental [GPT-Live + Twilio provider](#experimental-gpt-live--twilio-provider)** that runs alongside it. Exposed as an **MCP server** so any MCP-capable assistant (Claude, ChatGPT, Cursor, Copilot) can place calls for you — combining callwright (the *actuator*) with your other MCPs (WorkIQ, Gmail, calendar — the *sensors*) for context.
 
 ## Just ask
 
@@ -37,6 +37,29 @@ You (chat) --> Host LLM --gathers context from other MCPs--> shapes a place_call
 - **Data minimization, filled lazily.** PII lives in `principal.facts` (shared *only if asked*); each call carries only the minimal relevant subset, and the read-back lists exactly which data types go out. When a call uses a durable fact you haven't saved, it offers to remember it — so the profile fills from use, not an upfront interview.
 - **Learns from every call.** When a call defers on a missing detail, the profile is enriched so next time it's collected up front — manually (`learn_from_call`) or **automatically** via a signature-verified Retell webhook. A genuinely new scenario is *staged* and *proposed* (never silently created), with guards against over-specific splintering.
 - **Bounded retry.** An unanswered/busy call is re-dialed — **exactly once by default**, never more without an explicit request (anti-spam).
+
+## Experimental: GPT-Live + Twilio provider
+
+A second, **optional** provider lives in [`spikes/gpt-live/`](spikes/gpt-live/README.md). It runs
+**alongside** the Retell server as its own process or Fly app, and doesn't change anything above:
+Retell stays the default. It uses OpenAI's full-duplex [GPT-Live](https://developers.openai.com/api/docs/guides/live)
+voice model over **your own Twilio number**, and exposes the same MCP tool names and `place_call`
+job format, so your assistant's prompts carry over.
+
+| | Retell server (default) | GPT-Live + Twilio (experimental) |
+|---|---|---|
+| Outbound calls | ✅ | ✅ same job format, prompt and outcome fields |
+| Phone menus (press 1…) | ✅ `press_digit` | ❌ no keypad tones yet |
+| Inbound calls to your number | — | ✅ message-taking agent, uses caller ID |
+| Callbacks from businesses you called | — | ✅ recognised; answers attach to the original call |
+| Inbound texts | — | ✅ stored, linked to calls; opt-in `wait_for_code` for one-time codes |
+| Languages | English, Japanese, add your own | English only so far |
+| Concurrent calls | many | one at a time |
+| Accounts you need | Retell | Twilio (upgraded) + OpenAI with GPT-Live access |
+
+Setup, Fly deployment, per-assistant MCP tokens and the full settings list are in
+[`spikes/gpt-live/README.md`](spikes/gpt-live/README.md). Test results and design decisions are in
+[`docs/gpt-live-spike-findings.md`](docs/gpt-live-spike-findings.md).
 
 ## Tools
 

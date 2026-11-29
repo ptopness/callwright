@@ -1,0 +1,84 @@
+// Spike configuration: env (repo-root .env) + the same config.json the main
+// Callwright server uses. Nothing personal is hardcoded; every value has a
+// neutral default so a fresh clone works after filling in .env.
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import dotenv from "dotenv";
+import { REPO_ROOT } from "./brief.mjs";
+import { parseMcpTokens } from "./tokens.mjs";
+
+dotenv.config({ path: path.join(REPO_ROOT, ".env"), quiet: true });
+// Our .env uses Callwright's names; Agent Connect reads its own.
+process.env.TWILIO_API_KEY ??= process.env.TWILIO_API_KEY_SID;
+process.env.TWILIO_API_SECRET ??= process.env.TWILIO_API_KEY_SECRET;
+
+function loadConfigJson() {
+  // Same lookup order as the main server: DATA_DIR volume, then repo root.
+  const candidates = [process.env.DATA_DIR && path.join(process.env.DATA_DIR, "config.json"), path.join(REPO_ROOT, "config.json")].filter(Boolean);
+  for (const p of candidates) {
+    try { return JSON.parse(readFileSync(p, "utf8")); } catch { /* try next */ }
+  }
+  return {};
+}
+
+const cfg = loadConfigJson();
+const env = process.env;
+
+export const config = {
+  // Who the agent works for. Used by the inbound message-taker ("taking messages for X").
+  principalName: (env.SPIKE_PRINCIPAL_NAME || cfg.principal?.name || "").trim(),
+  // Inbound message goals (config.json `inbound.goals`), else the built-in defaults.
+  inboundGoals: Array.isArray(cfg.inbound?.goals) ? cfg.inbound.goals.filter((g) => typeof g === "string" && g.trim()) : null,
+  // How long after an outbound call a call from that number counts as a callback.
+  callbackWindowDays: Number(env.SPIKE_CALLBACK_WINDOW_DAYS || cfg.inbound?.callback_window_days || 14),
+  // IANA time zone for resolving "next Tuesday at 3" in inbound messages.
+  timezone: env.SPIKE_TIMEZONE || cfg.principal?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+
+  twilio: {
+    accountSid: env.TWILIO_ACCOUNT_SID,
+    authToken: env.TWILIO_AUTH_TOKEN,
+    apiKey: env.TWILIO_API_KEY,
+    apiSecret: env.TWILIO_API_SECRET,
+    phoneNumber: env.TWILIO_PHONE_NUMBER,
+    publicDomain: env.TWILIO_VOICE_PUBLIC_DOMAIN,
+  },
+  openaiKey: env.OPENAI_API_KEY,
+
+  models: {
+    live: env.SPIKE_LIVE_MODEL || "gpt-live-1",
+    delegate: env.SPIKE_DELEGATE_MODEL || "gpt-5.6-terra",
+    analysis: env.SPIKE_ANALYSIS_MODEL || "gpt-5.6-terra",
+    voice: env.SPIKE_VOICE || "marin",
+  },
+
+  port: Number(env.PORT || 8000),
+  // MCP auth: one token per assistant, SPIKE_MCP_TOKENS="claude:<token>,grok:<token>" (revoke one
+  // by removing it). SPIKE_MCP_TOKEN still works as a single token named "default".
+  // None set = only direct loopback clients (requests via ngrok/proxies are refused).
+  mcpTokens: parseMcpTokens(env),
+  // Reading stored texts (may contain one-time codes) is a separate, opt-in permission.
+  smsReadEnabled: env.SPIKE_ENABLE_SMS_READ === "1",
+};
+
+export const REQUIRED_ENV = [
+  "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_API_KEY_SID", "TWILIO_API_KEY_SECRET",
+  "TWILIO_PHONE_NUMBER", "TWILIO_VOICE_PUBLIC_DOMAIN", "OPENAI_API_KEY",
+];
+
+export function missingEnv() {
+  return REQUIRED_ENV.filter((n) => !process.env[n]);
+}
+
+// What this provider can and can't do, reported to MCP clients so they don't
+// find out mid-call. Mirrors issue #2's gap list.
+export const CAPABILITIES = {
+  provider: "gpt-live+twilio",
+  outbound_calls: true,
+  inbound_calls: true,
+  inbound_sms: true,
+  outbound_sms: false,          // needs A2P 10DLC registration
+  dtmf: false,                  // no mid-call keypad tones on Media Streams / Agent Connect
+  model_tools: false,           // GPT-Live never delegated on tests; hang-up is code-driven
+  concurrent_calls: 1,          // Agent Connect tools get no call context
+  languages: ["en"],            // Japanese untested
+};

@@ -1,0 +1,15 @@
+{
+  "call_type": "general_inquiry",
+  "target": {
+    "business_name": "Callwright Test Line",
+    "phone_number": "+15555550100"
+  },
+  "principal": {
+    "name": "Alex"
+  },
+  "request": {
+    "summary": "Ask whether they are open this Sunday and their hours",
+    "opening_ask": "I'm calling to check whether you're open next Sunday, December 6th.",
+    "preferred": { "date": "2026-12-06", "time": "12:00" }
+  }
+}

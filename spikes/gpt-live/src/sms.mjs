@@ -1,0 +1,52 @@
+// Inbound SMS (issue #2 §3.9): a text to the spike number lands here and is
+// stored. No agent, no reply (outbound SMS needs A2P 10DLC registration).
+//
+// Security: every request must carry a valid X-Twilio-Signature for the
+// public URL, computed with the account Auth Token. Anything else gets 403.
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import twilio from "twilio";
+import { findRecentOutboundTo } from "./store.mjs";
+
+export const SMS_PATH = "/sms";
+
+// A text from a number we called within `callbackWindowDays` is linked to that
+// call (relatedCallId), like an inbound callback. `findRelated` is injectable for tests.
+export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callbackWindowDays = 14, findRelated = findRecentOutboundTo, log = () => {} }) {
+  const publicUrl = `https://${publicDomain}${SMS_PATH}`;
+
+  fastify.post(SMS_PATH, async (req, reply) => {
+    const signature = req.headers["x-twilio-signature"];
+    const params = req.body && typeof req.body === "object" ? req.body : {};
+    const valid = typeof signature === "string" && twilio.validateRequest(authToken, signature, publicUrl, params);
+    if (!valid) {
+      log("sms.rejected", { reason: "bad or missing Twilio signature" });
+      return reply.code(403).type("text/plain").send("Forbidden");
+    }
+
+    const numMedia = Number(params.NumMedia || 0);
+    const record = {
+      receivedAt: new Date().toISOString(),
+      messageSid: params.MessageSid || params.SmsSid || null,
+      from: params.From || null,
+      to: params.To || null,
+      body: params.Body ?? "",
+      numMedia,
+      media: Array.from({ length: numMedia }, (_, i) => ({
+        url: params[`MediaUrl${i}`] || null,
+        contentType: params[`MediaContentType${i}`] || null,
+      })),
+      relatedCallId: null,
+    };
+    try { record.relatedCallId = findRelated(record.from, { days: callbackWindowDays })?.callSid || null; } catch { /* store unreadable: leave unlinked */ }
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${record.receivedAt.replace(/[:.]/g, "-")}_${record.messageSid || "nosid"}.json`);
+    writeFileSync(file, JSON.stringify(record, null, 2));
+    log("sms.received", { messageSid: record.messageSid, chars: record.body.length, numMedia, relatedCallId: record.relatedCallId || undefined });
+
+    // Empty TwiML: acknowledge without sending a reply text.
+    return reply.code(200).type("text/xml").send("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response></Response>");
+  });
+
+  return publicUrl;
+}
