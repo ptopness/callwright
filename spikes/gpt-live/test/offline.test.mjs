@@ -1,0 +1,140 @@
+// Offline checks: no network, no calls.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { buildBrief, fillTemplate, applyDisclosure } from "../src/brief.mjs";
+import { assertDialAllowed, checkDial } from "../src/guard.mjs";
+import { transcriptToText } from "../src/analyze.mjs";
+import {
+  callerIdInstruction, inboundInstructions, inboundGreetingInstruction,
+  callbackContextInstruction, callbackGreetingInstruction,
+} from "../src/inbound.mjs";
+
+const job = JSON.parse(readFileSync(new URL("../jobs/01-simple-inquiry.json", import.meta.url), "utf8"));
+
+test("brief fills every {{var}} from composeCall", () => {
+  const b = buildBrief(job);
+  assert.deepEqual(b.unfilled, []);
+  assert.match(b.instructions, /Callwright Test Line/);
+  assert.match(b.instructions, /open this Sunday/);
+  assert.match(b.instructions, /AI assistant/);          // disclosure rule kept
+  assert.match(b.instructions, /press_digit/);
+  assert.match(b.instructions, /end_call/);
+  assert.doesNotMatch(b.instructions, /RETELL AGENT PROMPT/); // header comment stripped
+});
+
+test("spike shortens every disclosure and adds the interruption rule", () => {
+  const b = buildBrief(job);
+  assert.doesNotMatch(b.instructions, /calling\s+on\s+someone's\s+behalf/);
+  assert.match(b.instructions, /I'm an AI assistant\./);
+  assert.match(b.instructions, /If you're interrupted before the AI disclosure/);
+});
+
+test("brief adds an objective-completeness check before goodbye", () => {
+  const b = buildBrief(job);
+  assert.match(b.instructions, /Before you say goodbye: is the objective fully answered\?/);
+  assert.match(b.instructions, /Your objective is: Ask whether they are open this Sunday and their hours/);
+  assert.deepEqual(b.unfilled, []);
+});
+
+test("read-back previews the disclosure the agent actually says", async () => {
+  const { readback } = await import("../src/brief.mjs");
+  const short = readback(job).join("\n");
+  assert.match(short, /Opens with:\s+"Hi there! .+ I'm an AI assistant\."/);
+  assert.doesNotMatch(short, /calling on someone's behalf|making this call on someone's behalf/);
+  const original = readback(job, { mode: "original" }).join("\n");
+  assert.match(original, /Disclosure:\s+original prompt wording/);
+});
+
+test("SPIKE_DISCLOSURE=original keeps the prompt's wording", () => {
+  const raw = "Hi! X And just so you know, I'm an AI assistant calling on\nsomeone's behalf.";
+  assert.equal(applyDisclosure(raw, "original"), raw);
+  assert.match(applyDisclosure(raw, "short"), /^Hi! X I'm an AI assistant\./);
+});
+
+test("fillTemplate leaves no braces and blanks unknown vars", () => {
+  assert.equal(fillTemplate("a {{x}} b {{ y }}", { x: 1 }), "a 1 b ");
+});
+
+test("dial policy 'allowlist' (default) refuses anything not allow-listed", () => {
+  const env = { SPIKE_ALLOWED_NUMBERS: "+15551230000", TWILIO_PHONE_NUMBER: "+15550009999" };
+  assert.equal(assertDialAllowed("+15551230000", { env }), true);
+  assert.throws(() => assertDialAllowed("+15559999999", { env }), /isn't in SPIKE_ALLOWED_NUMBERS/);
+  assert.throws(() => assertDialAllowed("5551230000", { env }), /E\.164/);
+  assert.throws(() => assertDialAllowed("+15551230000", { env: {} }), /empty/);
+  assert.throws(() => assertDialAllowed("+15550009999", { env: { ...env, SPIKE_ALLOWED_NUMBERS: "+15550009999" } }), /own number/);
+});
+
+test("dial policy 'confirm': country limit, premium block, rate cap, cooldown", () => {
+  const env = { SPIKE_DIAL_POLICY: "confirm", SPIKE_DIAL_COUNTRIES: "+1,+44", TWILIO_PHONE_NUMBER: "+15550009999", SPIKE_ALLOWED_NUMBERS: "+15550001111" };
+  const now = Date.parse("2026-11-29T21:00:00Z");
+  assert.equal(checkDial("+12125550123", { env, now }).ok, true);                 // US business
+  assert.equal(checkDial("+442071234567", { env, now }).ok, true);                // UK hotel
+  assert.match(checkDial("+81312345678", { env, now }).reason, /outside the allowed countries/);
+  assert.match(checkDial("+19005551234", { env, now }).reason, /premium-rate/);
+  const recent = [{ to: "+12125550123", startedAt: "2026-11-29T20:55:00Z" }];
+  assert.match(checkDial("+12125550123", { env, now, history: recent }).reason, /less than 10 min ago/);
+  assert.equal(checkDial("+15550001111", { env, now, history: [{ to: "+15550001111", startedAt: "2026-11-29T20:59:00Z" }] }).ok, true); // allowlisted: no cooldown
+  const busy = Array.from({ length: 10 }, (_, i) => ({ to: `+1212555${String(1000 + i)}`, startedAt: "2026-11-29T20:30:00Z" }));
+  assert.match(checkDial("+13105550123", { env, now, history: busy }).reason, /Hourly cap/);
+});
+
+test("callback context and greeting name the business and the open items", () => {
+  const match = { callId: "CA1", businessName: "Harbor Hotel", whenText: "Sunday, November 29", objective: "Ask about a room for Dec 6", mustConfirm: "the rate", openItems: ["Rate was not given"], shortTopic: "ask about a room for Dec 6" };
+  const ctx = callbackContextInstruction(match, "Alex");
+  assert.match(ctx, /Harbor Hotel/);
+  assert.match(ctx, /Rate was not given/);
+  assert.match(ctx, /Share no details beyond/);
+  assert.match(callbackGreetingInstruction(match, "Alex"), /thank them for calling back from Harbor Hotel/);
+});
+
+test("default callback number is this provider's number (unless set, anonymous, or disabled)", async () => {
+  const { withDefaultCallback } = await import("../src/callback.mjs");
+  const env = { TWILIO_PHONE_NUMBER: "+15550009999" };
+  assert.equal(withDefaultCallback(job, env).principal.callback_number, "+15550009999");
+  assert.equal(withDefaultCallback({ ...job, principal: { callback_number: "+15550002222" } }, env).principal.callback_number, "+15550002222");
+  assert.equal(withDefaultCallback({ ...job, principal: { anonymous: true } }, env).principal.callback_number, undefined);
+  assert.equal(withDefaultCallback(job, { ...env, SPIKE_DEFAULT_CALLBACK: "0" }).principal?.callback_number, undefined);
+  const b = buildBrief(withDefaultCallback(job, env));
+  assert.match(b.instructions, /\*\*\+15550009999\*\*/);   // prompt: "Only give the callback number **X** if they ask"
+});
+
+test("inbound goals come from config when provided", () => {
+  const p = inboundInstructions("Alex", { goals: ["Get the order number"] });
+  assert.match(p, /1\. Get the order number/);
+  assert.match(inboundInstructions("Alex"), /The best time to call back/);   // default goals
+});
+
+test("caller ID instruction: real number, hidden, and junk", () => {
+  assert.match(callerIdInstruction("+15551234567"), /Caller ID for this call: 5551234567/);
+  assert.match(callerIdInstruction("anonymous"), /not available/);
+  assert.match(callerIdInstruction(""), /not available/);
+  assert.match(callerIdInstruction("+44 20 1234"), /not available/); // not a clean E.164 string
+});
+
+test("inbound prompt: offer caller ID first, answer caller questions", () => {
+  const p = inboundInstructions("Alex");
+  assert.match(p, /Is the number you're calling from the best one to reach you/);
+  assert.match(p, /Answer the caller's questions/);
+  assert.match(p, /BEFORE asking your next question/);
+});
+
+test("inbound prompt forbids invented numbers and asks for specifics", () => {
+  assert.match(inboundInstructions("Alex"), /NEVER guess or invent a phone number/);
+  assert.match(inboundInstructions("Alex"), /which day and time/);
+});
+
+test("inbound persona comes from config, nothing personal hardcoded", () => {
+  assert.match(inboundInstructions("Alex"), /taking messages for Alex/);
+  assert.match(inboundGreetingInstruction("Alex"), /Alex's AI assistant/);
+  const anon = inboundInstructions("") + inboundGreetingInstruction("");
+  assert.doesNotMatch(anon, /Phil/);
+  assert.match(anon, /an AI assistant/);
+});
+
+test("transcript text labels speakers", () => {
+  assert.equal(
+    transcriptToText([{ role: "assistant", text: "Hi" }, { role: "user", text: "Hello" }]),
+    "Agent: Hi\nCallee: Hello",
+  );
+});

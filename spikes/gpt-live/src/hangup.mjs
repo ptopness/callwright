@@ -1,0 +1,71 @@
+// Goodbye + silence hang-up (spike workaround for finding: GPT-Live never
+// delegated, so the end_call tool was unreachable).
+//
+// Once the AGENT has said a goodbye, hang up after `silenceMs` with no audio
+// from the agent and no transcript from the callee. A callee "bye-bye" / "yep"
+// does not cancel it; a substantive reply (new words beyond pleasantries) does.
+// Never fires on silence alone, so holds are safe.
+
+const GOODBYE = /\b(good ?bye|bye(-bye)?|have a (great|good|nice|wonderful|lovely) (day|evening|night|weekend|one)|take care)\b/i;
+
+// Words that make up pleasantries/acks; anything else counts as substance.
+const ACK_WORDS = new Set([
+  "yep", "yeah", "yes", "yup", "ok", "okay", "sure", "thanks", "thank", "you", "bye", "goodbye",
+  "good", "too", "have", "a", "great", "nice", "day", "one", "take", "care", "cheers", "alright",
+  "all", "right", "perfect", "no", "problem", "mm", "mhm", "uh", "um", "see", "ya", "later",
+  "same", "to", "and", "so", "much", "welcome", "evening", "night", "weekend", "lovely", "wonderful",
+]);
+
+export function isGoodbye(text) {
+  return GOODBYE.test(String(text || ""));
+}
+
+export function isSubstantive(text) {
+  const words = String(text || "").toLowerCase().replace(/[^a-z0-9'\s-]/g, " ").split(/[\s-]+/).filter(Boolean);
+  return words.filter((w) => !ACK_WORDS.has(w)).length >= 2;
+}
+
+export function createHangupWatcher({ silenceMs = 5000 } = {}) {
+  let agentRun = "";        // agent text since the callee last spoke
+  let goodbyeAt = null;     // when the agent's goodbye was detected
+  let userSinceGoodbye = "";
+  let lastActivity = null;  // last agent audio or callee transcript
+  let fired = false;
+
+  return {
+    onAgentText(delta, t) {
+      agentRun += delta;
+      if (goodbyeAt === null && isGoodbye(agentRun)) {
+        goodbyeAt = t;
+        userSinceGoodbye = "";
+      }
+    },
+    onAgentAudio(t) {
+      lastActivity = t;
+    },
+    onUserText(delta, t) {
+      lastActivity = t;
+      if (goodbyeAt !== null) {
+        userSinceGoodbye += delta;
+        if (isSubstantive(userSinceGoodbye)) {
+          goodbyeAt = null;      // the conversation continues
+          userSinceGoodbye = "";
+          agentRun = "";
+        }
+      } else {
+        agentRun = "";
+      }
+    },
+    shouldHangUp(t) {
+      if (fired || goodbyeAt === null || lastActivity === null) return false;
+      if (t - lastActivity >= silenceMs) {
+        fired = true;
+        return true;
+      }
+      return false;
+    },
+    state() {
+      return { goodbyeAt, lastActivity, fired };
+    },
+  };
+}

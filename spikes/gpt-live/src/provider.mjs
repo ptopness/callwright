@@ -1,0 +1,391 @@
+// GPT-Live + Twilio provider (issue #2 spike), shaped like the provider
+// interface in providers/README.md so Phase 2 can lift it into the main server:
+//
+//   placeCall({ job, lang, dialTo })  -> { call_id }         (README method 4)
+//   getOutcome(callId)                -> outcome record        (README method 5)
+//   plus what Retell doesn't need:   inbound message-taking, inbound SMS (sms.mjs)
+//
+// verifyKey / resolveFromNumber live in verify.mjs; ensureGenericAgent is a
+// no-op here (GPT-Live has no server-side agent; config is sent per session).
+//
+// One call at a time: Agent Connect tools receive only their arguments (no call
+// SID), so the spike tracks the single live call itself.
+import {
+  TAC, TACConfig, TACServer, VoiceChannel, GPTLiveProviderConfig, GPTLiveProvider,
+  TWILIO_AUDIO_FORMAT_FOR_GPT_LIVE, defineTool,
+} from "twilio-agent-connect";
+import { buildBrief } from "./brief.mjs";
+import { analyzeCall, analyzeInbound } from "./analyze.mjs";
+import {
+  inboundInstructions, inboundGreetingInstruction, callerIdInstruction,
+  callbackContextInstruction, callbackGreetingInstruction,
+} from "./inbound.mjs";
+import { createHangupWatcher } from "./hangup.mjs";
+import { isSpeech } from "./audio.mjs";
+import { saveCall, getCall, findRecentOutboundTo } from "./store.mjs";
+import { CAPABILITIES } from "./config.mjs";
+import { withDefaultCallback } from "./callback.mjs";
+import { endReason } from "./endrules.mjs";
+import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
+
+const HANGUP_DELAY_MS = Number(process.env.SPIKE_HANGUP_DELAY_MS || 2500);
+// 3 s: on test calls the callee hung up ~3 s after the last "bye"; 5 s was too slow.
+const HANGUP_SILENCE_MS = Number(process.env.SPIKE_HANGUP_SILENCE_MS || 3000);
+const SEGMENT_GAP_MS = Number(process.env.SPIKE_SEGMENT_GAP_MS || 700);
+// Inbound: end if neither side has spoken for this long (caller left or line went quiet).
+const INBOUND_IDLE_MS = Number(process.env.SPIKE_INBOUND_IDLE_MS || 20000);
+// Hard cap for any call (outbound also has Twilio's timeLimit).
+const MAX_CALL_MS = Number(process.env.SPIKE_MAX_CALL_MS || 600000);
+// Voicemail: after the agent's message, hang up once it's been quiet this long.
+const VOICEMAIL_DONE_SILENCE_MS = Number(process.env.SPIKE_VOICEMAIL_DONE_SILENCE_MS || 3000);
+const VOICEMAIL_MAX_MS = 60000;
+
+export async function createGptLiveProvider(config, { log = console.log } = {}) {
+  // ---- per-call state (one live call at a time) ------------------------
+  let active = null;
+  let liveProvider = null;   // the GPTLiveProvider instance (captured from its dispatcher)
+  const pendingBySid = new Map();
+  function note(evt, data = {}) {
+    const e = { t: new Date().toISOString(), evt, ...data };
+    if (active) active.events.push(e);
+    log(`[spike] ${evt}`, Object.keys(data).length ? JSON.stringify(data) : "");
+  }
+
+  // ---- latency probe + hang-up watcher (see findings doc) --------------
+  const probe = { lastAgentAudioAt: null, lastUserAt: null, delegationInGap: [], turns: [], delegationTotal: 0, audioDeltas: 0, speechDeltas: 0 };
+  let hangup = createHangupWatcher({ silenceMs: HANGUP_SILENCE_MS });
+  function resetCallState() {
+    Object.assign(probe, { lastAgentAudioAt: null, lastUserAt: null, delegationInGap: [], turns: [], delegationTotal: 0, audioDeltas: 0, speechDeltas: 0 });
+    hangup = createHangupWatcher({ silenceMs: HANGUP_SILENCE_MS });
+  }
+
+  const origDispatch = GPTLiveProvider.prototype.dispatchModelEvent;
+  GPTLiveProvider.prototype.dispatchModelEvent = async function (conversationId, session, event) {
+    const now = Date.now();
+    const type = event?.type;
+    if (type === "session.input_transcript.delta") {
+      probe.lastUserAt = now;
+      if (active && !active.callerSpokeAt) active.callerSpokeAt = now;
+      if (typeof event.delta === "string") hangup.onUserText(event.delta, now);
+    } else if (type === "session.output_transcript.delta") {
+      if (typeof event.delta === "string") {
+        if (active) active.agentText = (active.agentText || "") + event.delta;
+        if (active?.voicemailAt) active.voicemailAgentChars = (active.voicemailAgentChars || 0) + event.delta.length;
+        const wasArmed = hangup.state().goodbyeAt !== null;
+        hangup.onAgentText(event.delta, now);
+        if (!wasArmed && hangup.state().goodbyeAt !== null) note("hangup.armed", { atMs: now - (active?.startedMs ?? now) });
+      }
+    } else if (type === "response.event") {
+      const inner = event.event ?? {};
+      probe.delegationTotal += 1;
+      probe.delegationInGap.push(inner.type || "unknown");
+      if (inner.type === "response.output_item.done" && inner.item?.type === "function_call") {
+        note("model.function_call", { name: inner.item.name, status: inner.item.status });
+      }
+    } else if (type === "session.output_audio.delta") {
+      probe.audioDeltas += 1;
+      // GPT-Live streams silence too; only loud chunks count as agent speech.
+      if (!isSpeech(event.delta)) return origDispatch.call(this, conversationId, session, event);
+      probe.speechDeltas += 1;
+      const silentFor = probe.lastAgentAudioAt ? now - probe.lastAgentAudioAt : Infinity;
+      if (silentFor >= SEGMENT_GAP_MS) {
+        const calleeSpokeInGap = probe.lastUserAt && (!probe.lastAgentAudioAt || probe.lastUserAt > probe.lastAgentAudioAt);
+        if (calleeSpokeInGap) {
+          const turn = { replyGapMs: now - probe.lastUserAt, delegated: probe.delegationInGap.length > 0, delegationEvents: [...new Set(probe.delegationInGap)] };
+          probe.turns.push(turn);
+          note("latency.reply", turn);
+        }
+        probe.delegationInGap = [];
+      }
+      probe.lastAgentAudioAt = now;
+      if (active && !active.firstAgentSpeechAt) active.firstAgentSpeechAt = now;
+      hangup.onAgentAudio(now);
+    }
+    const result = await origDispatch.call(this, conversationId, session, event);
+    liveProvider = this;   // so out-of-band events (AMD) can talk to the model
+    if (type === "session.started" && active && active.callSid === conversationId) active.connected = true;
+    // Inbound only: caller ID (+ callback context) as added instructions, then greet first.
+    if (type === "session.started" && active?.direction === "inbound" && active.callSid === conversationId) {
+      this.modelSend(conversationId, { type: "session.instructions.append", delegation_id: null, content: callerIdInstruction(active.callerId) });
+      note("inbound.caller_id_sent", { available: !callerIdInstruction(active.callerId).includes("not available") });
+      if (active.callback) {
+        this.modelSend(conversationId, { type: "session.instructions.append", delegation_id: null, content: callbackContextInstruction(active.callback, config.principalName) });
+        note("inbound.callback_context_sent", { relatedCallId: active.callback.callId, openItems: active.callback.openItems.length });
+      }
+      const greet = active.callback ? callbackGreetingInstruction(active.callback, config.principalName) : inboundGreetingInstruction(config.principalName);
+      this.modelSend(conversationId, { type: "session.commentary.append", delegation_id: null, content: greet });
+      note("inbound.greet_first_sent");
+    }
+    return result;
+  };
+
+  // ---- tools (kept for parity; GPT-Live never invoked them on tests) ----
+  let voiceChannel;
+  const endCall = defineTool(
+    "end_call",
+    "Hang up the phone call. Use after the closing pleasantry, after leaving a voicemail, or when told to call back.",
+    { type: "object", properties: { reason: { type: "string", description: "Why the call is ending." } }, required: [] },
+    async ({ reason } = {}) => {
+      const sid = active?.callSid;
+      note("tool.end_call", { reason: reason || "", callSid: sid || null });
+      if (!sid) return { ok: false, error: "No active call." };
+      setTimeout(() => { voiceChannel.endCall(sid).catch(() => {}); }, HANGUP_DELAY_MS);
+      return { ok: true };
+    },
+  );
+  const pressDigit = defineTool(
+    "press_digit",
+    "Press one keypad digit (0-9, *, #) to navigate an automated phone menu.",
+    { type: "object", properties: { digit: { type: "string", pattern: "^[0-9*#]$" } }, required: ["digit"] },
+    async ({ digit } = {}) => {
+      note("tool.press_digit", { digit, sent: false });
+      return {
+        ok: false,
+        error: "Keypad tones are not available on this connection. If the menu accepts speech, say the department name; otherwise wait for an operator or end the call politely.",
+      };
+    },
+  );
+  const TOOLS = [endCall, pressDigit];
+
+  function sessionConfig(instructions) {
+    return {
+      model: config.models.live,
+      instructions,
+      audio: { format: TWILIO_AUDIO_FORMAT_FOR_GPT_LIVE, output: { voice: config.models.voice } },
+      delegation: { type: "responses", responses: { model: config.models.delegate, tools: TOOLS.map((t) => t.toRealtimeFormat()), tool_choice: "auto" } },
+    };
+  }
+
+  // ---- Agent Connect wiring --------------------------------------------
+  const tac = await TAC.create({ config: TACConfig.fromEnv() });
+  voiceChannel = new VoiceChannel(tac, new GPTLiveProviderConfig({
+    tools: TOOLS,
+    // Inbound default; outbound calls override per call with the composed brief.
+    // No welcomeInstruction: it is channel-wide and outbound must wait for "hello".
+    defaultSessionConfig: sessionConfig(inboundInstructions(config.principalName, { goals: config.inboundGoals || undefined })),
+  }));
+
+  function endActive(reason, data = {}) {
+    if (!active?.callSid || active.ended || active.ending) return;
+    active.ending = true;
+    note(reason, { callSid: active.callSid, ...data });
+    voiceChannel.endCall(active.callSid).catch(() => {});
+  }
+
+  const LIMITS = {
+    goodbyeSilenceMs: HANGUP_SILENCE_MS, voicemailDoneSilenceMs: VOICEMAIL_DONE_SILENCE_MS,
+    voicemailMaxMs: VOICEMAIL_MAX_MS, inboundIdleMs: INBOUND_IDLE_MS, maxCallMs: MAX_CALL_MS,
+  };
+  setInterval(() => {
+    if (!active?.callSid || active.ended) return;
+    const now = Date.now();
+    const r = endReason({
+      now, direction: active.direction, connected: active.connected, startedMs: active.startedMs,
+      goodbyeSilenceDue: hangup.shouldHangUp(now), voicemailAt: active.voicemailAt,
+      voicemailAgentChars: active.voicemailAgentChars,
+      voicemailMinChars: Math.min(60, Math.max(20, Math.floor((active.brief?.vars?.voicemail_message || "").length * 0.5))),
+      lastAgentSpeechAt: probe.lastAgentAudioAt, lastCallerSpeechAt: probe.lastUserAt,
+    }, LIMITS);
+    if (r) return endActive(r.reason, r.data);
+    // Code-enforced AI disclosure (outbound): one nudge if it hasn't been said yet.
+    if (!active.voicemailAt && liveProvider && disclosureNudgeDue({
+      direction: active.direction, connected: active.connected, nudged: active.disclosureNudged,
+      agentText: active.agentText, firstAgentSpeechAt: active.firstAgentSpeechAt, callerSpokeAt: active.callerSpokeAt, now,
+    })) {
+      active.disclosureNudged = true;
+      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: DISCLOSURE_NUDGE });
+      note("disclosure.nudged");
+    }
+  }, 500).unref();
+
+  voiceChannel.onAmd(async (event) => {
+    note("amd", { answeredBy: event.answeredBy, isMachine: event.isMachine });
+    if (!active || event.callSid !== active.callSid) return;
+    active.answeredBy = event.answeredBy;
+    if (event.isMachine && active.direction === "outbound" && liveProvider) {
+      // Tell the agent it's voicemail and exactly what to leave; the timer above hangs up after.
+      active.voicemailAt = Date.now();
+      const msg = active.brief?.vars?.voicemail_message || "";
+      liveProvider.modelSend(active.callSid, {
+        type: "session.commentary.append", delegation_id: null,
+        content: `This is a voicemail. The greeting has finished and it is recording now. Leave this message once, clearly, then stop talking: "${msg}"`,
+      });
+      note("voicemail.instructed");
+    }
+  });
+
+  voiceChannel.onCallStatus(async (event) => {
+    const status = String(event.callStatus ?? event.status);
+    note("call.status", { callSid: event.callSid, status });
+    const call = (active && active.callSid === event.callSid) ? active : pendingBySid.get(event.callSid);
+    if (call && /completed|busy|failed|no-answer|canceled/.test(status)) {
+      call.ended = true;
+      call.finalStatus = status;
+      // Calls that never connected (busy / no answer) never fire onCallEnded: record them here.
+      if (/busy|failed|no-answer|canceled/.test(status) && !call.connected) finishCall(call, [], null);
+    }
+  });
+
+  voiceChannel.onCallEnded(async (session) => {
+    const callSid = session.callSid;
+    const call = (active && active.callSid === callSid) ? active : pendingBySid.get(callSid) || {
+      callSid, direction: "inbound", startedAt: null, events: [],
+    };
+    call.ended = true;
+    const transcript = Array.isArray(session.metadata?.transcript) ? session.metadata.transcript : [];
+    note("call.ended", { callSid, turns: transcript.length });
+    await finishCall(call, transcript, session.metadata?.gpt_live_session_id || null);
+  });
+
+  async function finishCall(call, transcript, gptLiveSessionId) {
+    if (call.finished) return;
+    call.finished = true;
+    const record = {
+      callSid: call.callSid,
+      direction: call.direction,
+      provider: CAPABILITIES.provider,
+      callerId: call.callerId || null,
+      to: call.dialTo || null,
+      placedBy: call.placedBy || null,   // which MCP client placed it (per-assistant tokens)
+      job: call.job || null,
+      startedAt: call.startedAt,
+      endedAt: new Date().toISOString(),
+      finalStatus: call.finalStatus || "completed",
+      answeredBy: call.answeredBy || null,
+      gptLiveSessionId,
+      models: config.models,
+      events: call.events,
+      latency: summarizeLatency(),
+      hangupAtEnd: (() => {
+        const s = hangup.state();
+        return { armed: s.goodbyeAt !== null, fired: s.fired, quietForMsAtEnd: s.lastActivity ? Date.now() - s.lastActivity : null, silenceNeededMs: HANGUP_SILENCE_MS };
+      })(),
+      transcript,
+      analysis: null,
+      inbound_message: null,
+      relatedCallId: call.callback?.callId || null,   // inbound callback -> the outbound call it answers
+    };
+    try {
+      if (call.direction === "inbound") {
+        record.inbound_message = await analyzeInbound({ transcript, callerId: call.callerId, timezone: config.timezone, callback: call.callback || null });
+      } else if (transcript.length) {
+        record.analysis = await analyzeCall({ transcript, vars: call.brief?.vars || {} });
+      }
+    } catch (err) {
+      record.analysis = { error: String(err.message || err) };
+    }
+    const file = saveCall(record);
+    log(`[spike] result written: ${file}`);
+    if (active && active.callSid === call.callSid) active = null;
+    pendingBySid.delete(call.callSid);
+    resetCallState();
+  }
+
+  function summarizeLatency() {
+    const base = { segmentGapMs: SEGMENT_GAP_MS, delegationEventsTotal: probe.delegationTotal, audioDeltas: probe.audioDeltas, speechDeltas: probe.speechDeltas };
+    if (!probe.turns.length) return { ...base, replies: 0 };
+    const gaps = probe.turns.map((t) => t.replyGapMs).sort((a, b) => a - b);
+    const pick = (p) => gaps[Math.min(gaps.length - 1, Math.floor(p * gaps.length))];
+    return { ...base, replies: gaps.length, medianMs: pick(0.5), p90Ms: pick(0.9), maxMs: gaps[gaps.length - 1], delegatedReplies: probe.turns.filter((t) => t.delegated).length, perReply: probe.turns };
+  }
+
+  // Callback recognition from our OWN outbound records (no LLM, no MCP client).
+  function callbackMatch(callerId) {
+    const r = findRecentOutboundTo(callerId, { days: config.callbackWindowDays });
+    if (!r) return null;
+    const custom = r.analysis?.custom_analysis_data || {};
+    const openItems = [];
+    if (custom.unmet_items) openItems.push(custom.unmet_items);
+    if (r.analysis?.outcome?.status && !["booked", "completed"].includes(r.analysis.outcome.status) && !custom.unmet_items) {
+      openItems.push(`The original question wasn't answered (${r.analysis.outcome.status})`);
+    }
+    for (const extra of r.job?.if_they_call_back || []) openItems.push(extra);
+    const objective = r.job?.objective || r.job?.call_type || "a phone inquiry";
+    return {
+      callId: r.callSid,
+      businessName: r.job?.business_name || "the business",
+      whenText: new Intl.DateTimeFormat("en-US", { timeZone: config.timezone, weekday: "long", month: "long", day: "numeric" }).format(new Date(r.startedAt || r.endedAt)),
+      objective,
+      mustConfirm: r.job?.must_confirm || "",
+      openItems,
+      shortTopic: objective.replace(/[.?!]+$/, "").replace(/^./, (c) => c.toLowerCase()),
+    };
+  }
+
+  tac.registerChannel(voiceChannel);
+  const server = new TACServer(tac, { port: config.port });
+
+  // Inbound: capture CallSid + caller ID from Twilio's /twiml webhook. onResponse
+  // + 200 means TAC's Twilio-signature check already passed (forged => 403).
+  // Busy: a second inbound call while one is live gets a short spoken message
+  // and a hang-up, instead of being bridged into the same (single-call) agent.
+  server.fastify.addHook("preHandler", async (req, reply) => {
+    if (req.method !== "POST" || req.url.split("?")[0] !== "/twiml") return;
+    if (!active || active.finished) return;
+    note("inbound.busy", { callSid: req.body?.CallSid || null });
+    const name = config.principalName ? `${config.principalName}'s assistant is` : "This line is";
+    return reply.code(200).type("text/xml").send(
+      `<?xml version="1.0" encoding="UTF-8"?><Response><Say>Sorry, ${name} on another call right now. Please call back in a few minutes.</Say><Hangup/></Response>`,
+    );
+  });
+
+  server.fastify.addHook("onResponse", async (req, reply) => {
+    if (reply.statusCode !== 200) return;
+    if (req.method === "POST" && req.url.split("?")[0] === "/twiml" && req.body?.CallSid) {
+      if (active && !active.finished) return;   // answered by the busy message above
+      if (active && active.finished) active = null;
+      active = {
+        callSid: req.body.CallSid, direction: "inbound", callerId: req.body.From || null,
+        startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: true,
+        callback: callbackMatch(req.body.From),
+      };
+      note("inbound.call", { callSid: req.body.CallSid, callback: Boolean(active.callback) });
+    }
+  });
+
+  return {
+    capabilities: CAPABILITIES,
+    fastify: server.fastify,
+    start: () => server.start(),
+    isBusy: () => Boolean(active && !active.finished),
+
+    // README method 4. job = Callwright place_call job; dialTo must already be allow-listed.
+    async placeCall({ job, lang = "en", dialTo, ifTheyCallBack = [], placedBy = null }) {
+      if (active && !active.finished) throw new Error("A call is already in progress (this provider handles one call at a time).");
+      job = withDefaultCallback(job);
+      const brief = buildBrief(job, { lang });
+      if (brief.unfilled.length) throw new Error(`Unfilled prompt variables: ${brief.unfilled.join(", ")}`);
+      const { callSid } = await voiceChannel.initiateOutboundConversation({
+        to: dialTo,
+        sessionConfig: sessionConfig(brief.instructions),
+        // DetectMessageEnd: Twilio reports a machine only after the greeting/beep, so
+        // the voicemail message is left at the right moment (not over the greeting).
+        callOptions: { machineDetection: "DetectMessageEnd", asyncAmd: true, timeLimit: 600, timeout: 30 },
+      });
+      active = {
+        callSid, direction: "outbound",
+        // Non-PII job context, kept so a callback from this number can be recognised and finished.
+        job: {
+          call_type: job.call_type,
+          business_name: job.target?.business_name,
+          objective: brief.vars.objective,
+          must_confirm: brief.vars.must_confirm,
+          if_they_call_back: ifTheyCallBack,
+        },
+        dialTo, brief, placedBy, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
+      };
+      pendingBySid.set(callSid, active);
+      note("outbound.placed", { callSid, placedBy: placedBy || undefined });
+      return { call_id: callSid };
+    },
+
+    // README method 5.
+    getOutcome(callId) {
+      const r = getCall(callId);
+      if (r) return { ready: true, record: r };
+      const live = (active && active.callSid === callId) ? active : pendingBySid.get(callId);
+      if (live) return { ready: false, status: live.ended ? "analyzing" : "in_progress" };
+      return { ready: false, status: "unknown_call_id" };
+    },
+  };
+}

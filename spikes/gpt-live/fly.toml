@@ -1,0 +1,37 @@
+# Fly config for the GPT-Live provider. A SEPARATE app from your main Callwright server
+# (the repo-root fly.toml). Fly app names are global: CHANGE `app` below to your own name,
+# and set TWILIO_VOICE_PUBLIC_DOMAIN to <that-name>.fly.dev. Deploy from the repo root:
+#   flyctl deploy --config spikes/gpt-live/fly.toml --dockerfile spikes/gpt-live/Dockerfile .
+# Full steps: spikes/gpt-live/README.md ("Deploy to Fly.io").
+app = 'callwright-gptlive'
+primary_region = 'iad'   # pick a region near you / your callers
+
+[env]
+  PORT = '8080'
+  SPIKE_RESULTS_DIR = '/data/results'
+
+# Always on: inbound calls/texts can arrive any time, and a live call holds
+# WebSockets open, so the machine must never auto-stop.
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = 'off'
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ['app']
+
+  [[http_service.checks]]
+    grace_period = '20s'
+    interval = '30s'
+    method = 'GET'
+    path = '/health'
+    timeout = '5s'
+
+[[mounts]]
+  source = 'gptlive_data'
+  destination = '/data'
+
+[[vm]]
+  memory = '512mb'
+  cpu_kind = 'shared'
+  cpus = 1
