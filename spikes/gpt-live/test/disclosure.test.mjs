@@ -31,3 +31,13 @@ test("waits for the agent to finish its turn before judging (Hyatt Regency doubl
   // ...and a nudge if it really is missing.
   assert.equal(disclosureNudgeDue({ ...s, agentText: "Hi! Quick question about your gym", lastAgentSpeechAt: 23500, now: 25600 }), true);
 });
+
+test("no nudge while the agent has only made sounds (JOEY Bellevue phone menu)", async () => {
+  const { realWordCount } = await import("../src/disclosure.mjs");
+  assert.equal(realWordCount("[beep] Mm. Eh."), 0);
+  assert.equal(realWordCount("[press button] [sigh]"), 0);
+  assert.equal(realWordCount("Hi! Quick question"), 3);
+  const s = { ...base, firstAgentSpeechAt: 29500, callerSpokeAt: 20000, lastAgentSpeechAt: 30000, now: 34000 };
+  assert.equal(disclosureNudgeDue({ ...s, agentText: "[beep] Mm." }), false);
+  assert.equal(disclosureNudgeDue({ ...s, agentText: "[beep] Mm. Hi, quick question about your restaurant" }), true);
+});

@@ -112,6 +112,12 @@ example, if you need their hours and they only said when they close, ask "And wh
 open?" Ask at most one short follow-up per missing part, then wrap up. If they can't or won't
 answer, accept that politely and end the call.
 
+## Let them finish before you reply
+Before you reply, make sure they've finished. If what they said sounds unfinished (a greeting cut
+off like "how can I…", a number without its unit like "twenty-four…", or a phrase that trails off),
+wait a moment for the rest. A brief pause before replying is fine; talking over the end of their
+sentence is not.
+
 ## Tools on this call
 - To press a keypad digit for a phone menu, call the press_digit tool with the digit.
 - To hang up, call the end_call tool (this is the "end-call function" referred to above).`;

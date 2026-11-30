@@ -24,6 +24,7 @@ import { createHangupWatcher } from "./hangup.mjs";
 import { isSpeech } from "./audio.mjs";
 import { saveCall, getCall, findRecentOutboundTo, sameNumber, RESULTS_DIR } from "./store.mjs";
 import { createAgentRecorder, saveAgentAudio } from "./agentaudio.mjs";
+import { countTalkOver } from "./overlap.mjs";
 import { CAPABILITIES } from "./config.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import { endReason, outboundHelloDue, OUTBOUND_HELLO } from "./endrules.mjs";
@@ -301,6 +302,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         return { armed: s.goodbyeAt !== null, fired: s.fired, quietForMsAtEnd: s.lastActivity ? Date.now() - s.lastActivity : null, silenceNeededMs: HANGUP_SILENCE_MS };
       })(),
       transcript,
+      talkOver: countTalkOver(transcript),   // agent started before they finished a sentence
       analysis: null,
       inbound_message: null,
       relatedCallId: call.callback?.callId || null,   // inbound callback -> the outbound call it answers

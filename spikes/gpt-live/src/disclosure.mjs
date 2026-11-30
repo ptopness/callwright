@@ -15,10 +15,21 @@ export function hasDisclosed(agentText) {
 // Only judge once the agent has finished a turn (quiet for quietMs). The agent's transcript
 // arrives seconds behind its audio: on the Hyatt Regency call the nudge fired 4.3 s into the
 // opener, whose first words were "I'm an AI assistant", so the disclosure was said twice.
-export function disclosureNudgeDue(s, { afterMs = 4000, quietMs = 2000 } = {}) {
+//
+// And only once the agent has said real words: on the JOEY Bellevue phone menu it fired after
+// the agent's transcript held just "[beep] Mm." (a label and a filler), pushing it to talk to a machine.
+const SOUND_LABEL = /\[[^\]]*\]/g;
+const FILLER = /^(mm+|hmm+|uh+|um+|eh+|ah+|oh+|er+|huh)$/i;
+export function realWordCount(text) {
+  return String(text || "").replace(SOUND_LABEL, " ").split(/[^\p{L}\p{N}']+/u)
+    .filter((w) => w && !FILLER.test(w)).length;
+}
+
+export function disclosureNudgeDue(s, { afterMs = 4000, quietMs = 2000, minWords = 3 } = {}) {
   if (s.direction !== "outbound" || !s.connected || s.nudged) return false;
   if (hasDisclosed(s.agentText)) return false;
   if (!s.firstAgentSpeechAt || !s.callerSpokeAt) return false;       // conversation hasn't started
+  if (realWordCount(s.agentText) < minWords) return false;           // only sounds/labels so far (menus)
   if (s.lastAgentSpeechAt && s.now - s.lastAgentSpeechAt < quietMs) return false;   // still mid-turn
   return s.now - s.firstAgentSpeechAt >= afterMs;
 }

@@ -181,3 +181,9 @@ test("transcript text labels speakers", () => {
     "Agent: Hi\nCallee: Hello",
   );
 });
+
+test("brief tells the agent to let them finish (talk-over experiment)", () => {
+  const b = buildBrief(job);
+  assert.match(b.instructions, /## Let them finish before you reply/);
+  assert.match(b.instructions, /talking over the end of their\s+sentence is not/);
+});
