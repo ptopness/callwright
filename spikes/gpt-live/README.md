@@ -167,11 +167,11 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `SPIKE_MCP_TOKENS` | none (local only) | `name:token,…`, one per assistant |
 | `SPIKE_DIAL_POLICY` | `allowlist` | `allowlist` or `confirm` |
 | `SPIKE_ALLOWED_NUMBERS` | none | numbers always allowed; the only ones under `allowlist` |
-| `SPIKE_DIAL_COUNTRIES` | `+1` | calling codes allowed under `confirm` |
+| `SPIKE_DIAL_COUNTRIES` | `+1` | calling codes allowed under `confirm`, comma-separated (e.g. `+1,+44`). Twilio's Voice Geo Permissions must allow the country too |
 | `SPIKE_MAX_CALLS_PER_HOUR` | `10` | hourly cap |
 | `SPIKE_SAME_NUMBER_COOLDOWN_MIN` | `10` | minutes before redialing the same number |
 | `SPIKE_PRINCIPAL_NAME` | `config.json` `principal.name` | who the inbound agent takes messages for |
-| `SPIKE_TIMEZONE` | machine's zone | resolves "next Tuesday at 3" in messages; **set it on servers** (they usually run in UTC) |
+| `SPIKE_TIMEZONE` | machine's zone | resolves "next Tuesday at 3" in messages; **set it on servers** (they usually run in UTC). Outbound calls use the business's own zone instead: `target.timezone` on `place_call`, inferred for +44, +353 and +64, so the agent knows their local time and (outside the US) says dates day-first |
 | `SPIKE_ENABLE_SMS_READ` | `0` | `1` exposes `get_recent_sms` and `wait_for_code` |
 | `SPIKE_WEBHOOK_URL`, `SPIKE_WEBHOOK_SECRET` | off | push events to your endpoint (see [Webhooks](#webhooks)); secret 16+ chars |
 | `SPIKE_DEFAULT_CALLBACK` | `1` | give businesses this number as the callback number |

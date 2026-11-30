@@ -155,7 +155,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         target: z.object({
           business_name: z.string(),
           phone_number: z.string().describe("E.164, e.g. +15555550199."),
-          timezone: z.string().optional(),
+          timezone: z.string().optional()
+            .describe("Business's IANA time zone, e.g. 'Europe/London'. Tells the agent their local time. Inferred for +44, +353, +64; set it for US and other numbers."),
         }),
         principal: z.object({
           name: z.string().optional(),

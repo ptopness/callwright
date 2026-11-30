@@ -25,8 +25,12 @@ export function callerIdInstruction(from) {
   if (!n || /anonymous|restricted|unknown|private/i.test(n) || !/^\+?\d{7,15}$/.test(n)) {
     return "Caller ID for this call: not available (hidden). If they want a callback, ask for their number.";
   }
-  const digits = n.replace(/^\+1(?=\d{10}$)/, "");
-  return `Caller ID for this call: ${digits} (read it digit by digit if you need to confirm it).`;
+  if (/^\+1\d{10}$/.test(n)) {
+    return `Caller ID for this call: ${n.slice(2)} (read it digit by digit if you need to confirm it).`;
+  }
+  // International: keep the country code so it isn't read as one long local number.
+  const intl = n.startsWith("+") ? n : `+${n}`;
+  return `Caller ID for this call: ${intl} (an international number; if you confirm it, say "plus", the country code, then the rest digit by digit).`;
 }
 
 // Default message goals, in order. Override with config.json `inbound.goals` (array of strings).

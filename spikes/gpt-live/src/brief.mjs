@@ -138,6 +138,50 @@ export function platformNoteVars(vars) {
   };
 }
 
+// ---- the business's local time (international calls) ----
+// The agent otherwise has no idea what time it is where the business is, and the server runs
+// in one zone. target.timezone (IANA, e.g. "Europe/London") wins; otherwise a few single-zone
+// country codes are inferred. +1 spans many zones, so it's never guessed.
+const COUNTRY_ZONES = { "+44": "Europe/London", "+353": "Europe/Dublin", "+64": "Pacific/Auckland" };
+
+export function businessTimezone(target = {}) {
+  const tz = String(target.timezone || "").trim();
+  if (tz) {
+    try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return tz; } catch { return null; }
+  }
+  const num = String(target.phone_number || "");
+  const code = Object.keys(COUNTRY_ZONES).find((c) => num.startsWith(c));
+  return code ? COUNTRY_ZONES[code] : null;
+}
+
+const isUsNumber = (target = {}) => String(target.phone_number || "").startsWith("+1");
+
+export function businessNow(target = {}, now = new Date()) {
+  const tz = businessTimezone(target);
+  if (!tz) return null;
+  const text = new Intl.DateTimeFormat(isUsNumber(target) ? "en-US" : "en-GB", {
+    timeZone: tz, weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", hour12: true,
+  }).format(now);
+  return { tz, text };
+}
+
+// US numbers keep US date style; anywhere else gets day-first ("Sunday the 6th of December").
+export function localTimeNote(target = {}, now = new Date()) {
+  const n = businessNow(target, now);
+  if (!n) return "";
+  const lines = [
+    "",
+    "## Their local time",
+    `Where they are, it's now ${n.text} (${n.tz}). "Today", "tonight" and "tomorrow" mean THEIR day, and`,
+    "any times they give are their local times. Don't convert or mention other time zones.",
+  ];
+  if (!isUsNumber(target)) lines.push(
+    "Say dates the way people do there: day first, e.g. \"Sunday the 6th of December\" (not \"December 6th\").",
+    "When confirming a time, repeat their phrasing back (\"half ten\", \"2 p.m.\").",
+  );
+  return lines.join("\n");
+}
+
 // Dry-run read-back: Callwright's own buildReadback, adjusted for what this
 // provider actually does (no retries, short disclosure, no keypad tones).
 export function readback(job, { lang = "en", testTo = null, mode = process.env.SPIKE_DISCLOSURE || "short" } = {}) {
@@ -152,6 +196,7 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.S
         if (short && l.startsWith("Opens with:")) return `Opens with:  "Hi! I'm an AI assistant with a quick question about <topic> — ${composed.vars.opening_ask}"`;
         return l;
       })
+      .concat(businessNow(job.target) ? [`Their time:  ${businessNow(job.target).text} (${businessNow(job.target).tz})`] : [])
       .concat([
         short
           ? `Disclosure:  "I'm an AI assistant" up front, question last; enforced if someone talks over it`
@@ -165,7 +210,7 @@ export function validate(job) {
   return withRepoCwd(() => core.validateJob(job));
 }
 
-export function buildBrief(job, { lang = "en" } = {}) {
+export function buildBrief(job, { lang = "en", now = new Date() } = {}) {
   return withRepoCwd(() => {
     const validation = core.validateJob(job);
     if (validation && validation.ok === false) {
@@ -174,7 +219,7 @@ export function buildBrief(job, { lang = "en" } = {}) {
       throw err;
     }
     const composed = core.composeCall(job, { lang });
-    const instructions = applyDisclosure(fillTemplate(applyOpening(loadPromptTemplate(lang)), composed.vars)) + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars));
+    const instructions = applyDisclosure(fillTemplate(applyOpening(loadPromptTemplate(lang)), composed.vars)) + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars)) + localTimeNote(job.target, now);
     const unfilled = instructions.match(/\{\{\s*\w+\s*\}\}/g) || [];
     return {
       instructions,

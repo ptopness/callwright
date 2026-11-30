@@ -155,6 +155,25 @@ test("caller ID instruction: real number, hidden, and junk", () => {
   assert.match(callerIdInstruction("anonymous"), /not available/);
   assert.match(callerIdInstruction(""), /not available/);
   assert.match(callerIdInstruction("+44 20 1234"), /not available/); // not a clean E.164 string
+  const uk = callerIdInstruction("+442079460000");
+  assert.match(uk, /Caller ID for this call: \+442079460000/);   // keeps the country code
+  assert.match(uk, /international number/);
+});
+
+test("business local time: inferred for +44, explicit zone wins, US never guessed", async () => {
+  const { businessTimezone, localTimeNote } = await import("../src/brief.mjs");
+  assert.equal(businessTimezone({ phone_number: "+442079460000" }), "Europe/London");
+  assert.equal(businessTimezone({ phone_number: "+15551234567" }), null);
+  assert.equal(businessTimezone({ phone_number: "+15551234567", timezone: "America/Chicago" }), "America/Chicago");
+  assert.equal(businessTimezone({ phone_number: "+442079460000", timezone: "Not/AZone" }), null);
+  const now = new Date("2026-11-30T16:20:00Z");
+  const uk = localTimeNote({ phone_number: "+442079460000" }, now);
+  assert.match(uk, /it's now Monday 30 November at 4:20 pm \(Europe\/London\)/i);
+  assert.match(uk, /day first/);
+  const us = localTimeNote({ phone_number: "+15551234567", timezone: "America/Chicago" }, now);
+  assert.match(us, /10:20 AM/);
+  assert.doesNotMatch(us, /day first/);
+  assert.equal(localTimeNote({ phone_number: "+15551234567" }, now), "");
 });
 
 test("inbound prompt: offer caller ID first, answer caller questions", () => {
