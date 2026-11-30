@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildBrief, fillTemplate, applyDisclosure, platformNoteVars } from "../src/brief.mjs";
+import { buildBrief, fillTemplate, applyDisclosure, applyOpening, platformNoteVars } from "../src/brief.mjs";
+import { hasDisclosed } from "../src/disclosure.mjs";
 import { assertDialAllowed, checkDial } from "../src/guard.mjs";
 import { transcriptToText } from "../src/analyze.mjs";
 import {
@@ -58,10 +59,31 @@ test("goodbye check also lists must_confirm items (W Bellevue regression)", () =
 test("read-back previews the disclosure the agent actually says", async () => {
   const { readback } = await import("../src/brief.mjs");
   const short = readback(job).join("\n");
-  assert.match(short, /Opens with:\s+"Hi there! .+ I'm an AI assistant\."/);
+  assert.match(short, /Opens with:\s+"Hi! I'm an AI assistant with a quick question about <topic> — .+"/);
   assert.doesNotMatch(short, /calling on someone's behalf|making this call on someone's behalf/);
   const original = readback(job, { mode: "original" }).join("\n");
   assert.match(original, /Disclosure:\s+original prompt wording/);
+});
+
+test("spike opener ends on the question: disclosure and topic first (Hotel Theodore)", () => {
+  const b = buildBrief(job);
+  const opening = b.instructions.slice(b.instructions.indexOf("## Mandatory opening"));
+  assert.match(opening, /\*\*end on the question\*\*/);
+  assert.match(opening, /"Hi! I'm an AI assistant with a quick question about your gym — do you have a Peloton bike\?"/);
+  assert.match(opening, /3\. LAST, your one short, specific question, based on: I'm calling to check whether you're open next Sunday/);
+  assert.match(opening, /Never shorten it to "an\s+assistant"/);
+  // The old order is gone from this provider's prompt, including the transfer rule.
+  assert.doesNotMatch(b.instructions, /lead with the ASK, disclosure follows|Do NOT open with the disclosure|Never lead with the disclosure/);
+  assert.match(b.instructions, /open with "Hi! I'm an AI assistant —" and then ask only the first unresolved/);
+  assert.deepEqual(b.unfilled, []);
+  // The example opener still passes the disclosure check.
+  assert.ok(hasDisclosed("Hi! I'm an AI assistant with a quick question about your gym — do you have a Peloton bike?"));
+});
+
+test("SPIKE_DISCLOSURE=original keeps the shared prompt's opening order", () => {
+  const tpl = readFileSync(new URL("../../../generic-prompt.md", import.meta.url), "utf8");
+  assert.equal(applyOpening(tpl, "original"), tpl);
+  assert.notEqual(applyOpening(tpl), tpl);     // the English section headings still match
 });
 
 test("SPIKE_DISCLOSURE=original keeps the prompt's wording", () => {

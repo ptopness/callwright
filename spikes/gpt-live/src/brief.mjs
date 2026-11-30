@@ -57,6 +57,45 @@ Follow the conversation, and slip it in at the next natural moment, as a brief a
 (for example while confirming a detail: "Got it, December 6th. I'm an AI assistant, by the way.").
 Do it early in the call, before you wrap up, and only once; never repeat it.`;
 
+// Spike-only opening order (maintainer, 2026-11-30): end the opener ON the question.
+// The shared prompt leads with the ask and appends the disclosure, so the turn ended on
+// "I'm an AI assistant." and the Hotel Theodore operator answered "Do we have... I'm sorry".
+// New order: greeting + short disclosure + a few topic words, then the question LAST.
+// Applied to the template before {{vars}} are filled; English only (headings must match).
+const OPENING_SECTION = /## Mandatory opening \(only when the first interactive party is human\)[\s\S]*?(?=\n## )/;
+const SPIKE_OPENING = `## Mandatory opening (only when the first interactive party is human) — ONE short sentence, then STOP and listen
+Your opener is exactly ONE short breath, then you YIELD THE TURN and wait for them to respond.
+Say, in this order, in a single short sentence — **end on the question**:
+  1. A brief greeting with the AI disclosure: "Hi! I'm an AI assistant…"
+  2. A few plain words naming the topic, so they know what's coming: "…with a quick question about your gym —"
+  3. LAST, your one short, specific question, based on: {{opening_ask}}
+     (if that isn't phrased as a question, ask it as a direct question).
+Example: "Hi! I'm an AI assistant with a quick question about your gym — do you have a Peloton bike?"
+- End your turn on the question itself, so their natural reply is the answer. Say nothing after it.
+- The topic words are 2-5 everyday words ("about your gym", "about a room for December 6th"), not
+  a summary, and never the whole request.
+- The AI disclosure is REQUIRED, stated clearly as "I'm an AI assistant". Never shorten it to "an
+  assistant", never claim or imply you're a person, and say it once.
+- Then **STOP TALKING and wait for their response.** Do NOT continue into the background, dates,
+  or any supporting detail. This is a conversation, not a monologue — hand them the turn.
+- If {{opening_ask}} is long, bundles several things, or is detailed, ask only the FIRST, single
+  most important sub-goal (see "one step at a time" below). Save everything else for later turns.
+- Do NOT open with "is now a good time?" Do not name whose behalf beyond "someone" / "a guest"
+  unless the business asks for a name.
+- The name only becomes relevant once you're engaged and the business needs it (e.g. "what
+  name is this under?"). Provide it THEN (see name handling below), not in the opening.
+- If they say they're busy or it's a bad time, ask when would be better, thank them, and end the call.
+`;
+const TRANSFER_RULE = /ask only the first unresolved substantive question, then immediately add the brief\s+AI disclosure: "And just so you know, I'm an AI assistant calling on someone's behalf\." Then\s+STOP and wait for the new person to respond\. Never lead with the disclosure, and never replay the\s+routing request or the full original opener\./;
+const SPIKE_TRANSFER_RULE = `open with "Hi! I'm an AI assistant —" and then ask only the first unresolved
+  substantive question, ending your turn on that question. Then STOP and wait for the new person to
+  respond. Never replay the routing request or the full original opener.`;
+
+export function applyOpening(template, mode = process.env.SPIKE_DISCLOSURE || "short") {
+  if (mode === "original") return template;
+  return template.replace(OPENING_SECTION, SPIKE_OPENING.trimEnd()).replace(TRANSFER_RULE, SPIKE_TRANSFER_RULE);
+}
+
 export function applyDisclosure(text, mode = process.env.SPIKE_DISCLOSURE || "short") {
   if (mode === "original") return text;
   return text.replace(LONG_DISCLOSURE, SHORT_DISCLOSURE) + "\n" + DISCLOSURE_RECOVERY;
@@ -100,12 +139,12 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.S
       .map((l) => {
         if (l.startsWith("Retry:")) return "Retry:       none (this provider doesn't redial; place the call again if needed)";
         // The shared phrase file previews the long disclosure; show what this agent actually says.
-        if (short && l.startsWith("Opens with:")) return `Opens with:  "Hi there! ${composed.vars.opening_ask} ${SHORT_DISCLOSURE}"`;
+        if (short && l.startsWith("Opens with:")) return `Opens with:  "Hi! I'm an AI assistant with a quick question about <topic> — ${composed.vars.opening_ask}"`;
         return l;
       })
       .concat([
         short
-          ? `Disclosure:  "${SHORT_DISCLOSURE}" right after the ask; enforced if someone talks over it`
+          ? `Disclosure:  "I'm an AI assistant" up front, question last; enforced if someone talks over it`
           : "Disclosure:  original prompt wording; enforced if someone talks over it",
         "Limits:      can't press keypad digits (phone menus); one call at a time",
       ]);
@@ -125,7 +164,7 @@ export function buildBrief(job, { lang = "en" } = {}) {
       throw err;
     }
     const composed = core.composeCall(job, { lang });
-    const instructions = applyDisclosure(fillTemplate(loadPromptTemplate(lang), composed.vars)) + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars));
+    const instructions = applyDisclosure(fillTemplate(applyOpening(loadPromptTemplate(lang)), composed.vars)) + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars));
     const unfilled = instructions.match(/\{\{\s*\w+\s*\}\}/g) || [];
     return {
       instructions,
