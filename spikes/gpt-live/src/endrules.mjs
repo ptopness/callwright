@@ -15,6 +15,7 @@ export const DEFAULT_LIMITS = {
   goodbyeSilenceMs: 3000,
   voicemailDoneSilenceMs: 3000,
   voicemailMaxMs: 60000,
+  menuMessageDoneSilenceMs: 5000,   // after a message left on a no-beep machine: quiet this long, hang up
   inboundIdleMs: 20000,
   outboundHelloMs: 4000,     // outbound, nobody has spoken this long after answer: agent says "Hello?"
   outboundSilentMs: 20000,   // outbound, the callee still hasn't said anything: hang up
@@ -37,6 +38,15 @@ export function endReason(s, limits = DEFAULT_LIMITS) {
   if (s.direction === "inbound") {
     const last = Math.max(s.lastCallerSpeechAt || 0, s.lastAgentSpeechAt || 0, s.startedMs || 0);
     if (s.now - last >= limits.inboundIdleMs) return { reason: "hangup.inbound_idle", data: { idleMs: limits.inboundIdleMs } };
+  }
+  // Possible menu/greeting without a beep (machine_end_other): if the agent then left its message
+  // and nobody has spoken since it started (no person picked up), hang up once both are quiet.
+  if (s.possibleMachineAt && !s.voicemailAt && (s.machineAgentChars || 0) >= (s.voicemailMinChars || 40)) {
+    const personAnswered = s.lastCallerSpeechAt && s.agentSpokeAfterMachineAt && s.lastCallerSpeechAt > s.agentSpokeAfterMachineAt;
+    const lastSound = Math.max(s.lastAgentSpeechAt || 0, s.lastCallerSpeechAt || 0, s.possibleMachineAt);
+    if (!personAnswered && s.now - lastSound >= limits.menuMessageDoneSilenceMs) {
+      return { reason: "hangup.message_left_after_menu", data: { agentChars: s.machineAgentChars } };
+    }
   }
   // Outbound dead air: answered, but the callee never said a word (a silent phone system or a
   // dropped transfer). Holds AFTER they've spoken are fine, so this needs no caller speech at all.

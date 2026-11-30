@@ -26,6 +26,7 @@ import { saveCall, getCall, findRecentOutboundTo, sameNumber } from "./store.mjs
 import { CAPABILITIES } from "./config.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import { endReason, outboundHelloDue, OUTBOUND_HELLO } from "./endrules.mjs";
+import { classifyAmd, voicemailInstruction, menuInstruction } from "./amd.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
 
 const HANGUP_DELAY_MS = Number(process.env.SPIKE_HANGUP_DELAY_MS || 2500);
@@ -75,6 +76,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (typeof event.delta === "string") {
         if (active) active.agentText = (active.agentText || "") + event.delta;
         if (active?.voicemailAt) active.voicemailAgentChars = (active.voicemailAgentChars || 0) + event.delta.length;
+        if (active?.possibleMachineAt) {
+          active.machineAgentChars = (active.machineAgentChars || 0) + event.delta.length;
+          if (!active.agentSpokeAfterMachineAt) active.agentSpokeAfterMachineAt = now;
+        }
         const wasArmed = hangup.state().goodbyeAt !== null;
         hangup.onAgentText(event.delta, now);
         if (!wasArmed && hangup.state().goodbyeAt !== null) note("hangup.armed", { atMs: now - (active?.startedMs ?? now) });
@@ -182,7 +187,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   const LIMITS = {
     goodbyeSilenceMs: HANGUP_SILENCE_MS, voicemailDoneSilenceMs: VOICEMAIL_DONE_SILENCE_MS,
     voicemailMaxMs: VOICEMAIL_MAX_MS, inboundIdleMs: INBOUND_IDLE_MS, maxCallMs: MAX_CALL_MS,
-    outboundHelloMs: OUTBOUND_HELLO_MS, outboundSilentMs: OUTBOUND_SILENT_MS,
+    outboundHelloMs: OUTBOUND_HELLO_MS, outboundSilentMs: OUTBOUND_SILENT_MS, menuMessageDoneSilenceMs: 5000,
   };
   setInterval(() => {
     if (!active?.callSid || active.ended) return;
@@ -194,6 +199,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       voicemailMinChars: Math.min(60, Math.max(20, Math.floor((active.brief?.vars?.voicemail_message || "").length * 0.5))),
       lastAgentSpeechAt: probe.lastAgentAudioAt, lastCallerSpeechAt: probe.lastUserAt,
       connectedAt: active.connectedAt,
+      possibleMachineAt: active.possibleMachineAt, machineAgentChars: active.machineAgentChars,
+      agentSpokeAfterMachineAt: active.agentSpokeAfterMachineAt,
     }, LIMITS);
     if (r) return endActive(r.reason, r.data);
     // Outbound dead air: one "Hello?" if nobody has spoken a few seconds after answer.
@@ -220,15 +227,23 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     note("amd", { answeredBy: event.answeredBy, isMachine: event.isMachine });
     if (!active || event.callSid !== active.callSid) return;
     active.answeredBy = event.answeredBy;
-    if (event.isMachine && active.direction === "outbound" && liveProvider) {
-      // Tell the agent it's voicemail and exactly what to leave; the timer above hangs up after.
+    if (active.direction !== "outbound" || !liveProvider || active.ended) return;
+    const kind = classifyAmd(event.answeredBy);
+    const msg = active.brief?.vars?.voicemail_message || "";
+    if (kind === "voicemail") {
+      // A real beep/silence after the greeting: leave the message; the timer above hangs up after.
       active.voicemailAt = Date.now();
-      const msg = active.brief?.vars?.voicemail_message || "";
-      liveProvider.modelSend(active.callSid, {
-        type: "session.commentary.append", delegation_id: null,
-        content: `This is a voicemail. The greeting has finished and it is recording now. Leave this message once, clearly, then stop talking: "${msg}"`,
-      });
+      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: voicemailInstruction(msg) });
       note("voicemail.instructed");
+    } else if (kind === "maybe_menu") {
+      // Probably a phone menu. Ignore it once a conversation is under way (a late result).
+      if (active.callerSpokeAt && active.firstAgentSpeechAt && active.firstAgentSpeechAt > active.callerSpokeAt) {
+        note("amd.ignored_in_conversation", { answeredBy: event.answeredBy });
+        return;
+      }
+      active.possibleMachineAt = Date.now();
+      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: menuInstruction(msg) });
+      note("menu.instructed", { answeredBy: event.answeredBy });
     }
   });
 

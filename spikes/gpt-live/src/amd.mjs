@@ -1,0 +1,30 @@
+// What to do with Twilio's answering-machine result (outbound). Pure; tested.
+//
+// We dial with machineDetection=DetectMessageEnd, so a machine is reported once its
+// greeting has ended. Only two results mean "a voicemail is recording now":
+//   machine_end_beep, machine_end_silence
+// machine_end_other (and machine_start) only mean "a machine, no clear beep", which on
+// live calls has been a hotel phone menu ("press 1… or remain on the line"). Treating it
+// as voicemail made the agent talk over the transfer to the operator (Hotel Theodore).
+export function classifyAmd(answeredBy) {
+  const a = String(answeredBy || "").toLowerCase();
+  if (a === "machine_end_beep" || a === "machine_end_silence") return "voicemail";
+  if (a.startsWith("machine")) return "maybe_menu";
+  if (a === "human") return "human";
+  return "unknown";   // unknown, fax, missing: nothing to do
+}
+
+const NO_SOUND_LABELS = "Speak only words: never say sound labels such as \"[beep]\" or \"[click]\".";
+
+export function voicemailInstruction(message) {
+  return `This is a voicemail. The greeting has finished and it is recording now. ` +
+    `Leave this message once, clearly, then stop talking: "${message}" ${NO_SOUND_LABELS}`;
+}
+
+export function menuInstruction(message) {
+  return "This may be an automated phone menu or a voicemail greeting, not a person. " +
+    "If it's a menu, stay quiet and wait on the line for a person (you can't press keys; if it asks " +
+    "you to SAY an option, say the department you need). When a person answers, greet them and continue " +
+    "normally. Only if you hear a beep or it asks you to leave a message, leave this message once, " +
+    `then stop talking: "${message}" ${NO_SOUND_LABELS}`;
+}
