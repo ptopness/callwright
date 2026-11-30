@@ -266,3 +266,14 @@ unless the forwarded caller ID is a saved contact.
 The maintainer decided not to run a Retell A/B. GPT-Live is evaluated on its own merits from the
 live tests above, and ships as an **optional, parallel provider**, not a Retell replacement. Retell
 stays the default, and remains the choice for calls that need phone menus (DTMF).
+
+## Open fixes (recorded 2026-11-30)
+
+- **Voicemail message wording.** The voicemail message reuses the job's `request.summary` word for
+  word, so it talks about the business in the third person: "I'm calling to ask whether **they're**
+  open next Sunday, December 6th, and their hours that day" (owner test call, 2026-11-30), and
+  "…whether the hotel's fitness center has a Peloton bike, **then ask** the model and the gym hours"
+  (Hotel Theodore, 2026-11-30, where Grok's objective was written as instructions to the agent).
+  Fix: build the voicemail line from `opening_ask` (already phrased to the listener) or have the
+  agent rephrase the summary as a direct, second-person request, e.g. "I'm calling to ask whether
+  you're open next Sunday, December 6th, and your hours that day."

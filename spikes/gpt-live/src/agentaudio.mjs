@@ -3,6 +3,10 @@
 // actually was, without recording anyone who hasn't consented. Off unless
 // SPIKE_RECORD_AGENT_AUDIO=1.
 //
+// Exception, for testing: with SPIKE_RECORD_OWNER_CALLS=1, calls with the owner's own phone
+// (a number in SPIKE_ALLOWED_NUMBERS) also save the caller's side, as a stereo file. The
+// provider checks the number; nobody else is ever recorded.
+//
 // Audio is G.711 mu-law, 8 kHz, mono (TWILIO_AUDIO_FORMAT_FOR_GPT_LIVE). The file follows
 // wall-clock time from when the media session started: gaps between chunks are padded with
 // mu-law silence, so a moment in the call log can be found at the same offset in the file.
@@ -56,6 +60,42 @@ export function mulawWav(audio) {
   header.write("data", 50);
   header.writeUInt32LE(audio.length, 54);
   return Buffer.concat([header, audio]);
+}
+
+// Record the other party only when the setting is on AND they are the owner's own phone.
+const digits = (n) => String(n || "").replace(/\D/g, "");
+export function shouldRecordOtherSide(call, { enabled, allowed = [] }) {
+  if (!enabled || !call) return false;
+  const other = digits(call.direction === "inbound" ? call.callerId : call.dialTo);
+  return other.length >= 7 && allowed.some((a) => digits(a) === other);
+}
+
+// Two-channel mu-law WAV: left = agent, right = caller, sample-interleaved, same clock.
+export function mulawWavStereo(left, right) {
+  const n = Math.max(left.length, right.length);
+  const data = Buffer.alloc(n * 2, MULAW_SILENCE);
+  for (let i = 0; i < n; i++) {
+    if (i < left.length) data[2 * i] = left[i];
+    if (i < right.length) data[2 * i + 1] = right[i];
+  }
+  const wav = mulawWav(data);
+  wav.writeUInt16LE(2, 22);          // channels
+  wav.writeUInt32LE(RATE * 2, 28);   // byte rate
+  wav.writeUInt16LE(2, 32);          // block align
+  wav.writeUInt32LE(n, 46);          // samples per channel
+  return wav;
+}
+
+// Owner test calls only: both sides as <dir>/audio/<callSid>.both.wav (agent left, caller right).
+export function saveBothSides(dir, callSid, agentRecorder, callerRecorder) {
+  if (!callerRecorder || !callerRecorder.bytes || !callSid) return null;
+  const audioDir = path.join(dir, "audio");
+  mkdirSync(audioDir, { recursive: true });
+  const left = agentRecorder?.bytes ? agentRecorder.audio() : Buffer.alloc(0);
+  const right = callerRecorder.audio();
+  writeFileSync(path.join(audioDir, `${callSid}.both.wav`), mulawWavStereo(left, right));
+  const seconds = Math.round((Math.max(left.length, right.length) / RATE) * 10) / 10;
+  return { file: `audio/${callSid}.both.wav`, seconds, channels: "left: agent, right: caller", side: "both (owner test call)" };
 }
 
 // Writes <dir>/audio/<callSid>.wav; returns what to put on the call record (or null).

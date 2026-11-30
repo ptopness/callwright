@@ -11,6 +11,8 @@ primary_region = 'iad'   # pick a region near you / your callers
   SPIKE_RESULTS_DIR = '/data/results'
   # Agent's own voice only (never the other party), to /data/results/audio/<call_id>.wav.
   SPIKE_RECORD_AGENT_AUDIO = '1'
+  # Both sides, but only on calls with a number in SPIKE_ALLOWED_NUMBERS (the owner's test phone).
+  SPIKE_RECORD_OWNER_CALLS = '1'
 
 # Always on: inbound calls/texts can arrive any time, and a live call holds
 # WebSockets open, so the machine must never auto-stop.

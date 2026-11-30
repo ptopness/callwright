@@ -69,7 +69,9 @@ test("spike opener ends on the question: disclosure and topic first (Hotel Theod
   const b = buildBrief(job);
   const opening = b.instructions.slice(b.instructions.indexOf("## Mandatory opening"));
   assert.match(opening, /\*\*end on the question\*\*/);
-  assert.match(opening, /"Hi! I'm an AI assistant with a quick question about your gym — do you have a Peloton bike\?"/);
+  assert.match(opening, /Take the topic from YOUR question above, never from these examples/);
+  assert.doesNotMatch(opening.slice(0, opening.indexOf("\n## ", 5)), /gym|Peloton/);   // copied-topic bug (owner test call)
+  assert.match(opening, /say "…with a quick question —" with no topic rather than guess/);
   assert.match(opening, /3\. LAST, your one short, specific question, based on: I'm calling to check whether you're open next Sunday/);
   assert.match(opening, /Never shorten it to "an\s+assistant"/);
   // The old order is gone from this provider's prompt, including the transfer rule.
@@ -205,4 +207,11 @@ test("inbound refusals are neutral and varied (red-team call 4: 'I don't receive
   assert.match(i, /don't say things like "I don't receive texts"/);
   assert.match(i, /"I can't share that" or "I can't help with that"/);
   assert.match(i, /don't use the same refusal sentence twice in a row/);
+});
+
+test("inbound agent never claims the principal is or isn't available (owner test call)", () => {
+  const i = inboundInstructions("Phil");
+  assert.match(i, /You don't know where Phil is or whether Phil is available/);
+  assert.match(i, /never say Phil is or isn't here, busy, or available/);
+  assert.match(i, /"I can't put you through, but I can\s+take a message"/);
 });

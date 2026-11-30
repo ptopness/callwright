@@ -187,6 +187,8 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `SPIKE_OUTBOUND_HELLO_MS` | `4000` | outbound: nobody has spoken this long after answer, the agent says "Hello?" once |
 | `SPIKE_OUTBOUND_SILENT_MS` | `20000` | outbound: hang up if the callee still hasn't said anything this long after answer (holds after they speak are fine) |
 | `SPIKE_MAX_CALL_MS` | `600000` | hard cap on any call |
+| `SPIKE_RECORD_OWNER_CALLS` | off | `1` also records the other side, but ONLY when it is a number in `SPIKE_ALLOWED_NUMBERS` (your own test phone), as `results/audio/<call_id>.both.wav` (left agent, right caller) |
+| `SPIKE_CALLER_SPEECH_RMS` | `500` | caller loudness counted as speech for the audio talk-over measure (`talkOverAudio`; each record logs the caller's loudness spread) |
 | `SPIKE_RECORD_AGENT_AUDIO` | off | `1` saves only the agent's own voice per call to `results/audio/<call_id>.wav` (never the other party; no recording consent needed) |
 | `SPIKE_VOICEMAIL_DONE_SILENCE_MS` | `3000` | quiet after a voicemail message before hanging up |
 

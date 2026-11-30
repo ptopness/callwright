@@ -23,8 +23,10 @@ import {
 import { createHangupWatcher } from "./hangup.mjs";
 import { isSpeech } from "./audio.mjs";
 import { saveCall, getCall, findRecentOutboundTo, sameNumber, RESULTS_DIR } from "./store.mjs";
-import { createAgentRecorder, saveAgentAudio } from "./agentaudio.mjs";
+import { createAgentRecorder, saveAgentAudio, saveBothSides, shouldRecordOtherSide } from "./agentaudio.mjs";
+import { allowedNumbers } from "./guard.mjs";
 import { countTalkOver } from "./overlap.mjs";
+import { createAudioTalkOver } from "./talkover-audio.mjs";
 import { CAPABILITIES } from "./config.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import {
@@ -50,9 +52,14 @@ const OUTBOUND_HELLO_MS = Number(process.env.SPIKE_OUTBOUND_HELLO_MS || 4000);
 const OUTBOUND_SILENT_MS = Number(process.env.SPIKE_OUTBOUND_SILENT_MS || 20000);
 // Save the agent's own audio (never the other party's) to results/audio/<callSid>.wav.
 const RECORD_AGENT_AUDIO = process.env.SPIKE_RECORD_AGENT_AUDIO === "1";
+// Owner test calls only: also record the other side when it's a number in SPIKE_ALLOWED_NUMBERS.
+const RECORD_OWNER_CALLS = process.env.SPIKE_RECORD_OWNER_CALLS === "1";
 // Inbound: pause this long after the media session starts before greeting.
 const INBOUND_GREET_DELAY_MS = Number(process.env.SPIKE_INBOUND_GREET_DELAY_MS ?? 1000);
 const GREETING_MARK = "greeting";
+// Caller loudness that counts as speech for the audio talk-over measure (phone lines are noisier
+// than the agent's clean audio). Each record logs the caller's loudness spread to tune this.
+const CALLER_SPEECH_RMS = Number(process.env.SPIKE_CALLER_SPEECH_RMS || 500);
 
 // onCallFinished(record): runs once per call after its record is saved (e.g. the webhook push).
 export async function createGptLiveProvider(config, { log = console.log, onCallFinished = null } = {}) {
@@ -104,6 +111,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     } else if (type === "session.output_audio.delta") {
       probe.audioDeltas += 1;
       if (active?.recorder && active.callSid === conversationId) active.recorder.add(event.delta, now);
+      if (active?.audioTalk && active.callSid === conversationId) active.audioTalk.agentChunk(event.delta, now);
       // GPT-Live streams silence too; only loud chunks count as agent speech.
       if (!isSpeech(event.delta)) return origDispatch.call(this, conversationId, session, event);
       probe.speechDeltas += 1;
@@ -127,6 +135,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       active.connected = true;
       active.connectedAt = now;
       if (RECORD_AGENT_AUDIO) active.recorder = createAgentRecorder({ startMs: now });
+      try { watchCallerAudio(this, conversationId, active, now); } catch { /* measurement only */ }
     }
     // Inbound only: caller ID (+ callback context) as added instructions, then greet first.
     if (type === "session.started" && active?.direction === "inbound" && active.callSid === conversationId) {
@@ -159,6 +168,31 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
     return result;
   };
+
+  // Audio-timing talk-over (language-neutral): read the caller's audio off the call's Twilio
+  // socket (Agent Connect forwards it to GPT-Live; we only measure its loudness).
+  function watchCallerAudio(provider, conversationId, call, now) {
+    const ws = provider.calls?.get?.(conversationId)?.twilioWs;
+    if (!ws) { note("talkover_audio.unavailable"); return; }
+    call.audioTalk = createAudioTalkOver({ startMs: now, callerRms: CALLER_SPEECH_RMS });
+    if (shouldRecordOtherSide(call, { enabled: RECORD_OWNER_CALLS, allowed: allowedNumbers() })) {
+      call.callerRecorder = createAgentRecorder({ startMs: now });
+      if (!call.recorder) call.recorder = createAgentRecorder({ startMs: now });   // need both channels
+      note("recording.both_sides", { reason: "owner test call" });
+    }
+    const onMessage = (data) => {
+      let msg;
+      try { msg = JSON.parse(data.toString()); } catch { return; }
+      if (msg?.event !== "media") return;
+      const track = msg.media?.track;
+      if (track && track !== "inbound") return;
+      const t = Date.now();
+      call.audioTalk.callerChunk(msg.media?.payload, t);
+      if (call.callerRecorder) call.callerRecorder.add(msg.media?.payload, t);
+    };
+    ws.on("message", onMessage);
+    ws.once("close", () => ws.off("message", onMessage));
+  }
 
   function watchGreetingMark(provider, conversationId, session, call) {
     const ws = provider.calls?.get?.(conversationId)?.twilioWs;
@@ -372,12 +406,15 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       })(),
       transcript,
       talkOver: countTalkOver(transcript),   // agent started before they finished a sentence
+      talkOverAudio: (() => { try { return call.audioTalk?.result() ?? null; } catch { return null; } })(),
       analysis: null,
       inbound_message: null,
       relatedCallId: call.callback?.callId || null,   // inbound callback -> the outbound call it answers
     };
     try { record.agentAudio = saveAgentAudio(RESULTS_DIR, call.callSid, call.recorder) || undefined; }
     catch (err) { log(`[spike] agent audio not saved: ${err.message}`); }
+    try { record.bothSidesAudio = saveBothSides(RESULTS_DIR, call.callSid, call.recorder, call.callerRecorder) || undefined; }
+    catch (err) { log(`[spike] two-sided audio not saved: ${err.message}`); }
     try {
       if (call.direction === "inbound") {
         record.inbound_message = await analyzeInbound({ transcript, callerId: call.callerId, timezone: config.timezone, callback: call.callback || null });

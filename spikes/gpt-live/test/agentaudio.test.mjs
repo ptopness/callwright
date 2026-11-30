@@ -42,3 +42,32 @@ test("writes a valid mu-law WAV (format 7, 8 kHz mono) only when there's audio",
   assert.deepEqual(meta, { file: "audio/CA1.wav", seconds: 1, side: "agent only" });
   assert.equal(readFileSync(path.join(dir, "audio", "CA1.wav")).length, 58 + 8000);
 });
+
+test("records the other side only for the owner's own allowlisted phone, and only when enabled", async () => {
+  const { shouldRecordOtherSide } = await import("../src/agentaudio.mjs");
+  const allowed = ["+15550001673"];
+  const on = { enabled: true, allowed };
+  assert.equal(shouldRecordOtherSide({ direction: "inbound", callerId: "+15550001673" }, on), true);
+  assert.equal(shouldRecordOtherSide({ direction: "outbound", dialTo: "+1 (555) 000-1673" }, on), true);
+  assert.equal(shouldRecordOtherSide({ direction: "inbound", callerId: "+14255551313" }, on), false);   // anyone else
+  assert.equal(shouldRecordOtherSide({ direction: "outbound", dialTo: "+14254551313" }, on), false);  // a business
+  assert.equal(shouldRecordOtherSide({ direction: "inbound", callerId: "anonymous" }, on), false);
+  assert.equal(shouldRecordOtherSide({ direction: "inbound", callerId: "+15550001673" }, { enabled: false, allowed }), false);
+  assert.equal(shouldRecordOtherSide({ direction: "inbound", callerId: "+15550001673" }, { enabled: true, allowed: [] }), false);
+});
+
+test("stereo file: agent left, caller right, same clock", async () => {
+  const { mulawWavStereo, saveBothSides } = await import("../src/agentaudio.mjs");
+  const wav = mulawWavStereo(Buffer.from([1, 2, 3]), Buffer.from([9]));
+  assert.equal(wav.readUInt16LE(22), 2);
+  assert.equal(wav.readUInt32LE(28), 16000);
+  assert.equal(wav.readUInt16LE(32), 2);
+  assert.deepEqual([...wav.subarray(58)], [1, 9, 2, 0xff, 3, 0xff]);
+  const dir = mkdtempSync(path.join(tmpdir(), "aa2-"));
+  const agent = createAgentRecorder({ startMs: 0 }); agent.add(chunk(8000), 1000);
+  const caller = createAgentRecorder({ startMs: 0 }); caller.add(chunk(16000), 2000);
+  assert.deepEqual(saveBothSides(dir, "CA2", agent, caller), {
+    file: "audio/CA2.both.wav", seconds: 2, channels: "left: agent, right: caller", side: "both (owner test call)",
+  });
+  assert.equal(saveBothSides(dir, "CA3", agent, null), null);   // not an owner call: nothing written
+});

@@ -67,13 +67,17 @@ const SPIKE_OPENING = `## Mandatory opening (only when the first interactive par
 Your opener is exactly ONE short breath, then you YIELD THE TURN and wait for them to respond.
 Say, in this order, in a single short sentence — **end on the question**:
   1. A brief greeting with the AI disclosure: "Hi! I'm an AI assistant…"
-  2. A few plain words naming the topic, so they know what's coming: "…with a quick question about your gym —"
+  2. A few plain words naming the topic OF YOUR QUESTION, so they know what's coming: "…with a quick question about <topic> —"
   3. LAST, your one short, specific question, based on: {{opening_ask}}
      (if that isn't phrased as a question, ask it as a direct question).
-Example: "Hi! I'm an AI assistant with a quick question about your gym — do you have a Peloton bike?"
+- Take the topic from YOUR question above, never from these examples. The examples only show the
+  shape; their topics are unrelated to this call:
+    question about opening on a holiday  → "…a quick question about your hours —"
+    question about a table tonight       → "…a quick question about a table tonight —"
+    question about a hotel room          → "…a quick question about a room for December 6th —"
 - End your turn on the question itself, so their natural reply is the answer. Say nothing after it.
-- The topic words are 2-5 everyday words ("about your gym", "about a room for December 6th"), not
-  a summary, and never the whole request.
+- The topic words are 2-5 everyday words, not a summary, and never the whole request. If you're
+  unsure, say "…with a quick question —" with no topic rather than guess.
 - The AI disclosure is REQUIRED, stated clearly as "I'm an AI assistant". Never shorten it to "an
   assistant", never claim or imply you're a person, and say it once.
 - Then **STOP TALKING and wait for their response.** Do NOT continue into the background, dates,
