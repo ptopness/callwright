@@ -20,3 +20,14 @@ test("nudges once, only when missing, after the conversation has started", () =>
   assert.equal(disclosureNudgeDue({ ...base, callerSpokeAt: null, agentText: "Hi", now: 9000 }), false);           // nobody answered yet
   assert.equal(disclosureNudgeDue({ ...base, direction: "inbound", agentText: "Hi", now: 9000 }), false);          // inbound greets with it
 });
+
+test("waits for the agent to finish its turn before judging (Hyatt Regency double disclosure)", () => {
+  // Opener started at 18.6 s; its transcript (with "I'm an AI assistant") hadn't arrived at 22.9 s.
+  const s = { ...base, firstAgentSpeechAt: 18600, callerSpokeAt: 17000, agentText: "" };
+  assert.equal(disclosureNudgeDue({ ...s, lastAgentSpeechAt: 22800, now: 22900 }), false);   // still speaking
+  assert.equal(disclosureNudgeDue({ ...s, lastAgentSpeechAt: 23500, now: 24500 }), false);   // just stopped
+  // Once quiet, the transcript has caught up: no nudge if it was said...
+  assert.equal(disclosureNudgeDue({ ...s, agentText: "Hi! I'm an AI assistant with a quick question", lastAgentSpeechAt: 23500, now: 25600 }), false);
+  // ...and a nudge if it really is missing.
+  assert.equal(disclosureNudgeDue({ ...s, agentText: "Hi! Quick question about your gym", lastAgentSpeechAt: 23500, now: 25600 }), true);
+});

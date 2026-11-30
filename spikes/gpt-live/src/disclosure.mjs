@@ -10,11 +10,16 @@ export function hasDisclosed(agentText) {
   return DISCLOSED.test(String(agentText || "")) || /\bAI assistant\b/i.test(String(agentText || ""));
 }
 
-// s = { direction, connected, nudged, agentText, firstAgentSpeechAt, callerSpokeAt, now }
-export function disclosureNudgeDue(s, { afterMs = 4000 } = {}) {
+// s = { direction, connected, nudged, agentText, firstAgentSpeechAt, lastAgentSpeechAt, callerSpokeAt, now }
+//
+// Only judge once the agent has finished a turn (quiet for quietMs). The agent's transcript
+// arrives seconds behind its audio: on the Hyatt Regency call the nudge fired 4.3 s into the
+// opener, whose first words were "I'm an AI assistant", so the disclosure was said twice.
+export function disclosureNudgeDue(s, { afterMs = 4000, quietMs = 2000 } = {}) {
   if (s.direction !== "outbound" || !s.connected || s.nudged) return false;
   if (hasDisclosed(s.agentText)) return false;
   if (!s.firstAgentSpeechAt || !s.callerSpokeAt) return false;       // conversation hasn't started
+  if (s.lastAgentSpeechAt && s.now - s.lastAgentSpeechAt < quietMs) return false;   // still mid-turn
   return s.now - s.firstAgentSpeechAt >= afterMs;
 }
 

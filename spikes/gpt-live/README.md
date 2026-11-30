@@ -186,6 +186,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `SPIKE_OUTBOUND_HELLO_MS` | `4000` | outbound: nobody has spoken this long after answer, the agent says "Hello?" once |
 | `SPIKE_OUTBOUND_SILENT_MS` | `20000` | outbound: hang up if the callee still hasn't said anything this long after answer (holds after they speak are fine) |
 | `SPIKE_MAX_CALL_MS` | `600000` | hard cap on any call |
+| `SPIKE_RECORD_AGENT_AUDIO` | off | `1` saves only the agent's own voice per call to `results/audio/<call_id>.wav` (never the other party; no recording consent needed) |
 | `SPIKE_VOICEMAIL_DONE_SILENCE_MS` | `3000` | quiet after a voicemail message before hanging up |
 
 Inbound message goals can also be set in `config.json` as `inbound.goals` (an array of strings).

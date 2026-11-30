@@ -8,7 +8,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "test": "node --test test/offline.test.mjs test/hangup.test.mjs test/audio.test.mjs test/sms.test.mjs test/mcp.test.mjs test/texting.test.mjs test/endrules.test.mjs test/disclosure.test.mjs test/webhook.test.mjs test/amd.test.mjs",
+    "test": "node --test test/offline.test.mjs test/hangup.test.mjs test/audio.test.mjs test/sms.test.mjs test/mcp.test.mjs test/texting.test.mjs test/endrules.test.mjs test/disclosure.test.mjs test/webhook.test.mjs test/amd.test.mjs test/agentaudio.test.mjs",
     "start": "node src/server.mjs",
     "verify": "node src/verify.mjs"
   },

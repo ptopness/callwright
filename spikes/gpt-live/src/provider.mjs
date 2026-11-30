@@ -22,7 +22,8 @@ import {
 } from "./inbound.mjs";
 import { createHangupWatcher } from "./hangup.mjs";
 import { isSpeech } from "./audio.mjs";
-import { saveCall, getCall, findRecentOutboundTo, sameNumber } from "./store.mjs";
+import { saveCall, getCall, findRecentOutboundTo, sameNumber, RESULTS_DIR } from "./store.mjs";
+import { createAgentRecorder, saveAgentAudio } from "./agentaudio.mjs";
 import { CAPABILITIES } from "./config.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import { endReason, outboundHelloDue, OUTBOUND_HELLO } from "./endrules.mjs";
@@ -43,6 +44,8 @@ const VOICEMAIL_MAX_MS = 60000;
 // Outbound dead air after answer: "Hello?" after the first, hang up at the second if they never spoke.
 const OUTBOUND_HELLO_MS = Number(process.env.SPIKE_OUTBOUND_HELLO_MS || 4000);
 const OUTBOUND_SILENT_MS = Number(process.env.SPIKE_OUTBOUND_SILENT_MS || 20000);
+// Save the agent's own audio (never the other party's) to results/audio/<callSid>.wav.
+const RECORD_AGENT_AUDIO = process.env.SPIKE_RECORD_AGENT_AUDIO === "1";
 
 // onCallFinished(record): runs once per call after its record is saved (e.g. the webhook push).
 export async function createGptLiveProvider(config, { log = console.log, onCallFinished = null } = {}) {
@@ -93,6 +96,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       }
     } else if (type === "session.output_audio.delta") {
       probe.audioDeltas += 1;
+      if (active?.recorder && active.callSid === conversationId) active.recorder.add(event.delta, now);
       // GPT-Live streams silence too; only loud chunks count as agent speech.
       if (!isSpeech(event.delta)) return origDispatch.call(this, conversationId, session, event);
       probe.speechDeltas += 1;
@@ -115,6 +119,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (type === "session.started" && active && active.callSid === conversationId) {
       active.connected = true;
       active.connectedAt = now;
+      if (RECORD_AGENT_AUDIO) active.recorder = createAgentRecorder({ startMs: now });
     }
     // Inbound only: caller ID (+ callback context) as added instructions, then greet first.
     if (type === "session.started" && active?.direction === "inbound" && active.callSid === conversationId) {
@@ -215,7 +220,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     // Code-enforced AI disclosure (outbound): one nudge if it hasn't been said yet.
     if (!active.voicemailAt && liveProvider && disclosureNudgeDue({
       direction: active.direction, connected: active.connected, nudged: active.disclosureNudged,
-      agentText: active.agentText, firstAgentSpeechAt: active.firstAgentSpeechAt, callerSpokeAt: active.callerSpokeAt, now,
+      agentText: active.agentText, firstAgentSpeechAt: active.firstAgentSpeechAt, lastAgentSpeechAt: probe.lastAgentAudioAt,
+      callerSpokeAt: active.callerSpokeAt, now,
     })) {
       active.disclosureNudged = true;
       liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: DISCLOSURE_NUDGE });
@@ -299,6 +305,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       inbound_message: null,
       relatedCallId: call.callback?.callId || null,   // inbound callback -> the outbound call it answers
     };
+    try { record.agentAudio = saveAgentAudio(RESULTS_DIR, call.callSid, call.recorder) || undefined; }
+    catch (err) { log(`[spike] agent audio not saved: ${err.message}`); }
     try {
       if (call.direction === "inbound") {
         record.inbound_message = await analyzeInbound({ transcript, callerId: call.callerId, timezone: config.timezone, callback: call.callback || null });
