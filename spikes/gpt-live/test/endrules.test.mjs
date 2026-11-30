@@ -1,7 +1,7 @@
 // End-of-call rules and inbound message clean-up. Pure; no network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endReason, DEFAULT_LIMITS as L } from "../src/endrules.mjs";
+import { endReason, outboundHelloDue, DEFAULT_LIMITS as L } from "../src/endrules.mjs";
 import { finalizeInboundMessage } from "../src/analyze.mjs";
 
 const base = { now: 100000, direction: "outbound", connected: true, startedMs: 90000, goodbyeSilenceDue: false };
@@ -52,4 +52,25 @@ test("a 'caller ID confirmed' number is always the real caller ID, never the mod
   const hidden = finalizeInboundMessage({ callback_source: "caller_id_confirmed", callback_number: "2065550138" }, null);
   assert.equal(hidden.callback_source, "none");
   assert.equal(hidden.callback_number, "");
+});
+
+test("outbound dead air (Fairmont call): Hello? at 4 s, hang up at 20 s if they never speak", () => {
+  const silent = { direction: "outbound", connectedAt: 100000, callerSpokeAt: null, firstAgentSpeechAt: null, nudged: false, voicemailAt: null };
+  assert.equal(outboundHelloDue({ ...silent, now: 103000 }), false);
+  assert.equal(outboundHelloDue({ ...silent, now: 104000 }), true);
+  assert.equal(outboundHelloDue({ ...silent, now: 104000, nudged: true }), false);           // once only
+  assert.equal(outboundHelloDue({ ...silent, now: 104000, callerSpokeAt: 101500 }), false);  // they said hello
+  assert.equal(outboundHelloDue({ ...silent, now: 104000, voicemailAt: 103000 }), false);    // voicemail flow instead
+  assert.equal(outboundHelloDue({ ...silent, now: 104000, direction: "inbound" }), false);
+  assert.equal(outboundHelloDue({ ...silent, connectedAt: undefined, now: 104000 }), false); // not connected yet
+
+  const call = { ...base, startedMs: 97000, connectedAt: 100000, lastAgentSpeechAt: 104500, lastCallerSpeechAt: null };
+  assert.equal(endReason({ ...call, now: 119000 }), null);
+  assert.equal(endReason({ ...call, now: 120000 }).reason, "hangup.outbound_silent");
+  // Once they've spoken, later silence is a hold: never cut off.
+  assert.equal(endReason({ ...call, now: 200000, lastCallerSpeechAt: 101000 }), null);
+  // Voicemail has its own rules.
+  assert.equal(endReason({ ...call, now: 120000, voicemailAt: 106000, voicemailAgentChars: 0 }), null);
+  assert.equal(L.outboundHelloMs, 4000);
+  assert.equal(L.outboundSilentMs, 20000);
 });

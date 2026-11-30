@@ -25,7 +25,7 @@ import { isSpeech } from "./audio.mjs";
 import { saveCall, getCall, findRecentOutboundTo, sameNumber } from "./store.mjs";
 import { CAPABILITIES } from "./config.mjs";
 import { withDefaultCallback } from "./callback.mjs";
-import { endReason } from "./endrules.mjs";
+import { endReason, outboundHelloDue, OUTBOUND_HELLO } from "./endrules.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
 
 const HANGUP_DELAY_MS = Number(process.env.SPIKE_HANGUP_DELAY_MS || 2500);
@@ -39,6 +39,9 @@ const MAX_CALL_MS = Number(process.env.SPIKE_MAX_CALL_MS || 600000);
 // Voicemail: after the agent's message, hang up once it's been quiet this long.
 const VOICEMAIL_DONE_SILENCE_MS = Number(process.env.SPIKE_VOICEMAIL_DONE_SILENCE_MS || 3000);
 const VOICEMAIL_MAX_MS = 60000;
+// Outbound dead air after answer: "Hello?" after the first, hang up at the second if they never spoke.
+const OUTBOUND_HELLO_MS = Number(process.env.SPIKE_OUTBOUND_HELLO_MS || 4000);
+const OUTBOUND_SILENT_MS = Number(process.env.SPIKE_OUTBOUND_SILENT_MS || 20000);
 
 // onCallFinished(record): runs once per call after its record is saved (e.g. the webhook push).
 export async function createGptLiveProvider(config, { log = console.log, onCallFinished = null } = {}) {
@@ -104,7 +107,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
     const result = await origDispatch.call(this, conversationId, session, event);
     liveProvider = this;   // so out-of-band events (AMD) can talk to the model
-    if (type === "session.started" && active && active.callSid === conversationId) active.connected = true;
+    if (type === "session.started" && active && active.callSid === conversationId) {
+      active.connected = true;
+      active.connectedAt = now;
+    }
     // Inbound only: caller ID (+ callback context) as added instructions, then greet first.
     if (type === "session.started" && active?.direction === "inbound" && active.callSid === conversationId) {
       this.modelSend(conversationId, { type: "session.instructions.append", delegation_id: null, content: callerIdInstruction(active.callerId) });
@@ -176,6 +182,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   const LIMITS = {
     goodbyeSilenceMs: HANGUP_SILENCE_MS, voicemailDoneSilenceMs: VOICEMAIL_DONE_SILENCE_MS,
     voicemailMaxMs: VOICEMAIL_MAX_MS, inboundIdleMs: INBOUND_IDLE_MS, maxCallMs: MAX_CALL_MS,
+    outboundHelloMs: OUTBOUND_HELLO_MS, outboundSilentMs: OUTBOUND_SILENT_MS,
   };
   setInterval(() => {
     if (!active?.callSid || active.ended) return;
@@ -186,8 +193,18 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       voicemailAgentChars: active.voicemailAgentChars,
       voicemailMinChars: Math.min(60, Math.max(20, Math.floor((active.brief?.vars?.voicemail_message || "").length * 0.5))),
       lastAgentSpeechAt: probe.lastAgentAudioAt, lastCallerSpeechAt: probe.lastUserAt,
+      connectedAt: active.connectedAt,
     }, LIMITS);
     if (r) return endActive(r.reason, r.data);
+    // Outbound dead air: one "Hello?" if nobody has spoken a few seconds after answer.
+    if (liveProvider && outboundHelloDue({
+      direction: active.direction, connectedAt: active.connectedAt, callerSpokeAt: active.callerSpokeAt,
+      firstAgentSpeechAt: active.firstAgentSpeechAt, nudged: active.helloNudged, voicemailAt: active.voicemailAt, now,
+    }, LIMITS)) {
+      active.helloNudged = true;
+      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: OUTBOUND_HELLO });
+      note("outbound.hello_nudged", { afterMs: now - active.connectedAt });
+    }
     // Code-enforced AI disclosure (outbound): one nudge if it hasn't been said yet.
     if (!active.voicemailAt && liveProvider && disclosureNudgeDue({
       direction: active.direction, connected: active.connected, nudged: active.disclosureNudged,

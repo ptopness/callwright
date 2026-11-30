@@ -183,6 +183,8 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `SPIKE_DISCLOSURE` | `short` | `short` ("I'm an AI assistant.") or `original` prompt wording |
 | `SPIKE_HANGUP_SILENCE_MS` | `3000` | quiet after a goodbye before hanging up |
 | `SPIKE_INBOUND_IDLE_MS` | `20000` | inbound dead air before hanging up |
+| `SPIKE_OUTBOUND_HELLO_MS` | `4000` | outbound: nobody has spoken this long after answer, the agent says "Hello?" once |
+| `SPIKE_OUTBOUND_SILENT_MS` | `20000` | outbound: hang up if the callee still hasn't said anything this long after answer (holds after they speak are fine) |
 | `SPIKE_MAX_CALL_MS` | `600000` | hard cap on any call |
 | `SPIKE_VOICEMAIL_DONE_SILENCE_MS` | `3000` | quiet after a voicemail message before hanging up |
 
