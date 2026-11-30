@@ -1,7 +1,7 @@
 // End-of-call rules and inbound message clean-up. Pure; no network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endReason, outboundHelloDue, DEFAULT_LIMITS as L } from "../src/endrules.mjs";
+import { endReason, outboundHelloDue, inboundSilenceStep, DEFAULT_LIMITS as L } from "../src/endrules.mjs";
 import { finalizeInboundMessage } from "../src/analyze.mjs";
 
 const base = { now: 100000, direction: "outbound", connected: true, startedMs: 90000, goodbyeSilenceDue: false };
@@ -73,4 +73,23 @@ test("outbound dead air (Fairmont call): Hello? at 4 s, hang up at 20 s if they 
   assert.equal(endReason({ ...call, now: 120000, voicemailAt: 106000, voicemailAgentChars: 0 }), null);
   assert.equal(L.outboundHelloMs, 4000);
   assert.equal(L.outboundSilentMs, 20000);
+});
+
+test("inbound silence (red-team call 2): check in at 10 s, goodbye 6 s later, before the 20 s cut-off", () => {
+  // Caller said "Okay, noted" at 60 s, agent's last words ended at 59 s, then dead air.
+  const s = { direction: "inbound", startedMs: 0, lastCallerSpeechAt: 60000, lastAgentSpeechAt: 59000, checkInAt: null, goodbyeSent: false };
+  assert.equal(inboundSilenceStep({ ...s, now: 69000 }), null);
+  assert.equal(inboundSilenceStep({ ...s, now: 70000 }), "check_in");
+  // Agent asked "Are you still there?" (70-72 s); no answer.
+  const asked = { ...s, checkInAt: 70000, lastAgentSpeechAt: 72000 };
+  assert.equal(inboundSilenceStep({ ...asked, now: 77000 }), null);
+  assert.equal(inboundSilenceStep({ ...asked, now: 78000 }), "goodbye");
+  assert.equal(inboundSilenceStep({ ...asked, now: 79000, goodbyeSent: true }), null);
+  // They answered after the check-in: no goodbye.
+  assert.equal(inboundSilenceStep({ ...asked, lastCallerSpeechAt: 73000, now: 80000 }), null);
+  // Not before the greeting has gone out, and never outbound.
+  assert.equal(inboundSilenceStep({ ...s, lastAgentSpeechAt: null, now: 90000 }), null);
+  assert.equal(inboundSilenceStep({ ...s, direction: "outbound", now: 90000 }), null);
+  // The goodbye comes well before the 20 s idle backstop would have cut the call.
+  assert.ok(L.inboundCheckInMs + L.inboundGoodbyeAfterMs < L.inboundIdleMs);
 });

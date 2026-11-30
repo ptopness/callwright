@@ -27,7 +27,10 @@ import { createAgentRecorder, saveAgentAudio } from "./agentaudio.mjs";
 import { countTalkOver } from "./overlap.mjs";
 import { CAPABILITIES } from "./config.mjs";
 import { withDefaultCallback } from "./callback.mjs";
-import { endReason, outboundHelloDue, OUTBOUND_HELLO } from "./endrules.mjs";
+import {
+  endReason, outboundHelloDue, OUTBOUND_HELLO, inboundSilenceStep, INBOUND_CHECK_IN, INBOUND_SILENT_GOODBYE,
+  DEFAULT_LIMITS,
+} from "./endrules.mjs";
 import { classifyAmd, voicemailInstruction, menuInstruction } from "./amd.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
 
@@ -47,6 +50,9 @@ const OUTBOUND_HELLO_MS = Number(process.env.SPIKE_OUTBOUND_HELLO_MS || 4000);
 const OUTBOUND_SILENT_MS = Number(process.env.SPIKE_OUTBOUND_SILENT_MS || 20000);
 // Save the agent's own audio (never the other party's) to results/audio/<callSid>.wav.
 const RECORD_AGENT_AUDIO = process.env.SPIKE_RECORD_AGENT_AUDIO === "1";
+// Inbound: pause this long after the media session starts before greeting.
+const INBOUND_GREET_DELAY_MS = Number(process.env.SPIKE_INBOUND_GREET_DELAY_MS ?? 1000);
+const GREETING_MARK = "greeting";
 
 // onCallFinished(record): runs once per call after its record is saved (e.g. the webhook push).
 export async function createGptLiveProvider(config, { log = console.log, onCallFinished = null } = {}) {
@@ -131,11 +137,53 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         note("inbound.callback_context_sent", { relatedCallId: active.callback.callId, openItems: active.callback.openItems.length });
       }
       const greet = active.callback ? callbackGreetingInstruction(active.callback, config.principalName) : inboundGreetingInstruction(config.principalName);
-      this.modelSend(conversationId, { type: "session.commentary.append", delegation_id: null, content: greet });
-      note("inbound.greet_first_sent");
+      // Short pause first: on a red-team call the greeting reached Twilio ~2 s after answer
+      // but the caller never heard it. If they speak during the pause, let the model answer them.
+      const call = active;
+      const provider = this;
+      setTimeout(() => {
+        if (call !== active || call.ended) return;
+        if (call.callerSpokeAt) { note("inbound.greet_skipped_caller_spoke"); return; }
+        provider.modelSend(conversationId, { type: "session.commentary.append", delegation_id: null, content: greet });
+        call.greetSentAt = Date.now();
+        call.greetMarkPending = true;
+        note("inbound.greet_first_sent", { delayMs: INBOUND_GREET_DELAY_MS });
+      }, INBOUND_GREET_DELAY_MS).unref?.();
+    }
+    // Ask Twilio to confirm when the greeting's first audio has actually PLAYED to the caller:
+    // a "mark" after it comes back once playback reaches it (Agent Connect ignores marks, so we
+    // listen on the call's Twilio socket ourselves). Diagnostic only; never affects the call.
+    if (type === "session.output_audio.delta" && active?.greetMarkPending && active.callSid === conversationId && isSpeech(event.delta)) {
+      active.greetMarkPending = false;
+      try { watchGreetingMark(this, conversationId, session, active); } catch { /* diagnostic only */ }
     }
     return result;
   };
+
+  function watchGreetingMark(provider, conversationId, session, call) {
+    const ws = provider.calls?.get?.(conversationId)?.twilioWs;
+    const streamSid = session?.metadata?.streamSid;
+    if (!ws || !streamSid) { note("inbound.greeting_mark_unavailable"); return; }
+    const sentAt = Date.now();
+    const onMessage = (data) => {
+      let msg;
+      try { msg = JSON.parse(data.toString()); } catch { return; }
+      if (msg?.event !== "mark" || msg.mark?.name !== GREETING_MARK) return;
+      ws.off("message", onMessage);
+      call.greetingPlayedAt = Date.now();
+      note("inbound.greeting_played", {
+        msAfterMark: call.greetingPlayedAt - sentAt,
+        msAfterAnswer: call.startedMs ? call.greetingPlayedAt - call.startedMs : null,
+      });
+    };
+    ws.on("message", onMessage);
+    ws.once("close", () => {
+      ws.off("message", onMessage);
+      if (!call.greetingPlayedAt) note("inbound.greeting_not_confirmed");
+    });
+    provider.twilioSend(conversationId, { event: "mark", streamSid, mark: { name: GREETING_MARK } });
+    note("inbound.greeting_mark_sent");
+  }
 
   // ---- tools (kept for parity; GPT-Live never invoked them on tests) ----
   let voiceChannel;
@@ -194,6 +242,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     goodbyeSilenceMs: HANGUP_SILENCE_MS, voicemailDoneSilenceMs: VOICEMAIL_DONE_SILENCE_MS,
     voicemailMaxMs: VOICEMAIL_MAX_MS, inboundIdleMs: INBOUND_IDLE_MS, maxCallMs: MAX_CALL_MS,
     outboundHelloMs: OUTBOUND_HELLO_MS, outboundSilentMs: OUTBOUND_SILENT_MS, menuMessageDoneSilenceMs: 5000,
+    inboundCheckInMs: DEFAULT_LIMITS.inboundCheckInMs, inboundGoodbyeAfterMs: DEFAULT_LIMITS.inboundGoodbyeAfterMs,
   };
   setInterval(() => {
     if (!active?.callSid || active.ended) return;
@@ -209,6 +258,26 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       agentSpokeAfterMachineAt: active.agentSpokeAfterMachineAt,
     }, LIMITS);
     if (r) return endActive(r.reason, r.data);
+    // Inbound dead air: check in, then say goodbye (the goodbye-silence rule hangs up after).
+    if (active.direction === "inbound" && liveProvider) {
+      if (active.checkInAt && probe.lastUserAt && probe.lastUserAt > active.checkInAt) {
+        active.checkInAt = null;            // they answered: a later silence gets its own check-in
+        active.silentGoodbyeSent = false;
+      }
+      const step = inboundSilenceStep({
+        direction: active.direction, now, startedMs: active.startedMs, lastCallerSpeechAt: probe.lastUserAt,
+        lastAgentSpeechAt: probe.lastAgentAudioAt, checkInAt: active.checkInAt, goodbyeSent: active.silentGoodbyeSent,
+      }, LIMITS);
+      if (step === "check_in") {
+        active.checkInAt = now;
+        liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: INBOUND_CHECK_IN });
+        note("inbound.silence_check_in");
+      } else if (step === "goodbye") {
+        active.silentGoodbyeSent = true;
+        liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: INBOUND_SILENT_GOODBYE });
+        note("inbound.silence_goodbye");
+      }
+    }
     // Outbound dead air: one "Hello?" if nobody has spoken a few seconds after answer.
     if (liveProvider && outboundHelloDue({
       direction: active.direction, connectedAt: active.connectedAt, callerSpokeAt: active.callerSpokeAt,

@@ -17,6 +17,8 @@ export const DEFAULT_LIMITS = {
   voicemailMaxMs: 60000,
   menuMessageDoneSilenceMs: 5000,   // after a message left on a no-beep machine: quiet this long, hang up
   inboundIdleMs: 20000,
+  inboundCheckInMs: 10000,       // inbound, both quiet this long: "Are you still there?"
+  inboundGoodbyeAfterMs: 6000,   // ...still quiet this long after the check-in: say goodbye
   outboundHelloMs: 4000,     // outbound, nobody has spoken this long after answer: agent says "Hello?"
   outboundSilentMs: 20000,   // outbound, the callee still hasn't said anything: hang up
   maxCallMs: 600000,
@@ -57,6 +59,24 @@ export function endReason(s, limits = DEFAULT_LIMITS) {
   if (Number.isFinite(s.startedMs) && s.now - s.startedMs >= limits.maxCallMs) return { reason: "hangup.max_duration", data: { maxMs: limits.maxCallMs } };
   return null;
 }
+
+// Inbound dead air: before the 20 s idle hang-up, check in ("Are you still there?") and then say
+// goodbye, instead of dropping the caller silently (red-team call 2 was cut off mid-pause).
+// s = { direction, now, startedMs, lastCallerSpeechAt, lastAgentSpeechAt, checkInAt, goodbyeSent }
+// Returns "check_in" | "goodbye" | null. The provider clears checkInAt when the caller speaks again.
+export function inboundSilenceStep(s, limits = DEFAULT_LIMITS) {
+  if (s.direction !== "inbound" || !s.lastAgentSpeechAt) return null;   // greeting not out yet
+  const last = Math.max(s.lastCallerSpeechAt || 0, s.lastAgentSpeechAt || 0, s.startedMs || 0);
+  if (!s.checkInAt) return s.now - last >= limits.inboundCheckInMs ? "check_in" : null;
+  if (s.goodbyeSent) return null;
+  if (s.lastCallerSpeechAt && s.lastCallerSpeechAt > s.checkInAt) return null;   // they answered
+  return s.now - Math.max(s.lastAgentSpeechAt || 0, s.checkInAt) >= limits.inboundGoodbyeAfterMs ? "goodbye" : null;
+}
+
+export const INBOUND_CHECK_IN =
+  "The line has been quiet for a while. Ask once, briefly and warmly: \"Are you still there?\" Then wait.";
+export const INBOUND_SILENT_GOODBYE =
+  "There's still no answer. Say a short goodbye (for example \"I'll let you go. Goodbye!\") and stop talking.";
 
 // Outbound: the agent waits for the callee to speak first. If nobody has said anything a few
 // seconds after answer, have it say "Hello?" once (what a person would do). Not on voicemail.
