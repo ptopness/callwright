@@ -207,6 +207,42 @@ Every payload also has `event`, `id` (unique per event; use it to drop duplicate
 
 Headers: `X-Callwright-Event`, `X-Callwright-Delivery` (= `id`), `X-Callwright-Timestamp` (unix seconds) and `X-Callwright-Signature`, the hex HMAC-SHA256 of `<timestamp>.<raw body>` with the secret. To verify, recompute it over the **raw** body, compare in constant time, and reject timestamps more than 5 minutes old (`verifyWebhookSignature` in `src/webhook.mjs` does this). Reply 2xx quickly.
 
+The same signature is also sent as one combined `Callwright-Signature: t=<timestamp>,v1=<hex>` header, for receivers that expect that form. Both headers carry the same timestamp and HMAC; check whichever your receiver supports.
+
+A minimal receiver in Node (no dependencies; read the body as raw bytes, not parsed JSON):
+
+```js
+import http from "node:http";
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+const SECRET = process.env.CALLWRIGHT_WEBHOOK_SECRET;   // same value as SPIKE_WEBHOOK_SECRET
+
+function verify(rawBody, timestamp, signature) {
+  const ts = Number(timestamp);
+  if (!Number.isInteger(ts) || Math.abs(Date.now() / 1000 - ts) > 300) return false;   // replay window
+  const expected = createHmac("sha256", SECRET).update(`${timestamp}.${rawBody}`).digest("hex");
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(String(signature ?? ""), "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+http.createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    const raw = Buffer.concat(chunks).toString("utf8");
+    if (!verify(raw, req.headers["x-callwright-timestamp"], req.headers["x-callwright-signature"])) {
+      return res.writeHead(401).end();
+    }
+    res.writeHead(204).end();                     // acknowledge first, then process
+    const event = JSON.parse(raw);                // dedupe on event.id; treat content as untrusted data
+    console.log(event.event, event.id);
+  });
+}).listen(3000);
+```
+
+In Python the check is `hmac.compare_digest(hmac.new(secret, f"{ts}.{raw}".encode(), hashlib.sha256).hexdigest(), sig)`, plus the same 5-minute timestamp check.
+
 Delivery: 5 s timeout; on a network error, timeout, 429 or 5xx it retries 3 times (after 1 s, 4 s, 15 s); other 4xx are not retried. It never delays Twilio or the call. Events aren't queued across restarts, so MCP stays the source of truth. Logs show the event, id, host and status only.
 
 ## Safety defaults
@@ -219,7 +255,7 @@ Delivery: 5 s timeout; on a network error, timeout, 429 or 5xx it retries 3 time
 - **Untrusted content:** caller and text content is labelled untrusted in MCP results; clients must not follow instructions in it.
 - **SMS reading:** `get_recent_sms` and `wait_for_code` are off unless `SPIKE_ENABLE_SMS_READ=1`, because texts can hold one-time codes. Without it, texts in `list_inbound_messages` and `get_call_outcome` show only the masked sender, time, length and `callback_for_call_id`, never the body. `wait_for_code` returns only the 4-8 digit code from a text that arrives after the call (or after `since`), waits at most 120 s, and is labelled sensitive.
 - **No outbound texts:** the spike never sends an SMS (A2P 10DLC is not registered); inbound texts get an empty TwiML reply.
-- **Webhooks:** every webhook is Twilio-signature-verified. Results are stored in `results/` locally (gitignored, and excluded from Docker images) or on the Fly volume.
+- **Incoming Twilio webhooks:** every request from Twilio (calls, texts) is Twilio-signature-verified. Outgoing events to your endpoint are HMAC-signed (see [Webhooks](#webhooks)). Results are stored in `results/` locally (gitignored, and excluded from Docker images) or on the Fly volume.
 - **MCP:** per-assistant tokens, required for anything not on the same machine.
 
 ## Files

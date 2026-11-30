@@ -64,6 +64,7 @@ export function createWebhookSender(cfg, {
     for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
       if (attempt) await sleep(retryDelaysMs[attempt - 1]);
       const timestamp = String(Math.floor(Date.now() / 1000));
+      const signature = signWebhook(cfg.secret, timestamp, rawBody);
       let status = null, error = null;
       try {
         const res = await fetchImpl(url, {
@@ -74,7 +75,9 @@ export function createWebhookSender(cfg, {
             "x-callwright-event": eventName,
             "x-callwright-delivery": id,
             "x-callwright-timestamp": timestamp,
-            "x-callwright-signature": signWebhook(cfg.secret, timestamp, rawBody),
+            "x-callwright-signature": signature,
+            // Same HMAC as one combined "t=...,v1=..." header, for receivers that expect that form.
+            "callwright-signature": `t=${timestamp},v1=${signature}`,
           },
           body: rawBody,
           signal: AbortSignal.timeout(timeoutMs),

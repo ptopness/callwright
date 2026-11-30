@@ -57,6 +57,8 @@ test("signs timestamp.body with HMAC-SHA256 and the receiver can verify it", asy
   assert.equal(res.ok, true);
   const { headers, body } = f.calls[0].init;
   assert.equal(headers["x-callwright-signature"], signWebhook(SECRET, headers["x-callwright-timestamp"], body));
+  // The combined t=...,v1=... header carries the same timestamp and HMAC.
+  assert.equal(headers["callwright-signature"], `t=${headers["x-callwright-timestamp"]},v1=${headers["x-callwright-signature"]}`);
   assert.ok(verifyWebhookSignature({ secret: SECRET, timestamp: headers["x-callwright-timestamp"], signature: headers["x-callwright-signature"], rawBody: body }));
   assert.equal(verifyWebhookSignature({ secret: SECRET, timestamp: headers["x-callwright-timestamp"], signature: headers["x-callwright-signature"], rawBody: body + " " }), false);
   assert.equal(verifyWebhookSignature({ secret: "x".repeat(32), timestamp: headers["x-callwright-timestamp"], signature: headers["x-callwright-signature"], rawBody: body }), false);

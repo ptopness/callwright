@@ -67,8 +67,8 @@ export function applyDisclosure(text, mode = process.env.SPIKE_DISCLOSURE || "sh
 // shared prompt.
 const PLATFORM_NOTE = `
 ## Before you say goodbye: is the objective fully answered?
-Your objective is: {{objective}}
-Before wrapping up, check that EVERY part of it is answered. A partial answer is not done: for
+Your objective is: {{objective}}{{must_confirm_line}}
+Before wrapping up, check that EVERY part of it{{must_confirm_also}} is answered. A partial answer is not done: for
 example, if you need their hours and they only said when they close, ask "And what time do you
 open?" Ask at most one short follow-up per missing part, then wrap up. If they can't or won't
 answer, accept that politely and end the call.
@@ -76,6 +76,18 @@ answer, accept that politely and end the call.
 ## Tools on this call
 - To press a keypad digit for a phone menu, call the press_digit tool with the digit.
 - To hang up, call the end_call tool (this is the "end-call function" referred to above).`;
+
+// The goodbye check must cover must_confirm too: the analysis grades against it, and an
+// objective like "do they have a Peloton?" can be answered while the hours are still open.
+export function platformNoteVars(vars) {
+  const raw = vars.must_confirm;
+  const mc = (Array.isArray(raw) ? raw.join(", ") : String(raw ?? "")).trim();
+  return {
+    ...vars,
+    must_confirm_line: mc ? `\nYou must also confirm: ${mc}` : "",
+    must_confirm_also: mc ? " (and every must-confirm item)" : "",
+  };
+}
 
 // Dry-run read-back: Callwright's own buildReadback, adjusted for what this
 // provider actually does (no retries, short disclosure, no keypad tones).
@@ -113,7 +125,7 @@ export function buildBrief(job, { lang = "en" } = {}) {
       throw err;
     }
     const composed = core.composeCall(job, { lang });
-    const instructions = applyDisclosure(fillTemplate(loadPromptTemplate(lang), composed.vars)) + "\n" + fillTemplate(PLATFORM_NOTE, composed.vars);
+    const instructions = applyDisclosure(fillTemplate(loadPromptTemplate(lang), composed.vars)) + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars));
     const unfilled = instructions.match(/\{\{\s*\w+\s*\}\}/g) || [];
     return {
       instructions,

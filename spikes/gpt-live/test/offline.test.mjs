@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildBrief, fillTemplate, applyDisclosure } from "../src/brief.mjs";
+import { buildBrief, fillTemplate, applyDisclosure, platformNoteVars } from "../src/brief.mjs";
 import { assertDialAllowed, checkDial } from "../src/guard.mjs";
 import { transcriptToText } from "../src/analyze.mjs";
 import {
@@ -35,6 +35,24 @@ test("brief adds an objective-completeness check before goodbye", () => {
   assert.match(b.instructions, /Before you say goodbye: is the objective fully answered\?/);
   assert.match(b.instructions, /Your objective is: Ask whether they are open this Sunday and their hours/);
   assert.deepEqual(b.unfilled, []);
+});
+
+test("goodbye check also lists must_confirm items (W Bellevue regression)", () => {
+  const peloton = {
+    ...job,
+    target: { ...job.target, business_name: "W Bellevue" },
+    request: { ...job.request, summary: "Ask whether the W Bellevue's fitness center has a Peloton bike." },
+    must_confirm: ["Whether the gym has a Peloton bike (and which model if they know)", "Gym hours"],
+  };
+  const b = buildBrief(peloton);
+  const note = b.instructions.slice(b.instructions.indexOf("## Before you say goodbye"));
+  assert.match(note, /You must also confirm: .*Peloton.*Gym hours/);
+  assert.match(note, /EVERY part of it \(and every must-confirm item\) is answered/);
+  assert.deepEqual(b.unfilled, []);
+  // With nothing to confirm, no dangling line.
+  const empty = platformNoteVars({ objective: "x", must_confirm: "" });
+  assert.equal(empty.must_confirm_line, "");
+  assert.equal(empty.must_confirm_also, "");
 });
 
 test("read-back previews the disclosure the agent actually says", async () => {
