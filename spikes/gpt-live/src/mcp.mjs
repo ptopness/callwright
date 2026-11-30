@@ -148,7 +148,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description:
         "Place a call on the user's behalf via GPT-Live + Twilio. DRY-RUN by default: returns a read-back and does NOT dial. Review it with the user, then call again with confirm:true. " +
-        "Same job shape as Callwright's place_call. Limits: cannot press keypad digits (phone menus fail), one call at a time, English only, no automatic retry. " +
+        "Same job shape as Callwright's place_call. Limits: cannot press keypad digits (phone menus fail), one call at a time, English (German via the experimental speak option), no automatic retry. " +
         "The server's dial policy decides which numbers are allowed (see get_setup_status); always show the dry-run read-back to the user and get their explicit yes before confirm:true. Fire-and-forget: read the result later with get_call_outcome.",
       inputSchema: {
         call_type: z.string().describe("Open-ended scenario id, e.g. 'general_inquiry', 'appointment_confirmation'."),
@@ -182,12 +182,13 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         if_they_call_back: z.array(z.string().max(200)).max(5).optional()
           .describe("Optional. Extra things to capture if this business calls back (e.g. 'confirmation number'). Callbacks are recognised automatically and already capture whatever the call left open; only add items beyond that."),
         lang: z.literal("en").optional().describe("Only 'en' is supported by this provider."),
+        speak: z.enum(["de"]).optional().describe("Experimental: hold the call in this language (German). The prompt stays English; the agent is told to speak German throughout, with a fixed German AI disclosure."),
         test_to: z.string().optional().describe("Route the actual dial to this number (e.g. the user's own phone) while keeping the business in the read-back."),
         confirm: z.boolean().optional().describe("Must be true to actually dial."),
       },
     },
     async (args) => {
-      const { lang = "en", test_to = null, confirm = false, if_they_call_back = [], ...job } = args;
+      const { lang = "en", speak = null, test_to = null, confirm = false, if_they_call_back = [], ...job } = args;
       // The job schema requires `principal`; like the main server's config backfill,
       // fill it from the configured name (or leave it empty) so clients may omit it.
       if (!job.principal) job.principal = config.principalName ? { name: config.principalName } : {};
@@ -196,7 +197,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       if (!v.ok) return errText({ validation_errors: v.errors });
       const dialTo = test_to || job.target.phone_number;
       let readbackLines;
-      try { readbackLines = readback(job, { lang, testTo: test_to }); } catch (e) { return errText(String(e.message || e)); }
+      try { readbackLines = readback(job, { lang, testTo: test_to, speak }); } catch (e) { return errText(String(e.message || e)); }
       const dial = checkDial(dialTo, { history: dialHistory() });
       const dialError = dial.ok ? null : `Refusing to dial: ${dial.reason}`;
       if (!confirm) {
@@ -214,7 +215,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       }
       if (dialError) return errText(dialError);
       try {
-        const { call_id } = await provider.placeCall({ job, lang, dialTo, ifTheyCallBack: if_they_call_back, placedBy: client });
+        const { call_id } = await provider.placeCall({ job, lang, speak, dialTo, ifTheyCallBack: if_they_call_back, placedBy: client });
         return text({ placed: true, call_id, read_back: readbackLines.join("\n"), next: "Use get_call_outcome with this call_id about a minute after the call ends." });
       } catch (e) {
         return errText(String(e.message || e));

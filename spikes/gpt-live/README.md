@@ -180,6 +180,8 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `SPIKE_LIVE_MODEL` | `gpt-live-1` | GPT-Live model |
 | `SPIKE_DELEGATE_MODEL`, `SPIKE_ANALYSIS_MODEL` | `gpt-5.6-terra` | delegated reasoning; post-call analysis |
 | `SPIKE_VOICE` | `marin` | GPT-Live voice |
+| (`place_call` `speak: "de"`) | — | Experimental: the agent holds the call in German (prompt stays English; fixed German AI disclosure "Ich bin ein KI-Assistent"; German goodbyes and disclosure are detected) |
+| `SPIKE_LOCAL_ACCENT` | off | `1` asks for a light British English accent on +44 calls (prompt only; GPT-Live has no locale voices). Experimental |
 | `SPIKE_DISCLOSURE` | `short` | `short` ("I'm an AI assistant.") or `original` prompt wording |
 | `SPIKE_HANGUP_SILENCE_MS` | `3000` | quiet after a goodbye before hanging up |
 | `SPIKE_INBOUND_IDLE_MS` | `20000` | inbound dead air before hanging up |

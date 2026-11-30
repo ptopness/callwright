@@ -7,8 +7,12 @@
 const DISCLOSED = /\b(i'?m|i am|this is)\s+(an?\s+)?(ai|a\.i\.|artificial intelligence|automated|virtual)\b[^.?!]{0,20}\b(assistant|agent|system|caller)?/i;
 
 export function hasDisclosed(agentText) {
-  return DISCLOSED.test(String(agentText || "")) || /\bAI assistant\b/i.test(String(agentText || ""));
+  const t = String(agentText || "");
+  return DISCLOSED.test(t) || /\bAI assistant\b/i.test(t) || DISCLOSED_DE.test(t);
 }
+
+// German (spike language experiment): "Ich bin ein KI-Assistent", "hier spricht eine KI".
+const DISCLOSED_DE = /\b(KI|K\.I\.)[- ]?(Assistent|Assistentin|Agent|System)|\beine KI\b|k[üu]nstliche[rn]? Intelligenz/i;
 
 // s = { direction, connected, nudged, agentText, firstAgentSpeechAt, lastAgentSpeechAt, callerSpokeAt, now }
 //

@@ -6,7 +6,7 @@
 // does not cancel it; a substantive reply (new words beyond pleasantries) does.
 // Never fires on silence alone, so holds are safe.
 
-const GOODBYE = /\b(good ?bye|bye(-bye)?|have a (great|good|nice|wonderful|lovely) (day|evening|night|weekend|one)|take care)\b/i;
+const GOODBYE = /\b(good ?bye|bye(-bye)?|have a (great|good|nice|wonderful|lovely) (day|evening|night|weekend|one)|take care)\b|auf wiederh[öo]ren|auf wiedersehen|tsch[üu]ss?\b|sch[öo]nen (tag|abend|feierabend|wochenende)/i;
 
 // Words that make up pleasantries/acks; anything else counts as substance.
 const ACK_WORDS = new Set([
@@ -14,6 +14,10 @@ const ACK_WORDS = new Set([
   "good", "too", "have", "a", "great", "nice", "day", "one", "take", "care", "cheers", "alright",
   "all", "right", "perfect", "no", "problem", "mm", "mhm", "uh", "um", "see", "ya", "later",
   "same", "to", "and", "so", "much", "welcome", "evening", "night", "weekend", "lovely", "wonderful",
+  // German pleasantries (spike language experiment)
+  "ja", "jo", "danke", "dankeschön", "schön", "bitte", "gerne", "gern", "tschüss", "tschüs", "auf",
+  "wiederhören", "wiedersehen", "ihnen", "auch", "gleichfalls", "ebenfalls", "einen", "schönen", "tag",
+  "abend", "alles", "gute", "klar", "genau", "super", "prima",
 ]);
 
 export function isGoodbye(text) {
@@ -21,7 +25,7 @@ export function isGoodbye(text) {
 }
 
 export function isSubstantive(text) {
-  const words = String(text || "").toLowerCase().replace(/[^a-z0-9'\s-]/g, " ").split(/[\s-]+/).filter(Boolean);
+  const words = String(text || "").toLowerCase().replace(/[^\p{L}0-9'\s-]/gu, " ").split(/[\s-]+/).filter(Boolean);
   return words.filter((w) => !ACK_WORDS.has(w)).length >= 2;
 }
 

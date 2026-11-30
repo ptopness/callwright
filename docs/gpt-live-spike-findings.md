@@ -277,3 +277,11 @@ stays the default, and remains the choice for calls that need phone menus (DTMF)
   Fix: build the voicemail line from `opening_ask` (already phrased to the listener) or have the
   agent rephrase the summary as a direct, second-person request, e.g. "I'm calling to ask whether
   you're open next Sunday, December 6th, and your hours that day."
+
+## Accent experiment (2026-11-30): a prompt can't change GPT-Live's accent
+
+Asked for "a natural, light British English accent" on UK (+44) calls (`SPIKE_LOCAL_ACCENT=1`).
+On a test call to the owner's phone the voice (`marin`) stayed fully American; the model only
+changed its vocabulary ("Brilliant, and what's the daily charge?"). Accent comes from the voice,
+not the instructions. Turned off (removed from `fly.toml`); the code stays behind the flag.
+A real UK accent needs a British-sounding voice, if GPT-Live offers one, or a different TTS.

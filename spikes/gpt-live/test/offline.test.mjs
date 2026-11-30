@@ -234,3 +234,40 @@ test("inbound agent never claims the principal is or isn't available (owner test
   assert.match(i, /never say Phil is or isn't here, busy, or available/);
   assert.match(i, /"I can't put you through, but I can\s+take a message"/);
 });
+
+test("UK accent line: only for +44 and only when SPIKE_LOCAL_ACCENT=1", async () => {
+  const { localAccentLine, localTimeNote } = await import("../src/brief.mjs");
+  const uk = { phone_number: "+442037471000" };
+  assert.equal(localAccentLine(uk, {}), "");
+  assert.match(localAccentLine(uk, { SPIKE_LOCAL_ACCENT: "1" }), /British English accent/);
+  assert.equal(localAccentLine({ phone_number: "+15551234567" }, { SPIKE_LOCAL_ACCENT: "1" }), "");
+  assert.match(localTimeNote(uk, new Date(), { SPIKE_LOCAL_ACCENT: "1" }), /## Your accent/);
+  assert.doesNotMatch(localTimeNote(uk, new Date(), {}), /## Your accent/);
+});
+
+test("German calls: language note, disclosure and goodbye detection", async () => {
+  const { buildBrief, languageNote, readback } = await import("../src/brief.mjs");
+  const { hasDisclosed } = await import("../src/disclosure.mjs");
+  const { isGoodbye, isSubstantive } = await import("../src/hangup.mjs");
+  const de = { ...job, target: { ...job.target, phone_number: "+493022610" } };
+  const b = buildBrief(de, { speak: "de" });
+  assert.match(b.instructions, /## Language: speak German for the whole call/);
+  assert.match(b.instructions, /Ich bin ein KI-Assistent/);
+  assert.match(b.instructions, /Europe\/Berlin/);
+  assert.doesNotMatch(b.instructions, /day first, e\.g\. "Sunday the 6th/);   // English date rule left out
+  assert.equal(languageNote(null), "");
+  assert.match(readback(de, { speak: "de" }).join("\n"), /Language:\s+German/);
+  assert.ok(hasDisclosed("Hallo! Ich bin ein KI-Assistent mit einer kurzen Frage"));
+  assert.ok(!hasDisclosed("Hallo! Ich habe eine kurze Frage zu Ihren Zimmern"));
+  assert.ok(isGoodbye("Vielen Dank, auf Wiederhören!"));
+  assert.ok(isGoodbye("Danke, tschüss!"));
+  assert.ok(isGoodbye("Einen schönen Tag noch!"));
+  assert.ok(!isSubstantive("Ja, danke, Ihnen auch, tschüss"));
+  assert.ok(isSubstantive("Moment, wie ist Ihre Rückrufnummer?"));
+});
+
+test("speakReminder: German calls translate mid-call instructions", async () => {
+  const { speakReminder } = await import("../src/brief.mjs");
+  assert.match(speakReminder("de"), /in German/);
+  assert.equal(speakReminder(null), "");
+});

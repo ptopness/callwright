@@ -14,7 +14,7 @@ import {
   TAC, TACConfig, TACServer, VoiceChannel, GPTLiveProviderConfig, GPTLiveProvider,
   TWILIO_AUDIO_FORMAT_FOR_GPT_LIVE, defineTool,
 } from "twilio-agent-connect";
-import { buildBrief } from "./brief.mjs";
+import { buildBrief, speakReminder } from "./brief.mjs";
 import { analyzeCall, analyzeInbound } from "./analyze.mjs";
 import {
   inboundInstructions, inboundGreetingInstruction, callerIdInstruction,
@@ -318,7 +318,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       firstAgentSpeechAt: active.firstAgentSpeechAt, nudged: active.helloNudged, voicemailAt: active.voicemailAt, now,
     }, LIMITS)) {
       active.helloNudged = true;
-      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: OUTBOUND_HELLO });
+      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: OUTBOUND_HELLO + speakReminder(active.speak) });
       note("outbound.hello_nudged", { afterMs: now - active.connectedAt });
     }
     // Code-enforced AI disclosure (outbound): one nudge if it hasn't been said yet.
@@ -343,7 +343,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (kind === "voicemail") {
       // A real beep/silence after the greeting: leave the message; the timer above hangs up after.
       active.voicemailAt = Date.now();
-      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: voicemailInstruction(msg) });
+      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: voicemailInstruction(msg) + speakReminder(active.speak) });
       note("voicemail.instructed");
     } else if (kind === "maybe_menu") {
       // Probably a phone menu. Ignore it once a conversation is under way (a late result).
@@ -352,7 +352,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         return;
       }
       active.possibleMachineAt = Date.now();
-      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: menuInstruction(msg) });
+      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: menuInstruction(msg) + speakReminder(active.speak) });
       note("menu.instructed", { answeredBy: event.answeredBy });
     }
   });
@@ -501,10 +501,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     isBusy: () => Boolean(active && !active.finished),
 
     // README method 4. job = Callwright place_call job; dialTo must already be allow-listed.
-    async placeCall({ job, lang = "en", dialTo, ifTheyCallBack = [], placedBy = null }) {
+    async placeCall({ job, lang = "en", speak = null, dialTo, ifTheyCallBack = [], placedBy = null }) {
       if (active && !active.finished) throw new Error("A call is already in progress (this provider handles one call at a time).");
       job = withDefaultCallback(job);
-      const brief = buildBrief(job, { lang });
+      const brief = buildBrief(job, { lang, speak });
       if (brief.unfilled.length) throw new Error(`Unfilled prompt variables: ${brief.unfilled.join(", ")}`);
       const { callSid } = await voiceChannel.initiateOutboundConversation({
         to: dialTo,
@@ -523,7 +523,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           must_confirm: brief.vars.must_confirm,
           if_they_call_back: ifTheyCallBack,
         },
-        dialTo, brief, placedBy, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
+        dialTo, brief, placedBy, speak, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
         // Dialed somewhere other than the business (test_to / --to): never a callback source.
         testCall: !sameNumber(dialTo, job.target?.phone_number),
       };

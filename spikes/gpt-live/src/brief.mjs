@@ -142,7 +142,38 @@ export function platformNoteVars(vars) {
 // The agent otherwise has no idea what time it is where the business is, and the server runs
 // in one zone. target.timezone (IANA, e.g. "Europe/London") wins; otherwise a few single-zone
 // country codes are inferred. +1 spans many zones, so it's never guessed.
-const COUNTRY_ZONES = { "+44": "Europe/London", "+353": "Europe/Dublin", "+64": "Pacific/Auckland" };
+const COUNTRY_ZONES = {
+  "+44": "Europe/London", "+353": "Europe/Dublin", "+64": "Pacific/Auckland",
+  "+49": "Europe/Berlin", "+43": "Europe/Vienna", "+41": "Europe/Zurich", "+33": "Europe/Paris",
+};
+
+// ---- spoken language (experiment, maintainer 2026-11-30) ----
+// The prompt stays English (the shared brain); the agent is told to hold the whole call in
+// another language, with a fixed translated opener so the AI disclosure is exact.
+export const CALL_LANGUAGES = {
+  de: {
+    name: "German",
+    opener: "Hallo! Ich bin ein KI-Assistent mit einer kurzen Frage zu <Thema> — <Ihre Frage>?",
+    disclosure: "Ich bin ein KI-Assistent",
+    dates: "Say dates and times the German way: \"Sonntag, den 6. Dezember\", \"um 14 Uhr\", \"halb elf\".",
+  },
+};
+
+export function languageNote(speak) {
+  const L = CALL_LANGUAGES[speak];
+  if (!L) return "";
+  return [
+    "",
+    `## Language: speak ${L.name} for the whole call`,
+    `These instructions are in English, but the call is in ${L.name}. Say EVERYTHING in natural, polite`,
+    `${L.name} (use the formal "Sie"), from your first word to your goodbye. Translate your question, follow-ups`,
+    `and read-backs; never switch to English unless they ask for it.`,
+    `- Your opener, in ${L.name}: "${L.opener}" Same rules as above: one short sentence, end on the question.`,
+    `- The AI disclosure in ${L.name} is "${L.disclosure}". Say it exactly once, up front.`,
+    `- ${L.dates}`,
+    `- Names, numbers and amounts: say them in ${L.name}.`,
+  ].join("\n");
+}
 
 export function businessTimezone(target = {}) {
   const tz = String(target.timezone || "").trim();
@@ -166,7 +197,7 @@ export function businessNow(target = {}, now = new Date()) {
 }
 
 // US numbers keep US date style; anywhere else gets day-first ("Sunday the 6th of December").
-export function localTimeNote(target = {}, now = new Date()) {
+export function localTimeNote(target = {}, now = new Date(), env = process.env, { speak = null } = {}) {
   const n = businessNow(target, now);
   if (!n) return "";
   const lines = [
@@ -175,16 +206,30 @@ export function localTimeNote(target = {}, now = new Date()) {
     `Where they are, it's now ${n.text} (${n.tz}). "Today", "tonight" and "tomorrow" mean THEIR day, and`,
     "any times they give are their local times. Don't convert or mention other time zones.",
   ];
-  if (!isUsNumber(target)) lines.push(
+  if (!isUsNumber(target) && !CALL_LANGUAGES[speak]) lines.push(
     "Say dates the way people do there: day first, e.g. \"Sunday the 6th of December\" (not \"December 6th\").",
     "When confirming a time, repeat their phrasing back (\"half ten\", \"2 p.m.\").",
   );
+  const accent = localAccentLine(target, env);
+  if (accent) lines.push("", "## Your accent", accent);
   return lines.join("\n");
+}
+
+// Experiment (maintainer, 2026-11-30): GPT-Live has no locale voices, so ask for the accent in
+// the prompt. Off unless SPIKE_LOCAL_ACCENT=1. UK numbers only for now.
+const ACCENTS = { "+44": "British English" };
+export function localAccentLine(target = {}, env = process.env) {
+  if (String(env.SPIKE_LOCAL_ACCENT || "") !== "1") return "";
+  const num = String(target.phone_number || "");
+  const code = Object.keys(ACCENTS).find((c) => num.startsWith(c));
+  if (!code) return "";
+  return `Speak with a natural, light ${ACCENTS[code]} accent for the whole call, and use ${ACCENTS[code]} words ` +
+    `(e.g. "lovely", "brilliant", "cheers"; "fortnight"; "ring back"). Keep it subtle and consistent; never exaggerate it.`;
 }
 
 // Dry-run read-back: Callwright's own buildReadback, adjusted for what this
 // provider actually does (no retries, short disclosure, no keypad tones).
-export function readback(job, { lang = "en", testTo = null, mode = process.env.SPIKE_DISCLOSURE || "short" } = {}) {
+export function readback(job, { lang = "en", testTo = null, mode = process.env.SPIKE_DISCLOSURE || "short", speak = null } = {}) {
   return withRepoCwd(() => {
     const composed = core.composeCall(JSON.parse(JSON.stringify(job)), { lang });
     const lines = core.buildReadback(job, composed, { testTo, agentId: "GPT-Live (instructions sent per call)" });
@@ -196,6 +241,7 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.S
         if (short && l.startsWith("Opens with:")) return `Opens with:  "Hi! I'm an AI assistant with a quick question about <topic> — ${composed.vars.opening_ask}"`;
         return l;
       })
+      .concat(CALL_LANGUAGES[speak] ? [`Language:    ${CALL_LANGUAGES[speak].name} (spoken; opens "${CALL_LANGUAGES[speak].opener}") — experimental`] : [])
       .concat(businessNow(job.target) ? [`Their time:  ${businessNow(job.target).text} (${businessNow(job.target).tz})`] : [])
       .concat([
         short
@@ -210,7 +256,7 @@ export function validate(job) {
   return withRepoCwd(() => core.validateJob(job));
 }
 
-export function buildBrief(job, { lang = "en", now = new Date() } = {}) {
+export function buildBrief(job, { lang = "en", now = new Date(), speak = null } = {}) {
   return withRepoCwd(() => {
     const validation = core.validateJob(job);
     if (validation && validation.ok === false) {
@@ -219,7 +265,7 @@ export function buildBrief(job, { lang = "en", now = new Date() } = {}) {
       throw err;
     }
     const composed = core.composeCall(job, { lang });
-    const instructions = applyDisclosure(fillTemplate(applyOpening(loadPromptTemplate(lang)), composed.vars)) + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars)) + localTimeNote(job.target, now);
+    const instructions = applyDisclosure(fillTemplate(applyOpening(loadPromptTemplate(lang)), composed.vars)) + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
     const unfilled = instructions.match(/\{\{\s*\w+\s*\}\}/g) || [];
     return {
       instructions,
@@ -229,4 +275,11 @@ export function buildBrief(job, { lang = "en", now = new Date() } = {}) {
       unfilled,
     };
   });
+}
+
+// Appended to mid-call server instructions (voicemail, phone menu, "Hello?") on a non-English
+// call: those are English, and on the first German test the voicemail was left in English.
+export function speakReminder(speak) {
+  const L = CALL_LANGUAGES[speak];
+  return L ? ` Say it in ${L.name} (translate it; this call is in ${L.name}).` : "";
 }
