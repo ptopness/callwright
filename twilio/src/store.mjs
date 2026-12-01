@@ -1,12 +1,11 @@
-// File-backed store for call records and inbound texts (spikes/gpt-live/results,
-// gitignored). One JSON file per call or text. Good enough for a spike; a real
-// provider would use the main server's volume.
+// File-backed store for call records and inbound texts. One JSON file per call
+// or text, under CALLWRIGHT_RESULTS_DIR, else <CALLWRIGHT_DATA_DIR>/results,
+// else ./results (gitignored).
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-const SPIKE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const RESULTS_DIR = process.env.SPIKE_RESULTS_DIR || path.join(SPIKE_DIR, "results");
+const DATA_DIR = process.env.CALLWRIGHT_DATA_DIR || process.env.DATA_DIR || ".";
+export const RESULTS_DIR = path.resolve(process.env.CALLWRIGHT_RESULTS_DIR || path.join(DATA_DIR, "results"));
 export const SMS_DIR = path.join(RESULTS_DIR, "sms");
 
 function stamp(iso) { return String(iso || new Date().toISOString()).replace(/[:.]/g, "-"); }

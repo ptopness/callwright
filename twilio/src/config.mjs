@@ -1,5 +1,5 @@
-// Spike configuration: env (repo-root .env) + the same config.json the main
-// Callwright server uses. Nothing personal is hardcoded; every value has a
+// Configuration: env (.env in the current folder, else the package root) + the
+// same config.json the Retell server uses. Nothing personal is hardcoded; every value has a
 // neutral default so a fresh clone works after filling in .env.
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -8,14 +8,15 @@ import { REPO_ROOT } from "./brief.mjs";
 import { parseMcpTokens } from "./tokens.mjs";
 import { parseWebhookConfig } from "./webhook.mjs";
 
-dotenv.config({ path: path.join(REPO_ROOT, ".env"), quiet: true });
+dotenv.config({ path: [path.resolve(".env"), path.join(REPO_ROOT, ".env")], quiet: true });
 // Our .env uses Callwright's names; Agent Connect reads its own.
 process.env.TWILIO_API_KEY ??= process.env.TWILIO_API_KEY_SID;
 process.env.TWILIO_API_SECRET ??= process.env.TWILIO_API_KEY_SECRET;
 
 function loadConfigJson() {
   // Same lookup order as the main server: DATA_DIR volume, then repo root.
-  const candidates = [process.env.DATA_DIR && path.join(process.env.DATA_DIR, "config.json"), path.join(REPO_ROOT, "config.json")].filter(Boolean);
+  const dataDir = process.env.CALLWRIGHT_DATA_DIR || process.env.DATA_DIR;
+  const candidates = [dataDir && path.join(dataDir, "config.json"), path.resolve("config.json"), path.join(REPO_ROOT, "config.json")].filter(Boolean);
   for (const p of candidates) {
     try { return JSON.parse(readFileSync(p, "utf8")); } catch { /* try next */ }
   }
@@ -27,13 +28,13 @@ const env = process.env;
 
 export const config = {
   // Who the agent works for. Used by the inbound message-taker ("taking messages for X").
-  principalName: (env.SPIKE_PRINCIPAL_NAME || cfg.principal?.name || "").trim(),
+  principalName: (env.CALLWRIGHT_PRINCIPAL_NAME || cfg.principal?.name || "").trim(),
   // Inbound message goals (config.json `inbound.goals`), else the built-in defaults.
   inboundGoals: Array.isArray(cfg.inbound?.goals) ? cfg.inbound.goals.filter((g) => typeof g === "string" && g.trim()) : null,
   // How long after an outbound call a call from that number counts as a callback.
-  callbackWindowDays: Number(env.SPIKE_CALLBACK_WINDOW_DAYS || cfg.inbound?.callback_window_days || 14),
+  callbackWindowDays: Number(env.CALLWRIGHT_CALLBACK_WINDOW_DAYS || cfg.inbound?.callback_window_days || 14),
   // IANA time zone for resolving "next Tuesday at 3" in inbound messages.
-  timezone: env.SPIKE_TIMEZONE || cfg.principal?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+  timezone: env.CALLWRIGHT_TIMEZONE || cfg.principal?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
 
   twilio: {
     accountSid: env.TWILIO_ACCOUNT_SID,
@@ -46,20 +47,20 @@ export const config = {
   openaiKey: env.OPENAI_API_KEY,
 
   models: {
-    live: env.SPIKE_LIVE_MODEL || "gpt-live-1",
-    delegate: env.SPIKE_DELEGATE_MODEL || "gpt-5.6-terra",
-    analysis: env.SPIKE_ANALYSIS_MODEL || "gpt-5.6-terra",
-    voice: env.SPIKE_VOICE || "marin",
+    live: env.CALLWRIGHT_LIVE_MODEL || "gpt-live-1",
+    delegate: env.CALLWRIGHT_DELEGATE_MODEL || "gpt-5.6-terra",
+    analysis: env.CALLWRIGHT_ANALYSIS_MODEL || "gpt-5.6-terra",
+    voice: env.CALLWRIGHT_VOICE || "marin",
   },
 
   port: Number(env.PORT || 8000),
-  // MCP auth: one token per assistant, SPIKE_MCP_TOKENS="claude:<token>,grok:<token>" (revoke one
-  // by removing it). SPIKE_MCP_TOKEN still works as a single token named "default".
+  // MCP auth: one token per assistant, CALLWRIGHT_MCP_TOKENS="claude:<token>,grok:<token>" (revoke one
+  // by removing it). CALLWRIGHT_MCP_TOKEN still works as a single token named "default".
   // None set = only direct loopback clients (requests via ngrok/proxies are refused).
   mcpTokens: parseMcpTokens(env),
   // Reading stored texts (may contain one-time codes) is a separate, opt-in permission.
-  smsReadEnabled: env.SPIKE_ENABLE_SMS_READ === "1",
-  // Push inbound texts and finished calls to SPIKE_WEBHOOK_URL (signed with SPIKE_WEBHOOK_SECRET). Off when unset.
+  smsReadEnabled: env.CALLWRIGHT_ENABLE_SMS_READ === "1",
+  // Push inbound texts and finished calls to CALLWRIGHT_WEBHOOK_URL (signed with CALLWRIGHT_WEBHOOK_SECRET). Off when unset.
   webhook: parseWebhookConfig(env),
 };
 

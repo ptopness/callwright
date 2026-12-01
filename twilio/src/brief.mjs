@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 // dispatch-core resolves its data files (schema, profiles, phrases) relative to
 // the process cwd, so load it with cwd temporarily set to the repo root.
@@ -47,7 +47,7 @@ export function fillTemplate(tpl, vars) {
 // first, shorten the disclosure to "I'm an AI assistant.", and make sure it is
 // still heard if the callee talks over the opener. Rewrites only the text sent
 // to GPT-Live; generic-prompt.md (shared with production Retell) is untouched.
-// Set SPIKE_DISCLOSURE=original to send the prompt's wording unchanged.
+// Set CALLWRIGHT_DISCLOSURE=original to send the prompt's wording unchanged.
 export const SHORT_DISCLOSURE = "I'm an AI assistant.";
 const LONG_DISCLOSURE = /(?:—\s*and|and)\s+just\s+so\s+you\s+know,\s+I'm\s+an\s+AI\s+assistant\s+calling\s+on\s+someone's\s+behalf\.?/gi;
 const DISCLOSURE_RECOVERY = `
@@ -63,7 +63,7 @@ Do it early in the call, before you wrap up, and only once; never repeat it.`;
 // New order: greeting + short disclosure + a few topic words, then the question LAST.
 // Applied to the template before {{vars}} are filled; English only (headings must match).
 const OPENING_SECTION = /## Mandatory opening \(only when the first interactive party is human\)[\s\S]*?(?=\n## )/;
-const SPIKE_OPENING = `## Mandatory opening (only when the first interactive party is human) — ONE short sentence, then STOP and listen
+const CALLWRIGHT_OPENING = `## Mandatory opening (only when the first interactive party is human) — ONE short sentence, then STOP and listen
 Your opener is exactly ONE short breath, then you YIELD THE TURN and wait for them to respond.
 Say, in this order, in a single short sentence — **end on the question**:
   1. A brief greeting with the AI disclosure: "Hi! I'm an AI assistant…"
@@ -91,16 +91,16 @@ Say, in this order, in a single short sentence — **end on the question**:
 - If they say they're busy or it's a bad time, ask when would be better, thank them, and end the call.
 `;
 const TRANSFER_RULE = /ask only the first unresolved substantive question, then immediately add the brief\s+AI disclosure: "And just so you know, I'm an AI assistant calling on someone's behalf\." Then\s+STOP and wait for the new person to respond\. Never lead with the disclosure, and never replay the\s+routing request or the full original opener\./;
-const SPIKE_TRANSFER_RULE = `open with "Hi! I'm an AI assistant —" and then ask only the first unresolved
+const CALLWRIGHT_TRANSFER_RULE = `open with "Hi! I'm an AI assistant —" and then ask only the first unresolved
   substantive question, ending your turn on that question. Then STOP and wait for the new person to
   respond. Never replay the routing request or the full original opener.`;
 
-export function applyOpening(template, mode = process.env.SPIKE_DISCLOSURE || "short") {
+export function applyOpening(template, mode = process.env.CALLWRIGHT_DISCLOSURE || "short") {
   if (mode === "original") return template;
-  return template.replace(OPENING_SECTION, SPIKE_OPENING.trimEnd()).replace(TRANSFER_RULE, SPIKE_TRANSFER_RULE);
+  return template.replace(OPENING_SECTION, CALLWRIGHT_OPENING.trimEnd()).replace(TRANSFER_RULE, CALLWRIGHT_TRANSFER_RULE);
 }
 
-export function applyDisclosure(text, mode = process.env.SPIKE_DISCLOSURE || "short") {
+export function applyDisclosure(text, mode = process.env.CALLWRIGHT_DISCLOSURE || "short") {
   if (mode === "original") return text;
   return text.replace(LONG_DISCLOSURE, SHORT_DISCLOSURE) + "\n" + DISCLOSURE_RECOVERY;
 }
@@ -216,10 +216,10 @@ export function localTimeNote(target = {}, now = new Date(), env = process.env, 
 }
 
 // Experiment (maintainer, 2026-11-30): GPT-Live has no locale voices, so ask for the accent in
-// the prompt. Off unless SPIKE_LOCAL_ACCENT=1. UK numbers only for now.
+// the prompt. Off unless CALLWRIGHT_LOCAL_ACCENT=1. UK numbers only for now.
 const ACCENTS = { "+44": "British English" };
 export function localAccentLine(target = {}, env = process.env) {
-  if (String(env.SPIKE_LOCAL_ACCENT || "") !== "1") return "";
+  if (String(env.CALLWRIGHT_LOCAL_ACCENT || "") !== "1") return "";
   const num = String(target.phone_number || "");
   const code = Object.keys(ACCENTS).find((c) => num.startsWith(c));
   if (!code) return "";
@@ -229,7 +229,7 @@ export function localAccentLine(target = {}, env = process.env) {
 
 // Dry-run read-back: Callwright's own buildReadback, adjusted for what this
 // provider actually does (no retries, short disclosure, no keypad tones).
-export function readback(job, { lang = "en", testTo = null, mode = process.env.SPIKE_DISCLOSURE || "short", speak = null } = {}) {
+export function readback(job, { lang = "en", testTo = null, mode = process.env.CALLWRIGHT_DISCLOSURE || "short", speak = null } = {}) {
   return withRepoCwd(() => {
     const composed = core.composeCall(JSON.parse(JSON.stringify(job)), { lang });
     const lines = core.buildReadback(job, composed, { testTo, agentId: "GPT-Live (instructions sent per call)" });

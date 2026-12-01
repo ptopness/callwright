@@ -8,8 +8,8 @@ import path from "node:path";
 
 // Isolated results dir BEFORE importing modules that read it.
 const dir = mkdtempSync(path.join(tmpdir(), "texting-"));
-process.env.SPIKE_RESULTS_DIR = dir;
-process.env.SPIKE_ALLOWED_NUMBERS = "+15550001111";
+process.env.CALLWRIGHT_RESULTS_DIR = dir;
+process.env.CALLWRIGHT_ALLOWED_NUMBERS = "+15550001111";
 const smsDir = path.join(dir, "sms");
 mkdirSync(smsDir, { recursive: true });
 
@@ -46,7 +46,7 @@ async function connect({ smsReadEnabled = false } = {}) {
   return client;
 }
 
-test("SMS_DIR follows SPIKE_RESULTS_DIR", () => {
+test("SMS_DIR follows CALLWRIGHT_RESULTS_DIR", () => {
   assert.equal(SMS_DIR, smsDir);
 });
 

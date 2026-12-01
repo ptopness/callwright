@@ -1,18 +1,19 @@
-# Fly config for the GPT-Live provider. A SEPARATE app from your main Callwright server
-# (the repo-root fly.toml). Fly app names are global: CHANGE `app` below to your own name,
-# and set TWILIO_VOICE_PUBLIC_DOMAIN to <that-name>.fly.dev. Deploy from the repo root:
-#   flyctl deploy --config spikes/gpt-live/fly.toml --dockerfile spikes/gpt-live/Dockerfile .
-# Full steps: spikes/gpt-live/README.md ("Deploy to Fly.io").
+# Fly config for the Callwright GPT-Live + Twilio server. Separate from the repo-root
+# fly.toml, which is for the Retell server. Fly app names are global: CHANGE `app` below to
+# your own name, and set TWILIO_VOICE_PUBLIC_DOMAIN to <that-name>.fly.dev. Deploy from the
+# repo root:
+#   flyctl deploy --config twilio/fly.toml --dockerfile twilio/Dockerfile .
+# Full steps: twilio/README.md ("Deploy to Fly.io").
 app = 'callwright-gptlive'
 primary_region = 'iad'   # pick a region near you / your callers
 
 [env]
   PORT = '8080'
-  SPIKE_RESULTS_DIR = '/data/results'
+  CALLWRIGHT_RESULTS_DIR = '/data/results'
   # Agent's own voice only (never the other party), to /data/results/audio/<call_id>.wav.
-  SPIKE_RECORD_AGENT_AUDIO = '1'
-  # Both sides, but only on calls with a number in SPIKE_ALLOWED_NUMBERS (the owner's test phone).
-  SPIKE_RECORD_OWNER_CALLS = '1'
+  CALLWRIGHT_RECORD_AGENT_AUDIO = '1'
+  # Both sides, but only on calls with a number in CALLWRIGHT_ALLOWED_NUMBERS (the owner's test phone).
+  CALLWRIGHT_RECORD_OWNER_CALLS = '1'
 
 # Always on: inbound calls/texts can arrive any time, and a live call holds
 # WebSockets open, so the machine must never auto-stop.

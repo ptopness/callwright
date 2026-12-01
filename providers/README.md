@@ -1,20 +1,18 @@
-# Provider abstraction (evaluated — Retell retained)
+# Provider abstraction
 
-> **Decision (2026-06-23): stay on Retell.** This document is kept as (a) a record of the
-> ElevenLabs evaluation and (b) a ready blueprint if we ever add a second provider. The live
-> code is intentionally **not** refactored behind this interface — Retell is a direct,
-> well-contained dependency.
+> **Decision (2026-12-01): GPT-Live + Twilio is the default; Retell is a supported alternative.**
+> After the [GPT-Live spike](../docs/gpt-live-spike-findings.md) (issue #2), the GPT-Live + Twilio
+> server (`twilio/`, the `callwright` command) became the default in v2.0.0. The Retell server
+> (`server.js`, `callwright-retell`) stays supported for what GPT-Live lacks today: keypad tones
+> for phone menus, Japanese and runtime-added languages, profile learning, retries and concurrent
+> calls.
 >
-> **Why Retell over ElevenLabs**, despite ElevenLabs' stronger voice/multilingual:
-> 1. **Adoptability** — Retell is one self-contained platform ("paste API key, buy a number,
->    done"). ElevenLabs Agents needs a separate **BYO Twilio** account/number/billing, which is
->    real friction for an OSS tool meant for others to clone and run.
-> 2. **Pay-as-you-go, no monthly floor** — Retell bills per-minute with no commitment, ideal for
->    a personal tool placing a handful of calls/month. ElevenLabs Agents pricing is
->    plan/subscription-oriented (a monthly floor).
-> 3. **No capability gap** — Retell does everything we need (incl. IVR/`press_digit`); ElevenLabs'
->    edges (voice warmth, multilingual STT, `language_detection`) are quality improvements, not
->    blockers. They're documented below as a **fallback** if those ever become the dominant pain.
+> The two still run as **separate servers** sharing the brain (job schema, `composeCall()`,
+> prompts, outcome fields). Neither is refactored behind the 5-method interface below yet; that
+> interface remains the blueprint if they're ever merged into one server.
+>
+> **History:** on 2026-06-23 we chose Retell over ElevenLabs (record below). The reasons were
+> adoptability (one self-contained platform), pay-as-you-go pricing and no capability gap.
 
 Callwright's "brain" (job schema, scenario profiles, grounding/direction composition,
 disclosure & negotiation rules in the prompts, the 7 MCP tools, the learning loop) is

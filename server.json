@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.topness/callwright",
-  "description": "Self-hosted MCP voice agent that places phone calls on your behalf via Retell.",
+  "description": "Self-hosted MCP voice agent that places and answers calls via OpenAI GPT-Live and Twilio.",
   "version": "1.0.4",
   "repository": {
     "url": "https://github.com/ptopness/callwright",
@@ -14,56 +14,91 @@
       "version": "1.0.4",
       "transport": {
         "type": "streamable-http",
-        "url": "http://localhost:8787/mcp"
+        "url": "http://localhost:8000/mcp"
       },
       "environmentVariables": [
         {
-          "name": "RETELL_API_KEY",
-          "description": "Your Retell secret API key (stays server-side)",
+          "name": "TWILIO_ACCOUNT_SID",
+          "description": "Twilio Account SID (starts with AC)",
+          "isRequired": true,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "TWILIO_API_KEY_SID",
+          "description": "Twilio Standard API key SID (starts with SK)",
+          "isRequired": true,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "TWILIO_API_KEY_SECRET",
+          "description": "Twilio API key secret",
           "isRequired": true,
           "isSecret": true,
           "format": "string"
         },
         {
-          "name": "MCP_AUTH_TOKEN",
-          "description": "Bearer token clients must send; required when exposed beyond localhost",
+          "name": "TWILIO_AUTH_TOKEN",
+          "description": "Twilio Auth Token; used to verify Twilio's webhook signatures",
+          "isRequired": true,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "TWILIO_PHONE_NUMBER",
+          "description": "Your Twilio number in E.164, used for calls and texts",
+          "isRequired": true,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "TWILIO_VOICE_PUBLIC_DOMAIN",
+          "description": "Public host Twilio reaches this server on, without a scheme",
+          "isRequired": true,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "OPENAI_API_KEY",
+          "description": "OpenAI API key with GPT-Live access and a credit balance",
+          "isRequired": true,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "CALLWRIGHT_MCP_TOKENS",
+          "description": "name:token pairs for MCP clients; required when exposed beyond localhost",
           "isRequired": false,
           "isSecret": true,
           "format": "string"
         },
         {
-          "name": "PORT",
-          "description": "Port the HTTP MCP server listens on (default 8787)",
+          "name": "CALLWRIGHT_DIAL_POLICY",
+          "description": "allowlist (default) or confirm",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "CALLWRIGHT_ALLOWED_NUMBERS",
+          "description": "Numbers always allowed to dial; the only ones under the allowlist policy",
           "isRequired": false,
           "isSecret": false,
           "format": "string"
         },
         {
           "name": "CALLWRIGHT_DATA_DIR",
-          "description": "Persistent directory for runtime state such as trigger deduplication",
+          "description": "Persistent directory for config.json and call/text records",
           "isRequired": false,
           "isSecret": false,
           "format": "string"
         },
         {
-          "name": "CALLWRIGHT_PUBLIC_URL",
-          "description": "Public Callwright base URL used to configure Retell webhook delivery",
+          "name": "PORT",
+          "description": "Port the HTTP MCP server listens on (default 8000)",
           "isRequired": false,
           "isSecret": false,
-          "format": "string"
-        },
-        {
-          "name": "CLAUDE_ROUTINE_URL",
-          "description": "Optional complete Claude cloud Routine /fire endpoint URL",
-          "isRequired": false,
-          "isSecret": false,
-          "format": "string"
-        },
-        {
-          "name": "CLAUDE_ROUTINE_TOKEN",
-          "description": "Optional dedicated bearer token for the configured Claude Routine trigger",
-          "isRequired": false,
-          "isSecret": true,
           "format": "string"
         }
       ]

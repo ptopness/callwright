@@ -1,10 +1,10 @@
 // Agent-only call audio: saves what OUR agent said (GPT-Live's output audio) as a WAV,
 // never the other party. Lets us hear what a transcript fragment like "[press button]"
 // actually was, without recording anyone who hasn't consented. Off unless
-// SPIKE_RECORD_AGENT_AUDIO=1.
+// CALLWRIGHT_RECORD_AGENT_AUDIO=1.
 //
-// Exception, for testing: with SPIKE_RECORD_OWNER_CALLS=1, calls with the owner's own phone
-// (a number in SPIKE_ALLOWED_NUMBERS) also save the caller's side, as a stereo file. The
+// Exception, for testing: with CALLWRIGHT_RECORD_OWNER_CALLS=1, calls with the owner's own phone
+// (a number in CALLWRIGHT_ALLOWED_NUMBERS) also save the caller's side, as a stereo file. The
 // provider checks the number; nobody else is ever recorded.
 //
 // Audio is G.711 mu-law, 8 kHz, mono (TWILIO_AUDIO_FORMAT_FOR_GPT_LIVE). The file follows

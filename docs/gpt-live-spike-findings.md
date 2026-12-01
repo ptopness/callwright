@@ -2,8 +2,13 @@
 
 Spike for [issue #2](https://github.com/topness-msft/callwright/issues/2). Prototype: `spikes/gpt-live/`.
 
-> **Status:** released as an **experimental, optional provider alongside Retell** (Retell stays the
-> default). It's deployed as its own always-on Fly app.
+> **Update (2026-12-01):** the spike became Callwright's default server in v2.0.0. The code now
+> lives in `twilio/`, and every `SPIKE_*` setting below is now `CALLWRIGHT_*` (same suffix). This
+> log keeps the names used at the time.
+
+> **Status (2026-11-30):** released as an **experimental, optional provider alongside Retell**
+> (Retell stays the default). It's deployed as its own always-on Fly app. Superseded by the update
+> above.
 >
 > Live-tested on real calls:
 > - test #1 (simple inquiry), #2 (talk-over), #4 (voicemail) and #5 (callback)

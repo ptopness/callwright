@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 const dir = mkdtempSync(path.join(tmpdir(), "wh-"));
-process.env.SPIKE_RESULTS_DIR = dir;   // before importing store.mjs
+process.env.CALLWRIGHT_RESULTS_DIR = dir;   // before importing store.mjs
 
 const {
   parseWebhookConfig, createWebhookSender, signWebhook, verifyWebhookSignature,
@@ -34,11 +34,11 @@ function fakeFetch(statuses) {
 
 test("config: off when unset; needs https and a long secret", () => {
   assert.equal(parseWebhookConfig({}).enabled, false);
-  assert.equal(parseWebhookConfig({ SPIKE_WEBHOOK_URL: "https://a.test/x" }).enabled, false);           // no secret
-  assert.match(parseWebhookConfig({ SPIKE_WEBHOOK_URL: "https://a.test/x", SPIKE_WEBHOOK_SECRET: "short" }).problem, /16\+/);
-  assert.match(parseWebhookConfig({ SPIKE_WEBHOOK_URL: "http://a.test/x", SPIKE_WEBHOOK_SECRET: SECRET }).problem, /https/);
-  assert.equal(parseWebhookConfig({ SPIKE_WEBHOOK_URL: "http://localhost:9999/x", SPIKE_WEBHOOK_SECRET: SECRET }).enabled, true);
-  const two = parseWebhookConfig({ SPIKE_WEBHOOK_URL: "https://a.test/x, https://b.test/y", SPIKE_WEBHOOK_SECRET: SECRET });
+  assert.equal(parseWebhookConfig({ CALLWRIGHT_WEBHOOK_URL: "https://a.test/x" }).enabled, false);           // no secret
+  assert.match(parseWebhookConfig({ CALLWRIGHT_WEBHOOK_URL: "https://a.test/x", CALLWRIGHT_WEBHOOK_SECRET: "short" }).problem, /16\+/);
+  assert.match(parseWebhookConfig({ CALLWRIGHT_WEBHOOK_URL: "http://a.test/x", CALLWRIGHT_WEBHOOK_SECRET: SECRET }).problem, /https/);
+  assert.equal(parseWebhookConfig({ CALLWRIGHT_WEBHOOK_URL: "http://localhost:9999/x", CALLWRIGHT_WEBHOOK_SECRET: SECRET }).enabled, true);
+  const two = parseWebhookConfig({ CALLWRIGHT_WEBHOOK_URL: "https://a.test/x, https://b.test/y", CALLWRIGHT_WEBHOOK_SECRET: SECRET });
   assert.equal(two.enabled, true);
   assert.equal(two.urls.length, 2);
 });
@@ -114,7 +114,7 @@ test("a slow receiver times out and is retried", async () => {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const url = `http://localhost:${server.address().port}/hook`;
   try {
-    const live = parseWebhookConfig({ SPIKE_WEBHOOK_URL: url, SPIKE_WEBHOOK_SECRET: SECRET });
+    const live = parseWebhookConfig({ CALLWRIGHT_WEBHOOK_URL: url, CALLWRIGHT_WEBHOOK_SECRET: SECRET });
     const [res] = await createWebhookSender(live, { timeoutMs: 200, sleep: noSleep }).emit("call.inbound.completed", { call_id: "CA1" });
     assert.equal(res.ok, true);                 // verified by the real receiver
     assert.equal(res.status, 204);
@@ -130,7 +130,7 @@ test("sms.received hides the body unless SMS reading is enabled", () => {
   assert.equal(smsEvent(s, { includeBody: true }).body, "code 123456");
   const hidden = smsEvent(s, { includeBody: false });
   assert.equal(hidden.body, undefined);
-  assert.match(hidden.body_hidden, /SPIKE_ENABLE_SMS_READ/);
+  assert.match(hidden.body_hidden, /CALLWRIGHT_ENABLE_SMS_READ/);
   assert.equal(hidden.from, "+15550001111");
 });
 

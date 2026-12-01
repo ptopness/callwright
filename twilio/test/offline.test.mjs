@@ -82,13 +82,13 @@ test("spike opener ends on the question: disclosure and topic first (Hotel Theod
   assert.ok(hasDisclosed("Hi! I'm an AI assistant with a quick question about your gym — do you have a Peloton bike?"));
 });
 
-test("SPIKE_DISCLOSURE=original keeps the shared prompt's opening order", () => {
-  const tpl = readFileSync(new URL("../../../generic-prompt.md", import.meta.url), "utf8");
+test("CALLWRIGHT_DISCLOSURE=original keeps the shared prompt's opening order", () => {
+  const tpl = readFileSync(new URL("../../generic-prompt.md", import.meta.url), "utf8");
   assert.equal(applyOpening(tpl, "original"), tpl);
   assert.notEqual(applyOpening(tpl), tpl);     // the English section headings still match
 });
 
-test("SPIKE_DISCLOSURE=original keeps the prompt's wording", () => {
+test("CALLWRIGHT_DISCLOSURE=original keeps the prompt's wording", () => {
   const raw = "Hi! X And just so you know, I'm an AI assistant calling on\nsomeone's behalf.";
   assert.equal(applyDisclosure(raw, "original"), raw);
   assert.match(applyDisclosure(raw, "short"), /^Hi! X I'm an AI assistant\./);
@@ -99,16 +99,16 @@ test("fillTemplate leaves no braces and blanks unknown vars", () => {
 });
 
 test("dial policy 'allowlist' (default) refuses anything not allow-listed", () => {
-  const env = { SPIKE_ALLOWED_NUMBERS: "+15551230000", TWILIO_PHONE_NUMBER: "+15550009999" };
+  const env = { CALLWRIGHT_ALLOWED_NUMBERS: "+15551230000", TWILIO_PHONE_NUMBER: "+15550009999" };
   assert.equal(assertDialAllowed("+15551230000", { env }), true);
-  assert.throws(() => assertDialAllowed("+15559999999", { env }), /isn't in SPIKE_ALLOWED_NUMBERS/);
+  assert.throws(() => assertDialAllowed("+15559999999", { env }), /isn't in CALLWRIGHT_ALLOWED_NUMBERS/);
   assert.throws(() => assertDialAllowed("5551230000", { env }), /E\.164/);
   assert.throws(() => assertDialAllowed("+15551230000", { env: {} }), /empty/);
-  assert.throws(() => assertDialAllowed("+15550009999", { env: { ...env, SPIKE_ALLOWED_NUMBERS: "+15550009999" } }), /own number/);
+  assert.throws(() => assertDialAllowed("+15550009999", { env: { ...env, CALLWRIGHT_ALLOWED_NUMBERS: "+15550009999" } }), /own number/);
 });
 
 test("dial policy 'confirm': country limit, premium block, rate cap, cooldown", () => {
-  const env = { SPIKE_DIAL_POLICY: "confirm", SPIKE_DIAL_COUNTRIES: "+1,+44", TWILIO_PHONE_NUMBER: "+15550009999", SPIKE_ALLOWED_NUMBERS: "+15550001111" };
+  const env = { CALLWRIGHT_DIAL_POLICY: "confirm", CALLWRIGHT_DIAL_COUNTRIES: "+1,+44", TWILIO_PHONE_NUMBER: "+15550009999", CALLWRIGHT_ALLOWED_NUMBERS: "+15550001111" };
   const now = Date.parse("2026-11-29T21:00:00Z");
   assert.equal(checkDial("+12125550123", { env, now }).ok, true);                 // US business
   assert.equal(checkDial("+442071234567", { env, now }).ok, true);                // UK hotel
@@ -139,7 +139,7 @@ test("default callback number is this provider's number (unless set, anonymous, 
   assert.equal(withDefaultCallback(job, env).principal.callback_number, "+15550009999");
   assert.equal(withDefaultCallback({ ...job, principal: { callback_number: "+15550002222" } }, env).principal.callback_number, "+15550002222");
   assert.equal(withDefaultCallback({ ...job, principal: { anonymous: true } }, env).principal.callback_number, undefined);
-  assert.equal(withDefaultCallback(job, { ...env, SPIKE_DEFAULT_CALLBACK: "0" }).principal?.callback_number, undefined);
+  assert.equal(withDefaultCallback(job, { ...env, CALLWRIGHT_DEFAULT_CALLBACK: "0" }).principal?.callback_number, undefined);
   const b = buildBrief(withDefaultCallback(job, env));
   assert.match(b.instructions, /\*\*\+15550009999\*\*/);   // prompt: "Only give the callback number **X** if they ask"
 });
@@ -235,13 +235,13 @@ test("inbound agent never claims the principal is or isn't available (owner test
   assert.match(i, /"I can't put you through, but I can\s+take a message"/);
 });
 
-test("UK accent line: only for +44 and only when SPIKE_LOCAL_ACCENT=1", async () => {
+test("UK accent line: only for +44 and only when CALLWRIGHT_LOCAL_ACCENT=1", async () => {
   const { localAccentLine, localTimeNote } = await import("../src/brief.mjs");
   const uk = { phone_number: "+442037471000" };
   assert.equal(localAccentLine(uk, {}), "");
-  assert.match(localAccentLine(uk, { SPIKE_LOCAL_ACCENT: "1" }), /British English accent/);
-  assert.equal(localAccentLine({ phone_number: "+15551234567" }, { SPIKE_LOCAL_ACCENT: "1" }), "");
-  assert.match(localTimeNote(uk, new Date(), { SPIKE_LOCAL_ACCENT: "1" }), /## Your accent/);
+  assert.match(localAccentLine(uk, { CALLWRIGHT_LOCAL_ACCENT: "1" }), /British English accent/);
+  assert.equal(localAccentLine({ phone_number: "+15551234567" }, { CALLWRIGHT_LOCAL_ACCENT: "1" }), "");
+  assert.match(localTimeNote(uk, new Date(), { CALLWRIGHT_LOCAL_ACCENT: "1" }), /## Your accent/);
   assert.doesNotMatch(localTimeNote(uk, new Date(), {}), /## Your accent/);
 });
 

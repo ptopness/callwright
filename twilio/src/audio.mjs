@@ -27,8 +27,8 @@ export function mulawRms(base64) {
 }
 
 // Speech threshold. Digital silence decodes to ~0-8; quiet speech is in the
-// hundreds or more. Tunable via SPIKE_SPEECH_RMS.
-export const SPEECH_RMS = Number(process.env.SPIKE_SPEECH_RMS || 300);
+// hundreds or more. Tunable via CALLWRIGHT_SPEECH_RMS.
+export const SPEECH_RMS = Number(process.env.CALLWRIGHT_SPEECH_RMS || 300);
 
 export function isSpeech(base64, threshold = SPEECH_RMS) {
   return mulawRms(base64) >= threshold;

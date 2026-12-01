@@ -146,6 +146,7 @@ if (-not $SkipRegistry) {
 Step "Release $Version complete"
 Write-Host @"
 Reminders (separate from npm/registry — do these if the change affects them):
-  - Hosted server:  flyctl deploy         (ships server-side code to virtuphil)
-  - Retell prompts: node update-prompt.js <agent_id> generic-prompt.md   (+ the .ja agent)
+  - GPT-Live + Twilio server: flyctl deploy --config twilio/fly.toml --dockerfile twilio/Dockerfile --ha=false .
+  - Retell server:            flyctl deploy         (ships server-side code to virtuphil)
+  - Retell prompts:           node update-prompt.js <agent_id> generic-prompt.md   (+ the .ja agent)
 "@ -ForegroundColor DarkGray

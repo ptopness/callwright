@@ -13,10 +13,10 @@ agents.json
 
 webhook/node_modules
 
-# GPT-Live spike: never ship its dependencies (installed in the image) or its
-# local call/text records (personal data; Fly keeps its own on a volume).
-spikes/**/node_modules
-spikes/**/results
+# Local call/text records from the Twilio server (personal data; Fly keeps its
+# own on a volume).
+results
+twilio/results
 .mcp.json
 job.*.json
 grounding.*.json

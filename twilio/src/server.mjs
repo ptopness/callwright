@@ -1,9 +1,10 @@
-// GPT-Live + Twilio spike server (issue #2). Not production code.
+#!/usr/bin/env node
+// Callwright server: GPT-Live + Twilio (the default provider).
 //
-//   npm start                     # inbound calls + inbound SMS + MCP at POST /mcp
-//   node src/server.mjs --call jobs/01-simple-inquiry.json --to +1555...   # also place one call
+//   callwright                    # inbound calls + inbound SMS + MCP at POST /mcp
+//   callwright --call twilio/jobs/01-simple-inquiry.json --to +1555...   # also place one call
 //
-// See README.md for setup and docs/gpt-live-spike-findings.md for results.
+// Setup: twilio/README.md. Test history: docs/gpt-live-spike-findings.md.
 import path from "node:path";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -17,13 +18,13 @@ import { SMS_DIR, listCalls } from "./store.mjs";
 
 const missing = missingEnv();
 if (missing.length) {
-  console.error(`Missing in .env: ${missing.join(", ")}. Run "npm run verify" and see README.md.`);
+  console.error(`Missing in .env: ${missing.join(", ")}. Run "callwright-verify" (or "npm run verify" in a clone); setup is in twilio/README.md.`);
   process.exit(2);
 }
 
-const logEvt = (evt, data) => console.log(`[spike] ${evt}`, JSON.stringify(data));
+const logEvt = (evt, data) => console.log(`[callwright] ${evt}`, JSON.stringify(data));
 const webhook = createWebhookSender(config.webhook, { log: logEvt });
-if (config.webhook.problem) console.log(`[spike] webhooks OFF: ${config.webhook.problem}`);
+if (config.webhook.problem) console.log(`[callwright] webhooks OFF: ${config.webhook.problem}`);
 
 const provider = await createGptLiveProvider(config, {
   onCallFinished: (record) => {
@@ -46,13 +47,13 @@ provider.fastify.get("/health", async () => ({ ok: true }));
 
 await provider.start();
 const d = config.twilio.publicDomain;
-console.log(`[spike] listening on :${config.port}`);
-console.log(`[spike]   voice webhook  https://${d}/twiml`);
-console.log(`[spike]   SMS webhook    ${smsUrl}`);
+console.log(`[callwright] listening on :${config.port}`);
+console.log(`[callwright]   voice webhook  https://${d}/twiml`);
+console.log(`[callwright]   SMS webhook    ${smsUrl}`);
 const mcpClients = [...new Set(Object.values(config.mcpTokens))];
-console.log(`[spike]   MCP endpoint   ${mcpClients.length ? `https://${d}/mcp  (token clients: ${mcpClients.join(", ")})` : `http://localhost:${config.port}/mcp  (local only; set SPIKE_MCP_TOKENS for remote)`}`);
-if (webhook.enabled) console.log(`[spike]   webhooks       ${config.webhook.urls.map((u) => new URL(u).host).join(", ")}`);
-if (!config.principalName) console.log("[spike]   note: no principal name set (SPIKE_PRINCIPAL_NAME or config.json); inbound agent says 'an AI assistant'");
+console.log(`[callwright]   MCP endpoint   ${mcpClients.length ? `https://${d}/mcp  (token clients: ${mcpClients.join(", ")})` : `http://localhost:${config.port}/mcp  (local only; set CALLWRIGHT_MCP_TOKENS for remote)`}`);
+if (webhook.enabled) console.log(`[callwright]   webhooks       ${config.webhook.urls.map((u) => new URL(u).host).join(", ")}`);
+if (!config.principalName) console.log("[callwright]   note: no principal name set (CALLWRIGHT_PRINCIPAL_NAME or config.json); inbound agent says 'an AI assistant'");
 
 // ---- optional one-off outbound call from the command line ----------------
 const { values: args } = parseArgs({
@@ -62,5 +63,5 @@ if (args.call) {
   assertDialAllowed(args.to, { history: listCalls({ limit: 200, direction: "outbound" }).map((r) => ({ to: r.to, startedAt: r.startedAt })) });
   const job = JSON.parse(readFileSync(path.resolve(args.call), "utf8"));
   const { call_id } = await provider.placeCall({ job, lang: args.lang, dialTo: args.to });
-  console.log(`[spike] placed ${call_id}`);
+  console.log(`[callwright] placed ${call_id}`);
 }

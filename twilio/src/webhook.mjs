@@ -1,7 +1,7 @@
 // Outbound webhooks (issue #5): push inbound texts and finished calls to a
 // client (e.g. an assistant's webhook routine) instead of it polling MCP.
 //
-// Off unless SPIKE_WEBHOOK_URL and SPIKE_WEBHOOK_SECRET are both set.
+// Off unless CALLWRIGHT_WEBHOOK_URL and CALLWRIGHT_WEBHOOK_SECRET are both set.
 // Each POST is signed:
 //   X-Callwright-Timestamp: <unix seconds>
 //   X-Callwright-Signature: hex(HMAC-SHA256(secret, `${timestamp}.${rawBody}`))
@@ -19,21 +19,21 @@ export const UNTRUSTED_NOTE =
 
 // env -> { urls, secret, enabled, problem }. Bad values disable the feature with a reason.
 export function parseWebhookConfig(env = process.env) {
-  const raw = String(env.SPIKE_WEBHOOK_URL || "").split(",").map((s) => s.trim()).filter(Boolean);
-  const secret = String(env.SPIKE_WEBHOOK_SECRET || "");
+  const raw = String(env.CALLWRIGHT_WEBHOOK_URL || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const secret = String(env.CALLWRIGHT_WEBHOOK_SECRET || "");
   if (!raw.length) return { urls: [], secret: "", enabled: false };
   const urls = [];
   for (const u of raw) {
     let parsed;
-    try { parsed = new URL(u); } catch { return { urls: [], secret: "", enabled: false, problem: "SPIKE_WEBHOOK_URL has an invalid URL" }; }
+    try { parsed = new URL(u); } catch { return { urls: [], secret: "", enabled: false, problem: "CALLWRIGHT_WEBHOOK_URL has an invalid URL" }; }
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
     if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && local)) {
-      return { urls: [], secret: "", enabled: false, problem: "SPIKE_WEBHOOK_URL must be https (http only for localhost)" };
+      return { urls: [], secret: "", enabled: false, problem: "CALLWRIGHT_WEBHOOK_URL must be https (http only for localhost)" };
     }
     urls.push(parsed.toString());
   }
   if (secret.length < MIN_SECRET_LENGTH) {
-    return { urls: [], secret: "", enabled: false, problem: `SPIKE_WEBHOOK_SECRET must be set (${MIN_SECRET_LENGTH}+ characters) when SPIKE_WEBHOOK_URL is set` };
+    return { urls: [], secret: "", enabled: false, problem: `CALLWRIGHT_WEBHOOK_SECRET must be set (${MIN_SECRET_LENGTH}+ characters) when CALLWRIGHT_WEBHOOK_URL is set` };
   }
   return { urls, secret, enabled: true };
 }
@@ -122,7 +122,7 @@ export function smsEvent(s, { includeBody }) {
     received_at: s.receivedAt,
     from: s.from || null,
     body: includeBody ? (s.body ?? "") : undefined,
-    body_hidden: includeBody ? undefined : "SMS reading is off (SPIKE_ENABLE_SMS_READ=1 to include text bodies).",
+    body_hidden: includeBody ? undefined : "SMS reading is off (CALLWRIGHT_ENABLE_SMS_READ=1 to include text bodies).",
     media_count: s.numMedia || 0,
     callback_for_call_id: s.relatedCallId || null,
   };
