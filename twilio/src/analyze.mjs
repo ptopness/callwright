@@ -109,7 +109,7 @@ export const INBOUND_SCHEMA = {
 };
 
 export async function analyzeInbound({ transcript, callerId, timezone, callback = null, endedAt = new Date(), apiKey = process.env.OPENAI_API_KEY, model }) {
-  const analysisModel = model || process.env.SPIKE_ANALYSIS_MODEL || "gpt-5.6-terra";
+  const analysisModel = model || process.env.CALLWRIGHT_ANALYSIS_MODEL || "gpt-5.6-terra";
   const text = transcriptToText(transcript);
   if (!text.trim()) return { message: null, note: "Empty transcript." };
   const localTime = new Intl.DateTimeFormat("en-US", {
@@ -176,7 +176,7 @@ export function transcriptToText(transcript) {
 }
 
 export async function analyzeCall({ transcript, vars, apiKey = process.env.OPENAI_API_KEY, model }) {
-  const analysisModel = model || process.env.SPIKE_ANALYSIS_MODEL || "gpt-5.6-terra";
+  const analysisModel = model || process.env.CALLWRIGHT_ANALYSIS_MODEL || "gpt-5.6-terra";
   const text = transcriptToText(transcript);
   if (!text.trim()) {
     const custom = { status: "failed", unmet_items: "Empty transcript (no conversation captured)." };

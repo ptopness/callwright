@@ -36,30 +36,30 @@ import {
 import { classifyAmd, voicemailInstruction, menuInstruction } from "./amd.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
 
-const HANGUP_DELAY_MS = Number(process.env.SPIKE_HANGUP_DELAY_MS || 2500);
+const HANGUP_DELAY_MS = Number(process.env.CALLWRIGHT_HANGUP_DELAY_MS || 2500);
 // 3 s: on test calls the callee hung up ~3 s after the last "bye"; 5 s was too slow.
-const HANGUP_SILENCE_MS = Number(process.env.SPIKE_HANGUP_SILENCE_MS || 3000);
-const SEGMENT_GAP_MS = Number(process.env.SPIKE_SEGMENT_GAP_MS || 700);
+const HANGUP_SILENCE_MS = Number(process.env.CALLWRIGHT_HANGUP_SILENCE_MS || 3000);
+const SEGMENT_GAP_MS = Number(process.env.CALLWRIGHT_SEGMENT_GAP_MS || 700);
 // Inbound: end if neither side has spoken for this long (caller left or line went quiet).
-const INBOUND_IDLE_MS = Number(process.env.SPIKE_INBOUND_IDLE_MS || 20000);
+const INBOUND_IDLE_MS = Number(process.env.CALLWRIGHT_INBOUND_IDLE_MS || 20000);
 // Hard cap for any call (outbound also has Twilio's timeLimit).
-const MAX_CALL_MS = Number(process.env.SPIKE_MAX_CALL_MS || 600000);
+const MAX_CALL_MS = Number(process.env.CALLWRIGHT_MAX_CALL_MS || 600000);
 // Voicemail: after the agent's message, hang up once it's been quiet this long.
-const VOICEMAIL_DONE_SILENCE_MS = Number(process.env.SPIKE_VOICEMAIL_DONE_SILENCE_MS || 3000);
+const VOICEMAIL_DONE_SILENCE_MS = Number(process.env.CALLWRIGHT_VOICEMAIL_DONE_SILENCE_MS || 3000);
 const VOICEMAIL_MAX_MS = 60000;
 // Outbound dead air after answer: "Hello?" after the first, hang up at the second if they never spoke.
-const OUTBOUND_HELLO_MS = Number(process.env.SPIKE_OUTBOUND_HELLO_MS || 4000);
-const OUTBOUND_SILENT_MS = Number(process.env.SPIKE_OUTBOUND_SILENT_MS || 20000);
+const OUTBOUND_HELLO_MS = Number(process.env.CALLWRIGHT_OUTBOUND_HELLO_MS || 4000);
+const OUTBOUND_SILENT_MS = Number(process.env.CALLWRIGHT_OUTBOUND_SILENT_MS || 20000);
 // Save the agent's own audio (never the other party's) to results/audio/<callSid>.wav.
-const RECORD_AGENT_AUDIO = process.env.SPIKE_RECORD_AGENT_AUDIO === "1";
-// Owner test calls only: also record the other side when it's a number in SPIKE_ALLOWED_NUMBERS.
-const RECORD_OWNER_CALLS = process.env.SPIKE_RECORD_OWNER_CALLS === "1";
+const RECORD_AGENT_AUDIO = process.env.CALLWRIGHT_RECORD_AGENT_AUDIO === "1";
+// Owner test calls only: also record the other side when it's a number in CALLWRIGHT_ALLOWED_NUMBERS.
+const RECORD_OWNER_CALLS = process.env.CALLWRIGHT_RECORD_OWNER_CALLS === "1";
 // Inbound: pause this long after the media session starts before greeting.
-const INBOUND_GREET_DELAY_MS = Number(process.env.SPIKE_INBOUND_GREET_DELAY_MS ?? 1000);
+const INBOUND_GREET_DELAY_MS = Number(process.env.CALLWRIGHT_INBOUND_GREET_DELAY_MS ?? 1000);
 const GREETING_MARK = "greeting";
 // Caller loudness that counts as speech for the audio talk-over measure (phone lines are noisier
 // than the agent's clean audio). Each record logs the caller's loudness spread to tune this.
-const CALLER_SPEECH_RMS = Number(process.env.SPIKE_CALLER_SPEECH_RMS || 500);
+const CALLER_SPEECH_RMS = Number(process.env.CALLWRIGHT_CALLER_SPEECH_RMS || 500);
 
 // onCallFinished(record): runs once per call after its record is saved (e.g. the webhook push).
 export async function createGptLiveProvider(config, { log = console.log, onCallFinished = null } = {}) {
@@ -70,7 +70,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   function note(evt, data = {}) {
     const e = { t: new Date().toISOString(), evt, ...data };
     if (active) active.events.push(e);
-    log(`[spike] ${evt}`, Object.keys(data).length ? JSON.stringify(data) : "");
+    log(`[callwright] ${evt}`, Object.keys(data).length ? JSON.stringify(data) : "");
   }
 
   // ---- latency probe + hang-up watcher (see findings doc) --------------
@@ -412,9 +412,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       relatedCallId: call.callback?.callId || null,   // inbound callback -> the outbound call it answers
     };
     try { record.agentAudio = saveAgentAudio(RESULTS_DIR, call.callSid, call.recorder) || undefined; }
-    catch (err) { log(`[spike] agent audio not saved: ${err.message}`); }
+    catch (err) { log(`[callwright] agent audio not saved: ${err.message}`); }
     try { record.bothSidesAudio = saveBothSides(RESULTS_DIR, call.callSid, call.recorder, call.callerRecorder) || undefined; }
-    catch (err) { log(`[spike] two-sided audio not saved: ${err.message}`); }
+    catch (err) { log(`[callwright] two-sided audio not saved: ${err.message}`); }
     try {
       if (call.direction === "inbound") {
         record.inbound_message = await analyzeInbound({ transcript, callerId: call.callerId, timezone: config.timezone, callback: call.callback || null });
@@ -425,7 +425,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       record.analysis = { error: String(err.message || err) };
     }
     const file = saveCall(record);
-    log(`[spike] result written: ${file}`);
+    log(`[callwright] result written: ${file}`);
     if (onCallFinished) { try { onCallFinished(record); } catch { /* never affect call handling */ } }
     if (active && active.callSid === call.callSid) active = null;
     pendingBySid.delete(call.callSid);

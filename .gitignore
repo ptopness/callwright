@@ -20,6 +20,10 @@ grounding.*.json
 !examples/
 !examples/**
 
+# Call/text records from the Twilio server (personal data)
+results/
+twilio/results/
+
 # OS / editor
 temp/
 .DS_Store

@@ -2,13 +2,20 @@
   "name": "callwright",
   "version": "1.0.4",
   "mcpName": "com.topness/callwright",
-  "description": "A voice agent that places phone calls (reservations, appointments, inquiries) on your behalf, shaped by LLM direction + grounding. Runs fire-and-forget on Retell; an MCP server lets an LLM shape the grounding before each call.",
-  "main": "server.js",
+  "description": "A voice agent that places and answers phone calls on your behalf (reservations, appointments, inquiries). Runs on OpenAI GPT-Live over your own Twilio number by default, with Retell as an alternative; an MCP server lets your assistant shape and place each call.",
+  "main": "twilio/src/server.mjs",
   "bin": {
-    "callwright": "server.js",
+    "callwright": "twilio/src/server.mjs",
+    "callwright-verify": "twilio/src/verify.mjs",
+    "callwright-retell": "server.js",
     "callwright-init": "init.js"
   },
   "files": [
+    "twilio/src/",
+    "twilio/jobs/",
+    "twilio/README.md",
+    "twilio/Dockerfile",
+    "twilio/fly.toml",
     "server.js",
     "init.js",
     "dispatch-core.js",
@@ -44,7 +51,9 @@
     "LICENSE"
   ],
   "scripts": {
-    "start": "node server.js",
+    "start": "node twilio/src/server.mjs",
+    "verify": "node twilio/src/verify.mjs",
+    "start:retell": "node server.js",
     "init": "node init.js",
     "status": "node init.js status",
     "test": "node --test"
@@ -52,9 +61,12 @@
   "keywords": [
     "mcp",
     "model-context-protocol",
-    "retell",
     "voice-agent",
-    "phone-calls"
+    "phone-calls",
+    "twilio",
+    "openai",
+    "gpt-live",
+    "retell"
   ],
   "author": "topness",
   "license": "ISC",
@@ -67,14 +79,18 @@
     "url": "https://github.com/ptopness/callwright/issues"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.13"
   },
   "type": "commonjs",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
+    "dotenv": "^18.0.10",
     "express": "^4.21.0",
-    "retell-sdk": "^4.66.0"
+    "retell-sdk": "^4.66.0",
+    "twilio": "^5.13.1",
+    "twilio-agent-connect": "^2.6.0",
+    "zod": "^4.6.7"
   }
 }

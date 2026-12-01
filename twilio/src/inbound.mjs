@@ -1,6 +1,6 @@
 // Inbound callback agent (issue #2 §3.6): a call TO the number reaches an agent
 // that takes a message. Generic: who it works for comes from config
-// (SPIKE_PRINCIPAL_NAME or config.json principal.name), never hardcoded.
+// (CALLWRIGHT_PRINCIPAL_NAME or config.json principal.name), never hardcoded.
 
 // How the agent refers to the person it works for.
 export function principalLabel(name) {

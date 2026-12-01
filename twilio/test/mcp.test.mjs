@@ -7,8 +7,8 @@ import path from "node:path";
 
 // Isolated results dir + allowlist BEFORE importing modules that read them.
 const dir = mkdtempSync(path.join(tmpdir(), "mcp-"));
-process.env.SPIKE_RESULTS_DIR = dir;
-process.env.SPIKE_ALLOWED_NUMBERS = "+15550001111";
+process.env.CALLWRIGHT_RESULTS_DIR = dir;
+process.env.CALLWRIGHT_ALLOWED_NUMBERS = "+15550001111";
 process.env.TWILIO_PHONE_NUMBER = "+15550009999";
 
 const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
@@ -58,7 +58,7 @@ test("per-assistant tokens: header or ?key=, each tagged with its client", async
   const { parseMcpTokens } = await import("../src/tokens.mjs");
   const { mcpAuthClient } = await import("../src/mcp.mjs");
   const claudeTok = "c".repeat(30), grokTok = "g".repeat(30);
-  const map = parseMcpTokens({ SPIKE_MCP_TOKENS: `claude:${claudeTok},grok:${grokTok},bad:short` });
+  const map = parseMcpTokens({ CALLWRIGHT_MCP_TOKENS: `claude:${claudeTok},grok:${grokTok},bad:short` });
   assert.deepEqual(Object.values(map).sort(), ["claude", "grok"]);           // "short" token rejected
   const via = (h, q) => mcpAuthClient({ headers: h, query: q || {}, ip: "203.0.113.9" }, map);
   assert.equal(via({ authorization: `Bearer ${claudeTok}` }), "claude");
@@ -67,7 +67,7 @@ test("per-assistant tokens: header or ?key=, each tagged with its client", async
   assert.equal(via({ authorization: "Bearer nope-not-a-real-token-xxxxxx" }), null);
   assert.equal(via({}), null);
   // Revoking one assistant leaves the other working.
-  const onlyGrok = parseMcpTokens({ SPIKE_MCP_TOKENS: `grok:${grokTok}` });
+  const onlyGrok = parseMcpTokens({ CALLWRIGHT_MCP_TOKENS: `grok:${grokTok}` });
   assert.equal(mcpAuthClient({ headers: { authorization: `Bearer ${claudeTok}` } }, onlyGrok), null);
   assert.equal(mcpAuthClient({ headers: { authorization: `Bearer ${grokTok}` } }, onlyGrok), "grok");
 });

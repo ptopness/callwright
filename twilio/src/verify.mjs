@@ -1,4 +1,5 @@
-// npm run verify — check everything a first call needs, without placing one.
+#!/usr/bin/env node
+// callwright-verify (npm run verify) — check everything a first call needs, without placing one.
 // Prints pass/fail per check and never prints secrets.
 //   --billing   also make one tiny paid OpenAI request (well under a cent) to
 //               confirm the account has credit (an empty balance silently drops calls).
@@ -72,16 +73,16 @@ async function main() {
   // Public URL reaches this server (only if it's running).
   try {
     const r = await fetch(`https://${t.publicDomain}/sms`, { method: "POST", body: "probe=1", headers: { "content-type": "application/x-www-form-urlencoded" } });
-    check("Public URL reaches the spike server", r.status === 403, r.status === 403 ? "unsigned probe rejected, as expected" : `HTTP ${r.status} (is "npm start" and the tunnel running?)`);
-  } catch (e) { check("Public URL reaches the spike server", false, `${e.message} (is "npm start" and the tunnel running?)`); }
+    check("Public URL reaches the Callwright server", r.status === 403, r.status === 403 ? "unsigned probe rejected, as expected" : `HTTP ${r.status} (is "npm start" and the tunnel running?)`);
+  } catch (e) { check("Public URL reaches the Callwright server", false, `${e.message} (is "npm start" and the tunnel running?)`); }
 
   const p = dialPolicy();
   if (p.mode === "confirm") {
     check("Dial policy", true, `confirm — any number in ${p.countries.join(", ")} after the user confirms; cap ${p.maxPerHour}/hour, ${p.cooldownMin} min same-number cooldown`);
   } else {
-    check("Dial policy (allowlist)", p.allowed.length > 0, p.allowed.length ? `${p.allowed.length} allowed number(s)` : "SPIKE_ALLOWED_NUMBERS is empty — outbound calls are disabled", { optional: true });
+    check("Dial policy (allowlist)", p.allowed.length > 0, p.allowed.length ? `${p.allowed.length} allowed number(s)` : "CALLWRIGHT_ALLOWED_NUMBERS is empty — outbound calls are disabled", { optional: true });
   }
-  check("Principal name set (inbound greeting)", Boolean(config.principalName), config.principalName ? "" : "set SPIKE_PRINCIPAL_NAME or config.json principal.name; otherwise it says 'an AI assistant'", { optional: true });
+  check("Principal name set (inbound greeting)", Boolean(config.principalName), config.principalName ? "" : "set CALLWRIGHT_PRINCIPAL_NAME or config.json principal.name; otherwise it says 'an AI assistant'", { optional: true });
 }
 
 await main();
