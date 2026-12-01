@@ -16,15 +16,15 @@ test("keeps the npm package name unchanged", () => {
   assert.strictEqual(packageJson.name, "callwright");
 });
 
-test("points package metadata at the renamed GitHub repository", () => {
-  assert.strictEqual(packageJson.repository.url, "git+https://github.com/topness/callwright.git");
-  assert.strictEqual(packageJson.homepage, "https://github.com/topness/callwright#readme");
-  assert.strictEqual(packageJson.bugs.url, "https://github.com/topness/callwright/issues");
+test("points package metadata at the ptopness GitHub repository", () => {
+  assert.strictEqual(packageJson.repository.url, "git+https://github.com/ptopness/callwright.git");
+  assert.strictEqual(packageJson.homepage, "https://github.com/ptopness/callwright#readme");
+  assert.strictEqual(packageJson.bugs.url, "https://github.com/ptopness/callwright/issues");
   assert.strictEqual(packageJson.author, "topness");
 });
 
-test("points registry metadata at the renamed GitHub repository", () => {
-  assert.strictEqual(serverJson.repository.url, "https://github.com/topness/callwright");
+test("points registry metadata at the ptopness GitHub repository", () => {
+  assert.strictEqual(serverJson.repository.url, "https://github.com/ptopness/callwright");
 });
 
 test("uses DNS authentication for the topness.com registry namespace", () => {

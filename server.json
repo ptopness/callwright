@@ -4,7 +4,7 @@
   "description": "Self-hosted MCP voice agent that places phone calls on your behalf via Retell.",
   "version": "1.0.4",
   "repository": {
-    "url": "https://github.com/topness/callwright",
+    "url": "https://github.com/ptopness/callwright",
     "source": "github"
   },
   "packages": [

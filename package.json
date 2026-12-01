@@ -60,11 +60,11 @@
   "license": "ISC",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/topness/callwright.git"
+    "url": "git+https://github.com/ptopness/callwright.git"
   },
-  "homepage": "https://github.com/topness/callwright#readme",
+  "homepage": "https://github.com/ptopness/callwright#readme",
   "bugs": {
-    "url": "https://github.com/topness/callwright/issues"
+    "url": "https://github.com/ptopness/callwright/issues"
   },
   "engines": {
     "node": ">=18"
