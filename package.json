@@ -1,6 +1,6 @@
 {
   "name": "callwright",
-  "version": "1.0.4",
+  "version": "2.0.0",
   "mcpName": "com.topness/callwright",
   "description": "A voice agent that places and answers phone calls on your behalf (reservations, appointments, inquiries). Runs on OpenAI GPT-Live over your own Twilio number by default, with Retell as an alternative; an MCP server lets your assistant shape and place each call.",
   "main": "twilio/src/server.mjs",
