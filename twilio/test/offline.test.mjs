@@ -209,6 +209,16 @@ test("brief tells the agent to let them finish (talk-over experiment)", () => {
   assert.match(b.instructions, /talking over the end of their\s+sentence is not/);
 });
 
+test("outbound agent stays on task, even after goodbye (joke request, CA70f0b6)", () => {
+  const b = buildBrief(job);
+  assert.match(b.instructions, /## Stay on this call's task/);
+  assert.match(b.instructions, /a joke/);
+  assert.match(b.instructions, /after your goodbye too/);
+  assert.match(b.instructions, /Switching language when\s+they ask is fine/);
+  const de = buildBrief(job, { speak: "de" });
+  assert.match(de.instructions, /## Stay on this call's task/);
+});
+
 test("inbound agent stays on task and re-greets briefly (red-team call, 2026-11-30)", () => {
   const i = inboundInstructions("Phil");
   assert.match(i, /Stay on task: you ONLY take messages/);
