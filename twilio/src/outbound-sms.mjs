@@ -158,8 +158,11 @@ export function formatOutboundSms(body) {
 
 function hasPhone(text) {
   return PHONE_RES.some((re) => {
-    const match = re.exec(text);
-    return Boolean(match) && match[0].replace(/\D/g, "").length >= 7;
+    const global = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+    for (const match of text.matchAll(global)) {
+      if (match[0].replace(/\D/g, "").length >= 7) return true;
+    }
+    return false;
   });
 }
 

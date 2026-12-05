@@ -168,6 +168,7 @@ test("links and phone numbers are rejected and nothing is sent", async () => {
     ["ring +44 20 7946 0958", "phone_number"],
     ["call (020) 7946 0958", "phone_number"],
     ["dial +49 (30) 12345678", "phone_number"],
+    ["Temperature is +12. Please call +44 20 7946 0958", "phone_number"],
     ["local 555-0199", "phone_number"],
     ["ref 5550001234", "phone_number"],
   ];
@@ -181,6 +182,7 @@ test("links and phone numbers are rejected and nothing is sent", async () => {
     rmSync(ctx.box.dir, { recursive: true });
   }
   assert.deepEqual(findBlockedContent("Dinner is at 7. See you Sunday."), []);
+  assert.deepEqual(findBlockedContent("Temperature is +12."), []);
   assert.deepEqual(findBlockedContent(`${PREFIX}Dinner is at 7. ${SMS_STOP_LINE}`), []);
 });
 
