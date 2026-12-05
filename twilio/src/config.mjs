@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
 import { REPO_ROOT } from "./brief.mjs";
-import { parseSmsAllowlist } from "./outbound-sms.mjs";
+import { parseSmsAllowlist } from "./sms-allowlist.mjs";
 import { parseMcpTokens } from "./tokens.mjs";
 import { parseWebhookConfig } from "./webhook.mjs";
 

@@ -2,6 +2,7 @@
 // No network. The Twilio client is a fake; nothing is sent.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -93,6 +94,8 @@ test("format adds the program name and STOP line once", () => {
   assert.equal(formatOutboundSms(`${SMS_PROGRAM_NAME}: Already named`), `${SMS_PROGRAM_NAME}: Already named. ${SMS_STOP_LINE}`);
   assert.equal(formatOutboundSms("See you. Reply STOP to opt out."), `${PREFIX}See you. Reply STOP to opt out.`);
   assert.equal(formatOutboundSms("phil topness personal assistant: hi"), `phil topness personal assistant: hi. ${SMS_STOP_LINE}`);
+  assert.equal(formatOutboundSms("Please stop by at 7"), `${PREFIX}Please stop by at 7. ${SMS_STOP_LINE}`);
+  assert.equal(formatOutboundSms("Stop & Shop opens at 9"), `${PREFIX}Stop & Shop opens at 9. ${SMS_STOP_LINE}`);
 });
 
 test("allowlist parsing keeps canonical E.164 only", () => {
@@ -157,8 +160,12 @@ test("links and phone numbers are rejected and nothing is sent", async () => {
     ["www.example.com", "url"],
     ["write me at ada@example.com", "url"],
     ["the site is example.com", "url"],
+    ["hours at example.de/hours", "url"],
+    ["see example.xyz", "url"],
     ["call (555) 010-0199", "phone_number"],
+    ["call (555)010-0199", "phone_number"],
     ["text +1 555 000 2222", "phone_number"],
+    ["ring +44 20 7946 0958", "phone_number"],
     ["ref 5550001234", "phone_number"],
   ];
   for (const [body, kind] of cases) {
@@ -378,6 +385,79 @@ test("place_call keeps text-when-done on the job and does not send during the dr
   assert.match(warned.read_back, /Notify note:/);
   assert.match(warned.notify_warning, /Outbound SMS is off/);
   rmSync(box.dir, { recursive: true });
+});
+
+test("a broken consent file blocks sends and a failed STOP is retried", async () => {
+  const ctx = baseSend();
+  const broken = "{";
+  writeFileSync(ctx.opts.consentFile, broken);
+  const blocked = await ctx.send();
+  assert.equal(blocked.reason, "consent_unreadable");
+  assert.equal(ctx.sent.length, 0);
+  assert.equal(readFileSync(ctx.opts.consentFile, "utf8"), broken);
+
+  const app = Fastify();
+  await app.register(formbody);
+  const auth = "test-auth-token-not-real";
+  const domain = "spike.example.test";
+  const logs = [];
+  registerSmsRoute(app, {
+    authToken: auth, publicDomain: domain, dir: ctx.box.dir, consentFile: ctx.opts.consentFile,
+    findRelated: () => null, log: (evt) => logs.push(evt),
+  });
+  await app.ready();
+  const params = { MessageSid: "SMopt2", From: TO, To: "+15550009999", Body: "STOP", NumMedia: "0" };
+  const signature = twilio.getExpectedTwilioSignature(auth, `https://${domain}${SMS_PATH}`, params);
+  const res = await app.inject({
+    method: "POST", url: SMS_PATH, payload: new URLSearchParams(params).toString(),
+    headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": signature },
+  });
+  assert.equal(res.statusCode, 500);
+  assert.equal(readFileSync(ctx.opts.consentFile, "utf8"), broken);
+  assert.ok(logs.includes("sms.consent_failed"));
+  await app.close();
+  rmSync(ctx.box.dir, { recursive: true });
+});
+
+test("a failed send does not erase the next day's segment count", async () => {
+  const ctx = baseSend();
+  const failed = await ctx.send({
+    now: new Date("2026-12-05T23:59:59Z"),
+    client: {
+      messages: {
+        create: async () => {
+          writeFileSync(ctx.opts.consentFile, JSON.stringify({ optedOut: {}, daily: { date: "2026-12-06", segments: 4 } }));
+          throw new Error("network");
+        },
+      },
+    },
+  });
+  assert.equal(failed.reason, "send_failed");
+  const saved = JSON.parse(readFileSync(ctx.opts.consentFile, "utf8"));
+  assert.equal(saved.daily.date, "2026-12-06");
+  assert.equal(saved.daily.segments, 4);
+  rmSync(ctx.box.dir, { recursive: true });
+});
+
+test("CALLWRIGHT_RESULTS_DIR from .env is applied before the store is created", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "dotenv-sms-"));
+  const results = path.join(dir, "from-dotenv");
+  writeFileSync(path.join(dir, ".env"), `CALLWRIGHT_RESULTS_DIR=${results}\n`);
+  const script = `
+    import { config } from ${JSON.stringify(path.resolve("twilio/src/config.mjs"))};
+    import { RESULTS_DIR } from ${JSON.stringify(path.resolve("twilio/src/store.mjs"))};
+    if (!config || RESULTS_DIR !== ${JSON.stringify(results)}) {
+      console.error(RESULTS_DIR);
+      process.exit(1);
+    }
+  `;
+  const env = { ...process.env };
+  delete env.CALLWRIGHT_RESULTS_DIR;
+  delete env.CALLWRIGHT_DATA_DIR;
+  delete env.DATA_DIR;
+  const res = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: dir, env, encoding: "utf8" });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  rmSync(dir, { recursive: true });
 });
 
 test("outbound SMS status treats a missing or malformed Messaging Service SID as unset", () => {

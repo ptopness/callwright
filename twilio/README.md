@@ -234,7 +234,7 @@ Turn sends on only after the campaign is approved:
 flyctl secrets set CALLWRIGHT_ENABLE_OUTBOUND_SMS=1 --app callwright-gptlive
 ```
 
-Keep the Messaging Service's inbound setting on "defer to sender's webhook" so STOP and START still arrive at `https://<your-app>.fly.dev/sms`. The server records a whole-message STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, or QUIT and refuses later sends to that number. START or UNSTOP clears it. Twilio also enforces STOP at the carrier. Opt-outs are stored in `<CALLWRIGHT_RESULTS_DIR>/sms-consent.json` (`/data/results/sms-consent.json` on Fly), next to the call records.
+Keep the Messaging Service's inbound setting on "defer to sender's webhook" so STOP and START still arrive at `https://<your-app>.fly.dev/sms`. The server records a whole-message STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, or QUIT and refuses later sends to that number. START or UNSTOP clears it. Twilio also enforces STOP at the carrier. Opt-outs are stored in `<CALLWRIGHT_RESULTS_DIR>/sms-consent.json` (`/data/results/sms-consent.json` on Fly), next to the call records. A missing file starts empty. If that file exists but cannot be read, sends stop and a STOP webhook answers 500 so Twilio retries it. The opt-out line is added unless the text already contains a reply-STOP opt-out instruction.
 
 `send_sms` takes `to` and `body`. `place_call` accepts the existing `notify: { sms: true, to }` ("text me when it's done"). The text is sent after the call is saved, and only when outbound SMS is on, the number is allowlisted, and it is not the business that was just called. A dry run shows the notify line and does not send.
 

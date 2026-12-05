@@ -11,7 +11,10 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import twilio from "twilio";
+import { normalizeE164, parseSmsAllowlist } from "./sms-allowlist.mjs";
 import { RESULTS_DIR, maskNumber, sameNumber } from "./store.mjs";
+
+export { normalizeE164, parseSmsAllowlist };
 
 export const SMS_PROGRAM_NAME = "Phil Topness Personal Assistant";
 export const SMS_STOP_LINE = "Reply STOP to opt out.";
@@ -19,17 +22,26 @@ export const SMS_SEGMENT_INTERVAL_MS = 1000;
 export const SMS_DAILY_SEGMENT_CAP = 3000;
 export const SMS_MAX_BODY_LENGTH = 1600;
 
-const E164 = /^\+[1-9]\d{6,14}$/;
 const MG_SID = /^MG[0-9a-fA-F]{32}$/;
+
+export class SmsConsentError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "SmsConsentError";
+    this.code = "consent_unreadable";
+  }
+}
 
 // Whole-message keywords only, matching carrier STOP/START handling.
 const OPT_OUT_WORDS = new Set(["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT"]);
 const OPT_IN_WORDS = new Set(["START", "UNSTOP"]);
 
-const URL_RE = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b|\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|co|gov|edu|us|uk|info|biz|me|ai|ly|link|app|dev|cloud)\b/i;
+// Any domain shape, not a fixed suffix list: example.de/hours and example.xyz count.
+const URL_RE = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b|\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?/i;
 const PHONE_RES = [
-  /\+\d{8,15}/,
-  /(?:\+?1[\s.-]*)?(?:\(\d{3}\)|\b\d{3})[\s.-]+\d{3}[\s.-]+\d{4}\b/,
+  /\+\d(?:[\s.-]*\d){7,14}\b/,
+  /\(\d{3}\)[\s.-]*\d{3}[\s.-]*\d{4}\b/,
+  /\b\d{3}[\s.-]\d{3}[\s.-]\d{4}\b/,
   /\b\d{10,15}\b/,
 ];
 
@@ -40,22 +52,6 @@ const GSM7 = new Set(GSM7_CHARS);
 
 export function smsConsentPath(file) {
   return file || path.join(RESULTS_DIR, "sms-consent.json");
-}
-
-export function normalizeE164(raw) {
-  const trimmed = String(raw ?? "").trim();
-  if (!trimmed.startsWith("+")) return null;
-  const n = `+${trimmed.slice(1).replace(/\D/g, "")}`;
-  return E164.test(n) ? n : null;
-}
-
-export function parseSmsAllowlist(value) {
-  const out = [];
-  for (const part of String(value ?? "").split(",")) {
-    const n = normalizeE164(part);
-    if (n && !out.includes(n)) out.push(n);
-  }
-  return out;
 }
 
 function canonicalAllowlist(allowlist) {
@@ -82,21 +78,32 @@ function emptyState() {
 }
 
 function loadState(file) {
+  const p = smsConsentPath(file);
+  let raw;
   try {
-    const raw = JSON.parse(readFileSync(smsConsentPath(file), "utf8"));
-    return {
-      optedOut: raw?.optedOut && typeof raw.optedOut === "object" ? raw.optedOut : {},
-      daily: raw?.daily && typeof raw.daily === "object" ? { date: String(raw.daily.date || ""), segments: Number(raw.daily.segments) || 0 } : { date: "", segments: 0 },
-    };
-  } catch {
-    return emptyState();
+    raw = readFileSync(p, "utf8");
+  } catch (err) {
+    if (err?.code === "ENOENT") return emptyState();
+    throw new SmsConsentError("SMS consent state could not be read.");
   }
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch { throw new SmsConsentError("SMS consent state is not valid JSON."); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new SmsConsentError("SMS consent state is not valid JSON.");
+  const optedOut = parsed.optedOut ?? {};
+  const daily = parsed.daily ?? { date: "", segments: 0 };
+  if (typeof optedOut !== "object" || Array.isArray(optedOut)) throw new SmsConsentError("SMS consent state is not valid JSON.");
+  if (typeof daily !== "object" || Array.isArray(daily)) throw new SmsConsentError("SMS consent state is not valid JSON.");
+  return { optedOut, daily: { date: String(daily.date || ""), segments: Number(daily.segments) || 0 } };
 }
 
 function saveState(file, data) {
   const p = smsConsentPath(file);
-  mkdirSync(path.dirname(p), { recursive: true });
-  writeFileSync(p, JSON.stringify(data, null, 2));
+  try {
+    mkdirSync(path.dirname(p), { recursive: true });
+    writeFileSync(p, JSON.stringify(data, null, 2));
+  } catch {
+    throw new SmsConsentError("SMS consent state could not be written.");
+  }
 }
 
 export function applySmsConsent(from, classified, { file, now = new Date() } = {}) {
@@ -121,7 +128,8 @@ export function formatOutboundSms(body) {
   if (!text.toLowerCase().startsWith(SMS_PROGRAM_NAME.toLowerCase())) {
     text = `${SMS_PROGRAM_NAME}: ${text}`;
   }
-  if (!/\bstop\b/i.test(text)) {
+  // Only a real opt-out instruction suppresses the footer. "stop by" or "Stop & Shop" still gets it.
+  if (!/\breply\s+stop\b[\s\S]{0,40}\bopt[-\s]?out\b/i.test(text)) {
     const sep = /[.!?]$/.test(text) ? " " : ". ";
     text = `${text}${sep}${SMS_STOP_LINE}`;
   }
@@ -169,12 +177,17 @@ function asDate(now) {
 function adjustDaily(file, delta, now) {
   const data = loadState(file);
   const date = now.toISOString().slice(0, 10);
+  if (delta < 0 && data.daily.date !== date) return { ok: true, segments: data.daily.segments };
   if (data.daily.date !== date) data.daily = { date, segments: 0 };
   const next = data.daily.segments + delta;
   if (delta > 0 && next > SMS_DAILY_SEGMENT_CAP) return { ok: false, segments: data.daily.segments };
   data.daily.segments = Math.max(0, next);
   saveState(file, data);
   return { ok: true, segments: data.daily.segments };
+}
+
+function consentBlock(err) {
+  return err?.code === "consent_unreadable" ? { ok: false, reason: "consent_unreadable" } : null;
 }
 
 function safeError(err, secrets) {
@@ -219,7 +232,13 @@ export async function sendOutboundSms({
 
   const allowed = canonicalAllowlist(allowlist);
   if (!allowed.includes(dest)) return { ok: false, reason: "not_allowlisted" };
-  if (isOptedOut(dest, { file: consentFile })) return { ok: false, reason: "opted_out" };
+  try {
+    if (isOptedOut(dest, { file: consentFile })) return { ok: false, reason: "opted_out" };
+  } catch (err) {
+    const blocked = consentBlock(err);
+    if (blocked) return blocked;
+    throw err;
+  }
 
   const text = String(body ?? "").trim();
   if (!text) return { ok: false, reason: "empty_body" };
@@ -234,17 +253,27 @@ export async function sendOutboundSms({
 
   const segments = countSegments(formatted);
   const at = asDate(now);
-  const daily = adjustDaily(consentFile, segments, at);
+  let daily;
+  try { daily = adjustDaily(consentFile, segments, at); }
+  catch (err) {
+    const blocked = consentBlock(err);
+    if (blocked) return blocked;
+    throw err;
+  }
   if (!daily.ok) return { ok: false, reason: "daily_cap", segments };
 
+  const releaseDaily = () => {
+    try { adjustDaily(consentFile, -segments, at); } catch { /* leave the newer day's count alone */ }
+  };
+
   if (!limiter.tryAcquire(segments, at.getTime())) {
-    adjustDaily(consentFile, -segments, at);
+    releaseDaily();
     return { ok: false, reason: "rate_limited", segments };
   }
 
   const tw = client || createClient();
   if (!tw?.messages?.create) {
-    adjustDaily(consentFile, -segments, at);
+    releaseDaily();
     return { ok: false, reason: "no_twilio_credentials" };
   }
 
@@ -262,7 +291,7 @@ export async function sendOutboundSms({
       message_sid: message?.sid || null,
     };
   } catch (err) {
-    adjustDaily(consentFile, -segments, at);
+    releaseDaily();
     const error = safeError(err, credentialSecrets());
     const hint = /30034|a2p|campaign|unregistered/i.test(error)
       ? "The carrier has not approved this messaging campaign yet. Texts fail until it is approved."
@@ -307,10 +336,18 @@ export function planCallNotify(notify, {
     warning = "That number is not on CALLWRIGHT_SMS_ALLOWLIST, so no text will be sent.";
   } else if (!MG_SID.test(String(messagingServiceSid || "").trim())) {
     warning = "TWILIO_MESSAGING_SERVICE_SID is not set to a Messaging Service SID, so no text will be sent.";
-  } else if (isOptedOut(normalized, { file: consentFile })) {
-    warning = "That number opted out (STOP). They can text START to re-enable. No text will be sent.";
-  } else if (dialTo && businessNumber && sameNumber(dialTo, businessNumber) && sameNumber(dialTo, normalized)) {
-    warning = "That number is the business being called, so no text will be sent.";
+  } else {
+    try {
+      if (isOptedOut(normalized, { file: consentFile })) {
+        warning = "That number opted out (STOP). They can text START to re-enable. No text will be sent.";
+      }
+    } catch (err) {
+      if (err?.code !== "consent_unreadable") throw err;
+      warning = "SMS consent state could not be read, so no text will be sent.";
+    }
+    if (!warning && dialTo && businessNumber && sameNumber(dialTo, businessNumber) && sameNumber(dialTo, normalized)) {
+      warning = "That number is the business being called, so no text will be sent.";
+    }
   }
   return { notify: { sms: true, to: normalized || explicit }, warning };
 }

@@ -44,11 +44,14 @@ export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callba
     try { record.relatedCallId = findRelated(record.from, { days: callbackWindowDays })?.callSid || null; } catch { /* store unreadable: leave unlinked */ }
     const keyword = classifySmsKeyword(record.body);
     if (keyword && record.from) {
-      record.consent = keyword.kind;
       try {
         applySmsConsent(record.from, keyword, { file: consentFile });
+        record.consent = keyword.kind;
         log("sms.consent", { keyword: keyword.kind, from: maskNumber(record.from) });
-      } catch { /* consent store unreadable: still accept the text */ }
+      } catch {
+        log("sms.consent_failed", { keyword: keyword.kind, from: maskNumber(record.from) });
+        return reply.code(500).type("text/plain").send("Consent not recorded");
+      }
     }
     mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `${record.receivedAt.replace(/[:.]/g, "-")}_${record.messageSid || "nosid"}.json`);
