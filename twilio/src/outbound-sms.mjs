@@ -80,7 +80,7 @@ export function classifySmsKeyword(body) {
 }
 
 function emptyState() {
-  return { optedOut: {}, daily: { date: "", segments: 0 }, seenSids: {}, latest: {} };
+  return { optedOut: {}, daily: { date: "", segments: 0 }, seenSids: {}, latest: {}, lastInbound: {} };
 }
 
 function loadState(file) {
@@ -99,10 +99,12 @@ function loadState(file) {
   const daily = parsed.daily ?? { date: "", segments: 0 };
   const seenSids = parsed.seenSids ?? {};
   const latest = parsed.latest ?? {};
+  const lastInbound = parsed.lastInbound ?? {};
   if (typeof optedOut !== "object" || Array.isArray(optedOut)) throw new SmsConsentError("SMS consent state is not valid JSON.");
   if (typeof daily !== "object" || Array.isArray(daily)) throw new SmsConsentError("SMS consent state is not valid JSON.");
   if (typeof seenSids !== "object" || Array.isArray(seenSids)) throw new SmsConsentError("SMS consent state is not valid JSON.");
   if (typeof latest !== "object" || Array.isArray(latest)) throw new SmsConsentError("SMS consent state is not valid JSON.");
+  if (typeof lastInbound !== "object" || Array.isArray(lastInbound)) throw new SmsConsentError("SMS consent state is not valid JSON.");
   for (const [num, rec] of Object.entries(optedOut)) {
     if (!latest[num] && rec?.at) latest[num] = { at: rec.at, kind: "stop", keyword: rec.keyword };
   }
@@ -111,6 +113,7 @@ function loadState(file) {
     daily: { date: String(daily.date || ""), segments: Number(daily.segments) || 0 },
     seenSids,
     latest,
+    lastInbound,
   };
 }
 
@@ -156,6 +159,38 @@ export function applySmsConsent(from, classified, { file, now = new Date(), mess
   }
   saveState(file, data);
   return classified.kind;
+}
+
+// Last non-STOP inbound from this sender. A STOP does not open a reply window.
+// The timestamp is the message's own receivedAt, so a webhook retry does not extend it.
+export function recordInboundForReply(from, { file, now = new Date(), body = "" } = {}) {
+  if (classifySmsKeyword(body)?.kind === "stop") return null;
+  const n = normalizeE164(from);
+  if (!n) return null;
+  const data = loadState(file);
+  const at = now.toISOString();
+  const prev = data.lastInbound[n];
+  if (!prev || prev <= at) data.lastInbound[n] = at;
+  saveState(file, data);
+  return data.lastInbound[n];
+}
+
+export function replyWindowMs(hours) {
+  const n = Number(hours);
+  const h = Number.isFinite(n) && n >= 0 ? n : 24;
+  return h * 3600000;
+}
+
+// Allowlist, or a non-STOP inbound inside the reply window. STOP blocks either way.
+export function recipientGate(to, { allowlist = [], file, now = new Date(), replyWindowHours = 24 } = {}) {
+  const dest = normalizeE164(to);
+  if (!dest) return { ok: false, reason: "invalid_e164" };
+  if (isOptedOut(dest, { file })) return { ok: false, reason: "opted_out" };
+  if (canonicalAllowlist(allowlist).includes(dest)) return { ok: true, via: "allowlist" };
+  const at = loadState(file).lastInbound?.[dest];
+  if (!at) return { ok: false, reason: "not_allowlisted" };
+  if (now.getTime() - Date.parse(at) <= replyWindowMs(replyWindowHours)) return { ok: true, via: "reply_window" };
+  return { ok: false, reason: "reply_window_closed" };
 }
 
 export function isOptedOut(to, { file } = {}) {
@@ -278,16 +313,17 @@ export async function sendOutboundSms({
   createClient = twilioRestClient,
   waitForRateLimit = false,
   clock = () => new Date(),
+  replyWindowHours = 24,
 } = {}) {
   if (!enabled) return { ok: false, reason: "outbound_sms_disabled" };
 
   const dest = normalizeE164(to);
   if (!dest) return { ok: false, reason: "invalid_e164" };
 
-  const allowed = canonicalAllowlist(allowlist);
-  if (!allowed.includes(dest)) return { ok: false, reason: "not_allowlisted" };
+  const gateNow = asDate(now);
   try {
-    if (isOptedOut(dest, { file: consentFile })) return { ok: false, reason: "opted_out" };
+    const gate = recipientGate(dest, { allowlist, file: consentFile, now: gateNow, replyWindowHours });
+    if (!gate.ok) return gate;
   } catch (err) {
     const blocked = consentBlock(err);
     if (blocked) return blocked;
@@ -321,7 +357,8 @@ export async function sendOutboundSms({
 
   // A STOP can arrive while this send was waiting for the rate limit.
   try {
-    if (isOptedOut(dest, { file: consentFile })) return { ok: false, reason: "opted_out" };
+    const gate = recipientGate(dest, { allowlist, file: consentFile, now: sentAt, replyWindowHours });
+    if (!gate.ok) return gate;
   } catch (err) {
     const blocked = consentBlock(err);
     if (blocked) return blocked;
@@ -372,14 +409,16 @@ export async function sendOutboundSms({
   }
 }
 
-export function outboundSmsStatus({ enabled = false, messagingServiceSid = "", allowlist = [] } = {}) {
+export function outboundSmsStatus({ enabled = false, messagingServiceSid = "", allowlist = [], replyWindowHours = 24 } = {}) {
   const count = canonicalAllowlist(allowlist).length;
   const messaging_service_set = MG_SID.test(String(messagingServiceSid || "").trim());
   const on = Boolean(enabled);
+  const hours = Number.isFinite(Number(replyWindowHours)) && Number(replyWindowHours) >= 0 ? Number(replyWindowHours) : 24;
   return {
     enabled: on,
     messaging_service_set,
     allowlist_count: count,
+    reply_window_hours: hours,
     ready: on && messaging_service_set && count > 0,
   };
 }
@@ -392,6 +431,7 @@ export function planCallNotify(notify, {
   consentFile,
   businessNumber = "",
   dialTo = "",
+  replyWindowHours = 24,
 } = {}) {
   if (!notify?.sms) return { notify: null, warning: undefined };
   const allowed = canonicalAllowlist(allowlist);
@@ -405,7 +445,17 @@ export function planCallNotify(notify, {
   } else if (!enabled) {
     warning = "Outbound SMS is off (CALLWRIGHT_ENABLE_OUTBOUND_SMS is not 1). The call can still be placed; no text will be sent.";
   } else if (!allowed.includes(normalized)) {
-    warning = "That number is not on CALLWRIGHT_SMS_ALLOWLIST, so no text will be sent.";
+    let inWindow = false;
+    try {
+      const gate = recipientGate(normalized, { allowlist, file: consentFile, replyWindowHours });
+      inWindow = gate.ok && gate.via === "reply_window";
+      if (gate.reason === "opted_out") warning = "That number opted out (STOP). They can text START to re-enable. No text will be sent.";
+      else if (gate.reason === "consent_unreadable") warning = "SMS consent state could not be read, so no text will be sent.";
+    } catch (err) {
+      if (err?.code !== "consent_unreadable") throw err;
+      warning = "SMS consent state could not be read, so no text will be sent.";
+    }
+    if (!warning && !inWindow) warning = "That number is not on CALLWRIGHT_SMS_ALLOWLIST and has not texted within the reply window, so no text will be sent.";
   } else if (!MG_SID.test(String(messagingServiceSid || "").trim())) {
     warning = "TWILIO_MESSAGING_SERVICE_SID is not set to a Messaging Service SID, so no text will be sent.";
   } else {
@@ -462,6 +512,7 @@ export async function notifyCallFinished(record, {
   limiter,
   now,
   log = () => {},
+  replyWindowHours = 24,
 } = {}) {
   try {
     const want = record?.notify;
@@ -482,6 +533,7 @@ export async function notifyCallFinished(record, {
       limiter,
       now,
       waitForRateLimit: true,
+      replyWindowHours,
     });
     log("sms.notify", {
       sent: Boolean(result.ok),

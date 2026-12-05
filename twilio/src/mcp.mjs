@@ -129,6 +129,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         enabled: config.outboundSms,
         messagingServiceSid: config.messagingServiceSid,
         allowlist: config.smsAllowlist,
+        replyWindowHours: config.smsReplyWindowHours ?? 24,
       });
       return text({
         capabilities: { ...provider.capabilities, outbound_sms: sms.enabled },
@@ -215,6 +216,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         consentFile: config.smsConsentFile,
         businessNumber: job.target?.phone_number || "",
         dialTo: test_to || job.target?.phone_number || "",
+        replyWindowHours: config.smsReplyWindowHours ?? 24,
       });
       if (notifyPlan.notify) job.notify = notifyPlan.notify;
       const v = validate(job);
@@ -314,7 +316,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         title: "Send an outbound text",
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
         description:
-          "Send one SMS through the Twilio Messaging Service. `to` must be E.164 and on CALLWRIGHT_SMS_ALLOWLIST, and must not have opted out (STOP). " +
+          "Send one SMS through the Twilio Messaging Service. `to` must be E.164 and either on CALLWRIGHT_SMS_ALLOWLIST or a number that texted this line within the reply window. Opted-out numbers (STOP) are refused. " +
           `Prefixes "${SMS_PROGRAM_NAME}: " when the body does not already start with that program name, and appends "Reply STOP to opt out." when the body has no STOP language. ` +
           "Rejects links and phone numbers. Limited to 1 segment per second and 3,000 segments per UTC day. " +
           "Fails until the A2P campaign is approved by the carrier.",
@@ -333,6 +335,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           client: config.smsClient || null,
           consentFile: config.smsConsentFile,
           limiter: config.smsLimiter,
+          replyWindowHours: config.smsReplyWindowHours ?? 24,
         });
         if (!result.ok) return errText(result);
         return text({ sent: true, to: result.to, segments: result.segments, body: result.body, message_sid: result.message_sid });

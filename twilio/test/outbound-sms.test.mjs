@@ -287,7 +287,7 @@ test("get_setup_status reports outbound SMS readiness and send_sms stays behind 
   const offNames = (await off.client.listTools()).tools.map((t) => t.name);
   assert.equal(offNames.includes("send_sms"), false);
   const offStatus = parse(await off.client.callTool({ name: "get_setup_status", arguments: {} }));
-  assert.deepEqual(offStatus.outbound_sms, { enabled: false, messaging_service_set: false, allowlist_count: 0, ready: false });
+  assert.deepEqual(offStatus.outbound_sms, { enabled: false, messaging_service_set: false, allowlist_count: 0, reply_window_hours: 24, ready: false });
   assert.equal(offStatus.capabilities.outbound_sms, false);
 
   const box = tempFile();
@@ -302,7 +302,7 @@ test("get_setup_status reports outbound SMS readiness and send_sms stays behind 
   });
   assert.ok((await on.client.listTools()).tools.some((t) => t.name === "send_sms"));
   const onStatus = parse(await on.client.callTool({ name: "get_setup_status", arguments: {} }));
-  assert.deepEqual(onStatus.outbound_sms, { enabled: true, messaging_service_set: true, allowlist_count: 1, ready: true });
+  assert.deepEqual(onStatus.outbound_sms, { enabled: true, messaging_service_set: true, allowlist_count: 1, reply_window_hours: 24, ready: true });
   assert.equal(onStatus.outbound_sms.messagingServiceSid, undefined);
 
   const bad = await on.client.callTool({ name: "send_sms", arguments: { to: TO, body: "visit example.com" } });
@@ -411,9 +411,10 @@ test("a broken consent file blocks sends and a failed STOP is retried", async ()
   const auth = "test-auth-token-not-real";
   const domain = "spike.example.test";
   const logs = [];
+  const stored = [];
   registerSmsRoute(app, {
     authToken: auth, publicDomain: domain, dir: ctx.box.dir, consentFile: ctx.opts.consentFile,
-    findRelated: () => null, log: (evt) => logs.push(evt),
+    findRelated: () => null, log: (evt) => logs.push(evt), onStored: (r) => stored.push(r.messageSid),
   });
   await app.ready();
   const params = { MessageSid: "SMopt2", From: TO, To: "+15550009999", Body: "STOP", NumMedia: "0" };
@@ -425,6 +426,13 @@ test("a broken consent file blocks sends and a failed STOP is retried", async ()
   assert.equal(res.statusCode, 500);
   assert.equal(readFileSync(ctx.opts.consentFile, "utf8"), broken);
   assert.ok(logs.includes("sms.consent_failed"));
+  assert.deepEqual(stored, ["SMopt2"]);
+  const again = await app.inject({
+    method: "POST", url: SMS_PATH, payload: new URLSearchParams(params).toString(),
+    headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": signature },
+  });
+  assert.equal(again.statusCode, 500);
+  assert.deepEqual(stored, ["SMopt2"]);
   await app.close();
   rmSync(ctx.box.dir, { recursive: true });
 });
@@ -467,6 +475,40 @@ test("CALLWRIGHT_RESULTS_DIR from .env is applied before the store is created", 
   const res = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: dir, env, encoding: "utf8" });
   assert.equal(res.status, 0, res.stderr || res.stdout);
   rmSync(dir, { recursive: true });
+});
+
+test("a recent inbound text can be answered without the allowlist", async () => {
+  const { recordInboundForReply } = await import("../src/outbound-sms.mjs");
+  const other = "+15550003333";
+  const ctx = baseSend({ allowlist: [] });
+  const now = new Date("2026-12-05T15:00:00Z");
+  recordInboundForReply(other, { file: ctx.opts.consentFile, now, body: "Can you call me back?" });
+  const sent = await ctx.send({ to: other, allowlist: [], now, replyWindowHours: 24 });
+  assert.equal(sent.ok, true);
+  assert.equal(ctx.sent[0].to, other);
+
+  const late = await ctx.send({
+    to: other, allowlist: [], limiter: createSmsRateLimiter(),
+    now: new Date("2026-12-06T16:00:00Z"), replyWindowHours: 24,
+  });
+  assert.equal(late.reason, "reply_window_closed");
+
+  const opted = baseSend({ allowlist: [] });
+  recordInboundForReply(other, { file: opted.opts.consentFile, now, body: "Hello" });
+  applySmsConsent(other, classifySmsKeyword("STOP"), { file: opted.opts.consentFile, messageSid: "SMstop2", now });
+  const blocked = await opted.send({ to: other, allowlist: [], now, replyWindowHours: 24 });
+  assert.equal(blocked.reason, "opted_out");
+  assert.equal(opted.sent.length, 0);
+
+  const stopOnly = baseSend({ allowlist: [] });
+  recordInboundForReply(other, { file: stopOnly.opts.consentFile, now, body: "STOP" });
+  const closed = await stopOnly.send({ to: other, allowlist: [], now, replyWindowHours: 24 });
+  assert.equal(closed.reason, "not_allowlisted");
+  assert.equal(stopOnly.sent.length, 0);
+
+  rmSync(ctx.box.dir, { recursive: true });
+  rmSync(opted.box.dir, { recursive: true });
+  rmSync(stopOnly.box.dir, { recursive: true });
 });
 
 test("an older START does not clear a STOP saved while that START was failing", () => {
@@ -582,7 +624,7 @@ test("a business name with a link still produces a text-when-done message", asyn
 
 test("outbound SMS status treats a missing or malformed Messaging Service SID as unset", () => {
   assert.deepEqual(outboundSmsStatus({ enabled: true, messagingServiceSid: "", allowlist: [TO] }), {
-    enabled: true, messaging_service_set: false, allowlist_count: 1, ready: false,
+    enabled: true, messaging_service_set: false, allowlist_count: 1, reply_window_hours: 24, ready: false,
   });
   assert.equal(outboundSmsStatus({ enabled: true, messagingServiceSid: "not-a-sid", allowlist: [TO] }).messaging_service_set, false);
   assert.equal(outboundSmsStatus({ enabled: true, messagingServiceSid: MG, allowlist: [] }).ready, false);

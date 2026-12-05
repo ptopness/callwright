@@ -7,7 +7,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import twilio from "twilio";
-import { applySmsConsent, classifySmsKeyword } from "./outbound-sms.mjs";
+import { applySmsConsent, classifySmsKeyword, recordInboundForReply } from "./outbound-sms.mjs";
 import { findRecentOutboundTo, maskNumber } from "./store.mjs";
 
 export const SMS_PATH = "/sms";
@@ -60,20 +60,27 @@ export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callba
     if (!priorAt) {
       const file = path.join(dir, `${record.receivedAt.replace(/[:.]/g, "-")}_${record.messageSid || "nosid"}.json`);
       writeFileSync(file, JSON.stringify(record, null, 2));
+      log("sms.received", { messageSid: record.messageSid, chars: record.body.length, numMedia, relatedCallId: record.relatedCallId || undefined });
+      if (onStored) { try { onStored(record); } catch { /* never affect the Twilio reply */ } }
+    }
+    const receivedAt = new Date(record.receivedAt);
+    if (record.from && keyword?.kind !== "stop") {
+      try {
+        recordInboundForReply(record.from, { file: consentFile, now: receivedAt, messageSid: record.messageSid, body: record.body });
+      } catch {
+        log("sms.reply_window_failed", { from: maskNumber(record.from) });
+        return reply.code(500).type("text/plain").send("Inbound not recorded");
+      }
     }
     if (keyword && record.from) {
       try {
-        applySmsConsent(record.from, keyword, { file: consentFile, messageSid: record.messageSid, now: new Date(record.receivedAt) });
+        applySmsConsent(record.from, keyword, { file: consentFile, messageSid: record.messageSid, now: receivedAt });
         record.consent = keyword.kind;
         log("sms.consent", { keyword: keyword.kind, from: maskNumber(record.from) });
       } catch {
         log("sms.consent_failed", { keyword: keyword.kind, from: maskNumber(record.from) });
         return reply.code(500).type("text/plain").send("Consent not recorded");
       }
-    }
-    if (!priorAt) {
-      log("sms.received", { messageSid: record.messageSid, chars: record.body.length, numMedia, relatedCallId: record.relatedCallId || undefined });
-      if (onStored) { try { onStored(record); } catch { /* never affect the Twilio reply */ } }
     }
 
     // Empty TwiML: acknowledge without sending a reply text.

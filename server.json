@@ -103,7 +103,14 @@
         },
         {
           "name": "CALLWRIGHT_SMS_ALLOWLIST",
-          "description": "Comma-separated E.164 numbers allowed to receive outbound SMS. Empty means none.",
+          "description": "Comma-separated E.164 numbers that can be texted at any time. Empty does not block replies inside the reply window.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "CALLWRIGHT_SMS_REPLY_WINDOW_HOURS",
+          "description": "Hours after an inbound text during which that sender can be texted back. Default 24. A STOP does not open the window.",
           "isRequired": false,
           "isSecret": false,
           "format": "string"

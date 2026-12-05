@@ -24,6 +24,13 @@ function loadConfigJson() {
   return {};
 }
 
+function smsReplyWindowHours(raw) {
+  if (raw == null || String(raw).trim() === "") return 24;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return 24;
+  return n;
+}
+
 const cfg = loadConfigJson();
 const env = process.env;
 
@@ -66,6 +73,7 @@ export const config = {
   outboundSms: env.CALLWRIGHT_ENABLE_OUTBOUND_SMS === "1",
   messagingServiceSid: (env.TWILIO_MESSAGING_SERVICE_SID || "").trim(),
   smsAllowlist: parseSmsAllowlist(env.CALLWRIGHT_SMS_ALLOWLIST),
+  smsReplyWindowHours: smsReplyWindowHours(env.CALLWRIGHT_SMS_REPLY_WINDOW_HOURS),
   // Push inbound texts and finished calls to CALLWRIGHT_WEBHOOK_URL (signed with CALLWRIGHT_WEBHOOK_SECRET). Off when unset.
   webhook: parseWebhookConfig(env),
 };

@@ -35,6 +35,7 @@ const provider = await createGptLiveProvider(config, {
       enabled: config.outboundSms,
       messagingServiceSid: config.messagingServiceSid,
       allowlist: config.smsAllowlist,
+      replyWindowHours: config.smsReplyWindowHours,
       log: logEvt,
     });
   },
