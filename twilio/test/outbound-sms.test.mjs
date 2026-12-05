@@ -170,6 +170,8 @@ test("links and phone numbers are rejected and nothing is sent", async () => {
     ["dial +49 (30) 12345678", "phone_number"],
     ["Temperature is +12. Please call +44 20 7946 0958", "phone_number"],
     ["local 555-0199", "phone_number"],
+    ["call (555) 0199", "phone_number"],
+    ["digits 5 5 5 0 1 9 9", "phone_number"],
     ["ring 020/7946/0958", "phone_number"],
     ["from abroad 00 44 20 7946 0958", "phone_number"],
     ["ref 5550001234", "phone_number"],
@@ -510,6 +512,20 @@ test("a send that waits past midnight is counted on the new day", async () => {
   const saved = JSON.parse(readFileSync(ctx.opts.consentFile, "utf8"));
   assert.equal(saved.daily.date, "2026-12-06");
   assert.equal(saved.daily.segments, 1);
+  rmSync(ctx.box.dir, { recursive: true });
+});
+
+test("text-when-done keeps waiting if the slot is taken again", async () => {
+  let tries = 0;
+  const limiter = {
+    nextAt: () => Date.now() + 15,
+    tryAcquire() { tries += 1; return tries >= 3; },
+  };
+  const ctx = baseSend();
+  const sent = await ctx.send({ limiter, waitForRateLimit: true, now: new Date() });
+  assert.equal(sent.ok, true);
+  assert.equal(ctx.sent.length, 1);
+  assert.ok(tries >= 3);
   rmSync(ctx.box.dir, { recursive: true });
 });
 

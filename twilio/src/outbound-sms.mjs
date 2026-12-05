@@ -45,6 +45,8 @@ const PHONE_RULES = [
   { re: /\(\d{2,5}\)[\s./-]*\d{2,4}[\s./-]*\d{3,8}\b/g, min: 7 },
   { re: /\b\d{3}[\s./-]\d{3}[\s./-]\d{4}\b/g, min: 10 },
   { re: /\b\d{3}[\s./-]\d{4}\b/g, min: 7 },
+  { re: /\(\d{3}\)[\s./-]*\d{3,4}\b/g, min: 7 },
+  { re: /(?:\d[\s./-]){6,14}\d/g, min: 7 },
   { re: /\b\d{10,15}\b/g, min: 10 },
   { re: /(?:\b\d{2,4}[\s./-]){2,}\d{2,4}\b/g, min: 10 },
 ];
@@ -289,14 +291,17 @@ export async function sendOutboundSms({
 
   const segments = countSegments(formatted);
   let sentAt = asDate(now);
-  if (!limiter.tryAcquire(segments, sentAt.getTime())) {
+  let waited = false;
+  const deadline = Date.now() + 10000;
+  while (!limiter.tryAcquire(segments, waited ? Date.now() : sentAt.getTime())) {
     const delay = limiter.nextAt() - Date.now();
-    const acquired = waitForRateLimit && delay >= 0 && delay <= 10000
-      ? await new Promise((resolve) => setTimeout(resolve, delay)).then(() => limiter.tryAcquire(segments, Date.now()))
-      : false;
-    if (!acquired) return { ok: false, reason: "rate_limited", segments };
-    sentAt = asDate(clock());
+    if (!waitForRateLimit || delay < 0 || Date.now() + delay > deadline) {
+      return { ok: false, reason: "rate_limited", segments };
+    }
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    waited = true;
   }
+  if (waited) sentAt = asDate(clock());
 
   // A STOP can arrive while this send was waiting for the rate limit.
   try {
