@@ -8,7 +8,7 @@
 //
 // The program name is the registered campaign name. It is not a secret; the
 // Messaging Service SID and Twilio credentials stay in the environment.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import twilio from "twilio";
 import { normalizeE164, parseSmsAllowlist } from "./sms-allowlist.mjs";
@@ -80,7 +80,7 @@ export function classifySmsKeyword(body) {
 }
 
 function emptyState() {
-  return { optedOut: {}, daily: { date: "", segments: 0 }, seenSids: {} };
+  return { optedOut: {}, daily: { date: "", segments: 0 }, seenSids: {}, latest: {} };
 }
 
 function loadState(file) {
@@ -98,22 +98,32 @@ function loadState(file) {
   const optedOut = parsed.optedOut ?? {};
   const daily = parsed.daily ?? { date: "", segments: 0 };
   const seenSids = parsed.seenSids ?? {};
+  const latest = parsed.latest ?? {};
   if (typeof optedOut !== "object" || Array.isArray(optedOut)) throw new SmsConsentError("SMS consent state is not valid JSON.");
   if (typeof daily !== "object" || Array.isArray(daily)) throw new SmsConsentError("SMS consent state is not valid JSON.");
   if (typeof seenSids !== "object" || Array.isArray(seenSids)) throw new SmsConsentError("SMS consent state is not valid JSON.");
+  if (typeof latest !== "object" || Array.isArray(latest)) throw new SmsConsentError("SMS consent state is not valid JSON.");
+  for (const [num, rec] of Object.entries(optedOut)) {
+    if (!latest[num] && rec?.at) latest[num] = { at: rec.at, kind: "stop", keyword: rec.keyword };
+  }
   return {
     optedOut,
     daily: { date: String(daily.date || ""), segments: Number(daily.segments) || 0 },
     seenSids,
+    latest,
   };
 }
 
 function saveState(file, data) {
   const p = smsConsentPath(file);
+  const dir = path.dirname(p);
+  const tmp = path.join(dir, `.${path.basename(p)}.${process.pid}.tmp`);
   try {
-    mkdirSync(path.dirname(p), { recursive: true });
-    writeFileSync(p, JSON.stringify(data, null, 2));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(tmp, JSON.stringify(data, null, 2));
+    renameSync(tmp, p);
   } catch {
+    try { unlinkSync(tmp); } catch { /* the original file is untouched */ }
     throw new SmsConsentError("SMS consent state could not be written.");
   }
 }
@@ -126,12 +136,18 @@ export function applySmsConsent(from, classified, { file, now = new Date(), mess
   if (!n) return null;
   const data = loadState(file);
   const sid = String(messageSid || "").trim();
+  const at = now.toISOString();
   // A retried webhook must not undo a newer STOP or START for a different message.
   if (sid && Object.prototype.hasOwnProperty.call(data.seenSids, sid)) return classified.kind;
-  if (classified.kind === "stop") data.optedOut[n] = { at: now.toISOString(), keyword: classified.word };
-  else delete data.optedOut[n];
+  const current = data.latest[n];
+  if (sid) data.seenSids[sid] = at;
+  // An older message, including a START Twilio retries after a later STOP, does not win.
+  if (!current || current.at <= at) {
+    if (classified.kind === "stop") data.optedOut[n] = { at, keyword: classified.word };
+    else delete data.optedOut[n];
+    data.latest[n] = { at, kind: classified.kind, keyword: classified.word };
+  }
   if (sid) {
-    data.seenSids[sid] = now.toISOString();
     const keys = Object.keys(data.seenSids);
     if (keys.length > SEEN_SID_CAP) {
       keys.sort((a, b) => String(data.seenSids[a]).localeCompare(String(data.seenSids[b])));

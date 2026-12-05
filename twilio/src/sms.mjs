@@ -4,13 +4,24 @@
 //
 // Security: every request must carry a valid X-Twilio-Signature for the
 // public URL, computed with the account Auth Token. Anything else gets 403.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import twilio from "twilio";
 import { applySmsConsent, classifySmsKeyword } from "./outbound-sms.mjs";
 import { findRecentOutboundTo, maskNumber } from "./store.mjs";
 
 export const SMS_PATH = "/sms";
+
+// The first time a MessageSid is stored fixes its receivedAt. A Twilio retry
+// must keep that time so an older START cannot undo a newer STOP.
+function priorReceipt(dir, messageSid) {
+  if (!messageSid) return null;
+  let names = [];
+  try { names = readdirSync(dir); } catch { return null; }
+  const name = names.find((n) => n.endsWith(`_${messageSid}.json`));
+  if (!name) return null;
+  try { return JSON.parse(readFileSync(path.join(dir, name), "utf8")).receivedAt || null; } catch { return null; }
+}
 
 // A text from a number we called within `callbackWindowDays` is linked to that
 // call (relatedCallId), like an inbound callback. `findRelated` is injectable for tests.
@@ -42,10 +53,17 @@ export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callba
       relatedCallId: null,
     };
     try { record.relatedCallId = findRelated(record.from, { days: callbackWindowDays })?.callSid || null; } catch { /* store unreadable: leave unlinked */ }
+    mkdirSync(dir, { recursive: true });
+    const priorAt = priorReceipt(dir, record.messageSid);
+    if (priorAt) record.receivedAt = priorAt;
     const keyword = classifySmsKeyword(record.body);
+    if (!priorAt) {
+      const file = path.join(dir, `${record.receivedAt.replace(/[:.]/g, "-")}_${record.messageSid || "nosid"}.json`);
+      writeFileSync(file, JSON.stringify(record, null, 2));
+    }
     if (keyword && record.from) {
       try {
-        applySmsConsent(record.from, keyword, { file: consentFile, messageSid: record.messageSid });
+        applySmsConsent(record.from, keyword, { file: consentFile, messageSid: record.messageSid, now: new Date(record.receivedAt) });
         record.consent = keyword.kind;
         log("sms.consent", { keyword: keyword.kind, from: maskNumber(record.from) });
       } catch {
@@ -53,11 +71,10 @@ export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callba
         return reply.code(500).type("text/plain").send("Consent not recorded");
       }
     }
-    mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, `${record.receivedAt.replace(/[:.]/g, "-")}_${record.messageSid || "nosid"}.json`);
-    writeFileSync(file, JSON.stringify(record, null, 2));
-    log("sms.received", { messageSid: record.messageSid, chars: record.body.length, numMedia, relatedCallId: record.relatedCallId || undefined });
-    if (onStored) { try { onStored(record); } catch { /* never affect the Twilio reply */ } }
+    if (!priorAt) {
+      log("sms.received", { messageSid: record.messageSid, chars: record.body.length, numMedia, relatedCallId: record.relatedCallId || undefined });
+      if (onStored) { try { onStored(record); } catch { /* never affect the Twilio reply */ } }
+    }
 
     // Empty TwiML: acknowledge without sending a reply text.
     return reply.code(200).type("text/xml").send("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response></Response>");

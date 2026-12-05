@@ -469,6 +469,20 @@ test("CALLWRIGHT_RESULTS_DIR from .env is applied before the store is created", 
   rmSync(dir, { recursive: true });
 });
 
+test("an older START does not clear a STOP saved while that START was failing", () => {
+  const box = tempFile();
+  const stop = classifySmsKeyword("STOP");
+  const start = classifySmsKeyword("START");
+  applySmsConsent(TO, stop, { file: box.file, messageSid: "SMstop", now: new Date("2026-12-05T15:01:00Z") });
+  applySmsConsent(TO, start, { file: box.file, messageSid: "SMstart", now: new Date("2026-12-05T15:00:00Z") });
+  assert.equal(JSON.parse(readFileSync(box.file, "utf8")).optedOut[TO].keyword, "STOP");
+  applySmsConsent(TO, start, { file: box.file, messageSid: "SMlater", now: new Date("2026-12-05T15:02:00Z") });
+  const saved = JSON.parse(readFileSync(box.file, "utf8"));
+  assert.equal(saved.optedOut[TO], undefined);
+  assert.equal(saved.latest[TO].kind, "start");
+  rmSync(box.dir, { recursive: true });
+});
+
 test("a retried START does not clear a newer STOP", () => {
   const box = tempFile();
   const start = classifySmsKeyword("START");
