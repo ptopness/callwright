@@ -170,6 +170,8 @@ test("links and phone numbers are rejected and nothing is sent", async () => {
     ["dial +49 (30) 12345678", "phone_number"],
     ["Temperature is +12. Please call +44 20 7946 0958", "phone_number"],
     ["local 555-0199", "phone_number"],
+    ["ring 020/7946/0958", "phone_number"],
+    ["from abroad 00 44 20 7946 0958", "phone_number"],
     ["ref 5550001234", "phone_number"],
   ];
   for (const [body, kind] of cases) {
@@ -183,6 +185,7 @@ test("links and phone numbers are rejected and nothing is sent", async () => {
   }
   assert.deepEqual(findBlockedContent("Dinner is at 7. See you Sunday."), []);
   assert.deepEqual(findBlockedContent("Temperature is +12."), []);
+  assert.deepEqual(findBlockedContent("See you on 2026-12-06."), []);
   assert.deepEqual(findBlockedContent(`${PREFIX}Dinner is at 7. ${SMS_STOP_LINE}`), []);
 });
 
@@ -473,6 +476,19 @@ test("a retried START does not clear a newer STOP", () => {
   applySmsConsent(TO, start, { file: box.file, messageSid: "SMstart", now: new Date("2026-12-05T15:02:00Z") });
   assert.equal(JSON.parse(readFileSync(box.file, "utf8")).optedOut[TO].keyword, "STOP");
   rmSync(box.dir, { recursive: true });
+});
+
+test("text-when-done waits through the rate limit instead of dropping the text", async () => {
+  const limiter = createSmsRateLimiter({ intervalMs: 40 });
+  limiter.tryAcquire(1, Date.now());
+  const ctx = baseSend({ limiter });
+  const sent = await notifyCallFinished(
+    { notify: { sms: true, to: TO }, job: { business_name: "Test Shop" }, finalStatus: "completed", to: "+15550002222" },
+    ctx.opts,
+  );
+  assert.equal(sent.sent, true);
+  assert.equal(ctx.sent.length, 1);
+  rmSync(ctx.box.dir, { recursive: true });
 });
 
 test("an uncertain send failure keeps the daily segment reservation", async () => {

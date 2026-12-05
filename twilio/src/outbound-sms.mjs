@@ -38,12 +38,15 @@ const OPT_IN_WORDS = new Set(["START", "UNSTOP"]);
 
 // Any domain shape, not a fixed suffix list: example.de/hours and example.xyz count.
 const URL_RE = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b|\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?/i;
-const PHONE_RES = [
-  /\+\d{1,3}(?:[\s.-]*\(?\d+\)?)+/,
-  /\(\d{2,5}\)[\s.-]*\d{2,4}[\s.-]*\d{3,8}\b/,
-  /\b\d{3}[\s.-]\d{3}[\s.-]\d{4}\b/,
-  /\b\d{3}[\s.-]\d{4}\b/,
-  /\b\d{10,15}\b/,
+// min is the digit count that makes a match a phone number. Dates such as
+// 2026-12-06 stay under the grouped-number minimum.
+const PHONE_RULES = [
+  { re: /\+\d{1,3}(?:[\s./-]*\(?\d+\)?)+/g, min: 8 },
+  { re: /\(\d{2,5}\)[\s./-]*\d{2,4}[\s./-]*\d{3,8}\b/g, min: 7 },
+  { re: /\b\d{3}[\s./-]\d{3}[\s./-]\d{4}\b/g, min: 10 },
+  { re: /\b\d{3}[\s./-]\d{4}\b/g, min: 7 },
+  { re: /\b\d{10,15}\b/g, min: 10 },
+  { re: /(?:\b\d{2,4}[\s./-]){2,}\d{2,4}\b/g, min: 10 },
 ];
 
 // GSM-7 basic set. Anything else is counted as UCS-2, which over-counts a
@@ -157,10 +160,10 @@ export function formatOutboundSms(body) {
 }
 
 function hasPhone(text) {
-  return PHONE_RES.some((re) => {
-    const global = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
-    for (const match of text.matchAll(global)) {
-      if (match[0].replace(/\D/g, "").length >= 7) return true;
+  return PHONE_RULES.some(({ re, min }) => {
+    const pattern = new RegExp(re.source, re.flags);
+    for (const match of text.matchAll(pattern)) {
+      if (match[0].replace(/\D/g, "").length >= min) return true;
     }
     return false;
   });
@@ -184,11 +187,12 @@ export function countSegments(body) {
   return Math.ceil(n / multi);
 }
 
-export function createSmsRateLimiter() {
+export function createSmsRateLimiter({ intervalMs = SMS_SEGMENT_INTERVAL_MS } = {}) {
   let nextAt = 0;
   return {
+    nextAt: () => nextAt,
     tryAcquire(segments, nowMs) {
-      const need = Math.max(1, Number(segments) || 1) * SMS_SEGMENT_INTERVAL_MS;
+      const need = Math.max(1, Number(segments) || 1) * intervalMs;
       if (nowMs < nextAt) return false;
       nextAt = nowMs + need;
       return true;
@@ -254,6 +258,7 @@ export async function sendOutboundSms({
   limiter = sharedLimiter,
   now,
   createClient = twilioRestClient,
+  waitForRateLimit = false,
 } = {}) {
   if (!enabled) return { ok: false, reason: "outbound_sms_disabled" };
 
@@ -297,8 +302,14 @@ export async function sendOutboundSms({
   };
 
   if (!limiter.tryAcquire(segments, at.getTime())) {
-    releaseDaily();
-    return { ok: false, reason: "rate_limited", segments };
+    const delay = limiter.nextAt() - Date.now();
+    const acquired = waitForRateLimit && delay >= 0 && delay <= 10000
+      ? await new Promise((resolve) => setTimeout(resolve, delay)).then(() => limiter.tryAcquire(segments, Date.now()))
+      : false;
+    if (!acquired) {
+      releaseDaily();
+      return { ok: false, reason: "rate_limited", segments };
+    }
   }
 
   const tw = client || createClient();
@@ -441,6 +452,7 @@ export async function notifyCallFinished(record, {
       consentFile,
       limiter,
       now,
+      waitForRateLimit: true,
     });
     log("sms.notify", {
       sent: Boolean(result.ok),
