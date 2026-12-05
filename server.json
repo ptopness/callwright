@@ -110,7 +110,7 @@
         },
         {
           "name": "CALLWRIGHT_SMS_REPLY_WINDOW_HOURS",
-          "description": "Hours after an inbound text during which that sender can be texted back. Default 24. A STOP does not open the window.",
+          "description": "Hours after an inbound text during which that sender can be texted back. Default 720 (30 days). A STOP does not open the window.",
           "isRequired": false,
           "isSecret": false,
           "format": "string"

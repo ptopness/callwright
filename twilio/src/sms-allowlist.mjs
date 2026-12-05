@@ -2,6 +2,9 @@
 // results store is created, so a .env path is applied first.
 const E164 = /^\+[1-9]\d{6,14}$/;
 
+// 30 days. CALLWRIGHT_SMS_REPLY_WINDOW_HOURS overrides this.
+export const SMS_REPLY_WINDOW_HOURS_DEFAULT = 720;
+
 export function normalizeE164(raw) {
   const trimmed = String(raw ?? "").trim();
   if (!trimmed.startsWith("+")) return null;

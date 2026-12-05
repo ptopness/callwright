@@ -14,7 +14,7 @@ import { readback, validate } from "./brief.mjs";
 import { checkDial, dialPolicy } from "./guard.mjs";
 import { listCalls, listSms, listCallbacksFor, listTextsFor, maskNumber, extractCode } from "./store.mjs";
 import { withDefaultCallback } from "./callback.mjs";
-import { SMS_PROGRAM_NAME, outboundSmsStatus, planCallNotify, sendOutboundSms } from "./outbound-sms.mjs";
+import { SMS_PROGRAM_NAME, SMS_REPLY_WINDOW_HOURS_DEFAULT, outboundSmsStatus, planCallNotify, sendOutboundSms } from "./outbound-sms.mjs";
 
 const PKG = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
 
@@ -129,7 +129,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         enabled: config.outboundSms,
         messagingServiceSid: config.messagingServiceSid,
         allowlist: config.smsAllowlist,
-        replyWindowHours: config.smsReplyWindowHours ?? 24,
+        replyWindowHours: config.smsReplyWindowHours ?? SMS_REPLY_WINDOW_HOURS_DEFAULT,
       });
       return text({
         capabilities: { ...provider.capabilities, outbound_sms: sms.enabled },
@@ -216,7 +216,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         consentFile: config.smsConsentFile,
         businessNumber: job.target?.phone_number || "",
         dialTo: test_to || job.target?.phone_number || "",
-        replyWindowHours: config.smsReplyWindowHours ?? 24,
+        replyWindowHours: config.smsReplyWindowHours ?? SMS_REPLY_WINDOW_HOURS_DEFAULT,
       });
       if (notifyPlan.notify) job.notify = notifyPlan.notify;
       const v = validate(job);
@@ -335,7 +335,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           client: config.smsClient || null,
           consentFile: config.smsConsentFile,
           limiter: config.smsLimiter,
-          replyWindowHours: config.smsReplyWindowHours ?? 24,
+          replyWindowHours: config.smsReplyWindowHours ?? SMS_REPLY_WINDOW_HOURS_DEFAULT,
         });
         if (!result.ok) return errText(result);
         return text({ sent: true, to: result.to, segments: result.segments, body: result.body, message_sid: result.message_sid });

@@ -11,10 +11,10 @@
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import twilio from "twilio";
-import { normalizeE164, parseSmsAllowlist } from "./sms-allowlist.mjs";
+import { SMS_REPLY_WINDOW_HOURS_DEFAULT, normalizeE164, parseSmsAllowlist } from "./sms-allowlist.mjs";
 import { RESULTS_DIR, maskNumber, sameNumber } from "./store.mjs";
 
-export { normalizeE164, parseSmsAllowlist };
+export { SMS_REPLY_WINDOW_HOURS_DEFAULT, normalizeE164, parseSmsAllowlist };
 
 export const SMS_PROGRAM_NAME = "Phil Topness Personal Assistant";
 export const SMS_STOP_LINE = "Reply STOP to opt out.";
@@ -177,12 +177,12 @@ export function recordInboundForReply(from, { file, now = new Date(), body = "" 
 
 export function replyWindowMs(hours) {
   const n = Number(hours);
-  const h = Number.isFinite(n) && n >= 0 ? n : 24;
+  const h = Number.isFinite(n) && n >= 0 ? n : SMS_REPLY_WINDOW_HOURS_DEFAULT;
   return h * 3600000;
 }
 
 // Allowlist, or a non-STOP inbound inside the reply window. STOP blocks either way.
-export function recipientGate(to, { allowlist = [], file, now = new Date(), replyWindowHours = 24 } = {}) {
+export function recipientGate(to, { allowlist = [], file, now = new Date(), replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT } = {}) {
   const dest = normalizeE164(to);
   if (!dest) return { ok: false, reason: "invalid_e164" };
   if (isOptedOut(dest, { file })) return { ok: false, reason: "opted_out" };
@@ -313,7 +313,7 @@ export async function sendOutboundSms({
   createClient = twilioRestClient,
   waitForRateLimit = false,
   clock = () => new Date(),
-  replyWindowHours = 24,
+  replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT,
 } = {}) {
   if (!enabled) return { ok: false, reason: "outbound_sms_disabled" };
 
@@ -409,11 +409,11 @@ export async function sendOutboundSms({
   }
 }
 
-export function outboundSmsStatus({ enabled = false, messagingServiceSid = "", allowlist = [], replyWindowHours = 24 } = {}) {
+export function outboundSmsStatus({ enabled = false, messagingServiceSid = "", allowlist = [], replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT } = {}) {
   const count = canonicalAllowlist(allowlist).length;
   const messaging_service_set = MG_SID.test(String(messagingServiceSid || "").trim());
   const on = Boolean(enabled);
-  const hours = Number.isFinite(Number(replyWindowHours)) && Number(replyWindowHours) >= 0 ? Number(replyWindowHours) : 24;
+  const hours = Number.isFinite(Number(replyWindowHours)) && Number(replyWindowHours) >= 0 ? Number(replyWindowHours) : SMS_REPLY_WINDOW_HOURS_DEFAULT;
   return {
     enabled: on,
     messaging_service_set,
@@ -431,7 +431,7 @@ export function planCallNotify(notify, {
   consentFile,
   businessNumber = "",
   dialTo = "",
-  replyWindowHours = 24,
+  replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT,
 } = {}) {
   if (!notify?.sms) return { notify: null, warning: undefined };
   const allowed = canonicalAllowlist(allowlist);
@@ -512,7 +512,7 @@ export async function notifyCallFinished(record, {
   limiter,
   now,
   log = () => {},
-  replyWindowHours = 24,
+  replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT,
 } = {}) {
   try {
     const want = record?.notify;

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
 import { REPO_ROOT } from "./brief.mjs";
-import { parseSmsAllowlist } from "./sms-allowlist.mjs";
+import { SMS_REPLY_WINDOW_HOURS_DEFAULT, parseSmsAllowlist } from "./sms-allowlist.mjs";
 import { parseMcpTokens } from "./tokens.mjs";
 import { parseWebhookConfig } from "./webhook.mjs";
 
@@ -25,9 +25,9 @@ function loadConfigJson() {
 }
 
 function smsReplyWindowHours(raw) {
-  if (raw == null || String(raw).trim() === "") return 24;
+  if (raw == null || String(raw).trim() === "") return SMS_REPLY_WINDOW_HOURS_DEFAULT;
   const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) return 24;
+  if (!Number.isFinite(n) || n < 0) return SMS_REPLY_WINDOW_HOURS_DEFAULT;
   return n;
 }
 

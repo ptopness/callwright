@@ -287,7 +287,7 @@ test("get_setup_status reports outbound SMS readiness and send_sms stays behind 
   const offNames = (await off.client.listTools()).tools.map((t) => t.name);
   assert.equal(offNames.includes("send_sms"), false);
   const offStatus = parse(await off.client.callTool({ name: "get_setup_status", arguments: {} }));
-  assert.deepEqual(offStatus.outbound_sms, { enabled: false, messaging_service_set: false, allowlist_count: 0, reply_window_hours: 24, ready: false });
+  assert.deepEqual(offStatus.outbound_sms, { enabled: false, messaging_service_set: false, allowlist_count: 0, reply_window_hours: 720, ready: false });
   assert.equal(offStatus.capabilities.outbound_sms, false);
 
   const box = tempFile();
@@ -302,7 +302,7 @@ test("get_setup_status reports outbound SMS readiness and send_sms stays behind 
   });
   assert.ok((await on.client.listTools()).tools.some((t) => t.name === "send_sms"));
   const onStatus = parse(await on.client.callTool({ name: "get_setup_status", arguments: {} }));
-  assert.deepEqual(onStatus.outbound_sms, { enabled: true, messaging_service_set: true, allowlist_count: 1, reply_window_hours: 24, ready: true });
+  assert.deepEqual(onStatus.outbound_sms, { enabled: true, messaging_service_set: true, allowlist_count: 1, reply_window_hours: 720, ready: true });
   assert.equal(onStatus.outbound_sms.messagingServiceSid, undefined);
 
   const bad = await on.client.callTool({ name: "send_sms", arguments: { to: TO, body: "visit example.com" } });
@@ -492,6 +492,11 @@ test("a recent inbound text can be answered without the allowlist", async () => 
     now: new Date("2026-12-06T16:00:00Z"), replyWindowHours: 24,
   });
   assert.equal(late.reason, "reply_window_closed");
+  const withinDefault = await ctx.send({
+    to: other, allowlist: [], limiter: createSmsRateLimiter(),
+    now: new Date("2026-12-20T15:00:00Z"),
+  });
+  assert.equal(withinDefault.ok, true);
 
   const opted = baseSend({ allowlist: [] });
   recordInboundForReply(other, { file: opted.opts.consentFile, now, body: "Hello" });
@@ -624,7 +629,7 @@ test("a business name with a link still produces a text-when-done message", asyn
 
 test("outbound SMS status treats a missing or malformed Messaging Service SID as unset", () => {
   assert.deepEqual(outboundSmsStatus({ enabled: true, messagingServiceSid: "", allowlist: [TO] }), {
-    enabled: true, messaging_service_set: false, allowlist_count: 1, reply_window_hours: 24, ready: false,
+    enabled: true, messaging_service_set: false, allowlist_count: 1, reply_window_hours: 720, ready: false,
   });
   assert.equal(outboundSmsStatus({ enabled: true, messagingServiceSid: "not-a-sid", allowlist: [TO] }).messaging_service_set, false);
   assert.equal(outboundSmsStatus({ enabled: true, messagingServiceSid: MG, allowlist: [] }).ready, false);
