@@ -1,19 +1,21 @@
-// Inbound SMS (issue #2 §3.9): a text to the spike number lands here and is
-// stored. No agent, no reply (outbound SMS needs A2P 10DLC registration).
+// Inbound SMS: a text to this number lands here and is stored. The reply is
+// empty TwiML (Twilio's own STOP handling still applies at the carrier).
+// A whole-message STOP / START is recorded so outbound sends can honor it.
 //
 // Security: every request must carry a valid X-Twilio-Signature for the
 // public URL, computed with the account Auth Token. Anything else gets 403.
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import twilio from "twilio";
-import { findRecentOutboundTo } from "./store.mjs";
+import { applySmsConsent, classifySmsKeyword } from "./outbound-sms.mjs";
+import { findRecentOutboundTo, maskNumber } from "./store.mjs";
 
 export const SMS_PATH = "/sms";
 
 // A text from a number we called within `callbackWindowDays` is linked to that
 // call (relatedCallId), like an inbound callback. `findRelated` is injectable for tests.
 // `onStored(record)` runs after a valid text is saved (e.g. the webhook push); errors are ignored.
-export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callbackWindowDays = 14, findRelated = findRecentOutboundTo, log = () => {}, onStored = null }) {
+export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callbackWindowDays = 14, findRelated = findRecentOutboundTo, log = () => {}, onStored = null, consentFile } = {}) {
   const publicUrl = `https://${publicDomain}${SMS_PATH}`;
 
   fastify.post(SMS_PATH, async (req, reply) => {
@@ -40,6 +42,14 @@ export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callba
       relatedCallId: null,
     };
     try { record.relatedCallId = findRelated(record.from, { days: callbackWindowDays })?.callSid || null; } catch { /* store unreadable: leave unlinked */ }
+    const keyword = classifySmsKeyword(record.body);
+    if (keyword && record.from) {
+      record.consent = keyword.kind;
+      try {
+        applySmsConsent(record.from, keyword, { file: consentFile });
+        log("sms.consent", { keyword: keyword.kind, from: maskNumber(record.from) });
+      } catch { /* consent store unreadable: still accept the text */ }
+    }
     mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `${record.receivedAt.replace(/[:.]/g, "-")}_${record.messageSid || "nosid"}.json`);
     writeFileSync(file, JSON.stringify(record, null, 2));

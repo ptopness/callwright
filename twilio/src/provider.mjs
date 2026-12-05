@@ -22,6 +22,7 @@ import {
 } from "./inbound.mjs";
 import { createHangupWatcher } from "./hangup.mjs";
 import { isSpeech } from "./audio.mjs";
+import { notifyIntentFromJob } from "./outbound-sms.mjs";
 import { saveCall, getCall, findRecentOutboundTo, sameNumber, RESULTS_DIR } from "./store.mjs";
 import { createAgentRecorder, saveAgentAudio, saveBothSides, shouldRecordOtherSide } from "./agentaudio.mjs";
 import { allowedNumbers } from "./guard.mjs";
@@ -410,6 +411,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       analysis: null,
       inbound_message: null,
       relatedCallId: call.callback?.callId || null,   // inbound callback -> the outbound call it answers
+      notify: call.notify || null,   // opt-in "text me when done"; sent after this returns
     };
     try { record.agentAudio = saveAgentAudio(RESULTS_DIR, call.callSid, call.recorder) || undefined; }
     catch (err) { log(`[callwright] agent audio not saved: ${err.message}`); }
@@ -524,6 +526,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           if_they_call_back: ifTheyCallBack,
         },
         dialTo, brief, placedBy, speak, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
+        notify: notifyIntentFromJob(job),
         // Dialed somewhere other than the business (test_to / --to): never a callback source.
         testCall: !sameNumber(dialTo, job.target?.phone_number),
       };

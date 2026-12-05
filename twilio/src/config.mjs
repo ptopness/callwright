@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
 import { REPO_ROOT } from "./brief.mjs";
+import { parseSmsAllowlist } from "./outbound-sms.mjs";
 import { parseMcpTokens } from "./tokens.mjs";
 import { parseWebhookConfig } from "./webhook.mjs";
 
@@ -60,6 +61,11 @@ export const config = {
   mcpTokens: parseMcpTokens(env),
   // Reading stored texts (may contain one-time codes) is a separate, opt-in permission.
   smsReadEnabled: env.CALLWRIGHT_ENABLE_SMS_READ === "1",
+  // Sending texts is off until this is "1", a Messaging Service SID is set, and
+  // CALLWRIGHT_SMS_ALLOWLIST names at least one opted-in number.
+  outboundSms: env.CALLWRIGHT_ENABLE_OUTBOUND_SMS === "1",
+  messagingServiceSid: (env.TWILIO_MESSAGING_SERVICE_SID || "").trim(),
+  smsAllowlist: parseSmsAllowlist(env.CALLWRIGHT_SMS_ALLOWLIST),
   // Push inbound texts and finished calls to CALLWRIGHT_WEBHOOK_URL (signed with CALLWRIGHT_WEBHOOK_SECRET). Off when unset.
   webhook: parseWebhookConfig(env),
 };
@@ -80,7 +86,7 @@ export const CAPABILITIES = {
   outbound_calls: true,
   inbound_calls: true,
   inbound_sms: true,
-  outbound_sms: false,          // needs A2P 10DLC registration
+  outbound_sms: env.CALLWRIGHT_ENABLE_OUTBOUND_SMS === "1", // off unless explicitly enabled
   dtmf: false,                  // no mid-call keypad tones on Media Streams / Agent Connect
   model_tools: false,           // GPT-Live never delegated on tests; hang-up is code-driven
   concurrent_calls: 1,          // Agent Connect tools get no call context

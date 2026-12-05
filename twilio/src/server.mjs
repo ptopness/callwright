@@ -12,6 +12,7 @@ import { config, missingEnv } from "./config.mjs";
 import { createGptLiveProvider } from "./provider.mjs";
 import { registerSmsRoute } from "./sms.mjs";
 import { registerMcpRoute, toOutcome } from "./mcp.mjs";
+import { notifyCallFinished } from "./outbound-sms.mjs";
 import { createWebhookSender, callEvent, smsEvent } from "./webhook.mjs";
 import { assertDialAllowed } from "./guard.mjs";
 import { SMS_DIR, listCalls } from "./store.mjs";
@@ -30,6 +31,12 @@ const provider = await createGptLiveProvider(config, {
   onCallFinished: (record) => {
     const ev = callEvent(record, { outcome: (r) => toOutcome(r, { smsReadEnabled: config.smsReadEnabled }) });
     if (ev) void webhook.emit(...ev);
+    void notifyCallFinished(record, {
+      enabled: config.outboundSms,
+      messagingServiceSid: config.messagingServiceSid,
+      allowlist: config.smsAllowlist,
+      log: logEvt,
+    });
   },
 });
 

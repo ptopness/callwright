@@ -102,6 +102,7 @@ From a clone instead: `npm ci`, then `npm start` and `npm run verify`.
 | `list_recent_calls` | Recent calls, inbound and outbound |
 | `list_inbound_messages` | Messages taken on inbound calls, and inbound texts |
 | `get_recent_sms` / `wait_for_code` | Opt-in (`CALLWRIGHT_ENABLE_SMS_READ=1`): read texts, or wait for a one-time code |
+| `send_sms` | Opt-in (`CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`): text an allowlisted number. See [`twilio/README.md`](twilio/README.md#outbound-sms) |
 
 **Retell server**
 
@@ -266,7 +267,7 @@ The Retell server dials through [Retell](https://retellai.com), so you need a Re
 - **Verified phone number / branded calling** (dashboard → Telephony) — registers your number so carriers are less likely to tag it *"Spam Likely"*, which meaningfully improves pickup rates on outbound calls.
 
 **Not required (and currently dormant here):**
-- **A2P 10DLC registration** — only needed to *send SMS*, via a multi-step business-profile → brand → campaign approval with a recurring cost. Callwright's SMS notifications are built but shelved, so you can skip this entirely for placing calls.
+- **A2P 10DLC registration** — only needed to *send SMS* from the Retell server, via a multi-step business-profile → brand → campaign approval with a recurring cost. The Retell "text me when done" path stays as it was. The GPT-Live server sends SMS on its own Twilio Messaging Service when `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`; that flag defaults off. See [`twilio/README.md`](twilio/README.md#outbound-sms).
 
 > Costs are per-minute and destination-driven (roughly ~$0.015/min US, higher internationally) plus the monthly number rental.
 

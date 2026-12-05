@@ -88,6 +88,27 @@
           "format": "string"
         },
         {
+          "name": "CALLWRIGHT_ENABLE_OUTBOUND_SMS",
+          "description": "Set to 1 to allow outbound SMS via the Twilio Messaging Service. Defaults off.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "TWILIO_MESSAGING_SERVICE_SID",
+          "description": "Twilio Messaging Service SID (MG...) used for outbound SMS",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "CALLWRIGHT_SMS_ALLOWLIST",
+          "description": "Comma-separated E.164 numbers allowed to receive outbound SMS. Empty means none.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
           "name": "CALLWRIGHT_DATA_DIR",
           "description": "Persistent directory for config.json and call/text records",
           "isRequired": false,

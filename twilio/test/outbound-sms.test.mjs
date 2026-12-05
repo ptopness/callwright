@@ -1,0 +1,389 @@
+// Outbound SMS policy: formatting, allowlist, STOP/START, and link/phone rejection.
+// No network. The Twilio client is a fake; nothing is sent.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import Fastify from "fastify";
+import formbody from "@fastify/formbody";
+import twilio from "twilio";
+
+process.env.CALLWRIGHT_ALLOWED_NUMBERS = "+15550001111";
+process.env.TWILIO_PHONE_NUMBER = "+15550009999";
+
+const {
+  SMS_PROGRAM_NAME, SMS_STOP_LINE, SMS_DAILY_SEGMENT_CAP,
+  formatOutboundSms, findBlockedContent, parseSmsAllowlist, normalizeE164,
+  classifySmsKeyword, applySmsConsent, sendOutboundSms, createSmsRateLimiter,
+  outboundSmsStatus, notifyCallFinished, buildCallNotifyBody, countSegments,
+} = await import("../src/outbound-sms.mjs");
+const { registerSmsRoute, SMS_PATH } = await import("../src/sms.mjs");
+const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+const { buildMcpServer } = await import("../src/mcp.mjs");
+
+const MG = "MGaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const TO = "+15550001111";
+const PREFIX = `${SMS_PROGRAM_NAME}: `;
+
+function tempFile() {
+  const dir = mkdtempSync(path.join(tmpdir(), "sms-out-"));
+  return { dir, file: path.join(dir, "sms-consent.json") };
+}
+
+function fakeClient(sent) {
+  return {
+    messages: {
+      create: async (params) => {
+        sent.push(params);
+        return { sid: "SMffffffffffffffffffffffffffffffff" };
+      },
+    },
+  };
+}
+
+function baseSend(over = {}) {
+  const sent = [];
+  const box = tempFile();
+  const client = fakeClient(sent);
+  const opts = {
+    to: TO,
+    body: "Dinner is at 7",
+    enabled: true,
+    messagingServiceSid: MG,
+    allowlist: [TO],
+    client,
+    consentFile: box.file,
+    limiter: createSmsRateLimiter(),
+    now: new Date("2026-12-05T15:00:00Z"),
+    ...over,
+  };
+  return { sent, box, client, opts, send: (more = {}) => sendOutboundSms({ ...opts, ...more }) };
+}
+
+const parse = (res) => JSON.parse(res.content[0].text);
+
+const job = {
+  call_type: "general_inquiry",
+  target: { business_name: "Test Shop", phone_number: "+15550002222" },
+  principal: { name: "Alex" },
+  request: { summary: "Ask Sunday hours", opening_ask: "I'm calling to check whether you're open next Sunday.", preferred: { date: "2026-12-06", time: "12:00" } },
+};
+
+async function connect(config) {
+  const provider = {
+    placed: [],
+    capabilities: { provider: "fake", outbound_sms: false, dtmf: false },
+    isBusy: () => false,
+    async placeCall(p) { this.placed.push(p); return { call_id: "CAfake1" }; },
+    getOutcome: () => ({ ready: false, status: "unknown_call_id" }),
+  };
+  const server = buildMcpServer({ provider, config: { principalName: "Alex", timezone: "America/New_York", smsReadEnabled: false, ...config } });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "test", version: "0" });
+  await Promise.all([server.connect(a), client.connect(b)]);
+  return { client, provider };
+}
+
+test("format adds the program name and STOP line once", () => {
+  const once = formatOutboundSms("Dinner is at 7");
+  assert.equal(once, `${PREFIX}Dinner is at 7. ${SMS_STOP_LINE}`);
+  assert.equal(formatOutboundSms(once), once);
+  assert.equal(formatOutboundSms(`${SMS_PROGRAM_NAME}: Already named`), `${SMS_PROGRAM_NAME}: Already named. ${SMS_STOP_LINE}`);
+  assert.equal(formatOutboundSms("See you. Reply STOP to opt out."), `${PREFIX}See you. Reply STOP to opt out.`);
+  assert.equal(formatOutboundSms("phil topness personal assistant: hi"), `phil topness personal assistant: hi. ${SMS_STOP_LINE}`);
+});
+
+test("allowlist parsing keeps canonical E.164 only", () => {
+  assert.equal(normalizeE164("+1 (555) 000-1111"), "+15550001111");
+  assert.equal(normalizeE164("5550001111"), null);
+  assert.equal(normalizeE164("+12"), null);
+  assert.deepEqual(parseSmsAllowlist(" +1 (555) 000-1111, nope, +15550001111 "), ["+15550001111"]);
+  assert.deepEqual(parseSmsAllowlist(""), []);
+  assert.deepEqual(parseSmsAllowlist(undefined), []);
+});
+
+test("STOP keywords are the whole message; START re-enables", () => {
+  assert.equal(classifySmsKeyword("Stop").kind, "stop");
+  assert.equal(classifySmsKeyword("STOP!").word, "STOP");
+  assert.equal(classifySmsKeyword("unsubscribe").kind, "stop");
+  assert.equal(classifySmsKeyword("END.").kind, "stop");
+  assert.equal(classifySmsKeyword("QUIT").kind, "stop");
+  assert.equal(classifySmsKeyword("CANCEL").kind, "stop");
+  assert.equal(classifySmsKeyword("START").kind, "start");
+  assert.equal(classifySmsKeyword("UNSTOP").kind, "start");
+  assert.equal(classifySmsKeyword("please STOP"), null);
+  assert.equal(classifySmsKeyword("Reply STOP to opt out"), null);
+});
+
+test("send is off, allowlist-gated, and goes out through the Messaging Service", async () => {
+  const off = baseSend({ enabled: false });
+  const denied = await off.send();
+  assert.equal(denied.reason, "outbound_sms_disabled");
+  assert.equal(off.sent.length, 0);
+
+  const empty = baseSend({ allowlist: [] });
+  assert.equal((await empty.send()).reason, "not_allowlisted");
+  assert.equal(empty.sent.length, 0);
+
+  const other = baseSend({ allowlist: ["+15550002222"] });
+  assert.equal((await other.send()).reason, "not_allowlisted");
+
+  const bad = baseSend({ to: "5550001111" });
+  assert.equal((await bad.send()).reason, "invalid_e164");
+  assert.equal(bad.sent.length, 0);
+
+  const ok = baseSend();
+  const sent = await ok.send({ to: "+1 (555) 000-1111" });
+  assert.equal(sent.ok, true);
+  assert.equal(sent.segments, 1);
+  assert.equal(ok.sent.length, 1);
+  assert.equal(ok.sent[0].to, TO);
+  assert.equal(ok.sent[0].messagingServiceSid, MG);
+  assert.equal(ok.sent[0].from, undefined);
+  assert.equal(ok.sent[0].body, `${PREFIX}Dinner is at 7. ${SMS_STOP_LINE}`);
+  assert.equal(JSON.stringify(ok.sent[0]).includes("auth"), false);
+  rmSync(ok.box.dir, { recursive: true });
+  rmSync(off.box.dir, { recursive: true });
+  rmSync(empty.box.dir, { recursive: true });
+  rmSync(other.box.dir, { recursive: true });
+  rmSync(bad.box.dir, { recursive: true });
+});
+
+test("links and phone numbers are rejected and nothing is sent", async () => {
+  const cases = [
+    ["see https://example.com/hours", "url"],
+    ["www.example.com", "url"],
+    ["write me at ada@example.com", "url"],
+    ["the site is example.com", "url"],
+    ["call (555) 010-0199", "phone_number"],
+    ["text +1 555 000 2222", "phone_number"],
+    ["ref 5550001234", "phone_number"],
+  ];
+  for (const [body, kind] of cases) {
+    const ctx = baseSend();
+    const result = await ctx.send({ body });
+    assert.equal(result.ok, false, body);
+    assert.equal(result.reason, "rejected_content", body);
+    assert.ok(result.blocked.includes(kind), body);
+    assert.equal(ctx.sent.length, 0, body);
+    rmSync(ctx.box.dir, { recursive: true });
+  }
+  assert.deepEqual(findBlockedContent("Dinner is at 7. See you Sunday."), []);
+  assert.deepEqual(findBlockedContent(`${PREFIX}Dinner is at 7. ${SMS_STOP_LINE}`), []);
+});
+
+test("STOP opts out and START clears it", async () => {
+  const ctx = baseSend();
+  applySmsConsent(TO, classifySmsKeyword("STOP"), { file: ctx.opts.consentFile, now: new Date("2026-12-05T15:00:00Z") });
+  const blocked = await ctx.send();
+  assert.equal(blocked.reason, "opted_out");
+  assert.equal(ctx.sent.length, 0);
+  const saved = JSON.parse(readFileSync(ctx.opts.consentFile, "utf8"));
+  assert.equal(saved.optedOut[TO].keyword, "STOP");
+
+  applySmsConsent("+1 (555) 000-1111", classifySmsKeyword("START"), { file: ctx.opts.consentFile });
+  const sent = await ctx.send({ limiter: createSmsRateLimiter() });
+  assert.equal(sent.ok, true);
+  assert.equal(JSON.parse(readFileSync(ctx.opts.consentFile, "utf8")).optedOut[TO], undefined);
+  rmSync(ctx.box.dir, { recursive: true });
+});
+
+test("inbound /sms records STOP and START", async () => {
+  const box = tempFile();
+  const app = Fastify();
+  await app.register(formbody);
+  const auth = "test-auth-token-not-real";
+  const domain = "spike.example.test";
+  registerSmsRoute(app, { authToken: auth, publicDomain: domain, dir: box.dir, consentFile: box.file, findRelated: () => null });
+  await app.ready();
+  const post = (body) => {
+    const params = { MessageSid: "SMopt1", From: TO, To: "+15550009999", Body: body, NumMedia: "0" };
+    const signature = twilio.getExpectedTwilioSignature(auth, `https://${domain}${SMS_PATH}`, params);
+    return app.inject({
+      method: "POST", url: SMS_PATH, payload: new URLSearchParams(params).toString(),
+      headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": signature },
+    });
+  };
+  const stop = await post("STOP");
+  assert.equal(stop.statusCode, 200);
+  assert.match(stop.body, /<Response><\/Response>/);
+  const ctx = baseSend({ consentFile: box.file });
+  assert.equal((await ctx.send()).reason, "opted_out");
+
+  const mention = await post("Reply STOP to opt out");
+  assert.equal(mention.statusCode, 200);
+  assert.equal((await ctx.send({ limiter: createSmsRateLimiter() })).reason, "opted_out");
+
+  assert.equal((await post("START")).statusCode, 200);
+  assert.equal((await ctx.send({ limiter: createSmsRateLimiter() })).ok, true);
+  await app.close();
+  rmSync(box.dir, { recursive: true });
+  rmSync(ctx.box.dir, { recursive: true });
+});
+
+test("rate limit is one segment per second and the daily cap is 3000", async () => {
+  const ctx = baseSend();
+  const now = new Date("2026-12-05T15:00:00Z").getTime();
+  assert.equal((await ctx.send({ now })).ok, true);
+  const limited = await ctx.send({ now: now + 100 });
+  assert.equal(limited.reason, "rate_limited");
+  assert.equal(ctx.sent.length, 1);
+  assert.equal((await ctx.send({ now: now + 1000 })).ok, true);
+  assert.equal(ctx.sent.length, 2);
+
+  const long = "a".repeat(140);
+  assert.ok(countSegments(formatOutboundSms(long)) >= 2);
+  const paced = baseSend();
+  assert.equal((await paced.send({ body: long, now })).ok, true);
+  assert.equal((await paced.send({ now: now + 1000 })).reason, "rate_limited");
+  assert.equal((await paced.send({ now: now + 2000 })).ok, true);
+
+  const capped = baseSend();
+  writeFileSync(capped.opts.consentFile, JSON.stringify({ optedOut: {}, daily: { date: "2026-12-05", segments: SMS_DAILY_SEGMENT_CAP } }));
+  const hit = await capped.send();
+  assert.equal(hit.reason, "daily_cap");
+  assert.equal(capped.sent.length, 0);
+  writeFileSync(capped.opts.consentFile, JSON.stringify({ optedOut: {}, daily: { date: "2026-12-04", segments: SMS_DAILY_SEGMENT_CAP } }));
+  assert.equal((await capped.send({ limiter: createSmsRateLimiter() })).ok, true);
+
+  rmSync(ctx.box.dir, { recursive: true });
+  rmSync(paced.box.dir, { recursive: true });
+  rmSync(capped.box.dir, { recursive: true });
+});
+
+test("a carrier rejection is returned without a second send and the daily count rolls back", async () => {
+  const ctx = baseSend({
+    client: { messages: { create: async () => { throw Object.assign(new Error("A2P 10DLC campaign unregistered 30034"), { status: 400 }); } } },
+  });
+  const failed = await ctx.send();
+  assert.equal(failed.ok, false);
+  assert.equal(failed.reason, "send_failed");
+  assert.match(failed.hint, /approved/);
+  assert.equal(JSON.parse(readFileSync(ctx.opts.consentFile, "utf8")).daily.segments, 0);
+  rmSync(ctx.box.dir, { recursive: true });
+});
+
+test("get_setup_status reports outbound SMS readiness and send_sms stays behind the flag", async () => {
+  const off = await connect({});
+  const offNames = (await off.client.listTools()).tools.map((t) => t.name);
+  assert.equal(offNames.includes("send_sms"), false);
+  const offStatus = parse(await off.client.callTool({ name: "get_setup_status", arguments: {} }));
+  assert.deepEqual(offStatus.outbound_sms, { enabled: false, messaging_service_set: false, allowlist_count: 0, ready: false });
+  assert.equal(offStatus.capabilities.outbound_sms, false);
+
+  const box = tempFile();
+  const sent = [];
+  const on = await connect({
+    outboundSms: true,
+    messagingServiceSid: MG,
+    smsAllowlist: [TO],
+    smsClient: fakeClient(sent),
+    smsConsentFile: box.file,
+    smsLimiter: createSmsRateLimiter(),
+  });
+  assert.ok((await on.client.listTools()).tools.some((t) => t.name === "send_sms"));
+  const onStatus = parse(await on.client.callTool({ name: "get_setup_status", arguments: {} }));
+  assert.deepEqual(onStatus.outbound_sms, { enabled: true, messaging_service_set: true, allowlist_count: 1, ready: true });
+  assert.equal(onStatus.outbound_sms.messagingServiceSid, undefined);
+
+  const bad = await on.client.callTool({ name: "send_sms", arguments: { to: TO, body: "visit example.com" } });
+  assert.equal(bad.isError, true);
+  assert.match(bad.content[0].text, /rejected_content/);
+  assert.equal(sent.length, 0);
+
+  const good = parse(await on.client.callTool({ name: "send_sms", arguments: { to: TO, body: "Dinner is at 7" } }));
+  assert.equal(good.sent, true);
+  assert.equal(good.body, `${PREFIX}Dinner is at 7. ${SMS_STOP_LINE}`);
+  assert.equal(sent[0].messagingServiceSid, MG);
+  assert.equal(sent[0].from, undefined);
+  rmSync(box.dir, { recursive: true });
+});
+
+test("text-when-done uses the sender only when outbound SMS is on", async () => {
+  const summary = buildCallNotifyBody({ job: { business_name: "Test Shop" }, analysis: { outcome: { status: "booked" } } });
+  assert.equal(summary, "Test Shop: booked.");
+  assert.deepEqual(findBlockedContent(formatOutboundSms(summary)), []);
+
+  const off = baseSend();
+  const skipped = await notifyCallFinished(
+    { notify: { sms: true, to: TO }, job: { business_name: "Test Shop" }, finalStatus: "completed", to: "+15550002222" },
+    { ...off.opts, enabled: false },
+  );
+  assert.equal(skipped.reason, "outbound_sms_disabled");
+  assert.equal(off.sent.length, 0);
+
+  const on = baseSend();
+  const logs = [];
+  const sent = await notifyCallFinished(
+    { notify: { sms: true, to: TO }, job: { business_name: "Test Shop" }, analysis: { outcome: { status: "completed" } }, finalStatus: "completed", to: "+15550002222" },
+    { ...on.opts, log: (evt, data) => logs.push({ evt, data }) },
+  );
+  assert.equal(sent.sent, true);
+  assert.equal(on.sent[0].body, `${PREFIX}Test Shop: done. ${SMS_STOP_LINE}`);
+  assert.equal(on.sent[0].messagingServiceSid, MG);
+  assert.equal(JSON.stringify(logs).includes(TO), false);
+
+  const self = baseSend();
+  const selfResult = await notifyCallFinished(
+    { notify: { sms: true, to: TO }, to: TO, testCall: false, job: { business_name: "Test Shop" }, finalStatus: "completed" },
+    self.opts,
+  );
+  assert.equal(selfResult.reason, "self_call");
+  assert.equal(self.sent.length, 0);
+
+  const testCall = baseSend();
+  const testResult = await notifyCallFinished(
+    { notify: { sms: true, to: TO }, to: TO, testCall: true, job: { business_name: "Test Shop" }, finalStatus: "completed" },
+    testCall.opts,
+  );
+  assert.equal(testResult.sent, true);
+
+  const idle = await notifyCallFinished({ notify: null, job: { business_name: "Test Shop" } }, on.opts);
+  assert.equal(idle.reason, "not_requested");
+
+  rmSync(off.box.dir, { recursive: true });
+  rmSync(on.box.dir, { recursive: true });
+  rmSync(self.box.dir, { recursive: true });
+  rmSync(testCall.box.dir, { recursive: true });
+});
+
+test("place_call keeps text-when-done on the job and does not send during the dry run", async () => {
+  const box = tempFile();
+  const sent = [];
+  const { client, provider } = await connect({
+    outboundSms: true,
+    messagingServiceSid: MG,
+    smsAllowlist: [TO],
+    smsClient: fakeClient(sent),
+    smsConsentFile: box.file,
+    smsLimiter: createSmsRateLimiter(),
+  });
+  const dry = parse(await client.callTool({ name: "place_call", arguments: { ...job, test_to: TO, notify: { sms: true, to: "+1 (555) 000-1111" } } }));
+  assert.equal(dry.dry_run, true);
+  assert.match(dry.read_back, /Notify:\s+SMS to \+15550001111/);
+  assert.equal(dry.notify_warning, undefined);
+  assert.equal(sent.length, 0);
+  assert.equal(provider.placed.length, 0);
+
+  const go = parse(await client.callTool({ name: "place_call", arguments: { ...job, test_to: TO, notify: { sms: true, to: TO }, confirm: true } }));
+  assert.equal(go.placed, true);
+  assert.equal(provider.placed[0].job.notify.sms, true);
+  assert.equal(provider.placed[0].job.notify.to, TO);
+  assert.equal(sent.length, 0);
+
+  const disabled = await connect({ smsAllowlist: [TO], smsConsentFile: box.file });
+  const warned = parse(await disabled.client.callTool({ name: "place_call", arguments: { ...job, test_to: TO, notify: { sms: true, to: TO } } }));
+  assert.match(warned.read_back, /Notify note:/);
+  assert.match(warned.notify_warning, /Outbound SMS is off/);
+  rmSync(box.dir, { recursive: true });
+});
+
+test("outbound SMS status treats a missing or malformed Messaging Service SID as unset", () => {
+  assert.deepEqual(outboundSmsStatus({ enabled: true, messagingServiceSid: "", allowlist: [TO] }), {
+    enabled: true, messaging_service_set: false, allowlist_count: 1, ready: false,
+  });
+  assert.equal(outboundSmsStatus({ enabled: true, messagingServiceSid: "not-a-sid", allowlist: [TO] }).messaging_service_set, false);
+  assert.equal(outboundSmsStatus({ enabled: true, messagingServiceSid: MG, allowlist: [] }).ready, false);
+});
