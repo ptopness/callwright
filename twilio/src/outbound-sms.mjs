@@ -39,9 +39,10 @@ const OPT_IN_WORDS = new Set(["START", "UNSTOP"]);
 // Any domain shape, not a fixed suffix list: example.de/hours and example.xyz count.
 const URL_RE = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b|\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?/i;
 const PHONE_RES = [
-  /\+\d(?:[\s.-]*\d){7,14}\b/,
-  /\(\d{3}\)[\s.-]*\d{3}[\s.-]*\d{4}\b/,
+  /\+\d{1,3}(?:[\s.-]*\(?\d+\)?)+/,
+  /\(\d{2,5}\)[\s.-]*\d{2,4}[\s.-]*\d{3,8}\b/,
   /\b\d{3}[\s.-]\d{3}[\s.-]\d{4}\b/,
+  /\b\d{3}[\s.-]\d{4}\b/,
   /\b\d{10,15}\b/,
 ];
 
@@ -74,7 +75,7 @@ export function classifySmsKeyword(body) {
 }
 
 function emptyState() {
-  return { optedOut: {}, daily: { date: "", segments: 0 } };
+  return { optedOut: {}, daily: { date: "", segments: 0 }, seenSids: {} };
 }
 
 function loadState(file) {
@@ -91,9 +92,15 @@ function loadState(file) {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new SmsConsentError("SMS consent state is not valid JSON.");
   const optedOut = parsed.optedOut ?? {};
   const daily = parsed.daily ?? { date: "", segments: 0 };
+  const seenSids = parsed.seenSids ?? {};
   if (typeof optedOut !== "object" || Array.isArray(optedOut)) throw new SmsConsentError("SMS consent state is not valid JSON.");
   if (typeof daily !== "object" || Array.isArray(daily)) throw new SmsConsentError("SMS consent state is not valid JSON.");
-  return { optedOut, daily: { date: String(daily.date || ""), segments: Number(daily.segments) || 0 } };
+  if (typeof seenSids !== "object" || Array.isArray(seenSids)) throw new SmsConsentError("SMS consent state is not valid JSON.");
+  return {
+    optedOut,
+    daily: { date: String(daily.date || ""), segments: Number(daily.segments) || 0 },
+    seenSids,
+  };
 }
 
 function saveState(file, data) {
@@ -106,13 +113,26 @@ function saveState(file, data) {
   }
 }
 
-export function applySmsConsent(from, classified, { file, now = new Date() } = {}) {
+const SEEN_SID_CAP = 500;
+
+export function applySmsConsent(from, classified, { file, now = new Date(), messageSid = "" } = {}) {
   if (!classified || (classified.kind !== "stop" && classified.kind !== "start")) return null;
   const n = normalizeE164(from);
   if (!n) return null;
   const data = loadState(file);
+  const sid = String(messageSid || "").trim();
+  // A retried webhook must not undo a newer STOP or START for a different message.
+  if (sid && Object.prototype.hasOwnProperty.call(data.seenSids, sid)) return classified.kind;
   if (classified.kind === "stop") data.optedOut[n] = { at: now.toISOString(), keyword: classified.word };
   else delete data.optedOut[n];
+  if (sid) {
+    data.seenSids[sid] = now.toISOString();
+    const keys = Object.keys(data.seenSids);
+    if (keys.length > SEEN_SID_CAP) {
+      keys.sort((a, b) => String(data.seenSids[a]).localeCompare(String(data.seenSids[b])));
+      for (const key of keys.slice(0, keys.length - SEEN_SID_CAP)) delete data.seenSids[key];
+    }
+  }
   saveState(file, data);
   return classified.kind;
 }
@@ -136,11 +156,18 @@ export function formatOutboundSms(body) {
   return text;
 }
 
+function hasPhone(text) {
+  return PHONE_RES.some((re) => {
+    const match = re.exec(text);
+    return Boolean(match) && match[0].replace(/\D/g, "").length >= 7;
+  });
+}
+
 export function findBlockedContent(body) {
   const text = String(body ?? "");
   const blocked = [];
   if (URL_RE.test(text)) blocked.push("url");
-  if (PHONE_RES.some((re) => re.test(text))) blocked.push("phone_number");
+  if (hasPhone(text)) blocked.push("phone_number");
   return blocked;
 }
 
@@ -291,7 +318,9 @@ export async function sendOutboundSms({
       message_sid: message?.sid || null,
     };
   } catch (err) {
-    releaseDaily();
+    // 4xx means Twilio refused the message. A timeout or reset may mean it was accepted.
+    const status = Number(err?.status || err?.statusCode || 0);
+    if (status >= 400 && status < 500) releaseDaily();
     const error = safeError(err, credentialSecrets());
     const hint = /30034|a2p|campaign|unregistered/i.test(error)
       ? "The carrier has not approved this messaging campaign yet. Texts fail until it is approved."
@@ -369,7 +398,10 @@ export function buildCallNotifyBody(record) {
   const business = String(record?.job?.business_name || "Your call").replace(/\s+/g, " ").trim() || "Your call";
   const status = record?.analysis?.outcome?.status || record?.finalStatus || "finished";
   const phrase = STATUS_PHRASE[status] || String(status).replace(/[_-]+/g, " ");
-  return `${business}: ${phrase}.`;
+  const named = `${business}: ${phrase}.`;
+  // A name like "Hotels.com" would make the whole text fail the no-links check.
+  if (findBlockedContent(formatOutboundSms(named)).length) return `Your call: ${phrase}.`;
+  return named;
 }
 
 export function notifyIntentFromJob(job) {

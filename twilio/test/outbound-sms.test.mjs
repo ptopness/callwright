@@ -166,6 +166,9 @@ test("links and phone numbers are rejected and nothing is sent", async () => {
     ["call (555)010-0199", "phone_number"],
     ["text +1 555 000 2222", "phone_number"],
     ["ring +44 20 7946 0958", "phone_number"],
+    ["call (020) 7946 0958", "phone_number"],
+    ["dial +49 (30) 12345678", "phone_number"],
+    ["local 555-0199", "phone_number"],
     ["ref 5550001234", "phone_number"],
   ];
   for (const [body, kind] of cases) {
@@ -205,25 +208,25 @@ test("inbound /sms records STOP and START", async () => {
   const domain = "spike.example.test";
   registerSmsRoute(app, { authToken: auth, publicDomain: domain, dir: box.dir, consentFile: box.file, findRelated: () => null });
   await app.ready();
-  const post = (body) => {
-    const params = { MessageSid: "SMopt1", From: TO, To: "+15550009999", Body: body, NumMedia: "0" };
+  const post = (body, sid) => {
+    const params = { MessageSid: sid, From: TO, To: "+15550009999", Body: body, NumMedia: "0" };
     const signature = twilio.getExpectedTwilioSignature(auth, `https://${domain}${SMS_PATH}`, params);
     return app.inject({
       method: "POST", url: SMS_PATH, payload: new URLSearchParams(params).toString(),
       headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": signature },
     });
   };
-  const stop = await post("STOP");
+  const stop = await post("STOP", "SMstop");
   assert.equal(stop.statusCode, 200);
   assert.match(stop.body, /<Response><\/Response>/);
   const ctx = baseSend({ consentFile: box.file });
   assert.equal((await ctx.send()).reason, "opted_out");
 
-  const mention = await post("Reply STOP to opt out");
+  const mention = await post("Reply STOP to opt out", "SMmention");
   assert.equal(mention.statusCode, 200);
   assert.equal((await ctx.send({ limiter: createSmsRateLimiter() })).reason, "opted_out");
 
-  assert.equal((await post("START")).statusCode, 200);
+  assert.equal((await post("START", "SMstart")).statusCode, 200);
   assert.equal((await ctx.send({ limiter: createSmsRateLimiter() })).ok, true);
   await app.close();
   rmSync(box.dir, { recursive: true });
@@ -444,9 +447,8 @@ test("CALLWRIGHT_RESULTS_DIR from .env is applied before the store is created", 
   const results = path.join(dir, "from-dotenv");
   writeFileSync(path.join(dir, ".env"), `CALLWRIGHT_RESULTS_DIR=${results}\n`);
   const script = `
-    import { config } from ${JSON.stringify(path.resolve("twilio/src/config.mjs"))};
     import { RESULTS_DIR } from ${JSON.stringify(path.resolve("twilio/src/store.mjs"))};
-    if (!config || RESULTS_DIR !== ${JSON.stringify(results)}) {
+    if (RESULTS_DIR !== ${JSON.stringify(results)}) {
       console.error(RESULTS_DIR);
       process.exit(1);
     }
@@ -458,6 +460,41 @@ test("CALLWRIGHT_RESULTS_DIR from .env is applied before the store is created", 
   const res = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: dir, env, encoding: "utf8" });
   assert.equal(res.status, 0, res.stderr || res.stdout);
   rmSync(dir, { recursive: true });
+});
+
+test("a retried START does not clear a newer STOP", () => {
+  const box = tempFile();
+  const start = classifySmsKeyword("START");
+  const stop = classifySmsKeyword("STOP");
+  applySmsConsent(TO, start, { file: box.file, messageSid: "SMstart", now: new Date("2026-12-05T15:00:00Z") });
+  applySmsConsent(TO, stop, { file: box.file, messageSid: "SMstop", now: new Date("2026-12-05T15:01:00Z") });
+  applySmsConsent(TO, start, { file: box.file, messageSid: "SMstart", now: new Date("2026-12-05T15:02:00Z") });
+  assert.equal(JSON.parse(readFileSync(box.file, "utf8")).optedOut[TO].keyword, "STOP");
+  rmSync(box.dir, { recursive: true });
+});
+
+test("an uncertain send failure keeps the daily segment reservation", async () => {
+  const ctx = baseSend();
+  const failed = await ctx.send({
+    client: { messages: { create: async () => { const err = new Error("socket hang up"); err.code = "ECONNRESET"; throw err; } } },
+  });
+  assert.equal(failed.reason, "send_failed");
+  assert.equal(JSON.parse(readFileSync(ctx.opts.consentFile, "utf8")).daily.segments, 1);
+  rmSync(ctx.box.dir, { recursive: true });
+});
+
+test("a business name with a link still produces a text-when-done message", async () => {
+  const summary = buildCallNotifyBody({ job: { business_name: "Hotels.com" }, analysis: { outcome: { status: "booked" } } });
+  assert.equal(summary, "Your call: booked.");
+  assert.deepEqual(findBlockedContent(formatOutboundSms(summary)), []);
+  const ctx = baseSend();
+  const sent = await notifyCallFinished(
+    { notify: { sms: true, to: TO }, job: { business_name: "Hotels.com" }, analysis: { outcome: { status: "booked" } }, to: "+15550002222" },
+    ctx.opts,
+  );
+  assert.equal(sent.sent, true);
+  assert.equal(ctx.sent[0].body, `${PREFIX}Your call: booked. ${SMS_STOP_LINE}`);
+  rmSync(ctx.box.dir, { recursive: true });
 });
 
 test("outbound SMS status treats a missing or malformed Messaging Service SID as unset", () => {

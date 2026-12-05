@@ -45,7 +45,7 @@ export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callba
     const keyword = classifySmsKeyword(record.body);
     if (keyword && record.from) {
       try {
-        applySmsConsent(record.from, keyword, { file: consentFile });
+        applySmsConsent(record.from, keyword, { file: consentFile, messageSid: record.messageSid });
         record.consent = keyword.kind;
         log("sms.consent", { keyword: keyword.kind, from: maskNumber(record.from) });
       } catch {

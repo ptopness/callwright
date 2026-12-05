@@ -1,8 +1,16 @@
 // File-backed store for call records and inbound texts. One JSON file per call
 // or text, under CALLWRIGHT_RESULTS_DIR, else <CALLWRIGHT_DATA_DIR>/results,
 // else ./results (gitignored).
+//
+// Load .env before RESULTS_DIR is chosen. This module can be imported before
+// config.mjs finishes, and dotenv does not override variables already set.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+dotenv.config({ path: [path.resolve(".env"), path.join(repoRoot, ".env")], quiet: true });
 
 const DATA_DIR = process.env.CALLWRIGHT_DATA_DIR || process.env.DATA_DIR || ".";
 export const RESULTS_DIR = path.resolve(process.env.CALLWRIGHT_RESULTS_DIR || path.join(DATA_DIR, "results"));
