@@ -259,6 +259,7 @@ export async function sendOutboundSms({
   now,
   createClient = twilioRestClient,
   waitForRateLimit = false,
+  clock = () => new Date(),
 } = {}) {
   if (!enabled) return { ok: false, reason: "outbound_sms_disabled" };
 
@@ -287,9 +288,27 @@ export async function sendOutboundSms({
   if (!MG_SID.test(sid)) return { ok: false, reason: "bad_messaging_service" };
 
   const segments = countSegments(formatted);
-  const at = asDate(now);
+  let sentAt = asDate(now);
+  if (!limiter.tryAcquire(segments, sentAt.getTime())) {
+    const delay = limiter.nextAt() - Date.now();
+    const acquired = waitForRateLimit && delay >= 0 && delay <= 10000
+      ? await new Promise((resolve) => setTimeout(resolve, delay)).then(() => limiter.tryAcquire(segments, Date.now()))
+      : false;
+    if (!acquired) return { ok: false, reason: "rate_limited", segments };
+    sentAt = asDate(clock());
+  }
+
+  // A STOP can arrive while this send was waiting for the rate limit.
+  try {
+    if (isOptedOut(dest, { file: consentFile })) return { ok: false, reason: "opted_out" };
+  } catch (err) {
+    const blocked = consentBlock(err);
+    if (blocked) return blocked;
+    throw err;
+  }
+
   let daily;
-  try { daily = adjustDaily(consentFile, segments, at); }
+  try { daily = adjustDaily(consentFile, segments, sentAt); }
   catch (err) {
     const blocked = consentBlock(err);
     if (blocked) return blocked;
@@ -298,19 +317,8 @@ export async function sendOutboundSms({
   if (!daily.ok) return { ok: false, reason: "daily_cap", segments };
 
   const releaseDaily = () => {
-    try { adjustDaily(consentFile, -segments, at); } catch { /* leave the newer day's count alone */ }
+    try { adjustDaily(consentFile, -segments, sentAt); } catch { /* leave the newer day's count alone */ }
   };
-
-  if (!limiter.tryAcquire(segments, at.getTime())) {
-    const delay = limiter.nextAt() - Date.now();
-    const acquired = waitForRateLimit && delay >= 0 && delay <= 10000
-      ? await new Promise((resolve) => setTimeout(resolve, delay)).then(() => limiter.tryAcquire(segments, Date.now()))
-      : false;
-    if (!acquired) {
-      releaseDaily();
-      return { ok: false, reason: "rate_limited", segments };
-    }
-  }
 
   const tw = client || createClient();
   if (!tw?.messages?.create) {

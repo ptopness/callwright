@@ -478,6 +478,41 @@ test("a retried START does not clear a newer STOP", () => {
   rmSync(box.dir, { recursive: true });
 });
 
+test("a STOP during the rate-limit wait cancels the send", async () => {
+  const limiter = createSmsRateLimiter({ intervalMs: 80 });
+  const started = Date.now();
+  limiter.tryAcquire(1, started);
+  const ctx = baseSend();
+  setTimeout(() => {
+    applySmsConsent(TO, classifySmsKeyword("STOP"), { file: ctx.opts.consentFile, messageSid: "SMduring" });
+  }, 15);
+  const blocked = await ctx.send({ limiter, waitForRateLimit: true, now: new Date(started) });
+  assert.equal(blocked.reason, "opted_out");
+  assert.equal(ctx.sent.length, 0);
+  const saved = JSON.parse(readFileSync(ctx.opts.consentFile, "utf8"));
+  assert.equal(saved.optedOut[TO].keyword, "STOP");
+  assert.equal(saved.daily.segments || 0, 0);
+  rmSync(ctx.box.dir, { recursive: true });
+});
+
+test("a send that waits past midnight is counted on the new day", async () => {
+  const limiter = createSmsRateLimiter({ intervalMs: 50 });
+  const started = Date.now();
+  limiter.tryAcquire(1, started);
+  const ctx = baseSend();
+  const sent = await ctx.send({
+    limiter,
+    waitForRateLimit: true,
+    now: new Date(started),
+    clock: () => new Date("2026-12-06T00:00:01Z"),
+  });
+  assert.equal(sent.ok, true);
+  const saved = JSON.parse(readFileSync(ctx.opts.consentFile, "utf8"));
+  assert.equal(saved.daily.date, "2026-12-06");
+  assert.equal(saved.daily.segments, 1);
+  rmSync(ctx.box.dir, { recursive: true });
+});
+
 test("text-when-done waits through the rate limit instead of dropping the text", async () => {
   const limiter = createSmsRateLimiter({ intervalMs: 40 });
   limiter.tryAcquire(1, Date.now());
