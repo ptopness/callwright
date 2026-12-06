@@ -229,8 +229,8 @@ Every outbound text starts with `Phil Topness Personal Assistant: ` when that pr
 On Fly, set the secrets (values stay out of the image and out of shell history if you pipe them). `flyctl secrets set` restarts the app; this is configuration, separate from a code deploy:
 
 ```bash
-flyctl secrets set TWILIO_SMS_FROM=+18005550100 --app callwright-gptlive
-flyctl secrets set TWILIO_EXTRA_NUMBERS=+18005550100 --app callwright-gptlive
+flyctl secrets set TWILIO_SMS_FROM=+18666447445 --app callwright-gptlive
+flyctl secrets set TWILIO_EXTRA_NUMBERS=+18666447445 --app callwright-gptlive
 flyctl secrets set CALLWRIGHT_SMS_ALLOWLIST=+15551234567 --app callwright-gptlive
 flyctl secrets set CALLWRIGHT_SMS_REPLY_WINDOW_HOURS=720 --app callwright-gptlive
 flyctl secrets set CALLWRIGHT_ENABLE_OUTBOUND_SMS=1 --app callwright-gptlive

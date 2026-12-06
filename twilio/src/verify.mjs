@@ -38,7 +38,7 @@ async function main() {
   }
 
   const smsFrom = String(config.smsFrom || "").trim();
-  if (smsFrom && !isCanonicalE164(smsFrom)) check("TWILIO_SMS_FROM is E.164", false, "set it to an E.164 number such as +18005550100, or unset it to keep the Messaging Service");
+  if (smsFrom && !isCanonicalE164(smsFrom)) check("TWILIO_SMS_FROM is E.164", false, "set it to an E.164 number such as +18666447445, or unset it to keep the Messaging Service");
   else if (smsFrom) check("TWILIO_SMS_FROM is E.164", true, "outbound texts use From instead of the Messaging Service");
   const invalidExtras = invalidE164Entries(process.env.TWILIO_EXTRA_NUMBERS);
   if (invalidExtras.length) check("TWILIO_EXTRA_NUMBERS are E.164", false, "every entry must be E.164");

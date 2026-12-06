@@ -14,10 +14,19 @@ const E164 = /^\+[1-9]\d{6,14}$/;
 
 const list = (s) => String(s || "").split(",").map((x) => x.trim()).filter(Boolean);
 
+// Calling number, toll-free SMS sender, extra inbound numbers, and any
+// TWILIO_PHONE_NUMBERS entry. Confirm mode would otherwise dial these.
 function ownNumbers(env) {
-  const nums = [normalizeE164(env.TWILIO_PHONE_NUMBER), ...parseSmsAllowlist(env.TWILIO_EXTRA_NUMBERS)];
-  const raw = String(env.TWILIO_PHONE_NUMBER || "").trim();
-  if (raw) nums.push(raw);
+  const nums = [
+    normalizeE164(env.TWILIO_PHONE_NUMBER),
+    normalizeE164(env.TWILIO_SMS_FROM),
+    ...parseSmsAllowlist(env.TWILIO_EXTRA_NUMBERS),
+    ...parseSmsAllowlist(env.TWILIO_PHONE_NUMBERS),
+  ];
+  for (const raw of [env.TWILIO_PHONE_NUMBER, env.TWILIO_SMS_FROM]) {
+    const trimmed = String(raw || "").trim();
+    if (trimmed) nums.push(trimmed);
+  }
   return nums.filter(Boolean);
 }
 

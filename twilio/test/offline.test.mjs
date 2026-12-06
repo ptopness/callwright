@@ -108,6 +108,23 @@ test("dial policy 'allowlist' (default) refuses anything not allow-listed", () =
   assert.throws(() => assertDialAllowed("+18005550199", { env: { ...env, TWILIO_EXTRA_NUMBERS: "+18005550199", CALLWRIGHT_ALLOWED_NUMBERS: "+18005550199" } }), /own number/);
 });
 
+test("confirm mode refuses every configured own number", () => {
+  const env = {
+    CALLWRIGHT_DIAL_POLICY: "confirm",
+    CALLWRIGHT_DIAL_COUNTRIES: "+1",
+    TWILIO_PHONE_NUMBER: "+15550009999",
+    TWILIO_SMS_FROM: "+18666447445",
+    TWILIO_PHONE_NUMBERS: "+15550008888",
+    TWILIO_EXTRA_NUMBERS: "+18005550199",
+  };
+  for (const n of ["+15550009999", "+18666447445", "+15550008888", "+18005550199"]) {
+    assert.match(checkDial(n, { env }).reason, /own number/, n);
+  }
+  // A formatted SMS From still blocks the canonical number.
+  assert.match(checkDial("+18666447445", { env: { ...env, TWILIO_SMS_FROM: "+1 (866) 644-7445", TWILIO_EXTRA_NUMBERS: "" } }).reason, /own number/);
+  assert.equal(checkDial("+12125550123", { env }).ok, true);
+});
+
 test("dial policy 'confirm': country limit, premium block, rate cap, cooldown", () => {
   const env = { CALLWRIGHT_DIAL_POLICY: "confirm", CALLWRIGHT_DIAL_COUNTRIES: "+1,+44", TWILIO_PHONE_NUMBER: "+15550009999", CALLWRIGHT_ALLOWED_NUMBERS: "+15550001111" };
   const now = Date.parse("2026-11-29T21:00:00Z");
