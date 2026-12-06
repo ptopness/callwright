@@ -14,6 +14,15 @@ process.env.TWILIO_PHONE_NUMBER = "+15550009999";
 const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
 const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
 const { buildMcpServer, mcpAuthOk } = await import("../src/mcp.mjs");
+const { callerIdConfig } = await import("../src/caller-id.mjs");
+const primary = "+15550009999";
+const tollFree = "+18005550199";
+const legacyExtra = "+15550008888";
+const numberEnv = {
+  TWILIO_PHONE_NUMBER: primary,
+  TWILIO_EXTRA_NUMBERS: tollFree,
+  TWILIO_PHONE_NUMBERS: legacyExtra,
+};
 
 function fakeProvider() {
   const placed = [];
@@ -26,9 +35,10 @@ function fakeProvider() {
   };
 }
 
-async function connect({ smsReadEnabled = false } = {}) {
+async function connect({ smsReadEnabled = false, callFrom } = {}) {
   const provider = fakeProvider();
-  const server = buildMcpServer({ provider, config: { principalName: "Alex", timezone: "America/New_York", smsReadEnabled } });
+  const twilio = callerIdConfig({ ...numberEnv, TWILIO_CALL_FROM: callFrom });
+  const server = buildMcpServer({ provider, config: { principalName: "Alex", timezone: "America/New_York", smsReadEnabled, twilio } });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -95,8 +105,55 @@ test("place_call is a dry run by default and never dials", async () => {
   const res = parse(await client.callTool({ name: "place_call", arguments: { ...job, test_to: "+15550001111" } }));
   assert.equal(res.dry_run, true);
   assert.equal(res.dial_allowed, true);
+  assert.equal(res.from, primary);
+  assert.ok(res.read_back.includes(`Caller ID: ${primary}`));
   assert.match(res.read_back, /Retry:\s+none/);
   assert.equal(provider.placed.length, 0);
+});
+
+test("place_call previews the toll-free default and honors a served override on confirmation", async () => {
+  const { client, provider } = await connect({ callFrom: tollFree });
+  const { principal, ...withoutPrincipal } = job;
+  const args = { ...withoutPrincipal, test_to: "+15550001111" };
+  const defaultPreview = parse(await client.callTool({ name: "place_call", arguments: args }));
+  assert.equal(defaultPreview.from, tollFree);
+  assert.ok(defaultPreview.read_back.includes(`Caller ID: ${tollFree}`));
+
+  const override = { ...args, from_number: legacyExtra };
+  const preview = parse(await client.callTool({ name: "place_call", arguments: override }));
+  assert.equal(preview.from, legacyExtra);
+  assert.ok(preview.read_back.includes(`Caller ID: ${legacyExtra}`));
+  assert.equal(provider.placed.length, 0);
+
+  const result = parse(await client.callTool({ name: "place_call", arguments: { ...override, confirm: true } }));
+  assert.equal(result.placed, true);
+  assert.equal(result.from, legacyExtra);
+  assert.equal(result.read_back, preview.read_back);
+  assert.equal(provider.placed[0].fromNumber, legacyExtra);
+  assert.equal(provider.placed[0].job.principal.callback_number, legacyExtra);
+});
+
+test("place_call rejects malformed or unserved caller IDs without dialing", async () => {
+  const { client, provider } = await connect();
+  const args = { ...job, test_to: "+15550001111", confirm: true };
+  for (const [from_number, message] of [
+    ["+1 (800) 555-0199", /from_number.*E\.164/],
+    ["+15550001234", /from_number.*served number/],
+  ]) {
+    const result = await client.callTool({ name: "place_call", arguments: { ...args, from_number } });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, message);
+  }
+  assert.equal(provider.placed.length, 0);
+});
+
+test("get_setup_status reports the masked default and all served caller IDs", async () => {
+  const { client } = await connect({ callFrom: tollFree });
+  const result = parse(await client.callTool({ name: "get_setup_status", arguments: {} }));
+  assert.deepEqual(result.outbound_calls, {
+    caller_id_default: "***0199",
+    caller_id_options: ["***9999", "***8888", "***0199"],
+  });
 });
 
 test("place_call works without a principal (filled from config)", async () => {
@@ -126,7 +183,7 @@ test("place_call with confirm dials the allow-listed test number", async () => {
 test("callbacks: matched by number within the window and shown on the original call", async () => {
   const { findRecentOutboundTo, sameNumber } = await import("../src/store.mjs");
   writeFileSync(path.join(dir, "2026-11-29T20-00-00-000Z_CAout1.json"), JSON.stringify({
-    callSid: "CAout1", direction: "outbound", to: "+15550004444", startedAt: "2026-11-29T20:00:00Z", finalStatus: "completed",
+    callSid: "CAout1", direction: "outbound", from: tollFree, to: "+15550004444", startedAt: "2026-11-29T20:00:00Z", finalStatus: "completed",
     job: { business_name: "Harbor Hotel", objective: "Ask about a room" }, analysis: { custom_analysis_data: { unmet_items: "Rate not given" } },
   }));
   writeFileSync(path.join(dir, "2026-11-29T20-30-00-000Z_CAcb1.json"), JSON.stringify({
@@ -140,14 +197,18 @@ test("callbacks: matched by number within the window and shown on the original c
   assert.equal(findRecentOutboundTo("+15559990000", { days: 14, now }), null);    // never called
 
   const provider = fakeProvider();
-  provider.getOutcome = (id) => ({ ready: true, record: JSON.parse(JSON.stringify({ callSid: id, direction: "outbound", finalStatus: "completed", transcript: [] })) });
+  const { getCall } = await import("../src/store.mjs");
+  provider.getOutcome = (id) => ({ ready: true, record: getCall(id) });
   const server = buildMcpServer({ provider, config: { principalName: "Alex", timezone: "America/New_York", smsReadEnabled: false } });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "t", version: "0" });
   await Promise.all([server.connect(a), client.connect(b)]);
   const out = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAout1" } }));
+  assert.equal(out.from, tollFree);
   assert.equal(out.callbacks.length, 1);
   assert.equal(out.callbacks[0].answers[0].answer, "$189");
+  const recent = parse(await client.callTool({ name: "list_recent_calls", arguments: {} }));
+  assert.equal(recent.find((call) => call.call_id === "CAout1").from, tollFree);
   const inbox = parse(await client.callTool({ name: "list_inbound_messages", arguments: {} }));
   assert.equal(inbox.messages.find((m) => m.call_id === "CAcb1").callback_for_call_id, "CAout1");
 });

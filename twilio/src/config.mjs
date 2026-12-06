@@ -6,6 +6,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { REPO_ROOT } from "./brief.mjs";
 import { SMS_REPLY_WINDOW_HOURS_DEFAULT, parseSmsAllowlist } from "./sms-allowlist.mjs";
+import { callerIdConfig } from "./caller-id.mjs";
 import { parseMcpTokens } from "./tokens.mjs";
 import { parseWebhookConfig } from "./webhook.mjs";
 
@@ -50,6 +51,7 @@ export const config = {
     apiKey: env.TWILIO_API_KEY,
     apiSecret: env.TWILIO_API_SECRET,
     phoneNumber: env.TWILIO_PHONE_NUMBER,
+    ...callerIdConfig(env),
     publicDomain: env.TWILIO_VOICE_PUBLIC_DOMAIN,
   },
   openaiKey: env.OPENAI_API_KEY,
@@ -74,7 +76,7 @@ export const config = {
   outboundSms: env.CALLWRIGHT_ENABLE_OUTBOUND_SMS === "1",
   messagingServiceSid: (env.TWILIO_MESSAGING_SERVICE_SID || "").trim(),
   // When set to an E.164 number, outbound texts use From=this instead of the
-  // Messaging Service. The calling number (TWILIO_PHONE_NUMBER) is unchanged.
+  // Messaging Service.
   smsFrom: (env.TWILIO_SMS_FROM || "").trim(),
   // Toll-free (or other) numbers answered on the same /twiml and /sms webhooks.
   extraNumbers: parseSmsAllowlist(env.TWILIO_EXTRA_NUMBERS),

@@ -37,9 +37,7 @@ export function parseSmsAllowlist(value) {
   return out;
 }
 
-// Numbers this server answers. The primary stays the default outbound caller
-// ID. TWILIO_EXTRA_NUMBERS (toll-free, and any others) are added to Agent
-// Connect's inbound allowlist without taking over outbound calls.
+// Numbers this server answers and can use as outbound caller IDs.
 export function servedPhoneNumbers(env = process.env) {
   const primary = normalizeE164(env.TWILIO_PHONE_NUMBER);
   const numbers = [];

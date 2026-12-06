@@ -31,6 +31,7 @@ import { countTalkOver } from "./overlap.mjs";
 import { createAudioTalkOver } from "./talkover-audio.mjs";
 import { CAPABILITIES } from "./config.mjs";
 import { withDefaultCallback } from "./callback.mjs";
+import { resolveCallerId } from "./caller-id.mjs";
 import {
   endReason, outboundHelloDue, OUTBOUND_HELLO, inboundSilenceStep, INBOUND_CHECK_IN, INBOUND_SILENT_GOODBYE,
   DEFAULT_LIMITS,
@@ -259,8 +260,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   }
 
   // ---- Agent Connect wiring --------------------------------------------
-  // Extra numbers (the toll-free) join the inbound allowlist. Outbound calls
-  // still leave from TWILIO_PHONE_NUMBER; see placeCall's `from` below.
+  // Extra numbers (including toll-free) join the inbound allowlist.
   applyServedNumbers();
   const tac = await TAC.create({ config: TACConfig.fromEnv() });
   voiceChannel = new VoiceChannel(tac, new GPTLiveProviderConfig({
@@ -393,6 +393,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       direction: call.direction,
       provider: CAPABILITIES.provider,
       callerId: call.callerId || null,
+      from: call.from,
       to: call.dialTo || null,
       testCall: call.direction === "outbound" ? Boolean(call.testCall) : undefined,
       placedBy: call.placedBy || null,   // which MCP client placed it (per-assistant tokens)
@@ -509,15 +510,15 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     isBusy: () => Boolean(active && !active.finished),
 
     // README method 4. job = Callwright place_call job; dialTo must already be allow-listed.
-    async placeCall({ job, lang = "en", speak = null, dialTo, ifTheyCallBack = [], placedBy = null }) {
+    async placeCall({ job, lang = "en", speak = null, dialTo, fromNumber, ifTheyCallBack = [], placedBy = null }) {
       if (active && !active.finished) throw new Error("A call is already in progress (this provider handles one call at a time).");
-      job = withDefaultCallback(job);
+      const from = resolveCallerId(config.twilio, fromNumber);
+      job = withDefaultCallback(job, from);
       const brief = buildBrief(job, { lang, speak });
       if (brief.unfilled.length) throw new Error(`Unfilled prompt variables: ${brief.unfilled.join(", ")}`);
       const { callSid } = await voiceChannel.initiateOutboundConversation({
         to: dialTo,
-        // The toll-free number can receive calls. It does not place them.
-        ...(config.twilio.phoneNumber ? { from: config.twilio.phoneNumber } : {}),
+        from,
         sessionConfig: sessionConfig(brief.instructions),
         // DetectMessageEnd: Twilio reports a machine only after the greeting/beep, so
         // the voicemail message is left at the right moment (not over the greeting).
@@ -533,7 +534,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           must_confirm: brief.vars.must_confirm,
           if_they_call_back: ifTheyCallBack,
         },
-        dialTo, brief, placedBy, speak, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
+        dialTo, from, brief, placedBy, speak, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
         notify: notifyIntentFromJob(job),
         // Dialed somewhere other than the business (test_to / --to): never a callback source.
         testCall: !sameNumber(dialTo, job.target?.phone_number),

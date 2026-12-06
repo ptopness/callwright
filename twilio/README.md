@@ -119,7 +119,7 @@ steps use Fly, as a **separate app** from any Retell Callwright server you run.
    - `CALLWRIGHT_MCP_TOKENS=claude:<random>,grok:<random>`, which is required because the endpoint is public
    - optionally `CALLWRIGHT_ENABLE_SMS_READ=1`
    - outbound SMS: `CALLWRIGHT_SMS_ALLOWLIST`, `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`, and either `TWILIO_SMS_FROM` (toll-free E.164) or `TWILIO_MESSAGING_SERVICE_SID`. See [Outbound SMS](#outbound-sms).
-   - a second number, such as a toll-free line: `TWILIO_EXTRA_NUMBERS`. Point that number's voice and SMS webhooks at the same URLs as the calling number. Outbound calls still come from `TWILIO_PHONE_NUMBER`.
+   - a second number, such as a toll-free line: `TWILIO_EXTRA_NUMBERS`. Point its voice and SMS webhooks at the same URLs as the primary number. Set `TWILIO_CALL_FROM` to make it the default outbound caller ID.
 
    On Windows PowerShell 5.1, pipe from Git Bash instead: PowerShell adds a byte-order mark that
    Fly rejects.
@@ -165,8 +165,9 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 |---|---|---|
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | — | Twilio account (Auth Token verifies webhooks) |
 | `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET` | — | Standard API key for Twilio API calls |
-| `TWILIO_PHONE_NUMBER` | — | your Twilio calling number (E.164). Outbound calls come from this number |
-| `TWILIO_EXTRA_NUMBERS` | none | comma-separated E.164 numbers (a toll-free line) answered on the same `/twiml` and `/sms` webhooks. They are not used as the outbound caller ID |
+| `TWILIO_PHONE_NUMBER` | — | your primary Twilio number (E.164) |
+| `TWILIO_CALL_FROM` | `TWILIO_PHONE_NUMBER` | default outbound caller ID (E.164). Must be a served number. An invalid setting stops startup |
+| `TWILIO_EXTRA_NUMBERS` | none | comma-separated E.164 numbers (such as a toll-free line) answered on the same `/twiml` and `/sms` webhooks and eligible as outbound caller IDs |
 | `TWILIO_VOICE_PUBLIC_DOMAIN` | — | public host Twilio reaches, no scheme |
 | `OPENAI_API_KEY` | — | needs `gpt-live-1` access and credit |
 | `CALLWRIGHT_MCP_TOKENS` | none (local only) | `name:token,…`, one per assistant |
@@ -222,7 +223,7 @@ The sender is one of two options:
 
 `get_setup_status` reports `outbound_sms.enabled`, `outbound_sms.messaging_service_set`, `outbound_sms.sms_from_set`, `outbound_sms.sender` (`from`, `messaging_service`, or `none`), `outbound_sms.allowlist_count`, `outbound_sms.reply_window_hours`, and `outbound_sms.ready`. `ready` is true when the flag is on, at least one allowlisted number is set, and either the From number or the Messaging Service is configured.
 
-The Sole Proprietor A2P 10DLC campaign was rejected, so texts through the Messaging Service on the local number fail at the carrier. Send from the toll-free number with `TWILIO_SMS_FROM` instead. The calling number stays `TWILIO_PHONE_NUMBER`; outbound calls still come from it. The carrier limits this server enforces are 1 segment per second and 3,000 segments per UTC day.
+The Sole Proprietor A2P 10DLC campaign was rejected, so texts through the Messaging Service on the local number fail at the carrier. Send from the toll-free number with `TWILIO_SMS_FROM` instead. The carrier limits this server enforces are 1 segment per second and 3,000 segments per UTC day.
 
 Every outbound text starts with `Phil Topness Personal Assistant: ` when that program name is missing, and ends with `Reply STOP to opt out.` when the body has no STOP language. The campaign registers no links and no phone numbers, so a body that contains either is rejected. The support contact on the campaign is privacy@topness.com.
 
@@ -242,7 +243,15 @@ Leave `TWILIO_SMS_FROM` unset to keep sending through the Messaging Service:
 flyctl secrets set TWILIO_MESSAGING_SERVICE_SID=MGxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx --app callwright-gptlive
 ```
 
-Point the toll-free number's "A call comes in" webhook at `https://<your-app>.fly.dev/twiml` and its "A message comes in" webhook at `https://<your-app>.fly.dev/sms`, the same URLs as the calling number. `TWILIO_EXTRA_NUMBERS` is that toll-free number. Outbound calls are still placed from `TWILIO_PHONE_NUMBER`.
+Point the toll-free number's "A call comes in" webhook at `https://<your-app>.fly.dev/twiml` and its "A message comes in" webhook at `https://<your-app>.fly.dev/sms`, the same URLs as the primary number. Add the toll-free number to `TWILIO_EXTRA_NUMBERS`.
+
+To try the toll-free caller ID on one call, pass `from_number: "+18666447445"` to `place_call`. The dry run shows the caller ID before confirmation. Both `from_number` and `TWILIO_CALL_FROM` accept E.164 numbers served through `TWILIO_PHONE_NUMBER`, `TWILIO_EXTRA_NUMBERS`, or `TWILIO_PHONE_NUMBERS`. The agent uses the selected caller ID as the default callback number unless the job supplies one, the principal is anonymous, or `CALLWRIGHT_DEFAULT_CALLBACK=0`.
+
+To switch the default outbound caller ID on Fly:
+
+```bash
+flyctl secrets set TWILIO_CALL_FROM=+18666447445 --app callwright-gptlive
+```
 
 Keep the Messaging Service's inbound setting on "defer to sender's webhook" so STOP and START still arrive at `https://<your-app>.fly.dev/sms`. The server records a whole-message STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, or QUIT and refuses later sends to that number. START or UNSTOP clears it. Twilio also enforces STOP at the carrier. Opt-outs are stored in `<CALLWRIGHT_RESULTS_DIR>/sms-consent.json` (`/data/results/sms-consent.json` on Fly), next to the call records. A missing file starts empty. If that file exists but cannot be read, sends stop and a STOP webhook answers 500 so Twilio retries it. The opt-out line is added unless the text already contains a reply-STOP opt-out instruction.
 

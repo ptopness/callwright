@@ -469,7 +469,7 @@ test("CALLWRIGHT_RESULTS_DIR from .env is applied before the store is created", 
   const results = path.join(dir, "from-dotenv");
   writeFileSync(path.join(dir, ".env"), `CALLWRIGHT_RESULTS_DIR=${results}\n`);
   const script = `
-    import { RESULTS_DIR } from ${JSON.stringify(path.resolve("twilio/src/store.mjs"))};
+    import { RESULTS_DIR } from ${JSON.stringify(new URL("../src/store.mjs", import.meta.url).href)};
     if (RESULTS_DIR !== ${JSON.stringify(results)}) {
       console.error(RESULTS_DIR);
       process.exit(1);

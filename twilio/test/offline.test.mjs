@@ -116,6 +116,7 @@ test("confirm mode refuses every configured own number", () => {
     TWILIO_SMS_FROM: "+18666447445",
     TWILIO_PHONE_NUMBERS: "+15550008888",
     TWILIO_EXTRA_NUMBERS: "+18005550199",
+    TWILIO_CALL_FROM: "+18005550199",
   };
   for (const n of ["+15550009999", "+18666447445", "+15550008888", "+18005550199"]) {
     assert.match(checkDial(n, { env }).reason, /own number/, n);
@@ -151,15 +152,15 @@ test("callback context names the business and open items; the greeting stays neu
   assert.doesNotMatch(greet, /Harbor Hotel|room/);
 });
 
-test("default callback number is this provider's number (unless set, anonymous, or disabled)", async () => {
+test("default callback number is the outbound caller ID (unless set, anonymous, or disabled)", async () => {
   const { withDefaultCallback } = await import("../src/callback.mjs");
-  const env = { TWILIO_PHONE_NUMBER: "+15550009999" };
-  assert.equal(withDefaultCallback(job, env).principal.callback_number, "+15550009999");
-  assert.equal(withDefaultCallback({ ...job, principal: { callback_number: "+15550002222" } }, env).principal.callback_number, "+15550002222");
-  assert.equal(withDefaultCallback({ ...job, principal: { anonymous: true } }, env).principal.callback_number, undefined);
-  assert.equal(withDefaultCallback(job, { ...env, CALLWRIGHT_DEFAULT_CALLBACK: "0" }).principal?.callback_number, undefined);
-  const b = buildBrief(withDefaultCallback(job, env));
-  assert.match(b.instructions, /\*\*\+15550009999\*\*/);   // prompt: "Only give the callback number **X** if they ask"
+  const from = "+18005550199";
+  assert.equal(withDefaultCallback(job, from, {}).principal.callback_number, from);
+  assert.equal(withDefaultCallback({ ...job, principal: { callback_number: "+15550002222" } }, from, {}).principal.callback_number, "+15550002222");
+  assert.equal(withDefaultCallback({ ...job, principal: { anonymous: true } }, from, {}).principal.callback_number, undefined);
+  assert.equal(withDefaultCallback(job, from, { CALLWRIGHT_DEFAULT_CALLBACK: "0" }).principal?.callback_number, undefined);
+  const b = buildBrief(withDefaultCallback(job, from, {}));
+  assert.match(b.instructions, /\*\*\+18005550199\*\*/);   // prompt: "Only give the callback number **X** if they ask"
 });
 
 test("inbound goals come from config when provided", () => {
