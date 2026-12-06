@@ -1,19 +1,32 @@
-// Inbound SMS (issue #2 §3.9): a text to the spike number lands here and is
-// stored. No agent, no reply (outbound SMS needs A2P 10DLC registration).
+// Inbound SMS: a text to this number lands here and is stored. The reply is
+// empty TwiML (Twilio's own STOP handling still applies at the carrier).
+// A whole-message STOP / START is recorded so outbound sends can honor it.
 //
 // Security: every request must carry a valid X-Twilio-Signature for the
 // public URL, computed with the account Auth Token. Anything else gets 403.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import twilio from "twilio";
-import { findRecentOutboundTo } from "./store.mjs";
+import { applySmsConsent, classifySmsKeyword, recordInboundForReply } from "./outbound-sms.mjs";
+import { findRecentOutboundTo, maskNumber } from "./store.mjs";
 
 export const SMS_PATH = "/sms";
+
+// The first time a MessageSid is stored fixes its receivedAt. A Twilio retry
+// must keep that time so an older START cannot undo a newer STOP.
+function priorReceipt(dir, messageSid) {
+  if (!messageSid) return null;
+  let names = [];
+  try { names = readdirSync(dir); } catch { return null; }
+  const name = names.find((n) => n.endsWith(`_${messageSid}.json`));
+  if (!name) return null;
+  try { return JSON.parse(readFileSync(path.join(dir, name), "utf8")).receivedAt || null; } catch { return null; }
+}
 
 // A text from a number we called within `callbackWindowDays` is linked to that
 // call (relatedCallId), like an inbound callback. `findRelated` is injectable for tests.
 // `onStored(record)` runs after a valid text is saved (e.g. the webhook push); errors are ignored.
-export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callbackWindowDays = 14, findRelated = findRecentOutboundTo, log = () => {}, onStored = null }) {
+export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callbackWindowDays = 14, findRelated = findRecentOutboundTo, log = () => {}, onStored = null, consentFile } = {}) {
   const publicUrl = `https://${publicDomain}${SMS_PATH}`;
 
   fastify.post(SMS_PATH, async (req, reply) => {
@@ -41,10 +54,34 @@ export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callba
     };
     try { record.relatedCallId = findRelated(record.from, { days: callbackWindowDays })?.callSid || null; } catch { /* store unreadable: leave unlinked */ }
     mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, `${record.receivedAt.replace(/[:.]/g, "-")}_${record.messageSid || "nosid"}.json`);
-    writeFileSync(file, JSON.stringify(record, null, 2));
-    log("sms.received", { messageSid: record.messageSid, chars: record.body.length, numMedia, relatedCallId: record.relatedCallId || undefined });
-    if (onStored) { try { onStored(record); } catch { /* never affect the Twilio reply */ } }
+    const priorAt = priorReceipt(dir, record.messageSid);
+    if (priorAt) record.receivedAt = priorAt;
+    const keyword = classifySmsKeyword(record.body);
+    if (!priorAt) {
+      const file = path.join(dir, `${record.receivedAt.replace(/[:.]/g, "-")}_${record.messageSid || "nosid"}.json`);
+      writeFileSync(file, JSON.stringify(record, null, 2));
+      log("sms.received", { messageSid: record.messageSid, chars: record.body.length, numMedia, relatedCallId: record.relatedCallId || undefined });
+      if (onStored) { try { onStored(record); } catch { /* never affect the Twilio reply */ } }
+    }
+    const receivedAt = new Date(record.receivedAt);
+    if (record.from && keyword?.kind !== "stop") {
+      try {
+        recordInboundForReply(record.from, { file: consentFile, now: receivedAt, messageSid: record.messageSid, body: record.body });
+      } catch {
+        log("sms.reply_window_failed", { from: maskNumber(record.from) });
+        return reply.code(500).type("text/plain").send("Inbound not recorded");
+      }
+    }
+    if (keyword && record.from) {
+      try {
+        applySmsConsent(record.from, keyword, { file: consentFile, messageSid: record.messageSid, now: receivedAt });
+        record.consent = keyword.kind;
+        log("sms.consent", { keyword: keyword.kind, from: maskNumber(record.from) });
+      } catch {
+        log("sms.consent_failed", { keyword: keyword.kind, from: maskNumber(record.from) });
+        return reply.code(500).type("text/plain").send("Consent not recorded");
+      }
+    }
 
     // Empty TwiML: acknowledge without sending a reply text.
     return reply.code(200).type("text/xml").send("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response></Response>");

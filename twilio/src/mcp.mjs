@@ -14,6 +14,7 @@ import { readback, validate } from "./brief.mjs";
 import { checkDial, dialPolicy } from "./guard.mjs";
 import { listCalls, listSms, listCallbacksFor, listTextsFor, maskNumber, extractCode } from "./store.mjs";
 import { withDefaultCallback } from "./callback.mjs";
+import { SMS_PROGRAM_NAME, SMS_REPLY_WINDOW_HOURS_DEFAULT, outboundSmsStatus, planCallNotify, sendOutboundSms } from "./outbound-sms.mjs";
 
 const PKG = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
 
@@ -119,15 +120,22 @@ export function buildMcpServer({ provider, config, client = "local" }) {
     {
       title: "Get setup status",
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-      description: "Report this provider's capabilities and limits (no keypad tones, one call at a time, no outbound SMS), who it works for, and whether a call is in progress. Call first if unsure.",
+      description: "Report this provider's capabilities and limits (no keypad tones, one call at a time, outbound SMS only when enabled), who it works for, whether outbound SMS is ready, and whether a call is in progress. Call first if unsure.",
       inputSchema: {},
     },
     async () => {
       const p = dialPolicy();
+      const sms = outboundSmsStatus({
+        enabled: config.outboundSms,
+        messagingServiceSid: config.messagingServiceSid,
+        allowlist: config.smsAllowlist,
+        replyWindowHours: config.smsReplyWindowHours ?? SMS_REPLY_WINDOW_HOURS_DEFAULT,
+      });
       return text({
-        capabilities: provider.capabilities,
+        capabilities: { ...provider.capabilities, outbound_sms: sms.enabled },
         principal_name_set: Boolean(config.principalName),
         timezone: config.timezone,
+        outbound_sms: sms,
         dial_policy: {
           mode: p.mode,
           explanation: p.mode === "confirm"
@@ -152,7 +160,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       description:
         "Place a call on the user's behalf via GPT-Live + Twilio. DRY-RUN by default: returns a read-back and does NOT dial. Review it with the user, then call again with confirm:true. " +
         "Same job shape as Callwright's place_call. Limits: cannot press keypad digits (phone menus fail), one call at a time, English (German via the experimental speak option), no automatic retry. " +
-        "The server's dial policy decides which numbers are allowed (see get_setup_status); always show the dry-run read-back to the user and get their explicit yes before confirm:true. Fire-and-forget: read the result later with get_call_outcome.",
+        "The server's dial policy decides which numbers are allowed (see get_setup_status); always show the dry-run read-back to the user and get their explicit yes before confirm:true. Fire-and-forget: read the result later with get_call_outcome. " +
+        "Optional notify.sms texts the user when the call finishes, and only when outbound SMS is enabled.",
       inputSchema: {
         call_type: z.string().describe("Open-ended scenario id, e.g. 'general_inquiry', 'appointment_confirmation'."),
         target: z.object({
@@ -187,6 +196,10 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         lang: z.literal("en").optional().describe("Only 'en' is supported by this provider."),
         speak: z.enum(["de"]).optional().describe("Experimental: hold the call in this language (German). The prompt stays English; the agent is told to speak German throughout, with a fixed German AI disclosure."),
         test_to: z.string().optional().describe("Route the actual dial to this number (e.g. the user's own phone) while keeping the business in the read-back."),
+        notify: z.object({
+          sms: z.boolean().optional().describe("True only when the user asked to be texted when this call is done."),
+          to: z.string().optional().describe("The user's own mobile number, E.164. Must be on CALLWRIGHT_SMS_ALLOWLIST. If omitted and that list has exactly one number, that number is used."),
+        }).optional().describe("Optional 'text me when it's done'. Off unless sms is true. No text is sent unless outbound SMS is enabled."),
         confirm: z.boolean().optional().describe("Must be true to actually dial."),
       },
     },
@@ -196,11 +209,22 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       // fill it from the configured name (or leave it empty) so clients may omit it.
       if (!job.principal) job.principal = config.principalName ? { name: config.principalName } : {};
       Object.assign(job, withDefaultCallback(job));   // business can call this number back
+      const notifyPlan = planCallNotify(job.notify, {
+        allowlist: config.smsAllowlist || [],
+        enabled: Boolean(config.outboundSms),
+        messagingServiceSid: config.messagingServiceSid || "",
+        consentFile: config.smsConsentFile,
+        businessNumber: job.target?.phone_number || "",
+        dialTo: test_to || job.target?.phone_number || "",
+        replyWindowHours: config.smsReplyWindowHours ?? SMS_REPLY_WINDOW_HOURS_DEFAULT,
+      });
+      if (notifyPlan.notify) job.notify = notifyPlan.notify;
       const v = validate(job);
       if (!v.ok) return errText({ validation_errors: v.errors });
       const dialTo = test_to || job.target.phone_number;
       let readbackLines;
       try { readbackLines = readback(job, { lang, testTo: test_to, speak }); } catch (e) { return errText(String(e.message || e)); }
+      if (notifyPlan.warning) readbackLines.push(`Notify note: ${notifyPlan.warning}`);
       const dial = checkDial(dialTo, { history: dialHistory() });
       const dialError = dial.ok ? null : `Refusing to dial: ${dial.reason}`;
       if (!confirm) {
@@ -211,6 +235,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           dial_blocked_reason: dialError || undefined,
           call_in_progress: provider.isBusy() || undefined,
           dial_policy: dial.policy,
+          notify_warning: notifyPlan.warning,
           next: dialError
             ? "This number can't be dialed right now (see dial_blocked_reason). Tell the user; don't retry with tricks."
             : "Show this read-back to the user and get their explicit yes. Only then call place_call again with the same args plus confirm:true.",
@@ -219,7 +244,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       if (dialError) return errText(dialError);
       try {
         const { call_id } = await provider.placeCall({ job, lang, speak, dialTo, ifTheyCallBack: if_they_call_back, placedBy: client });
-        return text({ placed: true, call_id, read_back: readbackLines.join("\n"), next: "Use get_call_outcome with this call_id about a minute after the call ends." });
+        return text({ placed: true, call_id, read_back: readbackLines.join("\n"), notify_warning: notifyPlan.warning, next: "Use get_call_outcome with this call_id about a minute after the call ends." });
       } catch (e) {
         return errText(String(e.message || e));
       }
@@ -283,6 +308,40 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       return text({ messages });
     },
   );
+
+  if (config.outboundSms) {
+    server.registerTool(
+      "send_sms",
+      {
+        title: "Send an outbound text",
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+        description:
+          "Send one SMS through the Twilio Messaging Service. `to` must be E.164 and either on CALLWRIGHT_SMS_ALLOWLIST or a number that texted this line within the reply window. Opted-out numbers (STOP) are refused. " +
+          `Prefixes "${SMS_PROGRAM_NAME}: " when the body does not already start with that program name, and appends "Reply STOP to opt out." when the body has no STOP language. ` +
+          "Rejects links and phone numbers. Limited to 1 segment per second and 3,000 segments per UTC day. " +
+          "Fails until the A2P campaign is approved by the carrier.",
+        inputSchema: {
+          to: z.string().min(8).max(20).describe("Recipient, E.164, e.g. +15551234567."),
+          body: z.string().trim().min(1).max(1000).describe("Message text. No links and no phone numbers."),
+        },
+      },
+      async ({ to, body }) => {
+        const result = await sendOutboundSms({
+          to,
+          body,
+          enabled: true,
+          messagingServiceSid: config.messagingServiceSid,
+          allowlist: config.smsAllowlist || [],
+          client: config.smsClient || null,
+          consentFile: config.smsConsentFile,
+          limiter: config.smsLimiter,
+          replyWindowHours: config.smsReplyWindowHours ?? SMS_REPLY_WINDOW_HOURS_DEFAULT,
+        });
+        if (!result.ok) return errText(result);
+        return text({ sent: true, to: result.to, segments: result.segments, body: result.body, message_sid: result.message_sid });
+      },
+    );
+  }
 
   if (config.smsReadEnabled) {
     server.registerTool(

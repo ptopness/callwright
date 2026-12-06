@@ -88,6 +88,34 @@
           "format": "string"
         },
         {
+          "name": "CALLWRIGHT_ENABLE_OUTBOUND_SMS",
+          "description": "Set to 1 to allow outbound SMS via the Twilio Messaging Service. Defaults off.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "TWILIO_MESSAGING_SERVICE_SID",
+          "description": "Twilio Messaging Service SID (MG...) used for outbound SMS",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "CALLWRIGHT_SMS_ALLOWLIST",
+          "description": "Comma-separated E.164 numbers that can be texted at any time. Empty does not block replies inside the reply window.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "CALLWRIGHT_SMS_REPLY_WINDOW_HOURS",
+          "description": "Hours after an inbound text during which that sender can be texted back. Default 720 (30 days). A STOP does not open the window.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
           "name": "CALLWRIGHT_DATA_DIR",
           "description": "Persistent directory for config.json and call/text records",
           "isRequired": false,

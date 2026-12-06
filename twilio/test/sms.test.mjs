@@ -12,10 +12,20 @@ const AUTH = "test-auth-token-not-real";
 const DOMAIN = "spike.example.test";
 const URL = `https://${DOMAIN}${SMS_PATH}`;
 
+// Beside the SMS dir, not inside it, so readdir of stored texts stays exact.
+function consentFileFor(dir) {
+  return path.join(path.dirname(dir), `${path.basename(dir)}-sms-consent.json`);
+}
+
+function cleanup(dir) {
+  rmSync(consentFileFor(dir), { force: true });
+  rmSync(dir, { recursive: true, force: true });
+}
+
 async function makeApp(dir) {
   const app = Fastify();
   await app.register(formbody);
-  registerSmsRoute(app, { authToken: AUTH, publicDomain: DOMAIN, dir });
+  registerSmsRoute(app, { authToken: AUTH, publicDomain: DOMAIN, dir, consentFile: consentFileFor(dir) });
   await app.ready();
   return app;
 }
@@ -29,7 +39,7 @@ test("unsigned SMS webhook is rejected and nothing is stored", async () => {
   const res = await app.inject({ method: "POST", url: SMS_PATH, payload: form, headers: { "content-type": "application/x-www-form-urlencoded" } });
   assert.equal(res.statusCode, 403);
   assert.deepEqual(readdirSync(dir), []);
-  await app.close(); rmSync(dir, { recursive: true });
+  await app.close(); cleanup(dir);
 });
 
 test("signed SMS webhook is stored and answered with empty TwiML", async () => {
@@ -47,7 +57,7 @@ test("signed SMS webhook is stored and answered with empty TwiML", async () => {
   const saved = JSON.parse(readFileSync(path.join(dir, files[0]), "utf8"));
   assert.equal(saved.body, "Your code is 123456");
   assert.equal(saved.messageSid, "SMtest123");
-  await app.close(); rmSync(dir, { recursive: true });
+  await app.close(); cleanup(dir);
 });
 
 test("onStored fires exactly once per valid text, never for rejected ones", async () => {
@@ -55,7 +65,7 @@ test("onStored fires exactly once per valid text, never for rejected ones", asyn
   const stored = [];
   const app = Fastify();
   await app.register(formbody);
-  registerSmsRoute(app, { authToken: AUTH, publicDomain: DOMAIN, dir, findRelated: () => null, onStored: (r) => stored.push(r) });
+  registerSmsRoute(app, { authToken: AUTH, publicDomain: DOMAIN, dir, consentFile: consentFileFor(dir), findRelated: () => null, onStored: (r) => stored.push(r) });
   await app.ready();
   const headers = { "content-type": "application/x-www-form-urlencoded" };
   await app.inject({ method: "POST", url: SMS_PATH, payload: form, headers });   // unsigned
@@ -67,11 +77,11 @@ test("onStored fires exactly once per valid text, never for rejected ones", asyn
   // A throwing hook doesn't break the Twilio reply.
   const app2 = Fastify();
   await app2.register(formbody);
-  registerSmsRoute(app2, { authToken: AUTH, publicDomain: DOMAIN, dir, findRelated: () => null, onStored: () => { throw new Error("boom"); } });
+  registerSmsRoute(app2, { authToken: AUTH, publicDomain: DOMAIN, dir, consentFile: consentFileFor(dir), findRelated: () => null, onStored: () => { throw new Error("boom"); } });
   await app2.ready();
   const res = await app2.inject({ method: "POST", url: SMS_PATH, payload: form, headers: { ...headers, "x-twilio-signature": signature } });
   assert.equal(res.statusCode, 200);
-  await app.close(); await app2.close(); rmSync(dir, { recursive: true });
+  await app.close(); await app2.close(); cleanup(dir);
 });
 
 test("a signature for different content is rejected", async () => {
@@ -83,5 +93,5 @@ test("a signature for different content is rejected", async () => {
     headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": signature },
   });
   assert.equal(res.statusCode, 403);
-  await app.close(); rmSync(dir, { recursive: true });
+  await app.close(); cleanup(dir);
 });
