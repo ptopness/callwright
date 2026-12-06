@@ -22,6 +22,7 @@ test("an invalid configured caller ID fails with a message that does not echo th
 test("the provider passes the selected caller ID to Twilio, prompts with it, and saves it", async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "caller-id-"));
   process.env.CALLWRIGHT_RESULTS_DIR = dir;
+  process.env.OPENAI_API_KEY = "test-openai-placeholder";
   delete process.env.CALLWRIGHT_DEFAULT_CALLBACK;
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 
