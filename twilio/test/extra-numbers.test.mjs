@@ -1,5 +1,4 @@
-// A second Twilio number is answered on the same webhooks. Outbound calls
-// stay on TWILIO_PHONE_NUMBER. No network.
+// A second Twilio number is answered on the same webhooks. No network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TACConfig } from "twilio-agent-connect";
@@ -17,7 +16,7 @@ test("no extra numbers leaves the Agent Connect number list alone", () => {
   assert.equal(env.TWILIO_PHONE_NUMBERS, undefined);
 });
 
-test("extra numbers are served inbound while outbound calls stay on the primary number", () => {
+test("extra numbers join Agent Connect's inbound list while preserving the primary number", () => {
   const saved = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
   try {
     process.env.TWILIO_ACCOUNT_SID = "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

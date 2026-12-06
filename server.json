@@ -47,14 +47,21 @@
         },
         {
           "name": "TWILIO_PHONE_NUMBER",
-          "description": "Your Twilio calling number in E.164. Outbound calls come from this number.",
+          "description": "Your primary Twilio number in E.164. Default caller ID when TWILIO_CALL_FROM is unset.",
           "isRequired": true,
           "isSecret": false,
           "format": "string"
         },
         {
+          "name": "TWILIO_CALL_FROM",
+          "description": "Default outbound caller ID in E.164. Must be one of the served Twilio numbers.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
           "name": "TWILIO_EXTRA_NUMBERS",
-          "description": "Comma-separated E.164 numbers (for example a toll-free line) that receive calls and texts on the same webhooks. Not used as the outbound caller ID.",
+          "description": "Comma-separated E.164 numbers (for example a toll-free line) that receive calls and texts on the same webhooks and can be used as outbound caller IDs.",
           "isRequired": false,
           "isSecret": false,
           "format": "string"

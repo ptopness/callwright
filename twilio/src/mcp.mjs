@@ -14,6 +14,7 @@ import { readback, validate } from "./brief.mjs";
 import { checkDial, dialPolicy } from "./guard.mjs";
 import { listCalls, listSms, listCallbacksFor, listTextsFor, maskNumber, extractCode } from "./store.mjs";
 import { withDefaultCallback } from "./callback.mjs";
+import { resolveCallerId } from "./caller-id.mjs";
 import { SMS_PROGRAM_NAME, SMS_REPLY_WINDOW_HOURS_DEFAULT, outboundSmsStatus, planCallNotify, sendOutboundSms } from "./outbound-sms.mjs";
 
 const PKG = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
@@ -85,6 +86,7 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     provider: r.provider,
     call_id: r.callSid,
     direction: r.direction,
+    from: r.direction === "outbound" ? r.from : undefined,
     placed_by: r.placedBy || undefined,
     status: r.finalStatus,
     answered_by: r.answeredBy,
@@ -120,7 +122,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
     {
       title: "Get setup status",
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-      description: "Report this provider's capabilities and limits (no keypad tones, one call at a time, outbound SMS only when enabled), who it works for, whether outbound SMS is ready, and whether a call is in progress. Call first if unsure.",
+      description: "Report this provider's capabilities, dial limits, masked outbound caller ID options, outbound SMS readiness, and whether a call is in progress. Call first if unsure.",
       inputSchema: {},
     },
     async () => {
@@ -136,6 +138,10 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         capabilities: { ...provider.capabilities, outbound_sms: sms.enabled },
         principal_name_set: Boolean(config.principalName),
         timezone: config.timezone,
+        outbound_calls: {
+          caller_id_default: maskNumber(config.twilio?.callFrom),
+          caller_id_options: (config.twilio?.callerIdOptions || []).map(maskNumber),
+        },
         outbound_sms: sms,
         dial_policy: {
           mode: p.mode,
@@ -196,6 +202,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           .describe("Optional. Extra things to capture if this business calls back (e.g. 'confirmation number'). Callbacks are recognised automatically and already capture whatever the call left open; only add items beyond that."),
         lang: z.literal("en").optional().describe("Only 'en' is supported by this provider."),
         speak: z.enum(["de"]).optional().describe("Experimental: hold the call in this language (German). The prompt stays English; the agent is told to speak German throughout, with a fixed German AI disclosure."),
+        from_number: z.string().optional().describe("Override the outbound caller ID with a served number in E.164. Defaults to the server's configured caller ID."),
         test_to: z.string().optional().describe("Route the actual dial to this number (e.g. the user's own phone) while keeping the business in the read-back."),
         notify: z.object({
           sms: z.boolean().optional().describe("True only when the user asked to be texted when this call is done."),
@@ -205,11 +212,13 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       },
     },
     async (args) => {
-      const { lang = "en", speak = null, test_to = null, confirm = false, if_they_call_back = [], ...job } = args;
+      const { lang = "en", speak = null, test_to = null, confirm = false, if_they_call_back = [], from_number, ...job } = args;
+      let from;
+      try { from = resolveCallerId(config.twilio, from_number); } catch (e) { return errText(e.message); }
       // The job schema requires `principal`; like the main server's config backfill,
       // fill it from the configured name (or leave it empty) so clients may omit it.
       if (!job.principal) job.principal = config.principalName ? { name: config.principalName } : {};
-      Object.assign(job, withDefaultCallback(job));   // business can call this number back
+      Object.assign(job, withDefaultCallback(job, from));
       const notifyPlan = planCallNotify(job.notify, {
         allowlist: config.smsAllowlist || [],
         enabled: Boolean(config.outboundSms),
@@ -226,12 +235,14 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       const dialTo = test_to || job.target.phone_number;
       let readbackLines;
       try { readbackLines = readback(job, { lang, testTo: test_to, speak }); } catch (e) { return errText(String(e.message || e)); }
+      if (from) readbackLines.push(`Caller ID: ${from}`);
       if (notifyPlan.warning) readbackLines.push(`Notify note: ${notifyPlan.warning}`);
       const dial = checkDial(dialTo, { history: dialHistory() });
       const dialError = dial.ok ? null : `Refusing to dial: ${dial.reason}`;
       if (!confirm) {
         return text({
           dry_run: true,
+          from,
           read_back: readbackLines.join("\n"),
           dial_allowed: !dialError,
           dial_blocked_reason: dialError || undefined,
@@ -245,8 +256,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       }
       if (dialError) return errText(dialError);
       try {
-        const { call_id } = await provider.placeCall({ job, lang, speak, dialTo, ifTheyCallBack: if_they_call_back, placedBy: client });
-        return text({ placed: true, call_id, read_back: readbackLines.join("\n"), notify_warning: notifyPlan.warning, next: "Use get_call_outcome with this call_id about a minute after the call ends." });
+        const { call_id } = await provider.placeCall({ job, lang, speak, dialTo, fromNumber: from_number, ifTheyCallBack: if_they_call_back, placedBy: client });
+        return text({ placed: true, call_id, from, read_back: readbackLines.join("\n"), notify_warning: notifyPlan.warning, next: "Use get_call_outcome with this call_id about a minute after the call ends." });
       } catch (e) {
         return errText(String(e.message || e));
       }
@@ -279,6 +290,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
     async ({ limit = 10 }) => text(listCalls({ limit }).map((r) => ({
       call_id: r.callSid,
       direction: r.direction,
+      from: r.direction === "outbound" ? r.from : undefined,
       when: r.startedAt || r.endedAt,
       status: r.finalStatus,
       business: r.job?.business_name || undefined,
