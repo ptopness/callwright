@@ -1,15 +1,31 @@
 // E.164 helpers with no other imports. config.mjs loads these before the
 // results store is created, so a .env path is applied first.
 const E164 = /^\+[1-9]\d{6,14}$/;
+// Characters someone uses when writing a number. Anything else, including
+// letters, rejects the value instead of being deleted.
+const PHONE_SEPARATOR = /[\s().-]/g;
 
 // 30 days. CALLWRIGHT_SMS_REPLY_WINDOW_HOURS overrides this.
 export const SMS_REPLY_WINDOW_HOURS_DEFAULT = 720;
 
+// True only for a canonical E.164 string, with no spaces or punctuation.
+export function isCanonicalE164(raw) {
+  return E164.test(String(raw ?? "").trim());
+}
+
 export function normalizeE164(raw) {
   const trimmed = String(raw ?? "").trim();
   if (!trimmed.startsWith("+")) return null;
-  const n = `+${trimmed.slice(1).replace(/\D/g, "")}`;
+  const rest = trimmed.slice(1);
+  if (/[^\d\s().-]/.test(rest)) return null;
+  const n = `+${rest.replace(PHONE_SEPARATOR, "")}`;
   return E164.test(n) ? n : null;
+}
+
+// Entries in a comma-separated list that are not phone numbers. Duplicates of
+// a valid number are not errors; the list is deduped when it is parsed.
+export function invalidE164Entries(value) {
+  return String(value ?? "").split(",").map((part) => part.trim()).filter(Boolean).filter((part) => !normalizeE164(part));
 }
 
 export function parseSmsAllowlist(value) {
@@ -19,4 +35,26 @@ export function parseSmsAllowlist(value) {
     if (n && !out.includes(n)) out.push(n);
   }
   return out;
+}
+
+// Numbers this server answers. The primary stays the default outbound caller
+// ID. TWILIO_EXTRA_NUMBERS (toll-free, and any others) are added to Agent
+// Connect's inbound allowlist without taking over outbound calls.
+export function servedPhoneNumbers(env = process.env) {
+  const primary = normalizeE164(env.TWILIO_PHONE_NUMBER);
+  const numbers = [];
+  for (const n of [primary, ...parseSmsAllowlist(env.TWILIO_PHONE_NUMBERS), ...parseSmsAllowlist(env.TWILIO_EXTRA_NUMBERS)]) {
+    if (n && !numbers.includes(n)) numbers.push(n);
+  }
+  return { primary, numbers };
+}
+
+// Agent Connect reads TWILIO_PHONE_NUMBERS as the voice/SMS allowlist and
+// keeps TWILIO_PHONE_NUMBER as the default sender. Call this before
+// TACConfig.fromEnv() when a second number should be answered the same way.
+export function applyServedNumbers(env = process.env) {
+  const served = servedPhoneNumbers(env);
+  const extras = parseSmsAllowlist(env.TWILIO_EXTRA_NUMBERS);
+  if (extras.length) env.TWILIO_PHONE_NUMBERS = served.numbers.join(",");
+  return served;
 }

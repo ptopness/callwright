@@ -1,20 +1,21 @@
-// Outbound SMS through a Twilio Messaging Service (A2P 10DLC).
+// Outbound SMS. Off unless CALLWRIGHT_ENABLE_OUTBOUND_SMS=1.
 //
-// Off unless CALLWRIGHT_ENABLE_OUTBOUND_SMS=1. Recipients must be on
-// CALLWRIGHT_SMS_ALLOWLIST (comma-separated E.164, default empty) and must not
-// have texted STOP. The campaign registers no links and no phone numbers, so
-// those are rejected. Throughput is capped at 1 segment/second and 3,000
-// segments/UTC-day. Nothing here places a call or talks to Retell.
+// When TWILIO_SMS_FROM is an E.164 number, texts are sent with From set to it
+// (the toll-free path). Otherwise they go through the Messaging Service.
+// Recipients must be on CALLWRIGHT_SMS_ALLOWLIST (comma-separated E.164,
+// default empty) or inside the reply window, and must not have texted STOP.
+// Links and phone numbers are rejected. Throughput is capped at 1 segment
+// per second and 3,000 segments/UTC-day. Nothing here places a call.
 //
 // The program name is the registered campaign name. It is not a secret; the
 // Messaging Service SID and Twilio credentials stay in the environment.
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import twilio from "twilio";
-import { SMS_REPLY_WINDOW_HOURS_DEFAULT, normalizeE164, parseSmsAllowlist } from "./sms-allowlist.mjs";
+import { SMS_REPLY_WINDOW_HOURS_DEFAULT, isCanonicalE164, normalizeE164, parseSmsAllowlist } from "./sms-allowlist.mjs";
 import { RESULTS_DIR, maskNumber, sameNumber } from "./store.mjs";
 
-export { SMS_REPLY_WINDOW_HOURS_DEFAULT, normalizeE164, parseSmsAllowlist };
+export { SMS_REPLY_WINDOW_HOURS_DEFAULT, isCanonicalE164, normalizeE164, parseSmsAllowlist };
 
 export const SMS_PROGRAM_NAME = "Phil Topness Personal Assistant";
 export const SMS_STOP_LINE = "Reply STOP to opt out.";
@@ -80,7 +81,7 @@ export function classifySmsKeyword(body) {
 }
 
 function emptyState() {
-  return { optedOut: {}, daily: { date: "", segments: 0 }, seenSids: {}, latest: {}, lastInbound: {} };
+  return { optedOut: {}, daily: { date: "", segments: 0 }, seenSids: {}, latest: {}, lastInbound: {}, lastInboundTo: {} };
 }
 
 function loadState(file) {
@@ -100,11 +101,13 @@ function loadState(file) {
   const seenSids = parsed.seenSids ?? {};
   const latest = parsed.latest ?? {};
   const lastInbound = parsed.lastInbound ?? {};
+  const lastInboundTo = parsed.lastInboundTo ?? {};
   if (typeof optedOut !== "object" || Array.isArray(optedOut)) throw new SmsConsentError("SMS consent state is not valid JSON.");
   if (typeof daily !== "object" || Array.isArray(daily)) throw new SmsConsentError("SMS consent state is not valid JSON.");
   if (typeof seenSids !== "object" || Array.isArray(seenSids)) throw new SmsConsentError("SMS consent state is not valid JSON.");
   if (typeof latest !== "object" || Array.isArray(latest)) throw new SmsConsentError("SMS consent state is not valid JSON.");
   if (typeof lastInbound !== "object" || Array.isArray(lastInbound)) throw new SmsConsentError("SMS consent state is not valid JSON.");
+  if (typeof lastInboundTo !== "object" || Array.isArray(lastInboundTo)) throw new SmsConsentError("SMS consent state is not valid JSON.");
   for (const [num, rec] of Object.entries(optedOut)) {
     if (!latest[num] && rec?.at) latest[num] = { at: rec.at, kind: "stop", keyword: rec.keyword };
   }
@@ -114,6 +117,7 @@ function loadState(file) {
     seenSids,
     latest,
     lastInbound,
+    lastInboundTo,
   };
 }
 
@@ -163,14 +167,19 @@ export function applySmsConsent(from, classified, { file, now = new Date(), mess
 
 // Last non-STOP inbound from this sender. A STOP does not open a reply window.
 // The timestamp is the message's own receivedAt, so a webhook retry does not extend it.
-export function recordInboundForReply(from, { file, now = new Date(), body = "" } = {}) {
+export function recordInboundForReply(from, { file, now = new Date(), body = "", to = "" } = {}) {
   if (classifySmsKeyword(body)?.kind === "stop") return null;
   const n = normalizeE164(from);
   if (!n) return null;
   const data = loadState(file);
   const at = now.toISOString();
   const prev = data.lastInbound[n];
-  if (!prev || prev <= at) data.lastInbound[n] = at;
+  if (!prev || prev <= at) {
+    data.lastInbound[n] = at;
+    // Which of our numbers they texted, so a reply can leave from that number.
+    const inboundTo = normalizeE164(to);
+    if (inboundTo) data.lastInboundTo[n] = inboundTo;
+  }
   saveState(file, data);
   return data.lastInbound[n];
 }
@@ -298,6 +307,27 @@ function credentialSecrets() {
   return [process.env.TWILIO_API_KEY_SECRET, process.env.TWILIO_API_SECRET, process.env.TWILIO_AUTH_TOKEN].filter(Boolean);
 }
 
+// TWILIO_SMS_FROM wins when it is a real E.164 number. An invalid value does
+// not fall back to the Messaging Service: a typo must not send on the 10DLC
+// path. With no From number, the Messaging Service SID is used as before.
+export function resolveSmsTransport({ smsFrom = "", messagingServiceSid = "" } = {}) {
+  const rawFrom = String(smsFrom || "").trim();
+  // The env value itself must already be canonical E.164. Stripping letters
+  // or spaces out of it would hide a bad setting and still send.
+  if (rawFrom && !isCanonicalE164(rawFrom)) return { ok: false, reason: "bad_sms_from" };
+  if (rawFrom) return { ok: true, mode: "from", from: rawFrom };
+  const sid = String(messagingServiceSid || "").trim();
+  if (!sid) return { ok: false, reason: "no_messaging_service" };
+  if (!MG_SID.test(sid)) return { ok: false, reason: "bad_messaging_service" };
+  return { ok: true, mode: "messaging_service", messagingServiceSid: sid };
+}
+
+function senderWarning(transport) {
+  if (transport.ok) return undefined;
+  if (transport.reason === "bad_sms_from") return "TWILIO_SMS_FROM is not an E.164 number, so no text will be sent.";
+  return "TWILIO_MESSAGING_SERVICE_SID is not set to a Messaging Service SID, so no text will be sent.";
+}
+
 // Send one SMS. `client` is injectable so tests never touch Twilio.
 // Returns { ok:true, ... } or { ok:false, reason }. Does not log.
 export async function sendOutboundSms({
@@ -305,6 +335,7 @@ export async function sendOutboundSms({
   body,
   enabled = false,
   messagingServiceSid = "",
+  smsFrom = "",
   allowlist = [],
   client = null,
   consentFile,
@@ -337,9 +368,8 @@ export async function sendOutboundSms({
   const blocked = findBlockedContent(formatted);
   if (blocked.length) return { ok: false, reason: "rejected_content", blocked };
 
-  const sid = String(messagingServiceSid || "").trim();
-  if (!sid) return { ok: false, reason: "no_messaging_service" };
-  if (!MG_SID.test(sid)) return { ok: false, reason: "bad_messaging_service" };
+  const transport = resolveSmsTransport({ smsFrom, messagingServiceSid });
+  if (!transport.ok) return { ok: false, reason: transport.reason };
 
   const segments = countSegments(formatted);
   let sentAt = asDate(now);
@@ -385,11 +415,12 @@ export async function sendOutboundSms({
   }
 
   try {
-    const message = await tw.messages.create({
-      to: dest,
-      messagingServiceSid: sid,
-      body: formatted,
-    });
+    // From and MessagingServiceSid are mutually exclusive. A reply to someone
+    // who texted the toll-free number uses TWILIO_SMS_FROM, the same From as
+    // every other send while that variable is set.
+    const message = await tw.messages.create(transport.mode === "from"
+      ? { to: dest, from: transport.from, body: formatted }
+      : { to: dest, messagingServiceSid: transport.messagingServiceSid, body: formatted });
     return {
       ok: true,
       to: dest,
@@ -409,17 +440,22 @@ export async function sendOutboundSms({
   }
 }
 
-export function outboundSmsStatus({ enabled = false, messagingServiceSid = "", allowlist = [], replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT } = {}) {
+export function outboundSmsStatus({ enabled = false, messagingServiceSid = "", smsFrom = "", allowlist = [], replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT } = {}) {
   const count = canonicalAllowlist(allowlist).length;
+  const transport = resolveSmsTransport({ smsFrom, messagingServiceSid });
   const messaging_service_set = MG_SID.test(String(messagingServiceSid || "").trim());
+  const sms_from_set = transport.ok && transport.mode === "from";
+  const sender = sms_from_set ? "from" : (transport.ok ? "messaging_service" : "none");
   const on = Boolean(enabled);
   const hours = Number.isFinite(Number(replyWindowHours)) && Number(replyWindowHours) >= 0 ? Number(replyWindowHours) : SMS_REPLY_WINDOW_HOURS_DEFAULT;
   return {
     enabled: on,
     messaging_service_set,
+    sms_from_set,
+    sender,
     allowlist_count: count,
     reply_window_hours: hours,
-    ready: on && messaging_service_set && count > 0,
+    ready: on && sender !== "none" && count > 0,
   };
 }
 
@@ -428,10 +464,12 @@ export function planCallNotify(notify, {
   allowlist = [],
   enabled = false,
   messagingServiceSid = "",
+  smsFrom = "",
   consentFile,
   businessNumber = "",
   dialTo = "",
   replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT,
+  now = new Date(),
 } = {}) {
   if (!notify?.sms) return { notify: null, warning: undefined };
   const allowed = canonicalAllowlist(allowlist);
@@ -447,7 +485,7 @@ export function planCallNotify(notify, {
   } else {
     let eligible = false;
     try {
-      const gate = recipientGate(normalized, { allowlist, file: consentFile, replyWindowHours });
+      const gate = recipientGate(normalized, { allowlist, file: consentFile, replyWindowHours, now });
       eligible = gate.ok;
       if (!gate.ok) {
         if (gate.reason === "opted_out") warning = "That number opted out (STOP). They can text START to re-enable. No text will be sent.";
@@ -459,8 +497,9 @@ export function planCallNotify(notify, {
       warning = "SMS consent state could not be read, so no text will be sent.";
     }
     // Same checks whether the number is allowlisted or inside the reply window.
-    if (eligible && !MG_SID.test(String(messagingServiceSid || "").trim())) {
-      warning = "TWILIO_MESSAGING_SERVICE_SID is not set to a Messaging Service SID, so no text will be sent.";
+    if (eligible) {
+      const problem = senderWarning(resolveSmsTransport({ smsFrom, messagingServiceSid }));
+      if (problem) warning = problem;
     }
     if (eligible && !warning && dialTo && businessNumber && sameNumber(dialTo, businessNumber) && sameNumber(dialTo, normalized)) {
       warning = "That number is the business being called, so no text will be sent.";
@@ -501,6 +540,7 @@ export function notifyIntentFromJob(job) {
 export async function notifyCallFinished(record, {
   enabled = false,
   messagingServiceSid = "",
+  smsFrom = "",
   allowlist = [],
   client = null,
   consentFile,
@@ -522,6 +562,7 @@ export async function notifyCallFinished(record, {
       body: buildCallNotifyBody(record),
       enabled: true,
       messagingServiceSid,
+      smsFrom,
       allowlist,
       client,
       consentFile,

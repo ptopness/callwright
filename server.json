@@ -47,8 +47,15 @@
         },
         {
           "name": "TWILIO_PHONE_NUMBER",
-          "description": "Your Twilio number in E.164, used for calls and texts",
+          "description": "Your Twilio calling number in E.164. Outbound calls come from this number.",
           "isRequired": true,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "TWILIO_EXTRA_NUMBERS",
+          "description": "Comma-separated E.164 numbers (for example a toll-free line) that receive calls and texts on the same webhooks. Not used as the outbound caller ID.",
+          "isRequired": false,
           "isSecret": false,
           "format": "string"
         },
@@ -89,14 +96,21 @@
         },
         {
           "name": "CALLWRIGHT_ENABLE_OUTBOUND_SMS",
-          "description": "Set to 1 to allow outbound SMS via the Twilio Messaging Service. Defaults off.",
+          "description": "Set to 1 to allow outbound SMS. Defaults off.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "TWILIO_SMS_FROM",
+          "description": "E.164 number outbound SMS is sent from. When set, texts use From instead of the Messaging Service.",
           "isRequired": false,
           "isSecret": false,
           "format": "string"
         },
         {
           "name": "TWILIO_MESSAGING_SERVICE_SID",
-          "description": "Twilio Messaging Service SID (MG...) used for outbound SMS",
+          "description": "Twilio Messaging Service SID (MG...) used for outbound SMS when TWILIO_SMS_FROM is unset",
           "isRequired": false,
           "isSecret": false,
           "format": "string"
