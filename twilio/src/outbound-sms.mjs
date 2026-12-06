@@ -12,10 +12,10 @@
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import twilio from "twilio";
-import { SMS_REPLY_WINDOW_HOURS_DEFAULT, normalizeE164, parseSmsAllowlist } from "./sms-allowlist.mjs";
+import { SMS_REPLY_WINDOW_HOURS_DEFAULT, isCanonicalE164, normalizeE164, parseSmsAllowlist } from "./sms-allowlist.mjs";
 import { RESULTS_DIR, maskNumber, sameNumber } from "./store.mjs";
 
-export { SMS_REPLY_WINDOW_HOURS_DEFAULT, normalizeE164, parseSmsAllowlist };
+export { SMS_REPLY_WINDOW_HOURS_DEFAULT, isCanonicalE164, normalizeE164, parseSmsAllowlist };
 
 export const SMS_PROGRAM_NAME = "Phil Topness Personal Assistant";
 export const SMS_STOP_LINE = "Reply STOP to opt out.";
@@ -312,9 +312,10 @@ function credentialSecrets() {
 // path. With no From number, the Messaging Service SID is used as before.
 export function resolveSmsTransport({ smsFrom = "", messagingServiceSid = "" } = {}) {
   const rawFrom = String(smsFrom || "").trim();
-  const from = normalizeE164(rawFrom);
-  if (rawFrom && !from) return { ok: false, reason: "bad_sms_from" };
-  if (from) return { ok: true, mode: "from", from };
+  // The env value itself must already be canonical E.164. Stripping letters
+  // or spaces out of it would hide a bad setting and still send.
+  if (rawFrom && !isCanonicalE164(rawFrom)) return { ok: false, reason: "bad_sms_from" };
+  if (rawFrom) return { ok: true, mode: "from", from: rawFrom };
   const sid = String(messagingServiceSid || "").trim();
   if (!sid) return { ok: false, reason: "no_messaging_service" };
   if (!MG_SID.test(sid)) return { ok: false, reason: "bad_messaging_service" };
@@ -468,6 +469,7 @@ export function planCallNotify(notify, {
   businessNumber = "",
   dialTo = "",
   replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT,
+  now = new Date(),
 } = {}) {
   if (!notify?.sms) return { notify: null, warning: undefined };
   const allowed = canonicalAllowlist(allowlist);
@@ -483,7 +485,7 @@ export function planCallNotify(notify, {
   } else {
     let eligible = false;
     try {
-      const gate = recipientGate(normalized, { allowlist, file: consentFile, replyWindowHours });
+      const gate = recipientGate(normalized, { allowlist, file: consentFile, replyWindowHours, now });
       eligible = gate.ok;
       if (!gate.ok) {
         if (gate.reason === "opted_out") warning = "That number opted out (STOP). They can text START to re-enable. No text will be sent.";

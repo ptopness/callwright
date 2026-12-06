@@ -6,7 +6,7 @@
 import { parseArgs } from "node:util";
 import { config, missingEnv, CAPABILITIES } from "./config.mjs";
 import { dialPolicy } from "./guard.mjs";
-import { normalizeE164 } from "./sms-allowlist.mjs";
+import { invalidE164Entries, isCanonicalE164 } from "./sms-allowlist.mjs";
 
 const { values: args } = parseArgs({ options: { billing: { type: "boolean", default: false } } });
 const results = [];
@@ -37,11 +37,11 @@ async function main() {
     check("Incoming-SMS webhook points here", smsOk, smsOk ? "" : `currently ${number.sms_url || "(none)"} — set to https://${t.publicDomain}/sms for inbound texts`);
   }
 
-  const smsFrom = normalizeE164(config.smsFrom);
-  if (config.smsFrom && !smsFrom) check("TWILIO_SMS_FROM is E.164", false, "set it to an E.164 number, or unset it to keep the Messaging Service");
+  const smsFrom = String(config.smsFrom || "").trim();
+  if (smsFrom && !isCanonicalE164(smsFrom)) check("TWILIO_SMS_FROM is E.164", false, "set it to an E.164 number such as +18005550100, or unset it to keep the Messaging Service");
   else if (smsFrom) check("TWILIO_SMS_FROM is E.164", true, "outbound texts use From instead of the Messaging Service");
-  const rawExtras = String(process.env.TWILIO_EXTRA_NUMBERS || "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (rawExtras.length !== config.extraNumbers.length) check("TWILIO_EXTRA_NUMBERS are E.164", false, "every entry must be E.164");
+  const invalidExtras = invalidE164Entries(process.env.TWILIO_EXTRA_NUMBERS);
+  if (invalidExtras.length) check("TWILIO_EXTRA_NUMBERS are E.164", false, "every entry must be E.164");
   for (const extra of config.extraNumbers) {
     let found = null;
     try {

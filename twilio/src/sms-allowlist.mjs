@@ -1,15 +1,31 @@
 // E.164 helpers with no other imports. config.mjs loads these before the
 // results store is created, so a .env path is applied first.
 const E164 = /^\+[1-9]\d{6,14}$/;
+// Characters someone uses when writing a number. Anything else, including
+// letters, rejects the value instead of being deleted.
+const PHONE_SEPARATOR = /[\s().-]/g;
 
 // 30 days. CALLWRIGHT_SMS_REPLY_WINDOW_HOURS overrides this.
 export const SMS_REPLY_WINDOW_HOURS_DEFAULT = 720;
 
+// True only for a canonical E.164 string, with no spaces or punctuation.
+export function isCanonicalE164(raw) {
+  return E164.test(String(raw ?? "").trim());
+}
+
 export function normalizeE164(raw) {
   const trimmed = String(raw ?? "").trim();
   if (!trimmed.startsWith("+")) return null;
-  const n = `+${trimmed.slice(1).replace(/\D/g, "")}`;
+  const rest = trimmed.slice(1);
+  if (/[^\d\s().-]/.test(rest)) return null;
+  const n = `+${rest.replace(PHONE_SEPARATOR, "")}`;
   return E164.test(n) ? n : null;
+}
+
+// Entries in a comma-separated list that are not phone numbers. Duplicates of
+// a valid number are not errors; the list is deduped when it is parsed.
+export function invalidE164Entries(value) {
+  return String(value ?? "").split(",").map((part) => part.trim()).filter(Boolean).filter((part) => !normalizeE164(part));
 }
 
 export function parseSmsAllowlist(value) {

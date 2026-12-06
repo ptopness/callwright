@@ -99,13 +99,19 @@ test("format adds the program name and STOP line once", () => {
   assert.equal(formatOutboundSms("Stop & Shop opens at 9"), `${PREFIX}Stop & Shop opens at 9. ${SMS_STOP_LINE}`);
 });
 
-test("allowlist parsing keeps canonical E.164 only", () => {
+test("allowlist parsing keeps canonical E.164 only", async () => {
+  const { invalidE164Entries } = await import("../src/sms-allowlist.mjs");
   assert.equal(normalizeE164("+1 (555) 000-1111"), "+15550001111");
   assert.equal(normalizeE164("5550001111"), null);
   assert.equal(normalizeE164("+12"), null);
+  assert.equal(normalizeE164("+18005550199oops"), null);
+  assert.equal(normalizeE164("+18005550199!"), null);
   assert.deepEqual(parseSmsAllowlist(" +1 (555) 000-1111, nope, +15550001111 "), ["+15550001111"]);
+  assert.deepEqual(parseSmsAllowlist("+18005550199,+18005550199"), ["+18005550199"]);
   assert.deepEqual(parseSmsAllowlist(""), []);
   assert.deepEqual(parseSmsAllowlist(undefined), []);
+  assert.deepEqual(invalidE164Entries("+18005550199,+18005550199"), []);
+  assert.deepEqual(invalidE164Entries("+18005550199,+18005550199oops"), ["+18005550199oops"]);
 });
 
 test("STOP keywords are the whole message; START re-enables", () => {
@@ -520,20 +526,21 @@ test("a recent inbound text can be answered without the allowlist", async () => 
 test("reply-window completion texts still warn about a missing service and a self-call", () => {
   const box = tempFile();
   const caller = "+15550003333";
-  recordInboundForReply(caller, { file: box.file, now: new Date("2026-12-05T15:00:00Z"), body: "Please text me" });
+  const at = new Date("2026-12-05T15:00:00Z");
+  recordInboundForReply(caller, { file: box.file, now: at, body: "Please text me" });
   const missing = planCallNotify(
     { sms: true, to: caller },
-    { allowlist: [], enabled: true, messagingServiceSid: "", consentFile: box.file, replyWindowHours: 720 },
+    { allowlist: [], enabled: true, messagingServiceSid: "", consentFile: box.file, replyWindowHours: 720, now: at },
   );
   assert.match(missing.warning, /TWILIO_MESSAGING_SERVICE_SID/);
   const self = planCallNotify(
     { sms: true, to: caller },
-    { allowlist: [], enabled: true, messagingServiceSid: MG, consentFile: box.file, replyWindowHours: 720, businessNumber: caller, dialTo: caller },
+    { allowlist: [], enabled: true, messagingServiceSid: MG, consentFile: box.file, replyWindowHours: 720, businessNumber: caller, dialTo: caller, now: at },
   );
   assert.match(self.warning, /business being called/);
   const ok = planCallNotify(
     { sms: true, to: caller },
-    { allowlist: [], enabled: true, messagingServiceSid: MG, consentFile: box.file, replyWindowHours: 720, businessNumber: "+15550002222", dialTo: "+15550002222" },
+    { allowlist: [], enabled: true, messagingServiceSid: MG, consentFile: box.file, replyWindowHours: 720, businessNumber: "+15550002222", dialTo: "+15550002222", now: at },
   );
   assert.equal(ok.warning, undefined);
   rmSync(box.dir, { recursive: true });
@@ -662,6 +669,8 @@ test("TWILIO_SMS_FROM sends with From and is ready without a Messaging Service",
   const tollFree = "+18005550199";
   assert.deepEqual(resolveSmsTransport({ smsFrom: tollFree, messagingServiceSid: MG }), { ok: true, mode: "from", from: tollFree });
   assert.equal(resolveSmsTransport({ smsFrom: "not-a-number", messagingServiceSid: MG }).reason, "bad_sms_from");
+  assert.equal(resolveSmsTransport({ smsFrom: "+18005550199oops", messagingServiceSid: MG }).reason, "bad_sms_from");
+  assert.equal(resolveSmsTransport({ smsFrom: "+1 800 555 0199", messagingServiceSid: MG }).reason, "bad_sms_from");
 
   const status = outboundSmsStatus({ enabled: true, messagingServiceSid: "", smsFrom: tollFree, allowlist: [TO] });
   assert.equal(status.sender, "from");
@@ -673,6 +682,8 @@ test("TWILIO_SMS_FROM sends with From and is ready without a Messaging Service",
   assert.equal(both.messaging_service_set, true);
   assert.equal(both.ready, true);
   assert.equal(outboundSmsStatus({ enabled: true, smsFrom: "nope", messagingServiceSid: MG, allowlist: [TO] }).ready, false);
+  assert.equal(outboundSmsStatus({ enabled: true, smsFrom: "+18005550199oops", messagingServiceSid: MG, allowlist: [TO] }).sender, "none");
+  assert.equal(outboundSmsStatus({ enabled: true, smsFrom: "+18005550199oops", messagingServiceSid: MG, allowlist: [TO] }).ready, false);
 
   const ctx = baseSend({ smsFrom: tollFree });
   const sent = await ctx.send();
@@ -683,6 +694,9 @@ test("TWILIO_SMS_FROM sends with From and is ready without a Messaging Service",
   const bad = baseSend({ smsFrom: "18005550199", messagingServiceSid: MG });
   assert.equal((await bad.send()).reason, "bad_sms_from");
   assert.equal(bad.sent.length, 0);
+  const junk = baseSend({ smsFrom: "+18005550199oops", messagingServiceSid: MG });
+  assert.equal((await junk.send()).reason, "bad_sms_from");
+  assert.equal(junk.sent.length, 0);
 
   const box = tempFile();
   const on = await connect({
@@ -699,6 +713,7 @@ test("TWILIO_SMS_FROM sends with From and is ready without a Messaging Service",
   assert.equal(onStatus.outbound_sms.messaging_service_set, false);
   rmSync(ctx.box.dir, { recursive: true });
   rmSync(bad.box.dir, { recursive: true });
+  rmSync(junk.box.dir, { recursive: true });
   rmSync(box.dir, { recursive: true });
 });
 
@@ -779,15 +794,16 @@ test("text-when-done uses TWILIO_SMS_FROM and does not require the Messaging Ser
   assert.equal(ctx.sent[0].messagingServiceSid, undefined);
 
   const box = tempFile();
-  recordInboundForReply("+15550003333", { file: box.file, now: new Date("2026-12-05T15:00:00Z"), body: "Please text me", to: tollFree });
+  const at = new Date("2026-12-05T15:00:00Z");
+  recordInboundForReply("+15550003333", { file: box.file, now: at, body: "Please text me", to: tollFree });
   const ready = planCallNotify(
     { sms: true, to: "+15550003333" },
-    { allowlist: [], enabled: true, messagingServiceSid: "", smsFrom: tollFree, consentFile: box.file, replyWindowHours: 720 },
+    { allowlist: [], enabled: true, messagingServiceSid: "", smsFrom: tollFree, consentFile: box.file, replyWindowHours: 720, now: at },
   );
   assert.equal(ready.warning, undefined);
   const missing = planCallNotify(
     { sms: true, to: "+15550003333" },
-    { allowlist: [], enabled: true, messagingServiceSid: "", smsFrom: "nope", consentFile: box.file, replyWindowHours: 720 },
+    { allowlist: [], enabled: true, messagingServiceSid: "", smsFrom: "nope", consentFile: box.file, replyWindowHours: 720, now: at },
   );
   assert.match(missing.warning, /TWILIO_SMS_FROM/);
   rmSync(ctx.box.dir, { recursive: true });
