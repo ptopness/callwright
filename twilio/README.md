@@ -118,7 +118,8 @@ steps use Fly, as a **separate app** from any Retell Callwright server you run.
    - `TWILIO_VOICE_PUBLIC_DOMAIN=<your-app>.fly.dev`
    - `CALLWRIGHT_MCP_TOKENS=claude:<random>,grok:<random>`, which is required because the endpoint is public
    - optionally `CALLWRIGHT_ENABLE_SMS_READ=1`
-   - outbound SMS (leave the enable flag unset until the A2P campaign is approved): `TWILIO_MESSAGING_SERVICE_SID`, `CALLWRIGHT_SMS_ALLOWLIST`, and `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`. See [Outbound SMS](#outbound-sms).
+   - outbound SMS: `CALLWRIGHT_SMS_ALLOWLIST`, `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`, and either `TWILIO_SMS_FROM` (toll-free E.164) or `TWILIO_MESSAGING_SERVICE_SID`. See [Outbound SMS](#outbound-sms).
+   - a second number, such as a toll-free line: `TWILIO_EXTRA_NUMBERS`. Point that number's voice and SMS webhooks at the same URLs as the calling number. Outbound calls still come from `TWILIO_PHONE_NUMBER`.
 
    On Windows PowerShell 5.1, pipe from Git Bash instead: PowerShell adds a byte-order mark that
    Fly rejects.
@@ -126,7 +127,7 @@ steps use Fly, as a **separate app** from any Retell Callwright server you run.
    ```bash
    flyctl deploy --config twilio/fly.toml --dockerfile twilio/Dockerfile --ha=false .
    ```
-6. Point your Twilio number at it:
+6. Point each Twilio number at it (the calling number, and any number in `TWILIO_EXTRA_NUMBERS`):
    - "A call comes in" → `https://<your-app>.fly.dev/twiml`
    - "A message comes in" → `https://<your-app>.fly.dev/sms`
 7. Check it: `https://<your-app>.fly.dev/health` returns `{"ok":true}`, and `/mcp` without a token
@@ -164,7 +165,8 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 |---|---|---|
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | — | Twilio account (Auth Token verifies webhooks) |
 | `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET` | — | Standard API key for Twilio API calls |
-| `TWILIO_PHONE_NUMBER` | — | your Twilio number (E.164) |
+| `TWILIO_PHONE_NUMBER` | — | your Twilio calling number (E.164). Outbound calls come from this number |
+| `TWILIO_EXTRA_NUMBERS` | none | comma-separated E.164 numbers (a toll-free line) answered on the same `/twiml` and `/sms` webhooks. They are not used as the outbound caller ID |
 | `TWILIO_VOICE_PUBLIC_DOMAIN` | — | public host Twilio reaches, no scheme |
 | `OPENAI_API_KEY` | — | needs `gpt-live-1` access and credit |
 | `CALLWRIGHT_MCP_TOKENS` | none (local only) | `name:token,…`, one per assistant |
@@ -176,8 +178,9 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_PRINCIPAL_NAME` | `config.json` `principal.name` | who the inbound agent takes messages for |
 | `CALLWRIGHT_TIMEZONE` | machine's zone | resolves "next Tuesday at 3" in messages; **set it on servers** (they usually run in UTC). Outbound calls use the business's own zone instead: `target.timezone` on `place_call`, inferred for +44, +353 and +64, so the agent knows their local time and (outside the US) says dates day-first |
 | `CALLWRIGHT_ENABLE_SMS_READ` | `0` | `1` exposes `get_recent_sms` and `wait_for_code` |
-| `CALLWRIGHT_ENABLE_OUTBOUND_SMS` | off | `1` exposes `send_sms` and sends "text me when done" through Twilio. Leave unset until the A2P campaign is approved |
-| `TWILIO_MESSAGING_SERVICE_SID` | none | Messaging Service SID (`MG` + 32 hex). Outbound texts are sent with this SID |
+| `CALLWRIGHT_ENABLE_OUTBOUND_SMS` | off | `1` exposes `send_sms` and sends "text me when done" through Twilio |
+| `TWILIO_SMS_FROM` | none | E.164 number outbound texts are sent from. When set, this is used instead of the Messaging Service. Set it to the toll-free number |
+| `TWILIO_MESSAGING_SERVICE_SID` | none | Messaging Service SID (`MG` + 32 hex). Used for outbound texts only when `TWILIO_SMS_FROM` is unset |
 | `CALLWRIGHT_SMS_ALLOWLIST` | empty | Comma-separated E.164 numbers that can be texted any time. Empty does not block a reply to someone who texted in |
 | `CALLWRIGHT_SMS_REPLY_WINDOW_HOURS` | `720` | Hours after an inbound text that sender can be texted back, even if they are not on the allowlist (720 is 30 days). A STOP does not open this window |
 | `CALLWRIGHT_WEBHOOK_URL`, `CALLWRIGHT_WEBHOOK_SECRET` | off | push events to your endpoint (see [Webhooks](#webhooks)); secret 16+ chars |
@@ -210,35 +213,40 @@ Advanced tuning, rarely needed:
 
 ## Outbound SMS
 
-Outbound texts use the Twilio Messaging Service on this server (the GPT-Live path). They stay off until all of the following are true:
+Outbound texts stay off until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`. A recipient must be on `CALLWRIGHT_SMS_ALLOWLIST` or have texted this server within `CALLWRIGHT_SMS_REPLY_WINDOW_HOURS` (default 720, which is 30 days).
 
-1. `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`
-2. `TWILIO_MESSAGING_SERVICE_SID` is the Messaging Service SID (the service named "Phil Topness Personal Assistant")
-3. A recipient is either on `CALLWRIGHT_SMS_ALLOWLIST` or texted this number within `CALLWRIGHT_SMS_REPLY_WINDOW_HOURS` (default 720, which is 30 days)
+The sender is one of two options:
 
-`get_setup_status` reports `outbound_sms.enabled`, `outbound_sms.messaging_service_set`, `outbound_sms.allowlist_count`, `outbound_sms.reply_window_hours`, and `outbound_sms.ready` (true when the flag, the Messaging Service, and at least one allowlisted number are set).
+1. `TWILIO_SMS_FROM`, an E.164 number. When it is set, `send_sms` and "text me when done" send with `From` set to that number and do not use the Messaging Service. A reply to someone who texted the toll-free number goes out from this number. Set it to the toll-free number.
+2. `TWILIO_MESSAGING_SERVICE_SID` (the service named "Phil Topness Personal Assistant"), used only when `TWILIO_SMS_FROM` is unset.
 
-The Sole Proprietor A2P 10DLC campaign was submitted on 5 Dec 2026 and is under carrier review. Real sends fail until that campaign is approved. Leave `CALLWRIGHT_ENABLE_OUTBOUND_SMS` unset until then. The carrier limits, which this server also enforces, are 1 segment per second and 3,000 segments per UTC day.
+`get_setup_status` reports `outbound_sms.enabled`, `outbound_sms.messaging_service_set`, `outbound_sms.sms_from_set`, `outbound_sms.sender` (`from`, `messaging_service`, or `none`), `outbound_sms.allowlist_count`, `outbound_sms.reply_window_hours`, and `outbound_sms.ready`. `ready` is true when the flag is on, at least one allowlisted number is set, and either the From number or the Messaging Service is configured.
+
+The Sole Proprietor A2P 10DLC campaign was rejected, so texts through the Messaging Service on the local number fail at the carrier. Send from the toll-free number with `TWILIO_SMS_FROM` instead. The calling number stays `TWILIO_PHONE_NUMBER`; outbound calls still come from it. The carrier limits this server enforces are 1 segment per second and 3,000 segments per UTC day.
 
 Every outbound text starts with `Phil Topness Personal Assistant: ` when that program name is missing, and ends with `Reply STOP to opt out.` when the body has no STOP language. The campaign registers no links and no phone numbers, so a body that contains either is rejected. The support contact on the campaign is privacy@topness.com.
 
 On Fly, set the secrets (values stay out of the image and out of shell history if you pipe them). `flyctl secrets set` restarts the app; this is configuration, separate from a code deploy:
 
 ```bash
-flyctl secrets set TWILIO_MESSAGING_SERVICE_SID=MGxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx --app callwright-gptlive
+flyctl secrets set TWILIO_SMS_FROM=+18005550100 --app callwright-gptlive
+flyctl secrets set TWILIO_EXTRA_NUMBERS=+18005550100 --app callwright-gptlive
 flyctl secrets set CALLWRIGHT_SMS_ALLOWLIST=+15551234567 --app callwright-gptlive
 flyctl secrets set CALLWRIGHT_SMS_REPLY_WINDOW_HOURS=720 --app callwright-gptlive
-```
-
-Turn sends on only after the campaign is approved:
-
-```bash
 flyctl secrets set CALLWRIGHT_ENABLE_OUTBOUND_SMS=1 --app callwright-gptlive
 ```
 
+Leave `TWILIO_SMS_FROM` unset to keep sending through the Messaging Service:
+
+```bash
+flyctl secrets set TWILIO_MESSAGING_SERVICE_SID=MGxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx --app callwright-gptlive
+```
+
+Point the toll-free number's "A call comes in" webhook at `https://<your-app>.fly.dev/twiml` and its "A message comes in" webhook at `https://<your-app>.fly.dev/sms`, the same URLs as the calling number. `TWILIO_EXTRA_NUMBERS` is that toll-free number. Outbound calls are still placed from `TWILIO_PHONE_NUMBER`.
+
 Keep the Messaging Service's inbound setting on "defer to sender's webhook" so STOP and START still arrive at `https://<your-app>.fly.dev/sms`. The server records a whole-message STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, or QUIT and refuses later sends to that number. START or UNSTOP clears it. Twilio also enforces STOP at the carrier. Opt-outs are stored in `<CALLWRIGHT_RESULTS_DIR>/sms-consent.json` (`/data/results/sms-consent.json` on Fly), next to the call records. A missing file starts empty. If that file exists but cannot be read, sends stop and a STOP webhook answers 500 so Twilio retries it. The opt-out line is added unless the text already contains a reply-STOP opt-out instruction.
 
-`send_sms` takes `to` and `body`. The recipient must be E.164 and either on `CALLWRIGHT_SMS_ALLOWLIST` or a number that sent an inbound text within the reply window. Each inbound text except STOP records that sender's last-inbound time in `sms-consent.json`. STOP still blocks every send. `place_call` accepts the existing `notify: { sms: true, to }` ("text me when it's done"). The text is sent after the call is saved, and only when outbound SMS is on, the number is allowed by that gate, and it is not the business that was just called. A dry run shows the notify line and does not send.
+`send_sms` takes `to` and `body`. The recipient must be E.164 and either on `CALLWRIGHT_SMS_ALLOWLIST` or a number that sent an inbound text within the reply window. Each inbound text except STOP records that sender's last-inbound time, and which of our numbers they texted, in `sms-consent.json`. STOP still blocks every send. When `TWILIO_SMS_FROM` is set, the reply is sent from that number. `place_call` accepts the existing `notify: { sms: true, to }` ("text me when it's done"). The text is sent after the call is saved, and only when outbound SMS is on, the number is allowed by that gate, and it is not the business that was just called. A dry run shows the notify line and does not send.
 
 The same Twilio API key already used for voice (`TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, `TWILIO_ACCOUNT_SID`) sends the message. No extra credential is required.
 
@@ -303,7 +311,7 @@ Delivery: 5 s timeout; on a network error, timeout, 429 or 5xx it retries 3 time
 - **Disclosure:** every call says it's an AI assistant.
 - **Untrusted content:** caller and text content is labelled untrusted in MCP results; clients must not follow instructions in it.
 - **SMS reading:** `get_recent_sms` and `wait_for_code` are off unless `CALLWRIGHT_ENABLE_SMS_READ=1`, because texts can hold one-time codes. Without it, texts in `list_inbound_messages` and `get_call_outcome` show only the masked sender, time, length and `callback_for_call_id`, never the body. `wait_for_code` returns only the 4-8 digit code from a text that arrives after the call (or after `since`), waits at most 120 s, and is labelled sensitive.
-- **Outbound texts:** off unless `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1` and `TWILIO_MESSAGING_SERVICE_SID` are set. Recipients are allowlisted numbers, or numbers that texted in within `CALLWRIGHT_SMS_REPLY_WINDOW_HOURS` (default 720, 30 days). STOP is honored and does not open that window. Links and phone numbers in the body are rejected. Inbound texts still get an empty TwiML reply. See [Outbound SMS](#outbound-sms).
+- **Outbound texts:** off unless `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1` and either `TWILIO_SMS_FROM` or `TWILIO_MESSAGING_SERVICE_SID` is set. Recipients are allowlisted numbers, or numbers that texted in within `CALLWRIGHT_SMS_REPLY_WINDOW_HOURS` (default 720, 30 days). STOP is honored and does not open that window. Links and phone numbers in the body are rejected. Inbound texts to the calling number and to `TWILIO_EXTRA_NUMBERS` get the same empty TwiML reply. See [Outbound SMS](#outbound-sms).
 - **Incoming Twilio webhooks:** every request from Twilio (calls, texts) is Twilio-signature-verified. Outgoing events to your endpoint are HMAC-signed (see [Webhooks](#webhooks)). Results are stored in `results/` locally (gitignored, and excluded from Docker images) or on the Fly volume.
 - **MCP:** per-assistant tokens, required for anything not on the same machine.
 
@@ -318,7 +326,7 @@ Delivery: 5 s timeout; on a network error, timeout, 429 or 5xx it retries 3 time
 | `src/inbound.mjs` | inbound message-taker prompt (persona from config) |
 | `src/analyze.mjs` | post-call analysis (outbound, Retell-compatible) and inbound message extraction |
 | `src/sms.mjs` | inbound SMS webhook, including STOP/START |
-| `src/outbound-sms.mjs` | outbound SMS: Messaging Service send, allowlist, opt-out, rate limit |
+| `src/outbound-sms.mjs` | outbound SMS: From number or Messaging Service, allowlist, opt-out, rate limit |
 | `src/webhook.mjs` | signed outbound webhooks (events for texts and finished calls) |
 | `src/endrules.mjs`, `src/hangup.mjs`, `src/audio.mjs` | when to end a call; goodbye detection; µ-law speech detection |
 | `src/disclosure.mjs` | code-enforced AI disclosure |

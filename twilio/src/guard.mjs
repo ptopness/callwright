@@ -1,3 +1,5 @@
+import { normalizeE164, parseSmsAllowlist } from "./sms-allowlist.mjs";
+
 // Outbound dial policy. Every outbound call passes through checkDial().
 //
 //   CALLWRIGHT_DIAL_POLICY=allowlist (default)  only numbers in CALLWRIGHT_ALLOWED_NUMBERS.
@@ -11,6 +13,13 @@
 const E164 = /^\+[1-9]\d{6,14}$/;
 
 const list = (s) => String(s || "").split(",").map((x) => x.trim()).filter(Boolean);
+
+function ownNumbers(env) {
+  const nums = [normalizeE164(env.TWILIO_PHONE_NUMBER), ...parseSmsAllowlist(env.TWILIO_EXTRA_NUMBERS)];
+  const raw = String(env.TWILIO_PHONE_NUMBER || "").trim();
+  if (raw) nums.push(raw);
+  return nums.filter(Boolean);
+}
 
 export function allowedNumbers(env = process.env) {
   return list(env.CALLWRIGHT_ALLOWED_NUMBERS);
@@ -32,7 +41,7 @@ export function checkDial(to, { env = process.env, history = [], now = Date.now(
   const p = dialPolicy(env);
   const deny = (reason) => ({ ok: false, reason, policy: p.mode });
   if (!E164.test(String(to || ""))) return deny(`"${to}" is not an E.164 number (e.g. +15551234567).`);
-  if (to === env.TWILIO_PHONE_NUMBER) return deny("That's this server's own number.");
+  if (ownNumbers(env).includes(to)) return deny("That's this server's own number.");
   if (/^\+1(900|976)\d{7}$/.test(to)) return deny("US premium-rate numbers (900/976) are blocked.");
 
   const isAllowlisted = p.allowed.includes(to);

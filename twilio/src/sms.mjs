@@ -3,7 +3,9 @@
 // A whole-message STOP / START is recorded so outbound sends can honor it.
 //
 // Security: every request must carry a valid X-Twilio-Signature for the
-// public URL, computed with the account Auth Token. Anything else gets 403.
+// public URL, computed with the account Auth Token. The signature is not tied
+// to one phone number, so a text to the toll-free number is stored the same
+// way as a text to TWILIO_PHONE_NUMBER. Anything else gets 403.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import twilio from "twilio";
@@ -66,7 +68,7 @@ export function registerSmsRoute(fastify, { authToken, publicDomain, dir, callba
     const receivedAt = new Date(record.receivedAt);
     if (record.from && keyword?.kind !== "stop") {
       try {
-        recordInboundForReply(record.from, { file: consentFile, now: receivedAt, messageSid: record.messageSid, body: record.body });
+        recordInboundForReply(record.from, { file: consentFile, now: receivedAt, messageSid: record.messageSid, body: record.body, to: record.to });
       } catch {
         log("sms.reply_window_failed", { from: maskNumber(record.from) });
         return reply.code(500).type("text/plain").send("Inbound not recorded");

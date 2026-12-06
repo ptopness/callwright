@@ -128,6 +128,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       const sms = outboundSmsStatus({
         enabled: config.outboundSms,
         messagingServiceSid: config.messagingServiceSid,
+        smsFrom: config.smsFrom,
         allowlist: config.smsAllowlist,
         replyWindowHours: config.smsReplyWindowHours ?? SMS_REPLY_WINDOW_HOURS_DEFAULT,
       });
@@ -213,6 +214,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         allowlist: config.smsAllowlist || [],
         enabled: Boolean(config.outboundSms),
         messagingServiceSid: config.messagingServiceSid || "",
+        smsFrom: config.smsFrom || "",
         consentFile: config.smsConsentFile,
         businessNumber: job.target?.phone_number || "",
         dialTo: test_to || job.target?.phone_number || "",
@@ -316,10 +318,9 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         title: "Send an outbound text",
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
         description:
-          "Send one SMS through the Twilio Messaging Service. `to` must be E.164 and either on CALLWRIGHT_SMS_ALLOWLIST or a number that texted this line within the reply window. Opted-out numbers (STOP) are refused. " +
+          "Send one SMS. When TWILIO_SMS_FROM is set, the text is sent from that number; otherwise it goes through the Twilio Messaging Service. `to` must be E.164 and either on CALLWRIGHT_SMS_ALLOWLIST or a number that texted this line within the reply window. A reply to someone who texted the toll-free number is sent from TWILIO_SMS_FROM when that is set. Opted-out numbers (STOP) are refused. " +
           `Prefixes "${SMS_PROGRAM_NAME}: " when the body does not already start with that program name, and appends "Reply STOP to opt out." when the body has no STOP language. ` +
-          "Rejects links and phone numbers. Limited to 1 segment per second and 3,000 segments per UTC day. " +
-          "Fails until the A2P campaign is approved by the carrier.",
+          "Rejects links and phone numbers. Limited to 1 segment per second and 3,000 segments per UTC day.",
         inputSchema: {
           to: z.string().min(8).max(20).describe("Recipient, E.164, e.g. +15551234567."),
           body: z.string().trim().min(1).max(1000).describe("Message text. No links and no phone numbers."),
@@ -331,6 +332,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           body,
           enabled: true,
           messagingServiceSid: config.messagingServiceSid,
+          smsFrom: config.smsFrom,
           allowlist: config.smsAllowlist || [],
           client: config.smsClient || null,
           consentFile: config.smsConsentFile,

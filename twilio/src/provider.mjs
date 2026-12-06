@@ -23,6 +23,7 @@ import {
 import { createHangupWatcher } from "./hangup.mjs";
 import { isSpeech } from "./audio.mjs";
 import { notifyIntentFromJob } from "./outbound-sms.mjs";
+import { applyServedNumbers } from "./sms-allowlist.mjs";
 import { saveCall, getCall, findRecentOutboundTo, sameNumber, RESULTS_DIR } from "./store.mjs";
 import { createAgentRecorder, saveAgentAudio, saveBothSides, shouldRecordOtherSide } from "./agentaudio.mjs";
 import { allowedNumbers } from "./guard.mjs";
@@ -258,6 +259,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   }
 
   // ---- Agent Connect wiring --------------------------------------------
+  // Extra numbers (the toll-free) join the inbound allowlist. Outbound calls
+  // still leave from TWILIO_PHONE_NUMBER; see placeCall's `from` below.
+  applyServedNumbers();
   const tac = await TAC.create({ config: TACConfig.fromEnv() });
   voiceChannel = new VoiceChannel(tac, new GPTLiveProviderConfig({
     tools: TOOLS,
@@ -470,6 +474,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
 
   // Inbound: capture CallSid + caller ID from Twilio's /twiml webhook. onResponse
   // + 200 means TAC's Twilio-signature check already passed (forged => 403).
+  // That check uses the account auth token and the public URL, not one To
+  // number, so a call to a TWILIO_EXTRA_NUMBERS number is answered the same way.
   // Busy: a second inbound call while one is live gets a short spoken message
   // and a hang-up, instead of being bridged into the same (single-call) agent.
   server.fastify.addHook("preHandler", async (req, reply) => {
@@ -510,6 +516,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (brief.unfilled.length) throw new Error(`Unfilled prompt variables: ${brief.unfilled.join(", ")}`);
       const { callSid } = await voiceChannel.initiateOutboundConversation({
         to: dialTo,
+        // The toll-free number can receive calls. It does not place them.
+        ...(config.twilio.phoneNumber ? { from: config.twilio.phoneNumber } : {}),
         sessionConfig: sessionConfig(brief.instructions),
         // DetectMessageEnd: Twilio reports a machine only after the greeting/beep, so
         // the voicemail message is left at the right moment (not over the greeting).

@@ -68,10 +68,16 @@ export const config = {
   mcpTokens: parseMcpTokens(env),
   // Reading stored texts (may contain one-time codes) is a separate, opt-in permission.
   smsReadEnabled: env.CALLWRIGHT_ENABLE_SMS_READ === "1",
-  // Sending texts is off until this is "1", a Messaging Service SID is set, and
-  // CALLWRIGHT_SMS_ALLOWLIST names at least one opted-in number.
+  // Sending texts is off until this is "1". A send also needs either
+  // TWILIO_SMS_FROM or a Messaging Service SID, and a recipient on the
+  // allowlist or inside the reply window.
   outboundSms: env.CALLWRIGHT_ENABLE_OUTBOUND_SMS === "1",
   messagingServiceSid: (env.TWILIO_MESSAGING_SERVICE_SID || "").trim(),
+  // When set to an E.164 number, outbound texts use From=this instead of the
+  // Messaging Service. The calling number (TWILIO_PHONE_NUMBER) is unchanged.
+  smsFrom: (env.TWILIO_SMS_FROM || "").trim(),
+  // Toll-free (or other) numbers answered on the same /twiml and /sms webhooks.
+  extraNumbers: parseSmsAllowlist(env.TWILIO_EXTRA_NUMBERS),
   smsAllowlist: parseSmsAllowlist(env.CALLWRIGHT_SMS_ALLOWLIST),
   smsReplyWindowHours: smsReplyWindowHours(env.CALLWRIGHT_SMS_REPLY_WINDOW_HOURS),
   // Push inbound texts and finished calls to CALLWRIGHT_WEBHOOK_URL (signed with CALLWRIGHT_WEBHOOK_SECRET). Off when unset.

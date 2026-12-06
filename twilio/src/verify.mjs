@@ -6,6 +6,7 @@
 import { parseArgs } from "node:util";
 import { config, missingEnv, CAPABILITIES } from "./config.mjs";
 import { dialPolicy } from "./guard.mjs";
+import { normalizeE164 } from "./sms-allowlist.mjs";
 
 const { values: args } = parseArgs({ options: { billing: { type: "boolean", default: false } } });
 const results = [];
@@ -34,6 +35,26 @@ async function main() {
     const smsOk = number.sms_url === `https://${t.publicDomain}/sms`;
     check("Incoming-call webhook points here", voiceOk, voiceOk ? "" : `currently ${number.voice_url || "(none)"} — set to https://${t.publicDomain}/twiml for inbound calls`);
     check("Incoming-SMS webhook points here", smsOk, smsOk ? "" : `currently ${number.sms_url || "(none)"} — set to https://${t.publicDomain}/sms for inbound texts`);
+  }
+
+  const smsFrom = normalizeE164(config.smsFrom);
+  if (config.smsFrom && !smsFrom) check("TWILIO_SMS_FROM is E.164", false, "set it to an E.164 number, or unset it to keep the Messaging Service");
+  else if (smsFrom) check("TWILIO_SMS_FROM is E.164", true, "outbound texts use From instead of the Messaging Service");
+  const rawExtras = String(process.env.TWILIO_EXTRA_NUMBERS || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (rawExtras.length !== config.extraNumbers.length) check("TWILIO_EXTRA_NUMBERS are E.164", false, "every entry must be E.164");
+  for (const extra of config.extraNumbers) {
+    let found = null;
+    try {
+      const r = await fetch(`${base}/IncomingPhoneNumbers.json?PhoneNumber=${encodeURIComponent(extra)}`, { headers: { Authorization: basic(t.apiKey, t.apiSecret) } });
+      if (r.ok) found = (await r.json()).incoming_phone_numbers?.[0] || null;
+      check("Extra number belongs to this account", Boolean(found), found ? "" : `${extra} was not found`);
+    } catch (e) { check("Extra number belongs to this account", false, e.message); }
+    if (found) {
+      const voiceOk = found.voice_url === `https://${t.publicDomain}/twiml`;
+      const smsOk = found.sms_url === `https://${t.publicDomain}/sms`;
+      check("Extra number voice webhook points here", voiceOk, voiceOk ? "" : `currently ${found.voice_url || "(none)"} — set to https://${t.publicDomain}/twiml`);
+      check("Extra number SMS webhook points here", smsOk, smsOk ? "" : `currently ${found.sms_url || "(none)"} — set to https://${t.publicDomain}/sms`);
+    }
   }
 
   // Auth Token (Agent Connect needs it to verify Twilio's webhook signatures).

@@ -34,6 +34,7 @@ const provider = await createGptLiveProvider(config, {
     void notifyCallFinished(record, {
       enabled: config.outboundSms,
       messagingServiceSid: config.messagingServiceSid,
+      smsFrom: config.smsFrom,
       allowlist: config.smsAllowlist,
       replyWindowHours: config.smsReplyWindowHours,
       log: logEvt,

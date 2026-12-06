@@ -105,6 +105,7 @@ test("dial policy 'allowlist' (default) refuses anything not allow-listed", () =
   assert.throws(() => assertDialAllowed("5551230000", { env }), /E\.164/);
   assert.throws(() => assertDialAllowed("+15551230000", { env: {} }), /empty/);
   assert.throws(() => assertDialAllowed("+15550009999", { env: { ...env, CALLWRIGHT_ALLOWED_NUMBERS: "+15550009999" } }), /own number/);
+  assert.throws(() => assertDialAllowed("+18005550199", { env: { ...env, TWILIO_EXTRA_NUMBERS: "+18005550199", CALLWRIGHT_ALLOWED_NUMBERS: "+18005550199" } }), /own number/);
 });
 
 test("dial policy 'confirm': country limit, premium block, rate cap, cooldown", () => {
