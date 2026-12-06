@@ -2,10 +2,11 @@ import { isCanonicalE164, servedPhoneNumbers } from "./sms-allowlist.mjs";
 
 export function callerIdConfig(env = process.env) {
   const { numbers: callerIdOptions } = servedPhoneNumbers(env);
-  const twilio = { callerIdOptions, callFrom: env.TWILIO_PHONE_NUMBER };
-  if (env.TWILIO_CALL_FROM === undefined) return twilio;
-
-  return { ...twilio, callFrom: resolveCallerId(twilio, env.TWILIO_CALL_FROM, "TWILIO_CALL_FROM") };
+  const twilio = { callerIdOptions };
+  const callFrom = env.TWILIO_CALL_FROM !== undefined
+    ? resolveCallerId(twilio, env.TWILIO_CALL_FROM, "TWILIO_CALL_FROM")
+    : resolveCallerId(twilio, env.TWILIO_PHONE_NUMBER || undefined, "TWILIO_PHONE_NUMBER");
+  return { ...twilio, callFrom };
 }
 
 export function resolveCallerId(twilio = {}, fromNumber, field = "from_number") {

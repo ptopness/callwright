@@ -17,6 +17,10 @@ test("an invalid configured caller ID fails with a message that does not echo th
   assert.throws(() => callerIdConfig({ ...numberEnv, TWILIO_CALL_FROM: "+15550001234" }), {
     message: /^TWILIO_CALL_FROM must be a served number/,
   });
+  assert.throws(() => callerIdConfig({ ...numberEnv, TWILIO_PHONE_NUMBER: "bad-value" }), {
+    message: /^TWILIO_PHONE_NUMBER must be an E\.164 number/,
+  });
+  assert.equal(callerIdConfig({}).callFrom, undefined);
 });
 
 test("the provider passes the selected caller ID to Twilio, prompts with it, and saves it", async (t) => {
