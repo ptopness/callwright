@@ -18,6 +18,7 @@ const {
   formatOutboundSms, findBlockedContent, parseSmsAllowlist, normalizeE164,
   classifySmsKeyword, applySmsConsent, sendOutboundSms, createSmsRateLimiter,
   outboundSmsStatus, notifyCallFinished, buildCallNotifyBody, countSegments,
+  planCallNotify, recordInboundForReply,
 } = await import("../src/outbound-sms.mjs");
 const { registerSmsRoute, SMS_PATH } = await import("../src/sms.mjs");
 const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
@@ -514,6 +515,28 @@ test("a recent inbound text can be answered without the allowlist", async () => 
   rmSync(ctx.box.dir, { recursive: true });
   rmSync(opted.box.dir, { recursive: true });
   rmSync(stopOnly.box.dir, { recursive: true });
+});
+
+test("reply-window completion texts still warn about a missing service and a self-call", () => {
+  const box = tempFile();
+  const caller = "+15550003333";
+  recordInboundForReply(caller, { file: box.file, now: new Date("2026-12-05T15:00:00Z"), body: "Please text me" });
+  const missing = planCallNotify(
+    { sms: true, to: caller },
+    { allowlist: [], enabled: true, messagingServiceSid: "", consentFile: box.file, replyWindowHours: 720 },
+  );
+  assert.match(missing.warning, /TWILIO_MESSAGING_SERVICE_SID/);
+  const self = planCallNotify(
+    { sms: true, to: caller },
+    { allowlist: [], enabled: true, messagingServiceSid: MG, consentFile: box.file, replyWindowHours: 720, businessNumber: caller, dialTo: caller },
+  );
+  assert.match(self.warning, /business being called/);
+  const ok = planCallNotify(
+    { sms: true, to: caller },
+    { allowlist: [], enabled: true, messagingServiceSid: MG, consentFile: box.file, replyWindowHours: 720, businessNumber: "+15550002222", dialTo: "+15550002222" },
+  );
+  assert.equal(ok.warning, undefined);
+  rmSync(box.dir, { recursive: true });
 });
 
 test("an older START does not clear a STOP saved while that START was failing", () => {

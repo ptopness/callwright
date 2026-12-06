@@ -444,30 +444,25 @@ export function planCallNotify(notify, {
       : "notify.sms was requested but no number is known. Pass notify.to, or set exactly one number in CALLWRIGHT_SMS_ALLOWLIST.";
   } else if (!enabled) {
     warning = "Outbound SMS is off (CALLWRIGHT_ENABLE_OUTBOUND_SMS is not 1). The call can still be placed; no text will be sent.";
-  } else if (!allowed.includes(normalized)) {
-    let inWindow = false;
+  } else {
+    let eligible = false;
     try {
       const gate = recipientGate(normalized, { allowlist, file: consentFile, replyWindowHours });
-      inWindow = gate.ok && gate.via === "reply_window";
-      if (gate.reason === "opted_out") warning = "That number opted out (STOP). They can text START to re-enable. No text will be sent.";
-      else if (gate.reason === "consent_unreadable") warning = "SMS consent state could not be read, so no text will be sent.";
-    } catch (err) {
-      if (err?.code !== "consent_unreadable") throw err;
-      warning = "SMS consent state could not be read, so no text will be sent.";
-    }
-    if (!warning && !inWindow) warning = "That number is not on CALLWRIGHT_SMS_ALLOWLIST and has not texted within the reply window, so no text will be sent.";
-  } else if (!MG_SID.test(String(messagingServiceSid || "").trim())) {
-    warning = "TWILIO_MESSAGING_SERVICE_SID is not set to a Messaging Service SID, so no text will be sent.";
-  } else {
-    try {
-      if (isOptedOut(normalized, { file: consentFile })) {
-        warning = "That number opted out (STOP). They can text START to re-enable. No text will be sent.";
+      eligible = gate.ok;
+      if (!gate.ok) {
+        if (gate.reason === "opted_out") warning = "That number opted out (STOP). They can text START to re-enable. No text will be sent.";
+        else if (gate.reason === "consent_unreadable") warning = "SMS consent state could not be read, so no text will be sent.";
+        else warning = "That number is not on CALLWRIGHT_SMS_ALLOWLIST and has not texted within the reply window, so no text will be sent.";
       }
     } catch (err) {
       if (err?.code !== "consent_unreadable") throw err;
       warning = "SMS consent state could not be read, so no text will be sent.";
     }
-    if (!warning && dialTo && businessNumber && sameNumber(dialTo, businessNumber) && sameNumber(dialTo, normalized)) {
+    // Same checks whether the number is allowlisted or inside the reply window.
+    if (eligible && !MG_SID.test(String(messagingServiceSid || "").trim())) {
+      warning = "TWILIO_MESSAGING_SERVICE_SID is not set to a Messaging Service SID, so no text will be sent.";
+    }
+    if (eligible && !warning && dialTo && businessNumber && sameNumber(dialTo, businessNumber) && sameNumber(dialTo, normalized)) {
       warning = "That number is the business being called, so no text will be sent.";
     }
   }
