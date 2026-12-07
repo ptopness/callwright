@@ -139,7 +139,7 @@ export function scoreGoals(plan, assessments = []) {
       const assessment = matches.length === 1 ? matches[0] : null;
       let status = assessment?.status || "unverified";
       let reason = assessment?.reason?.trim() || "The conversation did not establish an answer.";
-      const capture = scoreCapture(status === "unverified" ? null : assessment?.value, goal.capture);
+      const capture = scoreCapture(status === "unverified" && goal.capture === "boolean" ? null : assessment?.value, goal.capture);
       if (status === "met" && !capture.valid) {
         status = "unverified";
         reason = "One or more requested answers could not be verified in the expected format.";

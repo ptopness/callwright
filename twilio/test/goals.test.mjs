@@ -157,11 +157,22 @@ test("a yes with missing or invalid time is partial and keeps the confirmed answ
 
 test("an unverified boolean leaves its conditional list unverified and empty", () => {
   const { plan } = buildBrief(inquiry);
-  const goals = scoreGoals(plan, [answer("table_available", [true, false]), answer("offered_time", ["19:30"])]);
-  assert.equal(goals[0].status, "unverified");
-  assert.equal(goals[0].value, null);
-  assert.equal(goals[1].status, "unverified");
-  assert.deepEqual(goals[1].value, []);
+  for (const availability of [answer("table_available", [true, false]), answer("table_available", true, "unverified")]) {
+    const goals = scoreGoals(plan, [availability, answer("offered_time", ["19:30"])]);
+    assert.equal(goals[0].status, "unverified");
+    assert.equal(goals[0].value, null);
+    assert.equal(goals[1].status, "unverified");
+    assert.deepEqual(goals[1].value, []);
+  }
+});
+
+test("an incomplete list preserves confirmed answers without completing the goal", async () => {
+  const { result } = await assess(inquiry, [turn("Yes, 6:45 works. There might be another time, but I'm not sure.")], [
+    answer("table_available", true), answer("offered_time", ["18:45"], "unverified"),
+  ]);
+  assert.equal(result.outcome.status, "partial");
+  assert.equal(result.goals[1].status, "unverified");
+  assert.deepEqual(result.goals[1].value, ["18:45"]);
 });
 
 test("list captures validate every answer and retain the usable values", () => {
