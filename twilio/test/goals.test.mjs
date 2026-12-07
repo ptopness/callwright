@@ -219,6 +219,24 @@ test("the booking scorer receives mandatory constraints before it assesses the b
   assert.equal(result.outcome.status, "failed");
 });
 
+test("an inquiry remains partial when it gets the hours but leaves a required accommodation unanswered", async () => {
+  const job = {
+    ...inquiry, constraints: ["Confirm wheelchair access."],
+    request: {
+      ...inquiry.request, summary: "Ask when they close.", opening_ask: "When do you close?",
+      success_when: [{ key: "closing_time", criterion: "Find the closing time.", capture: "time" }],
+    },
+  };
+  assert.match(readback(job).join("\n"), /constraint_1: Confirm wheelchair access/);
+  const { result, request } = await assess(job, [turn("We close at 7:30 PM.")], [answer("closing_time", "19:30")]);
+  assert.match(request.input[1].content, /Mandatory call constraints: \["Confirm wheelchair access\."\]/);
+  assert.equal(result.outcome.status, "partial");
+  assert.equal(result.goals[0].value, "19:30");
+  assert.equal(result.goals[1].status, "unverified");
+  const constraintsOnly = await assess(job, [turn("Yes, we have wheelchair access.")], [answer("constraint_1", null)]);
+  assert.equal(constraintsOnly.result.outcome.status, "failed");
+});
+
 test("booking analysis can compare the confirmed name with the expected name", async () => {
   const job = {
     ...inquiry, call_type: "dentist", principal: { name: "Jamie Example" },

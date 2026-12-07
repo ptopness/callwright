@@ -327,7 +327,6 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
       plan,
       booking: plan.type === "booking" ? {
         windows: composed.windows,
-        constraints: job.constraints || [],
         name: job.principal?.anonymous ? undefined : composed.vars.principal_name || undefined,
         details: {
           ...job.scenario_details,

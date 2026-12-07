@@ -23,7 +23,7 @@ export function parseGoalRequest(request) {
   return requestGoals.safeParse(request);
 }
 
-export function planCallGoals({ request, must_confirm = [] }, confirmations = must_confirm) {
+export function planCallGoals({ request, must_confirm = [], constraints = [] }, confirmations = must_confirm) {
   const { goal_type, success_when, preferred } = request;
   const legacy = !goal_type && success_when === undefined && Boolean(preferred);
   const type = goal_type || "general";
@@ -46,7 +46,13 @@ export function planCallGoals({ request, must_confirm = [] }, confirmations = mu
       goals.push({ key: `must_confirm_${i + 1}`, criterion: text });
     }
   }
-  return { legacy, type, scheduling, goals, confirmations };
+  const requiredConstraints = constraints.map((item) => item.trim()).filter(Boolean);
+  for (const [i, criterion] of requiredConstraints.entries()) {
+    if (!goals.some((goal) => goal.criterion === criterion && !goal.when)) {
+      goals.push({ key: `constraint_${i + 1}`, criterion, constraint: true });
+    }
+  }
+  return { legacy, type, scheduling, goals, confirmations, constraints: requiredConstraints };
 }
 
 export function validateGoalPlan({ goals, legacy, scheduling }, request) {
@@ -128,7 +134,8 @@ export function unresolvedGoalItems(goals) {
 const COMPLETE_STATUS = { booking: "booked", information: "info_gathered", message: "message_left", general: "completed" };
 
 export function goalOutcome(plan, goals, { finalStatus, voicemail, followUp } = {}) {
-  const met = goals.filter((goal) => goal.status === "met").length;
+  const constraints = new Set(plan?.goals.filter((goal) => goal.constraint).map((goal) => goal.key));
+  const met = goals.some((goal) => goal.status === "met" && !constraints.has(goal.key));
   const remaining = goals.filter((goal) => goal.status !== "met" && goal.status !== "not_applicable");
   if (finalStatus === "no-answer") return { status: "no_answer", successful: false, reason: "No one answered." };
   if (finalStatus === "busy") return { status: "busy", successful: false, reason: "The line was busy." };
