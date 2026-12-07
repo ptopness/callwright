@@ -111,6 +111,46 @@ test("place_call is a dry run by default and never dials", async () => {
   assert.equal(provider.placed.length, 0);
 });
 
+test("place_call accepts structured inquiry goals without a preferred date or time", async () => {
+  const { client, provider } = await connect();
+  const request = {
+    summary: "Check Friday availability for two.",
+    opening_ask: "Is a table available Friday evening?",
+    goal_type: "information",
+    success_when: [{ key: "available", criterion: "Confirm whether a table is available.", capture: "boolean" }],
+  };
+  const args = { ...job, request, test_to: "+15550001111" };
+  const dry = parse(await client.callTool({ name: "place_call", arguments: args }));
+  assert.match(dry.read_back, /available: Confirm whether a table is available/);
+  assert.doesNotMatch(dry.read_back, /Preferred:|Windows:/);
+  const invalid = await client.callTool({
+    name: "place_call", arguments: { ...args, request: { ...request, goal_type: "booking" }, confirm: true },
+  });
+  assert.equal(invalid.isError, true);
+  assert.match(invalid.content[0].text, /preferred.*booking/);
+  assert.equal(provider.placed.length, 0);
+  const confirmed = parse(await client.callTool({ name: "place_call", arguments: { ...args, confirm: true } }));
+  assert.equal(confirmed.placed, true);
+  assert.deepEqual(provider.placed[0].job.request, request);
+});
+
+test("get_call_outcome returns the business outcome and typed per-goal answers", async () => {
+  const { client, provider } = await connect();
+  const goals = [
+    { key: "available", status: "met", value: true, reason: "They have a table." },
+    { key: "time", status: "met", value: "19:30", reason: "They offered 7:30 PM." },
+  ];
+  provider.getOutcome = () => ({
+    ready: true,
+    record: { callSid: "CAgoal", direction: "outbound", finalStatus: "completed",
+      analysis: { outcome: { status: "info_gathered", successful: true }, goals } },
+  });
+  const result = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAgoal" } }));
+  assert.equal(result.status, "completed");
+  assert.equal(result.outcome.status, "info_gathered");
+  assert.deepEqual(result.goals, goals);
+});
+
 test("place_call previews the toll-free default and honors a served override on confirmation", async () => {
   const { client, provider } = await connect({ callFrom: tollFree });
   const { principal, ...withoutPrincipal } = job;

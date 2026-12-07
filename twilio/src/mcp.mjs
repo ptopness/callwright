@@ -15,6 +15,7 @@ import { checkDial, dialPolicy } from "./guard.mjs";
 import { listCalls, listSms, listCallbacksFor, listTextsFor, maskNumber, extractCode } from "./store.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import { resolveCallerId } from "./caller-id.mjs";
+import { goalRequestFields } from "./goals.mjs";
 import { SMS_PROGRAM_NAME, SMS_REPLY_WINDOW_HOURS_DEFAULT, outboundSmsStatus, planCallNotify, sendOutboundSms } from "./outbound-sms.mjs";
 
 const PKG = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
@@ -93,6 +94,7 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     started_at: r.startedAt,
     ended_at: r.endedAt,
     outcome: r.analysis?.outcome ?? null,
+    goals: r.analysis?.goals,
     analysis: r.analysis?.custom_analysis_data ?? null,
     inbound_message: r.direction === "inbound" ? toInboundMessage(r) : undefined,
     // Outbound: any callbacks from that number, with their answers to what was left open.
@@ -166,7 +168,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description:
         "Place a call on the user's behalf via GPT-Live + Twilio. DRY-RUN by default: returns a read-back and does NOT dial. Review it with the user, then call again with confirm:true. " +
-        "Same job shape as Callwright's place_call. Limits: cannot press keypad digits (phone menus fail), one call at a time, English (German via the experimental speak option), no automatic retry. " +
+        "State what should be achieved in request.success_when, with named typed captures for values the user wants back. Set request.goal_type to booking when authorized to book. Limits: cannot press keypad digits (phone menus fail), one call at a time, English (German via the experimental speak option), no automatic retry. " +
         "The server's dial policy decides which numbers are allowed (see get_setup_status); always show the dry-run read-back to the user and get their explicit yes before confirm:true. Fire-and-forget: read the result later with get_call_outcome. " +
         "Optional notify.sms texts the user when the call finishes, and only when outbound SMS is enabled.",
       inputSchema: {
@@ -185,12 +187,14 @@ export function buildMcpServer({ provider, config, client = "local" }) {
             .describe("MINIMAL per-call PII the agent shares only if asked."),
         }).optional(),
         request: z.object({
-          summary: z.string(),
+          ...goalRequestFields,
+          summary: z.string().describe("What to accomplish. For a message call, include the actual message authorized for delivery."),
           opening_ask: z.string().trim().min(1).max(180).regex(/^[^\r\n]+$/)
             .describe("One short question or request, spoken right after the greeting. Include the exact date if it matters (e.g. 'next Sunday, December 6th')."),
           party_size: z.number().int().optional(),
           max_party_size: z.number().int().optional(),
-          preferred: z.object({ date: z.string().describe("YYYY-MM-DD"), time: z.string().describe("HH:MM 24h") }),
+          preferred: z.object({ date: z.string().describe("YYYY-MM-DD"), time: z.string().describe("HH:MM 24h") })
+            .optional().describe("Required for booking calls. Omit it for an inquiry or message."),
           acceptable_windows: z.array(z.object({ date: z.string(), earliest: z.string(), latest: z.string() })).optional(),
         }),
         scenario_details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),

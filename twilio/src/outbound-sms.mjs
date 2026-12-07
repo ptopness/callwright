@@ -511,12 +511,17 @@ export function planCallNotify(notify, {
 const STATUS_PHRASE = {
   booked: "booked",
   completed: "done",
-  voicemail: "left a voicemail",
+  info_gathered: "information gathered",
+  message_left: "message left",
+  partial: "partially completed",
+  voicemail: "reached voicemail",
   callback_needed: "callback needed",
+  needs_follow_up: "follow-up needed",
   escalated: "escalated",
   failed: "not completed",
   unknown: "outcome unknown",
   "no-answer": "no answer",
+  no_answer: "no answer",
   busy: "line was busy",
   canceled: "canceled",
 };

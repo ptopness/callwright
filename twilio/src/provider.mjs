@@ -32,6 +32,7 @@ import { createAudioTalkOver } from "./talkover-audio.mjs";
 import { CAPABILITIES } from "./config.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import { resolveCallerId } from "./caller-id.mjs";
+import { scoreGoals, unresolvedGoalItems } from "./goals.mjs";
 import {
   endReason, outboundHelloDue, OUTBOUND_HELLO, inboundSilenceStep, INBOUND_CHECK_IN, INBOUND_SILENT_GOODBYE,
   DEFAULT_LIMITS,
@@ -345,10 +346,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (active.direction !== "outbound" || !liveProvider || active.ended) return;
     const kind = classifyAmd(event.answeredBy);
     const msg = active.brief?.vars?.voicemail_message || "";
+    const messageOptions = { deliver: active.brief?.plan?.type === "message" };
     if (kind === "voicemail") {
       // A real beep/silence after the greeting: leave the message; the timer above hangs up after.
       active.voicemailAt = Date.now();
-      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: voicemailInstruction(msg) + speakReminder(active.speak) });
+      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: voicemailInstruction(msg, messageOptions) + speakReminder(active.speak) });
       note("voicemail.instructed");
     } else if (kind === "maybe_menu") {
       // Probably a phone menu. Ignore it once a conversation is under way (a late result).
@@ -357,7 +359,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         return;
       }
       active.possibleMachineAt = Date.now();
-      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: menuInstruction(msg) + speakReminder(active.speak) });
+      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: menuInstruction(msg, messageOptions) + speakReminder(active.speak) });
       note("menu.instructed", { answeredBy: event.answeredBy });
     }
   });
@@ -425,11 +427,22 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     try {
       if (call.direction === "inbound") {
         record.inbound_message = await analyzeInbound({ transcript, callerId: call.callerId, timezone: config.timezone, callback: call.callback || null });
-      } else if (transcript.length) {
-        record.analysis = await analyzeCall({ transcript, vars: call.brief?.vars || {} });
+      } else {
+        record.analysis = await analyzeCall({
+          transcript,
+          vars: call.brief?.vars || {},
+          plan: call.brief?.plan,
+          booking: call.brief?.booking,
+          finalStatus: record.finalStatus,
+          voicemail: Boolean(call.voicemailAt),
+        });
       }
     } catch (err) {
       record.analysis = { error: String(err.message || err) };
+      if (call.brief?.plan && !call.brief.plan.legacy) {
+        record.analysis.outcome = { status: "unknown", successful: null, reason: "Post-call analysis was unavailable." };
+        record.analysis.goals = scoreGoals(call.brief.plan);
+      }
     }
     const file = saveCall(record);
     log(`[callwright] result written: ${file}`);
@@ -453,9 +466,14 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (!r) return null;
     const custom = r.analysis?.custom_analysis_data || {};
     const openItems = [];
-    if (custom.unmet_items) openItems.push(custom.unmet_items);
-    if (r.analysis?.outcome?.status && !["booked", "completed"].includes(r.analysis.outcome.status) && !custom.unmet_items) {
-      openItems.push(`The original question wasn't answered (${r.analysis.outcome.status})`);
+    if (r.analysis?.goals) {
+      openItems.push(...unresolvedGoalItems(r.analysis.goals));
+    } else if (custom.unmet_items) {
+      openItems.push(custom.unmet_items);
+    }
+    const outcome = r.analysis?.outcome;
+    if (outcome?.status && !outcome.successful && !["booked", "completed"].includes(outcome.status) && !openItems.length) {
+      openItems.push(`The original question wasn't answered (${outcome.status})`);
     }
     for (const extra of r.job?.if_they_call_back || []) openItems.push(extra);
     const objective = r.job?.objective || r.job?.call_type || "a phone inquiry";
