@@ -219,6 +219,22 @@ test("the booking scorer receives mandatory constraints before it assesses the b
   assert.equal(result.outcome.status, "failed");
 });
 
+test("booking analysis can compare the confirmed name with the expected name", async () => {
+  const job = {
+    ...inquiry, call_type: "dentist", principal: { name: "Jamie Example" },
+    request: { ...inquiry.request, goal_type: "booking", preferred: legacyJob.request.preferred, summary: "Book a cleaning." },
+  };
+  const { result, request } = await assess(job, [turn("The booking is under Morgan Example.")], [
+    answer("booking_confirmed", null, "missed"),
+  ]);
+  assert.match(request.input[1].content, /Expected booking name: "Jamie Example"/);
+  assert.match(request.input[0].content, /an explicit different name does not satisfy the booking/);
+  assert.equal(result.outcome.successful, false);
+
+  const anonymous = await assess({ ...job, principal: { ...job.principal, anonymous: true } }, [turn("We have a time.")], []);
+  assert.doesNotMatch(anonymous.request.input[1].content, /Jamie Example|Expected booking name/);
+});
+
 test("legacy bookings keep the existing analysis contract", async () => {
   const { result, request } = await assess(legacyJob, [turn("You're booked at noon.")], undefined,
     { status: "booked", call_successful: true, booked_time: "12:00" });
