@@ -256,6 +256,7 @@ export async function analyzeCall({
       "An offer is not a confirmed booking. Message delivery requires that the requested message was actually spoken to a person or recording. " +
       "A mandatory constraint that requires an answer or accommodation must be established by the transcript. A restriction on the agent's conduct is met if the transcript shows the agent complied with it. " +
       "Mark the booking confirmation goal missed if any mandatory booking constraint is contradicted, or unverified if a required accommodation is not established. " +
+      "For a party booking, judge a change in party size against max_party_size. A reservation over that maximum does not satisfy the booking. " +
       "If a booking name is supplied, an explicit different name does not satisfy the booking. Use the transcript to confirm the name when a goal requires it. " +
       "Use the authorized ISO dates to resolve the year of confirmed booking dates when the transcript clearly matches one window. " +
       "If an answer is conditional, record the answer to the prerequisite separately. Return only the captured data each goal asks for."

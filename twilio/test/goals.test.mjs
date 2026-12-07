@@ -279,6 +279,24 @@ test("booking analysis can compare the confirmed name with the expected name", a
   assert.doesNotMatch(anonymous.request.input[1].content, /Jamie Example|Expected booking name/);
 });
 
+test("the booking prompt and scorer use the same party-size limit", async () => {
+  const job = {
+    ...inquiry, call_type: "restaurant_reservation",
+    request: {
+      ...inquiry.request, goal_type: "booking", preferred: legacyJob.request.preferred,
+      summary: "Book a table for two.", success_when: "Confirm the reservation.",
+      party_size: 2, max_party_size: 3,
+    },
+  };
+  assert.match(buildBrief(job).instructions, /Never accept a booking for more than 3 people/);
+  const { result, request } = await assess(job, [turn("The table is reserved for four.")], [
+    answer("booking_confirmed", null, "missed"),
+  ]);
+  assert.match(request.input[1].content, /Booking details: \{"party_size":2,"max_party_size":3\}/);
+  assert.match(request.input[0].content, /A reservation over that maximum does not satisfy the booking/);
+  assert.equal(result.outcome.successful, false);
+});
+
 test("legacy bookings keep the existing analysis contract", async () => {
   const { result, request } = await assess(legacyJob, [turn("You're booked at noon.")], undefined,
     { status: "booked", call_successful: true, booked_time: "12:00" });

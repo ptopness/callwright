@@ -315,24 +315,30 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
     const composed = core.composeCall(job, { lang, scheduling: plan.scheduling });
     if (plan.type === "booking") composed.vars.must_confirm = plan.confirmations.join(", ");
     if (plan.type === "message") composed.vars.voicemail_message = composed.vars.objective;
+    const partyLimit = plan.type === "booking" ? Number(composed.vars.max_party_size) : 0;
+    const booking = plan.type === "booking" ? {
+      windows: composed.windows,
+      name: job.principal?.anonymous ? undefined : composed.vars.principal_name || undefined,
+      details: {
+        ...job.scenario_details,
+        ...(composed.vars.party_size && { party_size: Number(composed.vars.party_size) }),
+        ...(partyLimit && { max_party_size: partyLimit }),
+      },
+    } : undefined;
+    const partyInstruction = partyLimit
+      ? `\n\nNever accept a booking for more than ${partyLimit} people.\n`
+      : "";
     const goals = plan.goals.length
       ? "\n\n## Required goals\nWork through these one at a time. Skip conditional goals only when the condition is ruled out. If a prerequisite is unknown, try to establish it first.\n" +
         plan.goals.map((goal) => `- ${describeGoal(goal)}`).join("\n")
       : "";
-    const instructions = applyDisclosure(fillTemplate(callTemplate(lang, plan), composed.vars)) + goals + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
+    const instructions = applyDisclosure(fillTemplate(callTemplate(lang, plan), composed.vars)) + goals + partyInstruction + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
     const unfilled = instructions.match(/\{\{\s*\w+\s*\}\}/g) || [];
     return {
       instructions,
       vars: composed.vars,
       plan,
-      booking: plan.type === "booking" ? {
-        windows: composed.windows,
-        name: job.principal?.anonymous ? undefined : composed.vars.principal_name || undefined,
-        details: {
-          ...job.scenario_details,
-          ...(job.request.party_size && { party_size: job.request.party_size }),
-        },
-      } : undefined,
+      booking,
       lang: composed.lang,
       missingRecommended: composed.missingRecommended,
       unfilled,
