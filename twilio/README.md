@@ -157,6 +157,46 @@ through a tunnel or proxy is refused.
 All connected assistants share one call history, the one-call-at-a-time limit and the hourly dial
 cap. Each must still show you `place_call`'s dry run and get your yes before `confirm: true`.
 
+## Outbound goals and results
+
+Use `request.goal_type` to say what the call should do. Use `booking` for a reservation or
+appointment, `information` for a question, `message` for delivery, or `general` for other calls.
+Booking needs a `preferred` date and time. For a message call, put the content to deliver
+in `request.summary`. Jobs that already provide `preferred` without the new fields follow
+the existing scheduling and scoring behavior.
+
+`request.success_when` accepts a sentence such as `"The person confirms the audio is clear."`,
+or a list of criteria. Give a criterion a key and a capture type when you want a structured
+answer back. Capture types are `boolean`, `time` (local HH:MM), `date` (YYYY-MM-DD),
+`number`, and `text`. A conditional goal can depend on an earlier boolean capture.
+For example, this inquiry asks about availability and captures the offered time if there is one.
+
+```json
+{
+  "goal_type": "information",
+  "summary": "Check Friday evening table availability for two.",
+  "opening_ask": "Do you have a table for two this Friday evening?",
+  "success_when": [
+    { "key": "table_available", "criterion": "Find out whether a table is available.", "capture": "boolean" },
+    {
+      "key": "offered_time",
+      "criterion": "Get the time they offer.",
+      "capture": "time",
+      "when": { "goal": "table_available", "equals": true }
+    }
+  ]
+}
+```
+
+Pass those fields under `request` in `place_call`. The dry run shows the goals, including
+`must_confirm` items. In `get_call_outcome`, `outcome.status` reports the business result
+and `goals` lists each result with its status, captured value, and reason. In the example,
+a yes and a time of 7:30 PM yield `info_gathered` with `true` and `"19:30"`. A clear no
+also completes the inquiry and makes the time goal `not_applicable`. A yes with no confirmed
+time is `partial` and the time is `unverified`. Other results include `message_left`,
+`booked`, `voicemail`, `no_answer`, and `needs_follow_up`. Values reflect what was
+established on the call. A missing value is `null`.
+
 ## Configuration
 
 All settings are environment variables: `.env` locally, secrets on Fly.

@@ -16,15 +16,22 @@ export function classifyAmd(answeredBy) {
 
 const NO_SOUND_LABELS = "Speak only words: never say sound labels such as \"[beep]\" or \"[click]\".";
 
-export function voicemailInstruction(message) {
-  return `This is a voicemail. The greeting has finished and it is recording now. ` +
-    `Leave this message once, clearly, then stop talking: "${message}" ${NO_SOUND_LABELS}`;
+function leaveMessage(message, deliver) {
+  if (deliver) {
+    return `Disclose that you're an AI assistant and say the actual message requested here: "${message}". ` +
+      "Deliver the message directly, without adding private details or just describing why you're calling. Speak once, then stop.";
+  }
+  return `Leave this message once, clearly, then stop talking: "${message}"`;
 }
 
-export function menuInstruction(message) {
+export function voicemailInstruction(message, { deliver = false } = {}) {
+  return `This is a voicemail. The greeting has finished and it is recording now. ${leaveMessage(message, deliver)} ${NO_SOUND_LABELS}`;
+}
+
+export function menuInstruction(message, { deliver = false } = {}) {
   return "This may be an automated phone menu or a voicemail greeting, not a person. " +
     "If it's a menu, stay quiet and wait on the line for a person (you can't press keys; if it asks " +
     "you to SAY an option, say the department you need). When a person answers, greet them and continue " +
-    "normally. Only if you hear a beep or it asks you to leave a message, leave this message once, " +
-    `then stop talking: "${message}" ${NO_SOUND_LABELS}`;
+    "normally. Only if you hear a beep or it asks you to leave a message, follow this instruction. " +
+    `${leaveMessage(message, deliver)} ${NO_SOUND_LABELS}`;
 }

@@ -33,6 +33,11 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   const { config } = await import("../src/config.mjs");
   const { createGptLiveProvider } = await import("../src/provider.mjs");
   const job = JSON.parse(readFileSync(new URL("../jobs/01-simple-inquiry.json", import.meta.url), "utf8"));
+  const inquiry = { ...job, request: {
+    goal_type: "information", summary: "Ask whether they are open today.",
+    opening_ask: "Are you open today?",
+    success_when: [{ key: "open_today", criterion: "Find out whether they are open today.", capture: "boolean" }],
+  } };
   t.mock.timers.enable({ apis: ["setInterval"] });
   t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
     accountSid: "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -45,25 +50,35 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   }));
 
   let finishCall;
+  let reportStatus;
   t.mock.method(VoiceChannel.prototype, "onCallEnded", (handler) => { finishCall = handler; });
+  t.mock.method(VoiceChannel.prototype, "onCallStatus", (handler) => { reportStatus = handler; });
   const createCall = t.mock.fn(async () => ({ sid: `CAfake${createCall.mock.callCount()}` }));
   t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({ calls: { create: createCall } }));
   const dial = t.mock.method(VoiceChannel.prototype, "initiateOutboundConversation");
-  for (const [defaultFrom, fromNumber, expected] of [
-    [undefined, undefined, primary],
-    [tollFree, undefined, tollFree],
-    [tollFree, primary, primary],
+  for (const [defaultFrom, fromNumber, expected, callJob] of [
+    [undefined, undefined, primary, job],
+    [tollFree, undefined, tollFree, job],
+    [tollFree, primary, primary, inquiry],
   ]) {
     const twilio = callerIdConfig({ ...numberEnv, TWILIO_CALL_FROM: defaultFrom });
     const provider = await createGptLiveProvider({ ...config, twilio }, { log: () => {} });
     try {
-      const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number, fromNumber });
+      const { call_id } = await provider.placeCall({ job: callJob, dialTo: callJob.target.phone_number, fromNumber });
       const [options] = dial.mock.calls.at(-1).arguments;
       const [callParams] = createCall.mock.calls.at(-1).arguments;
       assert.equal(callParams.from, expected);
       assert.ok(options.sessionConfig.instructions.includes(`**${expected}**`));
 
-      await finishCall({ callSid: call_id });
+      if (callJob === inquiry) {
+        assert.match(options.sessionConfig.instructions, /open_today: Find out whether they are open today/);
+        await reportStatus({ callSid: call_id, callStatus: "no-answer" });
+        const { record } = provider.getOutcome(call_id);
+        assert.equal(record.analysis.outcome.status, "no_answer");
+        assert.equal(record.analysis.goals[0].status, "unverified");
+      } else {
+        await finishCall({ callSid: call_id });
+      }
       assert.equal(provider.getOutcome(call_id).record.from, expected);
     } finally {
       await provider.fastify.close();

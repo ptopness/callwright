@@ -6,6 +6,8 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { describeGoal, parseGoalRequest, planCallGoals, validateGoalPlan } from "./goals.mjs";
+import { voicemailInstruction } from "./amd.mjs";
 
 const require = createRequire(import.meta.url);
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -60,24 +62,15 @@ Do it early in the call, before you wrap up, and only once; never repeat it.`;
 // Spike-only opening order (maintainer, 2026-11-30): end the opener ON the question.
 // The shared prompt leads with the ask and appends the disclosure, so the turn ended on
 // "I'm an AI assistant." and the Hotel Theodore operator answered "Do we have... I'm sorry".
-// New order: greeting + short disclosure + a few topic words, then the question LAST.
+// New order: greeting + short disclosure, then the question LAST.
 // Applied to the template before {{vars}} are filled; English only (headings must match).
 const OPENING_SECTION = /## Mandatory opening \(only when the first interactive party is human\)[\s\S]*?(?=\n## )/;
 const CALLWRIGHT_OPENING = `## Mandatory opening (only when the first interactive party is human) — ONE short sentence, then STOP and listen
 Your opener is exactly ONE short breath, then you YIELD THE TURN and wait for them to respond.
 Say, in this order, in a single short sentence — **end on the question**:
   1. A brief greeting with the AI disclosure: "Hi! I'm an AI assistant…"
-  2. A few plain words naming the topic OF YOUR QUESTION, so they know what's coming: "…with a quick question about <topic> —"
-  3. LAST, your one short, specific question, based on: {{opening_ask}}
-     (if that isn't phrased as a question, ask it as a direct question).
-- Take the topic from YOUR question above, never from these examples. The examples only show the
-  shape; their topics are unrelated to this call:
-    question about opening on a holiday  → "…a quick question about your hours —"
-    question about a table tonight       → "…a quick question about a table tonight —"
-    question about a hotel room          → "…a quick question about a room for December 6th —"
-- End your turn on the question itself, so their natural reply is the answer. Say nothing after it.
-- The topic words are 2-5 everyday words, not a summary, and never the whole request. If you're
-  unsure, say "…with a quick question —" with no topic rather than guess.
+  2. LAST, your one short, specific question or request, based on: {{opening_ask}}
+- End your turn on that ask, so their natural reply is the answer. Say nothing after it.
 - The AI disclosure is REQUIRED, stated clearly as "I'm an AI assistant". Never shorten it to "an
   assistant", never claim or imply you're a person, and say it once.
 - Then **STOP TALKING and wait for their response.** Do NOT continue into the background, dates,
@@ -111,7 +104,7 @@ export function applyDisclosure(text, mode = process.env.CALLWRIGHT_DISCLOSURE |
 const PLATFORM_NOTE = `
 ## Before you say goodbye: is the objective fully answered?
 Your objective is: {{objective}}{{must_confirm_line}}
-Before wrapping up, check that EVERY part of it{{must_confirm_also}} is answered. A partial answer is not done: for
+Before wrapping up, check that EVERY applicable part of it{{must_confirm_also}} is answered. A partial answer is not done: for
 example, if you need their hours and they only said when they close, ask "And what time do you
 open?" Ask at most one short follow-up per missing part, then wrap up. If they can't or won't
 answer, accept that politely and end the call.
@@ -161,7 +154,7 @@ const COUNTRY_ZONES = {
 export const CALL_LANGUAGES = {
   de: {
     name: "German",
-    opener: "Hallo! Ich bin ein KI-Assistent mit einer kurzen Frage zu <Thema> — <Ihre Frage>?",
+    disclosureGreeting: "Hallo! Ich bin ein KI-Assistent",
     disclosure: "Ich bin ein KI-Assistent",
     dates: "Say dates and times the German way: \"Sonntag, den 6. Dezember\", \"um 14 Uhr\", \"halb elf\".",
   },
@@ -176,7 +169,7 @@ export function languageNote(speak) {
     `These instructions are in English, but the call is in ${L.name}. Say EVERYTHING in natural, polite`,
     `${L.name} (use the formal "Sie"), from your first word to your goodbye. Translate your question, follow-ups`,
     `and read-backs; never switch to English unless they ask for it.`,
-    `- Your opener, in ${L.name}: "${L.opener}" Same rules as above: one short sentence, end on the question.`,
+    `- Start with "${L.disclosureGreeting}" and end the sentence with the opening ask, translated into ${L.name}.`,
     `- The AI disclosure in ${L.name} is "${L.disclosure}". Say it exactly once, up front.`,
     `- ${L.dates}`,
     `- Names, numbers and amounts: say them in ${L.name}.`,
@@ -239,17 +232,24 @@ export function localAccentLine(target = {}, env = process.env) {
 // provider actually does (no retries, short disclosure, no keypad tones).
 export function readback(job, { lang = "en", testTo = null, mode = process.env.CALLWRIGHT_DISCLOSURE || "short", speak = null } = {}) {
   return withRepoCwd(() => {
-    const composed = core.composeCall(JSON.parse(JSON.stringify(job)), { lang });
+    const plan = planCallGoals(job);
+    const composed = core.composeCall(JSON.parse(JSON.stringify(job)), { lang, scheduling: plan.scheduling });
     const lines = core.buildReadback(job, composed, { testTo, agentId: "GPT-Live (instructions sent per call)" });
     const short = mode !== "original";
+    const spoken = CALL_LANGUAGES[speak];
     return lines
       .map((l) => {
         if (l.startsWith("Retry:")) return "Retry:       none (this provider doesn't redial; place the call again if needed)";
         // The shared phrase file previews the long disclosure; show what this agent actually says.
-        if (short && l.startsWith("Opens with:")) return `Opens with:  "Hi! I'm an AI assistant with a quick question about <topic> — ${composed.vars.opening_ask}"`;
+        if (l.startsWith("Opens with:")) {
+          if (spoken) return `Opens with:  "${spoken.disclosureGreeting}" followed by this ask in ${spoken.name}: ${composed.vars.opening_ask}`;
+          if (short) return `Opens with:  "Hi! I'm an AI assistant — ${composed.vars.opening_ask}"`;
+        }
         return l;
       })
-      .concat(CALL_LANGUAGES[speak] ? [`Language:    ${CALL_LANGUAGES[speak].name} (spoken; opens "${CALL_LANGUAGES[speak].opener}") — experimental`] : [])
+      .concat(plan.goals.length ? ["Success means:", ...plan.goals.map((goal) => `  - ${describeGoal(goal)}`)] : [])
+      .concat(plan.legacy && job.must_confirm?.length ? [`Must confirm: ${job.must_confirm.join("; ")}`] : [])
+      .concat(spoken ? [`Language:    ${spoken.name} (spoken) — experimental`] : [])
       .concat(businessNow(job.target) ? [`Their time:  ${businessNow(job.target).text} (${businessNow(job.target).tz})`] : [])
       .concat([
         short
@@ -261,23 +261,56 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.C
 }
 
 export function validate(job) {
-  return withRepoCwd(() => core.validateJob(job));
+  if (!job?.request || typeof job.request !== "object" || Array.isArray(job.request)) {
+    return withRepoCwd(() => core.validateJob(job));
+  }
+  const parsed = parseGoalRequest(job.request);
+  if (!parsed.success) {
+    return { ok: false, errors: parsed.error.issues.map((issue) => `/request/${issue.path.join("/")} ${issue.message}`) };
+  }
+  const { goal_type, success_when, ...request } = job.request;
+  const validation = withRepoCwd(() => core.validateJob({ ...job, request }, { allowUnscheduled: true }));
+  if (!validation.ok) return validation;
+  const plan = planCallGoals({ ...job, request: { ...request, ...parsed.data } });
+  const errors = validateGoalPlan(plan, request);
+  return { ok: errors.length === 0, errors };
+}
+
+function callTemplate(lang, plan) {
+  const template = applyOpening(loadPromptTemplate(lang));
+  if (plan.scheduling) return template;
+  const unscheduled = template
+    .replace(/^- Preferred: .*\n/m, "")
+    .replace(/^- Do NOT state the preferred date\/time[^\n]*\n(?: {2}[^\n]*\n)*/m, "")
+    .replace(/## Flexibility — your negotiation ladder[\s\S]*?(?=\n## )/, "## Scope\nGather the requested answers or deliver the requested message. Do not book, change, or cancel an appointment or make any commitment.\n")
+    .replace(/## Before ending — confirm ONCE[\s\S]*?(?=\n## )/, "## Before ending\nOnce the applicable goals are answered, thank them and wrap up. If the business gives you a reference number, say it back only once.\n")
+    .replace("NEVER accept terms beyond the goal and acceptable windows above.", "NEVER accept terms on this call.");
+  if (plan.type !== "message") return unscheduled;
+  return unscheduled.replace(/## Voicemail\n[\s\S]*?(?=\n## )/,
+    `## Voicemail\nWhen you are sure the recording has started, follow this instruction.\n${voicemailInstruction("{{voicemail_message}}", { deliver: true })}\n`);
 }
 
 export function buildBrief(job, { lang = "en", now = new Date(), speak = null } = {}) {
   return withRepoCwd(() => {
-    const validation = core.validateJob(job);
+    const validation = validate(job);
     if (validation && validation.ok === false) {
       const err = new Error(`Invalid job: ${JSON.stringify(validation.errors)}`);
       err.code = "INVALID_JOB";
       throw err;
     }
-    const composed = core.composeCall(job, { lang });
-    const instructions = applyDisclosure(fillTemplate(applyOpening(loadPromptTemplate(lang)), composed.vars)) + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
+    const plan = planCallGoals(job);
+    const composed = core.composeCall(job, { lang, scheduling: plan.scheduling });
+    if (plan.type === "message") composed.vars.voicemail_message = composed.vars.objective;
+    const goals = plan.goals.length
+      ? "\n\n## Required goals\nWork through these one at a time. Skip conditional goals only when the condition is ruled out. If a prerequisite is unknown, try to establish it first.\n" +
+        plan.goals.map((goal) => `- ${describeGoal(goal)}`).join("\n")
+      : "";
+    const instructions = applyDisclosure(fillTemplate(callTemplate(lang, plan), composed.vars)) + goals + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
     const unfilled = instructions.match(/\{\{\s*\w+\s*\}\}/g) || [];
     return {
       instructions,
       vars: composed.vars,
+      plan,
       lang: composed.lang,
       missingRecommended: composed.missingRecommended,
       unfilled,
