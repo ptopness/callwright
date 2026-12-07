@@ -15,6 +15,7 @@ import { checkDial, dialPolicy } from "./guard.mjs";
 import { listCalls, listSms, listCallbacksFor, listTextsFor, maskNumber, extractCode } from "./store.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import { resolveCallerId } from "./caller-id.mjs";
+import { resolveVoicemailAction } from "./amd.mjs";
 import { formatStoredGoal, goalRequestFields } from "./goals.mjs";
 import { SMS_PROGRAM_NAME, SMS_REPLY_WINDOW_HOURS_DEFAULT, outboundSmsStatus, planCallNotify, sendOutboundSms } from "./outbound-sms.mjs";
 
@@ -242,6 +243,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         lang: z.literal("en").optional().describe("Only 'en' is supported by this provider."),
         speak: z.enum(["de"]).optional().describe("Experimental: hold the call in this language (German). The prompt stays English; the agent is told to speak German throughout, with a fixed German AI disclosure."),
         from_number: z.string().optional().describe("Override the outbound caller ID with a served number in E.164. Defaults to the server's configured caller ID."),
+        voicemail_action: z.enum(["hang_up", "leave_message"]).optional()
+          .describe("What to do if the call reaches voicemail. Use hang_up when the user wants no message. Information calls hang up by default; other calls leave a message by default."),
         test_to: z.string().optional().describe("Route the actual dial to this number (e.g. the user's own phone) while keeping the business in the read-back."),
         notify: z.object({
           sms: z.boolean().optional().describe("True only when the user asked to be texted when this call is done."),
@@ -251,7 +254,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       },
     },
     async (args) => {
-      const { lang = "en", speak = null, test_to = null, confirm = false, if_they_call_back = [], from_number, ...job } = args;
+      const { lang = "en", speak = null, test_to = null, confirm = false, if_they_call_back = [], from_number, voicemail_action, ...job } = args;
       let from;
       try { from = resolveCallerId(config.twilio, from_number); } catch (e) { return errText(e.message); }
       // The job schema requires `principal`; like the main server's config backfill,
@@ -274,6 +277,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       const dialTo = test_to || job.target.phone_number;
       let readbackLines;
       try { readbackLines = readback(job, { lang, testTo: test_to, speak }); } catch (e) { return errText(String(e.message || e)); }
+      const voicemailAction = resolveVoicemailAction(job.request.goal_type, voicemail_action);
+      readbackLines.push(`Voicemail: ${voicemailAction === "hang_up" ? "hang up without leaving a message" : "leave one message"}`);
       if (from) readbackLines.push(`Caller ID: ${from}`);
       if (notifyPlan.warning) readbackLines.push(`Notify note: ${notifyPlan.warning}`);
       const dial = checkDial(dialTo, { history: dialHistory() });
@@ -282,6 +287,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         return text({
           dry_run: true,
           from,
+          voicemail_action: voicemailAction,
           read_back: readbackLines.join("\n"),
           dial_allowed: !dialError,
           dial_blocked_reason: dialError || undefined,
@@ -295,8 +301,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       }
       if (dialError) return errText(dialError);
       try {
-        const { call_id } = await provider.placeCall({ job, lang, speak, dialTo, fromNumber: from_number, ifTheyCallBack: if_they_call_back, placedBy: client });
-        return text({ placed: true, call_id, from, read_back: readbackLines.join("\n"), notify_warning: notifyPlan.warning, next: "If the user wants to follow the call, open watch_call with this call_id. Use get_call_outcome after the call ends for the full result." });
+        const { call_id } = await provider.placeCall({ job, lang, speak, dialTo, fromNumber: from_number, voicemailAction, ifTheyCallBack: if_they_call_back, placedBy: client });
+        return text({ placed: true, call_id, from, voicemail_action: voicemailAction, read_back: readbackLines.join("\n"), notify_warning: notifyPlan.warning, next: "If the user wants to follow the call, open watch_call with this call_id. Use get_call_outcome after the call ends for the full result." });
       } catch (e) {
         return errText(String(e.message || e));
       }

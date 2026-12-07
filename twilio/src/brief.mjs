@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeGoal, parseGoalRequest, planCallGoals, validateGoalPlan } from "./goals.mjs";
-import { voicemailInstruction } from "./amd.mjs";
+import { resolveVoicemailAction, voicemailInstruction } from "./amd.mjs";
 
 const require = createRequire(import.meta.url);
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -289,7 +289,7 @@ export function validate(job, { lang = "en" } = {}) {
   return { ok: errors.length === 0, errors };
 }
 
-function callTemplate(lang, plan) {
+function callTemplate(lang, plan, voicemailAction) {
   const template = applyOpening(loadPromptTemplate(lang));
   const prompt = plan.scheduling ? template : template
     .replace(/^- Preferred: .*\n/m, "")
@@ -297,12 +297,12 @@ function callTemplate(lang, plan) {
     .replace(/## Flexibility — your negotiation ladder[\s\S]*?(?=\n## )/, "## Scope\nGather the requested answers or deliver the requested message. Do not book, change, or cancel an appointment or make any commitment.\n")
     .replace(/## Before ending — confirm ONCE[\s\S]*?(?=\n## )/, "## Before ending\nOnce the applicable goals are answered, thank them and wrap up. If the business gives you a reference number, say it back only once.\n")
     .replace("NEVER accept terms beyond the goal and acceptable windows above.", "NEVER accept terms on this call.");
-  const voicemail = voicemailInstruction("{{voicemail_message}}", { deliver: plan.type === "message" });
+  const voicemail = voicemailInstruction("{{voicemail_message}}", { deliver: plan.type === "message", action: voicemailAction });
   return prompt.replace(/## Voicemail\n[\s\S]*?(?=\n## )/,
-    `## Voicemail\nWhen you are sure the recording has started, follow this instruction.\n${voicemail}\n`);
+    `## Voicemail\n${voicemailAction === "leave_message" ? "Wait until the recording has started.\n" : ""}${voicemail}\n`);
 }
 
-export function buildBrief(job, { lang = "en", now = new Date(), speak = null } = {}) {
+export function buildBrief(job, { lang = "en", now = new Date(), speak = null, voicemailAction } = {}) {
   return withRepoCwd(() => {
     const validation = validate(job, { lang });
     if (validation && validation.ok === false) {
@@ -311,9 +311,16 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
       throw err;
     }
     const plan = callGoalPlan(job, lang);
+    const action = resolveVoicemailAction(plan.type, voicemailAction);
     const composed = core.composeCall(job, { lang, scheduling: plan.scheduling });
     if (plan.type === "booking") composed.vars.must_confirm = plan.confirmations.join(", ");
     if (plan.type === "message") composed.vars.voicemail_message = composed.vars.objective;
+    else {
+      const behalf = job.principal?.name && !job.principal.anonymous ? ` calling on behalf of ${job.principal.name}` : "";
+      const ask = job.request.opening_ask ? composed.vars.opening_ask : "I'm calling with a question.";
+      const callback = job.principal?.callback_number ? ` Please call back at ${job.principal.callback_number}.` : "";
+      composed.vars.voicemail_message = `Hi, I'm an AI assistant${behalf}. ${ask}${callback} Thank you.`;
+    }
     const partyLimit = plan.type === "booking" ? Number(composed.vars.max_party_size) : 0;
     const booking = plan.type === "booking" ? {
       windows: composed.windows,
@@ -331,12 +338,13 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
       ? "\n\n## Required goals\nWork through these one at a time. Skip conditional goals only when the condition is ruled out. If a prerequisite is unknown, try to establish it first.\n" +
         plan.goals.map((goal) => `- ${describeGoal(goal)}`).join("\n")
       : "";
-    const instructions = applyDisclosure(fillTemplate(callTemplate(lang, plan), composed.vars)) + goals + partyInstruction + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
+    const instructions = applyDisclosure(fillTemplate(callTemplate(lang, plan, action), composed.vars)) + goals + partyInstruction + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
     const unfilled = instructions.match(/\{\{\s*\w+\s*\}\}/g) || [];
     return {
       instructions,
       vars: composed.vars,
       plan,
+      voicemailAction: action,
       booking,
       lang: composed.lang,
       missingRecommended: composed.missingRecommended,

@@ -67,10 +67,14 @@ test("read-back previews the disclosure the agent actually says", async () => {
 });
 
 test("the outbound brief addresses the voicemail recipient directly", () => {
-  const brief = buildBrief(job);
+  const brief = buildBrief({ ...job, request: {
+    ...job.request, summary: "Check Sunday hours. Information only; do not reserve.",
+  } });
   const voicemail = brief.instructions.split("## Voicemail\n")[1].split("\n## ")[0];
   assert.match(voicemail, /Use "you" and "your" for the recipient or their business/);
   assert.ok(voicemail.includes(brief.vars.voicemail_message));
+  assert.ok(voicemail.includes(job.request.opening_ask));
+  assert.doesNotMatch(voicemail, /Information only|do not reserve/);
 });
 
 test("spike opener ends on the question with the disclosure first (Hotel Theodore)", () => {

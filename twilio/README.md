@@ -34,7 +34,9 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
 - **No automatic retry** on no-answer.
 - Call endings are enforced by the server, not the model:
   - after a goodbye, 3 s of quiet
-  - voicemail, once the message is left after the beep
+  - voicemail, without leaving a message for information calls by default
+    (`voicemail_action` can select `hang_up` or `leave_message`; other call types
+    default to leaving a message)
   - inbound dead air, after 20 s
   - every call, at 10 min
 - The AI disclosure is also enforced: if an interruption swallows it, the server prompts the agent

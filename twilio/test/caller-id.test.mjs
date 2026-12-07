@@ -51,17 +51,21 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
 
   let finishCall;
   let reportStatus;
+  let reportAmd;
   const mediaSessions = new Map();
   t.mock.method(VoiceChannel.prototype, "onCallEnded", (handler) => { finishCall = handler; });
   t.mock.method(VoiceChannel.prototype, "onCallStatus", (handler) => { reportStatus = handler; });
+  t.mock.method(VoiceChannel.prototype, "onAmd", (handler) => { reportAmd = handler; });
+  const endCall = t.mock.method(VoiceChannel.prototype, "endCall", async () => true);
   t.mock.method(VoiceChannel.prototype, "getConversationSession", (id) => mediaSessions.get(id));
   const createCall = t.mock.fn(async () => ({ sid: `CAfake${createCall.mock.callCount()}` }));
   t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({ calls: { create: createCall } }));
   const dial = t.mock.method(VoiceChannel.prototype, "initiateOutboundConversation");
-  for (const [defaultFrom, fromNumber, expected, callJob] of [
+  for (const [defaultFrom, fromNumber, expected, callJob, reachesVoicemail] of [
     [undefined, undefined, primary, job],
     [tollFree, undefined, tollFree, job],
     [tollFree, primary, primary, inquiry],
+    [tollFree, primary, primary, inquiry, true],
   ]) {
     const twilio = callerIdConfig({ ...numberEnv, TWILIO_CALL_FROM: defaultFrom });
     const provider = await createGptLiveProvider({ ...config, twilio }, { log: () => {} });
@@ -74,7 +78,19 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.equal(provider.getLiveTranscript().call_id, call_id);
       assert.equal(provider.getLiveTranscript(call_id).status, "ringing");
 
-      if (callJob === inquiry) {
+      if (reachesVoicemail) {
+        assert.match(options.sessionConfig.instructions, /Call end_call immediately with reason "voicemail" and stay silent/);
+        await reportAmd({ callSid: call_id, answeredBy: "machine_end_other", isMachine: true });
+        assert.equal(endCall.mock.callCount(), 0);
+        await reportAmd({ callSid: call_id, answeredBy: "machine_end_beep", isMachine: true });
+        await reportAmd({ callSid: call_id, answeredBy: "machine_end_beep", isMachine: true });
+        assert.deepEqual(endCall.mock.calls.map(({ arguments: args }) => args), [[call_id]]);
+        await finishCall({ callSid: call_id });
+        const { record } = provider.getOutcome(call_id);
+        assert.equal(record.analysis.outcome.status, "voicemail");
+        assert.equal(record.analysis.goals[0].value, null);
+        assert.deepEqual(record.transcript, []);
+      } else if (callJob === inquiry) {
         assert.match(options.sessionConfig.instructions, /open_today: Find out whether they are open today/);
         await reportStatus({ callSid: call_id, callStatus: "no-answer" });
         const { record } = provider.getOutcome(call_id);
