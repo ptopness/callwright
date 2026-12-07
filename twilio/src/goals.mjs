@@ -31,25 +31,32 @@ export function planCallGoals({ request, must_confirm = [], constraints = [] }, 
   if (legacy) return { legacy, type, scheduling, goals: [] };
 
   const criteria = Array.isArray(success_when) ? success_when : [success_when ?? request.summary];
+  const keys = new Set(criteria.filter((entry) => typeof entry !== "string").map((entry) => entry.key));
+  const reserveKey = (base) => {
+    let key = base;
+    for (let suffix = 2; keys.has(key); suffix += 1) key = `${base}_${suffix}`;
+    keys.add(key);
+    return key;
+  };
   const goals = criteria.map((entry, i) => typeof entry === "string"
-    ? { key: `goal_${i + 1}`, criterion: entry.trim() }
+    ? { key: reserveKey(`goal_${i + 1}`), criterion: entry.trim() }
     : { ...entry, criterion: entry.criterion.trim() });
   if (type === "booking") {
-    goals.unshift({ key: "booking_confirmed", criterion: "The business confirmed an actual booking within the authorized scheduling windows that matches the requested details and satisfies every mandatory booking constraint." });
+    goals.unshift({ key: reserveKey("booking_confirmed"), criterion: "The business confirmed an actual booking within the authorized scheduling windows that matches the requested details and satisfies every mandatory booking constraint." });
   }
   if (type === "message" && success_when !== undefined) {
-    goals.unshift({ key: "message_delivered", criterion: `Deliver the requested message: ${request.summary}` });
+    goals.unshift({ key: reserveKey("message_delivered"), criterion: `Deliver the requested message: ${request.summary}` });
   }
   for (const [i, item] of confirmations.entries()) {
     const text = item.trim();
     if (text && !goals.some((goal) => goal.criterion === text && !goal.when)) {
-      goals.push({ key: `must_confirm_${i + 1}`, criterion: text });
+      goals.push({ key: reserveKey(`must_confirm_${i + 1}`), criterion: text });
     }
   }
   const requiredConstraints = constraints.map((item) => item.trim()).filter(Boolean);
   for (const [i, criterion] of requiredConstraints.entries()) {
     if (!goals.some((goal) => goal.criterion === criterion && !goal.when)) {
-      goals.push({ key: `constraint_${i + 1}`, criterion, constraint: true });
+      goals.push({ key: reserveKey(`constraint_${i + 1}`), criterion, constraint: true });
     }
   }
   return { legacy, type, scheduling, goals, confirmations, constraints: requiredConstraints };

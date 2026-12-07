@@ -76,6 +76,31 @@ test("goal keys must be unique and conditions must refer to an earlier boolean c
   }
 });
 
+test("generated goal keys preserve distinct user keys and references", () => {
+  const booking = {
+    ...inquiry,
+    must_confirm: ["Confirm the party size."],
+    constraints: ["Check wheelchair access."],
+    request: {
+      ...inquiry.request,
+      goal_type: "booking", preferred: legacyJob.request.preferred,
+      success_when: [
+        "Confirm the service.",
+        { ...available, key: "booking_confirmed" },
+        { ...offeredTime, key: "goal_1", when: { goal: "booking_confirmed", equals: true } },
+        { key: "must_confirm_1", criterion: "Capture the booking reference.", capture: "text" },
+        { key: "constraint_1", criterion: "Ask for the entrance address.", capture: "text" },
+      ],
+    },
+  };
+  const { goals } = buildBrief(booking).plan;
+  assert.deepEqual(goals.map(({ key }) => key), [
+    "booking_confirmed_2", "goal_1_2", "booking_confirmed", "goal_1",
+    "must_confirm_1", "constraint_1", "must_confirm_1_2", "constraint_1_2",
+  ]);
+  assert.equal(goals.find(({ key }) => key === "goal_1").when.goal, "booking_confirmed");
+});
+
 test("an inquiry returns a typed yes and its locally spoken time without marking a booking", async () => {
   const { result, request } = await assess(inquiry, [turn("Yes, we have a table for two at 7:30 PM.")], [
     answer("table_available", true), answer("offered_time", "19:30"),
@@ -212,7 +237,8 @@ test("the booking scorer receives mandatory constraints before it assesses the b
   const { result, request } = await assess(job, [turn("We can reserve a table, but there is no wheelchair access.")], [
     answer("booking_confirmed", null, "missed"),
   ]);
-  assert.match(request.input[0].content, /booking_confirmed missed if any mandatory booking constraint is contradicted/);
+  assert.match(request.input[0].content, /booking confirmation goal missed if any mandatory booking constraint is contradicted/);
+  assert.match(request.input[1].content, /Booking confirmation goal key: booking_confirmed/);
   assert.match(request.input[1].content, /Mandatory booking constraints: \["Wheelchair access needed\."\]/);
   assert.equal(result.goals[0].status, "missed");
   assert.equal(result.outcome.successful, false);
