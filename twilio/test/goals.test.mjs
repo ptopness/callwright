@@ -103,31 +103,46 @@ test("generated goal keys preserve distinct user keys and references", () => {
 
 test("an inquiry returns a typed yes and its locally spoken time without marking a booking", async () => {
   const { result, request } = await assess(inquiry, [turn("Yes, we have a table for two at 7:30 PM.")], [
-    answer("table_available", true), answer("offered_time", "19:30"),
+    answer("table_available", true), answer("offered_time", ["19:30"]),
   ]);
   assert.equal(result.outcome.status, "info_gathered");
   assert.equal(result.outcome.successful, true);
   assert.deepEqual(result.goals.map(({ key, status, value }) => ({ key, status, value })), [
     { key: "table_available", status: "met", value: true },
-    { key: "offered_time", status: "met", value: "19:30" },
+    { key: "offered_time", status: "met", value: ["19:30"] },
   ]);
   assert.equal(result.custom_analysis_data.booked_time, undefined);
   assert.match(request.input[1].content, /"key":"offered_time"/);
   assert.doesNotMatch(request.input[1].content, /Authorized scheduling windows/);
 });
 
+test("two time offers complete the inquiry and preserve the order of the distinct offers", async () => {
+  const { result, request } = await assess(inquiry, [turn("Yes, we can do 6:45 or 8:00 PM.")], [
+    answer("table_available", true), answer("offered_time", ["18:45", "20:00", "18:45"]),
+  ]);
+  assert.equal(result.outcome.status, "info_gathered");
+  assert.equal(result.outcome.successful, true);
+  assert.equal(result.goals[0].value, true);
+  assert.equal(result.goals[1].status, "met");
+  assert.deepEqual(result.goals[1].value, ["18:45", "20:00"]);
+  assert.match(request.input[0].content, /Multiple offers are a complete answer/);
+  const valueSchema = request.text.format.schema.properties.goals.items.properties.value;
+  assert.ok(valueSchema.anyOf.some((choice) => choice.type === "array" && choice.items.type === "string"));
+  assert.ok(valueSchema.anyOf.some((choice) => choice.type === "boolean"));
+});
+
 test("a clear no completes an information goal and skips its conditional time", async () => {
   const { result } = await assess(inquiry, [turn("No, we're fully booked.")], [
-    answer("table_available", false), answer("offered_time", "19:30"),
+    answer("table_available", false), answer("offered_time", ["19:30"]),
   ]);
   assert.equal(result.outcome.status, "info_gathered");
   assert.equal(result.goals[0].value, false);
   assert.equal(result.goals[1].status, "not_applicable");
-  assert.equal(result.goals[1].value, null);
+  assert.deepEqual(result.goals[1].value, []);
 });
 
 test("a yes with missing or invalid time is partial and keeps the confirmed answer", async () => {
-  for (const time of [undefined, "7:30", "25:30"]) {
+  for (const time of [undefined, [], ["7:30"], ["25:30"]]) {
     const reported = [answer("table_available", true)];
     if (time !== undefined) reported.push(answer("offered_time", time));
     const { result } = await assess(inquiry, [turn("Yes, I think we have a table.")], reported);
@@ -135,9 +150,34 @@ test("a yes with missing or invalid time is partial and keeps the confirmed answ
     assert.equal(result.outcome.successful, false);
     assert.equal(result.goals[0].value, true);
     assert.equal(result.goals[1].status, "unverified");
-    assert.equal(result.goals[1].value, null);
+    assert.deepEqual(result.goals[1].value, []);
     assert.match(result.custom_analysis_data.unmet_items, /Get the time they offer/);
   }
+});
+
+test("an unverified boolean leaves its conditional list unverified and empty", () => {
+  const { plan } = buildBrief(inquiry);
+  const goals = scoreGoals(plan, [answer("table_available", [true, false]), answer("offered_time", ["19:30"])]);
+  assert.equal(goals[0].status, "unverified");
+  assert.equal(goals[0].value, null);
+  assert.equal(goals[1].status, "unverified");
+  assert.deepEqual(goals[1].value, []);
+});
+
+test("list captures validate every answer and retain the usable values", () => {
+  const goals = scoreGoals({ goals: [
+    { key: "time", capture: "time" }, { key: "date", capture: "date" },
+    { key: "count", capture: "number" }, { key: "names", capture: "text" },
+  ] }, [
+    answer("time", ["18:45", "25:30"]), answer("date", ["2026-12-11", "2026-12-18"]),
+    answer("count", [0, 2]), answer("names", [" Main dining room "]),
+  ]);
+  assert.deepEqual(goals.map(({ status, value }) => [status, value]), [
+    ["unverified", ["18:45"]],
+    ["met", ["2026-12-11", "2026-12-18"]],
+    ["met", [0, 2]],
+    ["met", ["Main dining room"]],
+  ]);
 });
 
 test("callbacks retain the condition on an unresolved goal and use known prerequisite answers", () => {
@@ -254,10 +294,10 @@ test("an inquiry remains partial when it gets the hours but leaves a required ac
     },
   };
   assert.match(readback(job).join("\n"), /constraint_1: Confirm wheelchair access/);
-  const { result, request } = await assess(job, [turn("We close at 7:30 PM.")], [answer("closing_time", "19:30")]);
+  const { result, request } = await assess(job, [turn("We close at 7:30 PM.")], [answer("closing_time", ["19:30"])]);
   assert.match(request.input[1].content, /Mandatory call constraints: \["Confirm wheelchair access\."\]/);
   assert.equal(result.outcome.status, "partial");
-  assert.equal(result.goals[0].value, "19:30");
+  assert.deepEqual(result.goals[0].value, ["19:30"]);
   assert.equal(result.goals[1].status, "unverified");
   const constraintsOnly = await assess(job, [turn("Yes, we have wheelchair access.")], [answer("constraint_1", null)]);
   assert.equal(constraintsOnly.result.outcome.status, "failed");

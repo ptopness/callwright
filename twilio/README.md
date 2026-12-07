@@ -169,7 +169,7 @@ the existing scheduling and scoring behavior.
 or a list of criteria. Give a criterion a key and a capture type when you want a structured
 answer back. Capture types are `boolean`, `time` (local HH:MM), `date` (YYYY-MM-DD),
 `number`, and `text`. A conditional goal can depend on an earlier boolean capture.
-For example, this inquiry asks about availability and captures the offered time if there is one.
+For example, this inquiry asks about availability and captures all the times offered if there are any.
 
 ```json
 {
@@ -179,8 +179,8 @@ For example, this inquiry asks about availability and captures the offered time 
   "success_when": [
     { "key": "table_available", "criterion": "Find out whether a table is available.", "capture": "boolean" },
     {
-      "key": "offered_time",
-      "criterion": "Get the time they offer.",
+      "key": "offered_times",
+      "criterion": "Get the available times they offer.",
       "capture": "time",
       "when": { "goal": "table_available", "equals": true }
     }
@@ -191,12 +191,14 @@ For example, this inquiry asks about availability and captures the offered time 
 Pass those fields under `request` in `place_call`. The dry run shows the goals, including
 `must_confirm` items or the booking profile's confirmation requirements. In
 `get_call_outcome`, `outcome.status` reports the business result
-and `goals` lists each result with its status, captured value, and reason. In the example,
-a yes and a time of 7:30 PM yield `info_gathered` with `true` and `"19:30"`. A clear no
-also completes the inquiry and makes the time goal `not_applicable`. A yes with no confirmed
-time is `partial` and the time is `unverified`. Other results include `message_left`,
-`booked`, `voicemail`, `no_answer`, and `needs_follow_up`. Values reflect what was
-established on the call. A missing value is `null`.
+and `goals` lists each result with its status, captured value, and reason. A boolean
+capture returns `true`, `false`, or `null` when unverified. Times, dates, numbers, and text
+return arrays, including one-item arrays for a single answer and `[]` when there is no
+verified value. In the example, a yes and offers of 6:45 PM or 8:00 PM yield `info_gathered`
+with `table_available` set to `true` and `offered_times` set to `["18:45", "20:00"]`.
+A clear no also completes the inquiry and makes the time goal `not_applicable`. A yes
+with no confirmed time is `partial` and the time goal is `unverified`. Other results
+include `message_left`, `booked`, `voicemail`, `no_answer`, and `needs_follow_up`.
 
 ## Configuration
 

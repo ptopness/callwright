@@ -6,7 +6,7 @@ const structuredGoal = z.strictObject({
   key: goalKey.describe("Unique name for the captured result, e.g. offered_time."),
   criterion,
   capture: z.enum(["boolean", "time", "date", "number", "text"]).optional()
-    .describe("Return the answer as this type. Time is local HH:MM, date is YYYY-MM-DD."),
+    .describe("Return a single boolean for yes/no, or an array of answers for other types. Times use local HH:MM and dates use YYYY-MM-DD."),
   when: z.strictObject({ goal: goalKey, equals: z.boolean() }).optional()
     .describe("This criterion applies only when an earlier boolean capture has this value."),
 });
@@ -80,7 +80,8 @@ export function validateGoalPlan({ goals, legacy, scheduling }, request) {
 
 export function describeGoal(goal) {
   const condition = goal.when ? `If ${goal.when.goal} is ${goal.when.equals ? "yes" : "no"}, ` : "";
-  const value = goal.capture ? ` (capture as ${goal.capture})` : "";
+  const value = goal.capture === "boolean" ? " (capture yes or no)" :
+    goal.capture ? ` (capture all matching answers as ${goal.capture} values)` : "";
   return `${goal.key}: ${condition}${goal.criterion}${value}`;
 }
 
@@ -98,13 +99,36 @@ export function capturedValue(value, capture) {
   return capture === "text" ? text : null;
 }
 
+function scoreCapture(raw, capture) {
+  if (!capture) return { value: null, valid: true };
+  if (capture === "boolean") {
+    const value = capturedValue(raw, capture);
+    return { value, valid: value !== null };
+  }
+  const parsed = Array.isArray(raw) ? raw.map((item) => capturedValue(item, capture)) : [];
+  const value = [...new Set(parsed.filter((item) => item !== null))];
+  return { value, valid: value.length > 0 && !parsed.includes(null) };
+}
+
+// Older records stored one non-boolean answer as a scalar. Keep their score
+// and expose the recorded answer in the current shape.
+export function formatStoredGoal(goal) {
+  if (typeof goal.value === "string" || typeof goal.value === "number") return { ...goal, value: [goal.value] };
+  return goal;
+}
+
 export function scoreGoals(plan, assessments = []) {
   const results = new Map();
   for (const goal of plan.goals) {
     const previous = results.get(goal.when?.goal);
     const applicable = !goal.when || previous?.value === goal.when.equals;
     const excluded = goal.when && (previous?.status === "not_applicable" || typeof previous?.value === "boolean" && !applicable);
-    const base = { key: goal.key, criterion: goal.criterion, value: null, ...(goal.when && { when: goal.when }) };
+    const empty = goal.capture && goal.capture !== "boolean" ? [] : null;
+    const base = {
+      key: goal.key, criterion: goal.criterion, value: empty,
+      ...(goal.capture && { capture: goal.capture }),
+      ...(goal.when && { when: goal.when }),
+    };
     let result;
     if (excluded) {
       result = { ...base, status: "not_applicable", reason: "The prerequisite condition did not apply." };
@@ -113,14 +137,14 @@ export function scoreGoals(plan, assessments = []) {
     } else {
       const matches = assessments.filter((assessment) => assessment.key === goal.key);
       const assessment = matches.length === 1 ? matches[0] : null;
-      const value = capturedValue(assessment?.value, goal.capture);
       let status = assessment?.status || "unverified";
       let reason = assessment?.reason?.trim() || "The conversation did not establish an answer.";
-      if (status === "met" && goal.capture && value === null) {
+      const capture = scoreCapture(status === "unverified" ? null : assessment?.value, goal.capture);
+      if (status === "met" && !capture.valid) {
         status = "unverified";
-        reason = "The requested value could not be verified in its expected format.";
+        reason = "One or more requested answers could not be verified in the expected format.";
       }
-      result = { ...base, status, value: status === "unverified" ? null : value, reason };
+      result = { ...base, status, value: capture.value, reason };
     }
     results.set(goal.key, result);
   }
