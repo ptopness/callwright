@@ -15,7 +15,7 @@ import { checkDial, dialPolicy } from "./guard.mjs";
 import { listCalls, listSms, listCallbacksFor, listTextsFor, maskNumber, extractCode } from "./store.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import { resolveCallerId } from "./caller-id.mjs";
-import { goalRequestFields } from "./goals.mjs";
+import { formatStoredGoal, goalRequestFields } from "./goals.mjs";
 import { SMS_PROGRAM_NAME, SMS_REPLY_WINDOW_HOURS_DEFAULT, outboundSmsStatus, planCallNotify, sendOutboundSms } from "./outbound-sms.mjs";
 
 const PKG = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
@@ -94,7 +94,7 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     started_at: r.startedAt,
     ended_at: r.endedAt,
     outcome: r.analysis?.outcome ?? null,
-    goals: r.analysis?.goals,
+    goals: r.analysis?.goals?.map(formatStoredGoal),
     analysis: r.analysis?.custom_analysis_data ?? null,
     inbound_message: r.direction === "inbound" ? toInboundMessage(r) : undefined,
     // Outbound: any callbacks from that number, with their answers to what was left open.

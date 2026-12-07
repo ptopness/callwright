@@ -138,7 +138,9 @@ test("get_call_outcome returns the business outcome and typed per-goal answers",
   const { client, provider } = await connect();
   const goals = [
     { key: "available", status: "met", value: true, reason: "They have a table." },
-    { key: "time", status: "met", value: "19:30", reason: "They offered 7:30 PM." },
+    { key: "times", status: "met", value: ["18:45", "20:00"], reason: "They offered 6:45 or 8:00 PM." },
+    { key: "legacy_time", status: "met", value: "19:30", reason: "An earlier version stored 7:30 PM as a single value." },
+    { key: "unknown", status: "unverified", value: null, reason: "There was no answer." },
   ];
   provider.getOutcome = () => ({
     ready: true,
@@ -148,7 +150,9 @@ test("get_call_outcome returns the business outcome and typed per-goal answers",
   const result = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAgoal" } }));
   assert.equal(result.status, "completed");
   assert.equal(result.outcome.status, "info_gathered");
-  assert.deepEqual(result.goals, goals);
+  assert.deepEqual(result.goals, [
+    goals[0], goals[1], { ...goals[2], value: ["19:30"] }, goals[3],
+  ]);
 });
 
 test("place_call previews the toll-free default and honors a served override on confirmation", async () => {
