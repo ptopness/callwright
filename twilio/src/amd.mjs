@@ -19,8 +19,10 @@ const ADDRESS_RECIPIENT = "Speak directly to the recipient. Use \"you\" and \"yo
   "Rephrase any third-person references to the recipient. Keep references to other people as written.";
 const HANG_UP = 'Call end_call immediately with reason "voicemail" and stay silent. Do not leave a message, say goodbye, or announce that you are hanging up.';
 
-export function resolveVoicemailAction(goalType, action) {
-  return action ?? (goalType === "information" ? "hang_up" : "leave_message");
+export function resolveVoicemailAction({ goal_type, opening_ask }, action) {
+  if (action !== undefined) return action;
+  if (goal_type === "message") return "leave_message";
+  return goal_type === "information" || !opening_ask?.trim() ? "hang_up" : "leave_message";
 }
 
 function leaveMessage(message, deliver) {

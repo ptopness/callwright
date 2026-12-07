@@ -244,7 +244,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         speak: z.enum(["de"]).optional().describe("Experimental: hold the call in this language (German). The prompt stays English; the agent is told to speak German throughout, with a fixed German AI disclosure."),
         from_number: z.string().optional().describe("Override the outbound caller ID with a served number in E.164. Defaults to the server's configured caller ID."),
         voicemail_action: z.enum(["hang_up", "leave_message"]).optional()
-          .describe("What to do if the call reaches voicemail. Use hang_up when the user wants no message. Information calls hang up by default; other calls leave a message by default."),
+          .describe("What to do if the call reaches voicemail. Information calls hang up by default; other calls with a spoken opening default to leaving a message."),
         test_to: z.string().optional().describe("Route the actual dial to this number (e.g. the user's own phone) while keeping the business in the read-back."),
         notify: z.object({
           sms: z.boolean().optional().describe("True only when the user asked to be texted when this call is done."),
@@ -272,12 +272,12 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         replyWindowHours: config.smsReplyWindowHours ?? SMS_REPLY_WINDOW_HOURS_DEFAULT,
       });
       if (notifyPlan.notify) job.notify = notifyPlan.notify;
-      const v = validate(job);
+      const v = validate(job, { voicemailAction: voicemail_action });
       if (!v.ok) return errText({ validation_errors: v.errors });
       const dialTo = test_to || job.target.phone_number;
       let readbackLines;
       try { readbackLines = readback(job, { lang, testTo: test_to, speak }); } catch (e) { return errText(String(e.message || e)); }
-      const voicemailAction = resolveVoicemailAction(job.request.goal_type, voicemail_action);
+      const voicemailAction = resolveVoicemailAction(job.request, voicemail_action);
       readbackLines.push(`Voicemail: ${voicemailAction === "hang_up" ? "hang up without leaving a message" : "leave one message"}`);
       if (from) readbackLines.push(`Caller ID: ${from}`);
       if (notifyPlan.warning) readbackLines.push(`Notify note: ${notifyPlan.warning}`);

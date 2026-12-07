@@ -244,12 +244,13 @@ export async function analyzeCall({
   const scored = plan && !plan.legacy;
   const transport = { finalStatus, voicemail };
   const failedToConnect = ["no-answer", "busy", "canceled", "failed"].includes(finalStatus);
-  if (failedToConnect) {
+  const hasSpeech = (transcript || []).some((turn) => String(turn.text || "").trim());
+  if (failedToConnect || (voicemail && !hasSpeech)) {
     if (scored) return scoredCall(plan, null, transport);
     const outcome = goalOutcome(plan, [], transport);
     return { custom_analysis_data: { status: outcome.status }, call_successful: false, outcome };
   }
-  if (!(transcript || []).some((turn) => String(turn.text || "").trim())) {
+  if (!hasSpeech) {
     if (scored) return scoredCall(plan, null, transport);
     const custom = { status: "failed", unmet_items: "Empty transcript (no conversation captured)." };
     return { custom_analysis_data: custom, call_successful: false, outcome: resolveOutcome({ call_analysis: { custom_analysis_data: custom, call_successful: false } }) };

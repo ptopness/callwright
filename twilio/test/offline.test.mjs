@@ -77,6 +77,18 @@ test("the outbound brief addresses the voicemail recipient directly", () => {
   assert.doesNotMatch(voicemail, /Information only|do not reserve/);
 });
 
+test("a job without an authored opening can dial but cannot leave a generic voicemail", () => {
+  const { opening_ask, ...request } = job.request;
+  const noOpening = { ...job, request };
+  const brief = buildBrief(noOpening);
+  assert.equal(brief.voicemailAction, "hang_up");
+  assert.equal(brief.vars.voicemail_message, "");
+  assert.throws(() => buildBrief(noOpening, { voicemailAction: "leave_message" }), /opening_ask is required/);
+  const message = buildBrief({ ...noOpening, request: { ...request, goal_type: "message", summary: "I'll arrive at seven." } });
+  assert.equal(message.voicemailAction, "leave_message");
+  assert.equal(message.vars.voicemail_message, "I'll arrive at seven.");
+});
+
 test("spike opener ends on the question with the disclosure first (Hotel Theodore)", () => {
   const b = buildBrief(job);
   const opening = b.instructions.slice(b.instructions.indexOf("## Mandatory opening"));

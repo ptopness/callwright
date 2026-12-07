@@ -273,7 +273,7 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.C
   });
 }
 
-export function validate(job, { lang = "en" } = {}) {
+export function validate(job, { lang = "en", voicemailAction } = {}) {
   if (!job?.request || typeof job.request !== "object" || Array.isArray(job.request)) {
     return withRepoCwd(() => core.validateJob(job));
   }
@@ -286,6 +286,9 @@ export function validate(job, { lang = "en" } = {}) {
   if (!validation.ok) return validation;
   const plan = withRepoCwd(() => callGoalPlan({ ...job, request: { ...request, ...parsed.data } }, lang));
   const errors = validateGoalPlan(plan, request);
+  if (voicemailAction === "leave_message" && plan.type !== "message" && !request.opening_ask?.trim()) {
+    errors.push("/request/opening_ask is required to leave a voicemail with the purpose of the call.");
+  }
   return { ok: errors.length === 0, errors };
 }
 
@@ -304,23 +307,22 @@ function callTemplate(lang, plan, voicemailAction) {
 
 export function buildBrief(job, { lang = "en", now = new Date(), speak = null, voicemailAction } = {}) {
   return withRepoCwd(() => {
-    const validation = validate(job, { lang });
+    const validation = validate(job, { lang, voicemailAction });
     if (validation && validation.ok === false) {
       const err = new Error(`Invalid job: ${JSON.stringify(validation.errors)}`);
       err.code = "INVALID_JOB";
       throw err;
     }
     const plan = callGoalPlan(job, lang);
-    const action = resolveVoicemailAction(plan.type, voicemailAction);
+    const action = resolveVoicemailAction(job.request, voicemailAction);
     const composed = core.composeCall(job, { lang, scheduling: plan.scheduling });
     if (plan.type === "booking") composed.vars.must_confirm = plan.confirmations.join(", ");
     if (plan.type === "message") composed.vars.voicemail_message = composed.vars.objective;
-    else {
+    else if (action === "leave_message") {
       const behalf = job.principal?.name && !job.principal.anonymous ? ` calling on behalf of ${job.principal.name}` : "";
-      const ask = job.request.opening_ask ? composed.vars.opening_ask : "I'm calling with a question.";
       const callback = job.principal?.callback_number ? ` Please call back at ${job.principal.callback_number}.` : "";
-      composed.vars.voicemail_message = `Hi, I'm an AI assistant${behalf}. ${ask}${callback} Thank you.`;
-    }
+      composed.vars.voicemail_message = `Hi, I'm an AI assistant${behalf}. ${composed.vars.opening_ask}${callback} Thank you.`;
+    } else composed.vars.voicemail_message = "";
     const partyLimit = plan.type === "booking" ? Number(composed.vars.max_party_size) : 0;
     const booking = plan.type === "booking" ? {
       windows: composed.windows,

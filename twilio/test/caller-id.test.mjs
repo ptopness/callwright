@@ -27,6 +27,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   const dir = mkdtempSync(path.join(tmpdir(), "caller-id-"));
   process.env.CALLWRIGHT_RESULTS_DIR = dir;
   process.env.OPENAI_API_KEY = "test-openai-placeholder";
+  process.env.CALLWRIGHT_HANGUP_DELAY_MS = "2500";
   delete process.env.CALLWRIGHT_DEFAULT_CALLBACK;
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -38,7 +39,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     opening_ask: "Are you open today?",
     success_when: [{ key: "open_today", criterion: "Find out whether they are open today.", capture: "boolean" }],
   } };
-  t.mock.timers.enable({ apis: ["setInterval"] });
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
     accountSid: "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     authToken: "test-auth-placeholder",
@@ -52,8 +53,12 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   let finishCall;
   let reportStatus;
   let reportAmd;
+  let channel;
   const mediaSessions = new Map();
-  t.mock.method(VoiceChannel.prototype, "onCallEnded", (handler) => { finishCall = handler; });
+  t.mock.method(VoiceChannel.prototype, "onCallEnded", function (handler) {
+    channel = this;
+    finishCall = handler;
+  });
   t.mock.method(VoiceChannel.prototype, "onCallStatus", (handler) => { reportStatus = handler; });
   t.mock.method(VoiceChannel.prototype, "onAmd", (handler) => { reportAmd = handler; });
   const endCall = t.mock.method(VoiceChannel.prototype, "endCall", async () => true);
@@ -128,4 +133,35 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       await provider.fastify.close();
     }
   }
+
+  await t.test("agent-triggered voicemail hang-up is immediate and other end calls stay delayed", async () => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      for (const [voicemailAction, reason, immediate] of [
+        ["hang_up", "voicemail", true],
+        ["hang_up", "finished", false],
+        ["leave_message", "voicemail", false],
+      ]) {
+        const before = endCall.mock.callCount();
+        const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number, voicemailAction });
+        const result = await channel.provider.runToolCall(call_id, "end_call", JSON.stringify({ reason }));
+        assert.deepEqual(result, { ok: true });
+        assert.equal(endCall.mock.callCount(), before + Number(immediate));
+        if (immediate) {
+          await reportAmd({ callSid: call_id, answeredBy: "machine_end_beep", isMachine: true });
+        } else {
+          t.mock.timers.tick(2499);
+          assert.equal(endCall.mock.callCount(), before);
+          t.mock.timers.tick(1);
+        }
+        assert.equal(endCall.mock.callCount(), before + 1);
+        assert.deepEqual(endCall.mock.calls.at(-1).arguments, [call_id]);
+        await finishCall({ callSid: call_id });
+        const { record } = provider.getOutcome(call_id);
+        assert.equal(record.analysis.outcome.status, immediate ? "voicemail" : "failed");
+      }
+    } finally {
+      await provider.fastify.close();
+    }
+  });
 });
