@@ -203,6 +203,22 @@ test("the booking preview, prompt, and scorer share inherited profile confirmati
   assert.equal(buildBrief(anyStylist).plan.goals.some(({ criterion }) => /stylist/.test(criterion)), false);
 });
 
+test("the booking scorer receives mandatory constraints before it assesses the booking", async () => {
+  const job = {
+    ...inquiry,
+    constraints: ["Wheelchair access needed."],
+    request: { ...inquiry.request, goal_type: "booking", preferred: legacyJob.request.preferred, success_when: "Confirm a reservation." },
+  };
+  const { result, request } = await assess(job, [turn("We can reserve a table, but there is no wheelchair access.")], [
+    answer("booking_confirmed", null, "missed"),
+  ]);
+  assert.match(request.input[0].content, /booking_confirmed missed if any mandatory booking constraint is contradicted/);
+  assert.match(request.input[1].content, /Mandatory booking constraints: \["Wheelchair access needed\."\]/);
+  assert.equal(result.goals[0].status, "missed");
+  assert.equal(result.outcome.successful, false);
+  assert.equal(result.outcome.status, "failed");
+});
+
 test("legacy bookings keep the existing analysis contract", async () => {
   const { result, request } = await assess(legacyJob, [turn("You're booked at noon.")], undefined,
     { status: "booked", call_successful: true, booked_time: "12:00" });
