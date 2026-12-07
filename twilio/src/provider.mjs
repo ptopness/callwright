@@ -233,6 +233,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const sid = active?.callSid;
       note("tool.end_call", { reason: reason || "", callSid: sid || null });
       if (!sid) return { ok: false, error: "No active call." };
+      if (reason === "voicemail" && active.direction === "outbound" && active.brief?.voicemailAction === "hang_up") {
+        active.voicemailAt ||= Date.now();
+        endActive("hangup.voicemail_skipped");
+        return { ok: true };
+      }
       setTimeout(() => { voiceChannel.endCall(sid).catch(() => {}); }, HANGUP_DELAY_MS);
       return { ok: true };
     },
@@ -343,16 +348,17 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     note("amd", { answeredBy: event.answeredBy, isMachine: event.isMachine });
     if (!active || event.callSid !== active.callSid) return;
     active.answeredBy = event.answeredBy;
-    if (active.direction !== "outbound" || !liveProvider || active.ended) return;
+    if (active.direction !== "outbound" || active.ended || active.ending) return;
     const kind = classifyAmd(event.answeredBy);
     const msg = active.brief?.vars?.voicemail_message || "";
-    const messageOptions = { deliver: active.brief?.plan?.type === "message" };
+    const messageOptions = { deliver: active.brief?.plan?.type === "message", action: active.brief?.voicemailAction };
     if (kind === "voicemail") {
-      // A real beep/silence after the greeting: leave the message; the timer above hangs up after.
       active.voicemailAt = Date.now();
+      if (messageOptions.action === "hang_up") return endActive("hangup.voicemail_skipped");
+      if (!liveProvider) return;
       liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: voicemailInstruction(msg, messageOptions) + speakReminder(active.speak) });
       note("voicemail.instructed");
-    } else if (kind === "maybe_menu") {
+    } else if (kind === "maybe_menu" && liveProvider) {
       // Probably a phone menu. Ignore it once a conversation is under way (a late result).
       if (active.callerSpokeAt && active.firstAgentSpeechAt && active.firstAgentSpeechAt > active.callerSpokeAt) {
         note("amd.ignored_in_conversation", { answeredBy: event.answeredBy });
@@ -535,11 +541,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     isBusy: () => Boolean(active && !active.finished),
 
     // README method 4. job = Callwright place_call job; dialTo must already be allow-listed.
-    async placeCall({ job, lang = "en", speak = null, dialTo, fromNumber, ifTheyCallBack = [], placedBy = null }) {
+    async placeCall({ job, lang = "en", speak = null, dialTo, fromNumber, voicemailAction, ifTheyCallBack = [], placedBy = null }) {
       if (active && !active.finished) throw new Error("A call is already in progress (this provider handles one call at a time).");
       const from = resolveCallerId(config.twilio, fromNumber);
       job = withDefaultCallback(job, from);
-      const brief = buildBrief(job, { lang, speak });
+      const brief = buildBrief(job, { lang, speak, voicemailAction });
       if (brief.unfilled.length) throw new Error(`Unfilled prompt variables: ${brief.unfilled.join(", ")}`);
       const { callSid } = await voiceChannel.initiateOutboundConversation({
         to: dialTo,

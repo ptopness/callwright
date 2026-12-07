@@ -163,6 +163,8 @@ test("place_call accepts structured inquiry goals without a preferred date or ti
   const args = { ...job, request, test_to: "+15550001111" };
   const dry = parse(await client.callTool({ name: "place_call", arguments: args }));
   assert.match(dry.read_back, /available: Confirm whether a table is available/);
+  assert.equal(dry.voicemail_action, "hang_up");
+  assert.match(dry.read_back, /hang up without leaving a message/);
   assert.doesNotMatch(dry.read_back, /Preferred:|Windows:/);
   const invalid = await client.callTool({
     name: "place_call", arguments: { ...args, request: { ...request, goal_type: "booking" }, confirm: true },
@@ -170,8 +172,13 @@ test("place_call accepts structured inquiry goals without a preferred date or ti
   assert.equal(invalid.isError, true);
   assert.match(invalid.content[0].text, /preferred.*booking/);
   assert.equal(provider.placed.length, 0);
-  const confirmed = parse(await client.callTool({ name: "place_call", arguments: { ...args, confirm: true } }));
+  const override = { ...args, voicemail_action: "leave_message" };
+  const preview = parse(await client.callTool({ name: "place_call", arguments: override }));
+  assert.match(preview.read_back, /Voicemail: leave one message/);
+  const confirmed = parse(await client.callTool({ name: "place_call", arguments: { ...override, confirm: true } }));
   assert.equal(confirmed.placed, true);
+  assert.equal(confirmed.voicemail_action, "leave_message");
+  assert.equal(provider.placed[0].voicemailAction, "leave_message");
   assert.deepEqual(provider.placed[0].job.request, request);
 });
 

@@ -67,10 +67,26 @@ test("read-back previews the disclosure the agent actually says", async () => {
 });
 
 test("the outbound brief addresses the voicemail recipient directly", () => {
-  const brief = buildBrief(job);
+  const brief = buildBrief({ ...job, request: {
+    ...job.request, summary: "Check Sunday hours. Information only; do not reserve.",
+  } });
   const voicemail = brief.instructions.split("## Voicemail\n")[1].split("\n## ")[0];
   assert.match(voicemail, /Use "you" and "your" for the recipient or their business/);
   assert.ok(voicemail.includes(brief.vars.voicemail_message));
+  assert.ok(voicemail.includes(job.request.opening_ask));
+  assert.doesNotMatch(voicemail, /Information only|do not reserve/);
+});
+
+test("a job without an authored opening can dial but cannot leave a generic voicemail", () => {
+  const { opening_ask, ...request } = job.request;
+  const noOpening = { ...job, request };
+  const brief = buildBrief(noOpening);
+  assert.equal(brief.voicemailAction, "hang_up");
+  assert.equal(brief.vars.voicemail_message, "");
+  assert.throws(() => buildBrief(noOpening, { voicemailAction: "leave_message" }), /opening_ask is required/);
+  const message = buildBrief({ ...noOpening, request: { ...request, goal_type: "message", summary: "I'll arrive at seven." } });
+  assert.equal(message.voicemailAction, "leave_message");
+  assert.equal(message.vars.voicemail_message, "I'll arrive at seven.");
 });
 
 test("spike opener ends on the question with the disclosure first (Hotel Theodore)", () => {
