@@ -157,6 +157,18 @@ through a tunnel or proxy is refused.
 All connected assistants share one call history, the one-call-at-a-time limit and the hourly dial
 cap. Each must still show you `place_call`'s dry run and get your yes before `confirm: true`.
 
+## Live transcript
+
+Ask your agent to watch the call after you confirm it. `watch_call` takes the ID from
+`place_call`, or watches the current call when no ID is supplied. In an MCP Apps client,
+it opens a read-only card with speaker names and conversation text. The card refreshes
+while the call is active and adds the outcome and captured answers after analysis.
+It shows no timestamps.
+
+Text-only clients can call `get_live_transcript` for the latest speaker-labeled snapshot.
+Both tools use the same authentication as the rest of Callwright. Use `get_call_outcome`
+for the full saved result.
+
 ## Outbound goals and results
 
 Use `request.goal_type` to say what the call should do. Use `booking` for a reservation or
