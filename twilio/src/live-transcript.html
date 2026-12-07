@@ -23,6 +23,7 @@
     #status, #empty { color: var(--muted); }
     #empty, #lines { margin: 12px 0 0; }
     #lines { list-style: none; padding: 0; max-height: 16rem; overflow-y: auto; }
+    #lines:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
     li { padding: 7px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
     li:last-child { padding-bottom: 0; }
     .speaker { display: block; font-size: 12px; font-weight: 650; }
@@ -40,7 +41,7 @@
       <p id="status" role="status">Opening transcript</p>
     </header>
     <p id="empty">Waiting for speech.</p>
-    <ol id="lines" aria-label="Transcript" hidden></ol>
+    <ol id="lines" aria-label="Transcript" tabindex="0" hidden></ol>
     <div id="announcements" class="visually-hidden" role="log" aria-label="New transcript speech" aria-live="polite" aria-relevant="additions"></div>
     <section id="outcome" aria-labelledby="outcome-title" hidden>
       <h2 id="outcome-title">Outcome</h2>
