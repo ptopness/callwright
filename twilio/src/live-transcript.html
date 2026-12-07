@@ -26,6 +26,7 @@
     li { padding: 7px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
     li:last-child { padding-bottom: 0; }
     .speaker { display: block; font-size: 12px; font-weight: 650; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     #outcome { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
     dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; margin: 6px 0 0; overflow-wrap: anywhere; }
     dt { color: var(--muted); }
@@ -40,6 +41,7 @@
     </header>
     <p id="empty">Waiting for speech.</p>
     <ol id="lines" aria-label="Transcript" hidden></ol>
+    <div id="announcements" class="visually-hidden" role="log" aria-label="New transcript speech" aria-live="polite" aria-relevant="additions"></div>
     <section id="outcome" aria-labelledby="outcome-title" hidden>
       <h2 id="outcome-title">Outcome</h2>
       <p id="result"></p>
@@ -51,6 +53,7 @@
     const status = document.getElementById("status");
     const empty = document.getElementById("empty");
     const lines = document.getElementById("lines");
+    const announcements = document.getElementById("announcements");
     const outcome = document.getElementById("outcome");
     const result = document.getElementById("result");
     const answers = document.getElementById("answers");
@@ -69,6 +72,7 @@
     let timer;
     let snapshot;
     let lastTranscript;
+    let lastTranscriptKey;
     let lastSize;
     let resizeObserver;
 
@@ -93,10 +97,28 @@
       return words.charAt(0).toUpperCase() + words.slice(1);
     }
 
-    function updateTranscript(transcript) {
+    function announceNewSpeech(transcript) {
+      const speech = [];
+      for (const [index, { speaker, text }] of transcript.entries()) {
+        const previous = lastTranscript[index];
+        const part = previous?.speaker === speaker && text.startsWith(previous.text)
+          ? text.slice(previous.text.length).trim()
+          : text;
+        if (part) speech.push(speaker + ": " + part);
+      }
+      if (!speech.length) return;
+      const entry = document.createElement("div");
+      entry.textContent = speech.join("\n");
+      announcements.replaceChildren(entry);
+    }
+
+    function updateTranscript(transcript, sameCall) {
       const serialized = JSON.stringify(transcript);
-      if (serialized === lastTranscript) return;
-      lastTranscript = serialized;
+      if (sameCall && serialized === lastTranscriptKey) return;
+      if (sameCall && lastTranscript) announceNewSpeech(transcript);
+      else announcements.replaceChildren();
+      lastTranscript = transcript;
+      lastTranscriptKey = serialized;
       const top = lines.scrollTop;
       const follow = lines.scrollHeight - top - lines.clientHeight < 32;
       const rows = transcript.map(({ speaker, text }) => {
@@ -116,7 +138,7 @@
     function updateOutcome(data) {
       outcome.hidden = data.status !== "ended";
       if (outcome.hidden) return;
-      result.textContent = label(data.outcome?.status || data.final_status) || "No outcome available";
+      result.textContent = label(data.outcome?.status) || "No outcome available";
       const entries = [];
       for (const goal of data.goals || []) {
         if (goal.value == null || (Array.isArray(goal.value) && !goal.value.length)) continue;
@@ -133,12 +155,13 @@
 
     function render(data) {
       if (!data?.status || closed) return;
+      const sameCall = Boolean(data.call_id && data.call_id === snapshot?.call_id);
       snapshot = data;
       title.textContent = data.party ? "Live transcript · " + data.party : "Live transcript";
       status.textContent = labels[data.status] || "Call status unavailable";
       empty.textContent = data.status === "ended" ? "No speech was captured." :
         activeStates.has(data.status) ? "Waiting for speech." : "There’s no transcript to display.";
-      updateTranscript(data.transcript || []);
+      updateTranscript(data.transcript || [], sameCall);
       updateOutcome(data);
       schedule();
     }
