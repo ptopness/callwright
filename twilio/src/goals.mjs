@@ -91,7 +91,7 @@ export function scoreGoals(plan, assessments = []) {
     const previous = results.get(goal.when?.goal);
     const applicable = !goal.when || previous?.value === goal.when.equals;
     const excluded = goal.when && (previous?.status === "not_applicable" || typeof previous?.value === "boolean" && !applicable);
-    const base = { key: goal.key, criterion: goal.criterion, value: null };
+    const base = { key: goal.key, criterion: goal.criterion, value: null, ...(goal.when && { when: goal.when }) };
     let result;
     if (excluded) {
       result = { ...base, status: "not_applicable", reason: "The prerequisite condition did not apply." };
@@ -112,6 +112,17 @@ export function scoreGoals(plan, assessments = []) {
     results.set(goal.key, result);
   }
   return [...results.values()];
+}
+
+export function unresolvedGoalItems(goals) {
+  const byKey = new Map(goals.map((goal) => [goal.key, goal]));
+  return goals.filter(({ status }) => status === "missed" || status === "unverified").map((goal) => {
+    if (!goal.when) return goal.criterion;
+    const prerequisite = byKey.get(goal.when.goal);
+    if (prerequisite?.value === goal.when.equals) return goal.criterion;
+    const answer = goal.when.equals ? "yes" : "no";
+    return `Only if the answer to "${prerequisite?.criterion || goal.when.goal}" is ${answer}: ${goal.criterion}`;
+  });
 }
 
 const COMPLETE_STATUS = { booking: "booked", information: "info_gathered", message: "message_left", general: "completed" };

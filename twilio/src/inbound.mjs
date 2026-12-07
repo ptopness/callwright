@@ -103,7 +103,7 @@ export function callbackContextInstruction(match, name) {
   if (match.mustConfirm) lines.push(`It needed to confirm: ${match.mustConfirm}.`);
   lines.push(
     open.length
-      ? `Still open from that call (capture these first, one at a time): ${open.join("; ")}.`
+      ? `Still open from that call (capture these first, in order, one at a time). Ask a conditional question only after its condition is established: ${open.join("; ")}.`
       : "Nothing was recorded as still open; ask what they're calling back about.",
     "Use this context quietly. Do NOT open by naming the business or the topic, and don't assume who they are: caller ID can be shared or spoofed. Let them say who they are and why they're calling first.",
     "Once they confirm it's about that call (e.g. they name the business or the topic), acknowledge it naturally and work through the open items. If they're calling about something else, just take a normal message.",

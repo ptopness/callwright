@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import dispatch from "../../dispatch-core.js";
 import { analyzeCall } from "../src/analyze.mjs";
 import { buildBrief, readback, validate } from "../src/brief.mjs";
+import { scoreGoals, unresolvedGoalItems } from "../src/goals.mjs";
 
 const legacyJob = JSON.parse(readFileSync(new URL("../jobs/01-simple-inquiry.json", import.meta.url), "utf8"));
 const available = { key: "table_available", criterion: "Find out whether they have a table for two on Friday evening.", capture: "boolean" };
@@ -112,6 +113,18 @@ test("a yes with missing or invalid time is partial and keeps the confirmed answ
     assert.equal(result.goals[1].value, null);
     assert.match(result.custom_analysis_data.unmet_items, /Get the time they offer/);
   }
+});
+
+test("callbacks retain the condition on an unresolved goal and use known prerequisite answers", () => {
+  const { plan } = buildBrief(inquiry);
+  const unverified = JSON.parse(JSON.stringify(scoreGoals(plan)));
+  assert.deepEqual(unverified[1].when, offeredTime.when);
+  assert.deepEqual(unresolvedGoalItems(unverified), [
+    available.criterion,
+    `Only if the answer to "${available.criterion}" is yes: ${offeredTime.criterion}`,
+  ]);
+  assert.deepEqual(unresolvedGoalItems(scoreGoals(plan, [answer("table_available", true)])), [offeredTime.criterion]);
+  assert.deepEqual(unresolvedGoalItems(scoreGoals(plan, [answer("table_available", false)])), []);
 });
 
 test("a scheduling-free audio test can pass with one plain-language criterion", async () => {

@@ -32,7 +32,7 @@ import { createAudioTalkOver } from "./talkover-audio.mjs";
 import { CAPABILITIES } from "./config.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import { resolveCallerId } from "./caller-id.mjs";
-import { scoreGoals } from "./goals.mjs";
+import { scoreGoals, unresolvedGoalItems } from "./goals.mjs";
 import {
   endReason, outboundHelloDue, OUTBOUND_HELLO, inboundSilenceStep, INBOUND_CHECK_IN, INBOUND_SILENT_GOODBYE,
   DEFAULT_LIMITS,
@@ -467,9 +467,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const custom = r.analysis?.custom_analysis_data || {};
     const openItems = [];
     if (r.analysis?.goals) {
-      openItems.push(...r.analysis.goals
-        .filter(({ status }) => status === "missed" || status === "unverified")
-        .map(({ criterion }) => criterion));
+      openItems.push(...unresolvedGoalItems(r.analysis.goals));
     } else if (custom.unmet_items) {
       openItems.push(custom.unmet_items);
     }
