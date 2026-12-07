@@ -189,7 +189,8 @@ For example, this inquiry asks about availability and captures the offered time 
 ```
 
 Pass those fields under `request` in `place_call`. The dry run shows the goals, including
-`must_confirm` items. In `get_call_outcome`, `outcome.status` reports the business result
+`must_confirm` items or the booking profile's confirmation requirements. In
+`get_call_outcome`, `outcome.status` reports the business result
 and `goals` lists each result with its status, captured value, and reason. In the example,
 a yes and a time of 7:30 PM yield `info_gathered` with `true` and `"19:30"`. A clear no
 also completes the inquiry and makes the time goal `not_applicable`. A yes with no confirmed

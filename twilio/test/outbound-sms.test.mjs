@@ -27,6 +27,12 @@ const { buildMcpServer } = await import("../src/mcp.mjs");
 
 const MG = "MGaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const TO = "+15550001111";
+
+test("call notifications distinguish reaching voicemail from a delivered message", () => {
+  const record = (status) => ({ job: { business_name: "Test Shop" }, analysis: { outcome: { status } } });
+  assert.equal(buildCallNotifyBody(record("voicemail")), "Test Shop: reached voicemail.");
+  assert.equal(buildCallNotifyBody(record("message_left")), "Test Shop: message left.");
+});
 const PREFIX = `${SMS_PROGRAM_NAME}: `;
 
 function tempFile() {

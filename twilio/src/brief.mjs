@@ -216,6 +216,19 @@ export function localTimeNote(target = {}, now = new Date(), env = process.env, 
   return lines.join("\n");
 }
 
+function callGoalPlan(job, lang) {
+  if (job.request.goal_type !== "booking") return planCallGoals(job);
+  const { items } = core.resolveConfirmations(job, { lang });
+  if (job.must_confirm?.length) return planCallGoals(job, items);
+  const stylist = String(job.scenario_details?.stylist || "").trim();
+  const confirmations = items.flatMap((item) => {
+    if (item !== "the stylist if specified") return [item];
+    if (!stylist || /^(first available|any|no preference)$/i.test(stylist)) return [];
+    return [`the requested stylist, ${stylist}`];
+  });
+  return planCallGoals(job, confirmations);
+}
+
 // Experiment (maintainer, 2026-11-30): GPT-Live has no locale voices, so ask for the accent in
 // the prompt. Off unless CALLWRIGHT_LOCAL_ACCENT=1. UK numbers only for now.
 const ACCENTS = { "+44": "British English" };
@@ -232,7 +245,7 @@ export function localAccentLine(target = {}, env = process.env) {
 // provider actually does (no retries, short disclosure, no keypad tones).
 export function readback(job, { lang = "en", testTo = null, mode = process.env.CALLWRIGHT_DISCLOSURE || "short", speak = null } = {}) {
   return withRepoCwd(() => {
-    const plan = planCallGoals(job);
+    const plan = callGoalPlan(job, lang);
     const composed = core.composeCall(JSON.parse(JSON.stringify(job)), { lang, scheduling: plan.scheduling });
     const lines = core.buildReadback(job, composed, { testTo, agentId: "GPT-Live (instructions sent per call)" });
     const short = mode !== "original";
@@ -260,7 +273,7 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.C
   });
 }
 
-export function validate(job) {
+export function validate(job, { lang = "en" } = {}) {
   if (!job?.request || typeof job.request !== "object" || Array.isArray(job.request)) {
     return withRepoCwd(() => core.validateJob(job));
   }
@@ -271,7 +284,7 @@ export function validate(job) {
   const { goal_type, success_when, ...request } = job.request;
   const validation = withRepoCwd(() => core.validateJob({ ...job, request }, { allowUnscheduled: true }));
   if (!validation.ok) return validation;
-  const plan = planCallGoals({ ...job, request: { ...request, ...parsed.data } });
+  const plan = withRepoCwd(() => callGoalPlan({ ...job, request: { ...request, ...parsed.data } }, lang));
   const errors = validateGoalPlan(plan, request);
   return { ok: errors.length === 0, errors };
 }
@@ -292,14 +305,15 @@ function callTemplate(lang, plan) {
 
 export function buildBrief(job, { lang = "en", now = new Date(), speak = null } = {}) {
   return withRepoCwd(() => {
-    const validation = validate(job);
+    const validation = validate(job, { lang });
     if (validation && validation.ok === false) {
       const err = new Error(`Invalid job: ${JSON.stringify(validation.errors)}`);
       err.code = "INVALID_JOB";
       throw err;
     }
-    const plan = planCallGoals(job);
+    const plan = callGoalPlan(job, lang);
     const composed = core.composeCall(job, { lang, scheduling: plan.scheduling });
+    if (plan.type === "booking") composed.vars.must_confirm = plan.confirmations.join(", ");
     if (plan.type === "message") composed.vars.voicemail_message = composed.vars.objective;
     const goals = plan.goals.length
       ? "\n\n## Required goals\nWork through these one at a time. Skip conditional goals only when the condition is ruled out. If a prerequisite is unknown, try to establish it first.\n" +
@@ -311,6 +325,13 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
       instructions,
       vars: composed.vars,
       plan,
+      booking: plan.type === "booking" ? {
+        windows: composed.windows,
+        details: {
+          ...job.scenario_details,
+          ...(job.request.party_size && { party_size: job.request.party_size }),
+        },
+      } : undefined,
       lang: composed.lang,
       missingRecommended: composed.missingRecommended,
       unfilled,

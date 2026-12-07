@@ -150,6 +150,18 @@ function deriveWindows(req, flexMin) {
   return [{ date: req.preferred.date, earliest: fmt(base - flexMin), latest: fmt(base + flexMin) }];
 }
 
+function resolveConfirmations(job, {
+  scheduling = true, profile = loadProfileFor(job.call_type), lang = "en", phrases = phrasesFor(lang),
+} = {}) {
+  if (job.must_confirm?.length) return { items: job.must_confirm, separator: ", " };
+  if (!scheduling) return { items: [], separator: ", " };
+  if (profile?.must_confirm) return { items: profile.must_confirm, separator: ", " };
+  const { base = [], party_size, join = ", " } = phrases.confirm || { base: ["the date", "the time"], party_size: "the party size" };
+  const items = [...(base || [])];
+  if (job.request.party_size && party_size) items.splice(2, 0, party_size);
+  return { items, separator: join ?? ", " };
+}
+
 // Compose the rich job -> Retell dynamic variables + call metadata.
 // `lang` selects the per-language PHRASE block (lang-phrases.json) used for
 // composed helper strings. composeCall has no language conditionals — phrasing
@@ -248,17 +260,8 @@ function composeCall(job, { lang = "en", config = loadConfig(), scheduling = tru
     ? interp(P.booking_name_line_named, { name: principalName })
     : P.booking_name_line_anon;
 
-  // Default confirm list is built from per-language labels; party size is added
-  // only when present AND the language opts in (cf.party_size non-null).
-  const defaultConfirm = (() => {
-    const cf = P.confirm || { base: ["the date", "the time"], party_size: "the party size", join: ", " };
-    const parts = (cf.base || []).slice();
-    if (job.request.party_size && cf.party_size) parts.splice(2, 0, cf.party_size);
-    return parts.join(cf.join != null ? cf.join : ", ");
-  })();
-  const mustConfirm = (job.must_confirm && job.must_confirm.length)
-    ? job.must_confirm.join(", ")
-    : scheduling ? (profile?.must_confirm ? profile.must_confirm.join(", ") : defaultConfirm) : "";
+  const confirmations = resolveConfirmations(job, { scheduling, profile, phrases: P });
+  const mustConfirm = confirmations.items.join(confirmations.separator);
 
   const baseConstraints = (job.constraints && job.constraints.length) ? job.constraints.slice() : [];
   const allConstraints = [...baseConstraints, ...detailSentences];
@@ -448,6 +451,6 @@ async function placeCall(rawJob, { lang = "en", go = false, testTo = null, agent
 module.exports = {
   SCHEMA_PATH, PROFILES_PATH, CONFIG_PATH, AGENTS_PATH, RETELL_BASE,
   loadConfig, applyConfigBackfill, validateJob, loadProfileFor,
-  prettyDate, pretty12h, deriveWindows, validateOpeningAsk, composeCall, resolveAgentId,
+  prettyDate, pretty12h, deriveWindows, validateOpeningAsk, resolveConfirmations, composeCall, resolveAgentId,
   buildReadback, dispatchCall, redialFromCall, placeCall,
 };

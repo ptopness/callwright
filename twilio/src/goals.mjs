@@ -23,7 +23,7 @@ export function parseGoalRequest(request) {
   return requestGoals.safeParse(request);
 }
 
-export function planCallGoals({ request, must_confirm = [] }) {
+export function planCallGoals({ request, must_confirm = [] }, confirmations = must_confirm) {
   const { goal_type, success_when, preferred } = request;
   const legacy = !goal_type && success_when === undefined && Boolean(preferred);
   const type = goal_type || "general";
@@ -35,18 +35,18 @@ export function planCallGoals({ request, must_confirm = [] }) {
     ? { key: `goal_${i + 1}`, criterion: entry.trim() }
     : { ...entry, criterion: entry.criterion.trim() });
   if (type === "booking") {
-    goals.unshift({ key: "booking_confirmed", criterion: "The business confirmed an actual booking with a date and time within the authorized scheduling windows." });
+    goals.unshift({ key: "booking_confirmed", criterion: "The business confirmed an actual booking within the authorized scheduling windows that matches the requested details." });
   }
   if (type === "message" && success_when !== undefined) {
     goals.unshift({ key: "message_delivered", criterion: `Deliver the requested message: ${request.summary}` });
   }
-  for (const [i, item] of must_confirm.entries()) {
+  for (const [i, item] of confirmations.entries()) {
     const text = item.trim();
     if (text && !goals.some((goal) => goal.criterion === text && !goal.when)) {
       goals.push({ key: `must_confirm_${i + 1}`, criterion: text });
     }
   }
-  return { legacy, type, scheduling, goals };
+  return { legacy, type, scheduling, goals, confirmations };
 }
 
 export function validateGoalPlan({ goals, legacy, scheduling }, request) {

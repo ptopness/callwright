@@ -514,7 +514,7 @@ const STATUS_PHRASE = {
   info_gathered: "information gathered",
   message_left: "message left",
   partial: "partially completed",
-  voicemail: "left a voicemail",
+  voicemail: "reached voicemail",
   callback_needed: "callback needed",
   needs_follow_up: "follow-up needed",
   escalated: "escalated",

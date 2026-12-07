@@ -231,7 +231,7 @@ function scoredCall(plan, parsed, transport) {
 }
 
 export async function analyzeCall({
-  transcript, vars, plan, finalStatus, voicemail = false,
+  transcript, vars, plan, booking, finalStatus, voicemail = false,
   apiKey = process.env.OPENAI_API_KEY, model, fetchImpl = fetch,
 }) {
   const analysisModel = model || process.env.CALLWRIGHT_ANALYSIS_MODEL || "gpt-5.6-terra";
@@ -254,11 +254,12 @@ export async function analyzeCall({
       "Never infer a requested answer from the caller's request or an agent's guess. Use unverified for absent or ambiguous evidence and missed for a clearly unmet criterion. " +
       "A clear negative answer satisfies a yes/no information goal unless the criterion specifically requires a positive result. " +
       "An offer is not a confirmed booking. Message delivery requires that the requested message was actually spoken to a person or recording. " +
+      "Use the authorized ISO dates to resolve the year of confirmed booking dates when the transcript clearly matches one window. " +
       "If an answer is conditional, record the answer to the prerequisite separately. Return only the captured data each goal asks for."
     : "You analyze a completed phone call placed by an AI assistant on someone's behalf. Judge strictly from the transcript. Do not invent details.";
   const context = scored
     ? `Goal type: ${plan.type}\nGoals: ${JSON.stringify(plan.goals)}\n` +
-      (plan.scheduling ? `Authorized scheduling windows: ${vars.acceptable_windows}\n` : "") +
+      (booking ? `Authorized scheduling windows: ${JSON.stringify(booking.windows)}\nBooking details: ${JSON.stringify(booking.details)}\n` : "") +
       (voicemail ? "The provider detected that a voicemail recording began.\n" : "")
     : `Must confirm: ${vars.must_confirm}\n`;
   const res = await fetchImpl("https://api.openai.com/v1/responses", {

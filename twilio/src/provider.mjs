@@ -432,6 +432,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           transcript,
           vars: call.brief?.vars || {},
           plan: call.brief?.plan,
+          booking: call.brief?.booking,
           finalStatus: record.finalStatus,
           voicemail: Boolean(call.voicemailAt),
         });

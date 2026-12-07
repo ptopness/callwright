@@ -147,7 +147,7 @@ test("an explicit booking requires a confirmed reservation and captures confirme
     ...inquiry,
     request: { ...inquiry.request, goal_type: "booking", preferred: legacyJob.request.preferred, success_when: "Confirm a reservation for two." },
   };
-  const confirmed = [answer("booking_confirmed", null), answer("goal_1", null)];
+  const confirmed = buildBrief(job).plan.goals.map(({ key }) => answer(key, null));
   const { result, request } = await assess(job, [turn("You're booked for two at noon, reference XYZ.")], confirmed, {
     booked_date: "2026-12-06", booked_time: "12:00", confirmation_ref: "XYZ",
   });
@@ -155,10 +155,39 @@ test("an explicit booking requires a confirmed reservation and captures confirme
   assert.equal(result.custom_analysis_data.booked_time, "12:00");
   assert.equal(result.custom_analysis_data.booked_date, "2026-12-06");
   assert.equal(result.custom_analysis_data.confirmation_ref, "XYZ");
-  assert.match(request.input[1].content, /Authorized scheduling windows/);
+  assert.match(request.input[1].content, /Authorized scheduling windows: \[\{"date":"2026-12-06","earliest":"11:15","latest":"12:45"\}\]/);
   const offered = await assess(job, [turn("Noon is available, but call back to book.")], [], { follow_up: true, booked_time: "12:00" });
   assert.equal(offered.result.outcome.status, "needs_follow_up");
   assert.equal(offered.result.custom_analysis_data.booked_time, undefined);
+});
+
+test("the booking preview, prompt, and scorer share inherited profile confirmations", async () => {
+  const job = {
+    ...inquiry, call_type: "haircut",
+    scenario_details: { stylist: "Mia", service_type: "a trim" },
+    request: {
+      ...inquiry.request, goal_type: "booking", preferred: legacyJob.request.preferred,
+      summary: "Book a haircut.", opening_ask: "Can I book a haircut?",
+      success_when: "Confirm a booking at noon.",
+    },
+  };
+  const { instructions, plan } = buildBrief(job);
+  const preview = readback(job).join("\n");
+  for (const text of [preview, instructions]) {
+    assert.match(text, /the service/);
+    assert.match(text, /the requested stylist, Mia/);
+  }
+  const reported = plan.goals
+    .filter(({ criterion }) => criterion !== "the service" && !criterion.includes("Mia"))
+    .map(({ key }) => answer(key, null));
+  const { result, request } = await assess(job, [turn("You're booked at noon.")], reported);
+  assert.equal(result.outcome.status, "partial");
+  assert.match(result.custom_analysis_data.unmet_items, /the service/);
+  assert.match(result.custom_analysis_data.unmet_items, /the requested stylist, Mia/);
+  assert.match(request.input[1].content, /Booking details: \{"stylist":"Mia","service_type":"a trim"\}/);
+
+  const anyStylist = { ...job, scenario_details: { stylist: "first available" } };
+  assert.equal(buildBrief(anyStylist).plan.goals.some(({ criterion }) => /stylist/.test(criterion)), false);
 });
 
 test("legacy bookings keep the existing analysis contract", async () => {
