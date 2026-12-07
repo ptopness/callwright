@@ -51,8 +51,10 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
 
   let finishCall;
   let reportStatus;
+  const mediaSessions = new Map();
   t.mock.method(VoiceChannel.prototype, "onCallEnded", (handler) => { finishCall = handler; });
   t.mock.method(VoiceChannel.prototype, "onCallStatus", (handler) => { reportStatus = handler; });
+  t.mock.method(VoiceChannel.prototype, "getConversationSession", (id) => mediaSessions.get(id));
   const createCall = t.mock.fn(async () => ({ sid: `CAfake${createCall.mock.callCount()}` }));
   t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({ calls: { create: createCall } }));
   const dial = t.mock.method(VoiceChannel.prototype, "initiateOutboundConversation");
@@ -69,6 +71,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const [callParams] = createCall.mock.calls.at(-1).arguments;
       assert.equal(callParams.from, expected);
       assert.ok(options.sessionConfig.instructions.includes(`**${expected}**`));
+      assert.equal(provider.getLiveTranscript().call_id, call_id);
+      assert.equal(provider.getLiveTranscript(call_id).status, "ringing");
 
       if (callJob === inquiry) {
         assert.match(options.sessionConfig.instructions, /open_today: Find out whether they are open today/);
@@ -76,6 +80,30 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
         const { record } = provider.getOutcome(call_id);
         assert.equal(record.analysis.outcome.status, "no_answer");
         assert.equal(record.analysis.goals[0].status, "unverified");
+      } else if (expected === primary) {
+        const transcript = [{ role: "assistant", text: "Are you open Sunday?" }];
+        const metadata = { transcript };
+        mediaSessions.set(call_id, { metadata });
+        assert.equal(provider.getLiveTranscript(call_id).status, "connected");
+        assert.deepEqual(provider.getLiveTranscript(call_id).transcript, transcript);
+        transcript.push({ role: "user", text: "Yes." });
+        assert.equal(provider.getLiveTranscript(call_id).transcript.at(-1).text, "Yes.");
+
+        let analyzed;
+        const response = new Promise((resolve) => { analyzed = resolve; });
+        const fetchMock = t.mock.method(globalThis, "fetch", () => response);
+        const finishing = finishCall({ callSid: call_id, metadata });
+        mediaSessions.delete(call_id);
+        const wrappingUp = provider.getLiveTranscript(call_id);
+        assert.equal(wrappingUp.status, "wrapping_up");
+        assert.deepEqual(wrappingUp.transcript, transcript);
+        analyzed({ ok: true, json: async () => ({ output_text: '{"status":"completed","call_successful":true}' }) });
+        await finishing;
+        fetchMock.mock.restore();
+        const ended = provider.getLiveTranscript(call_id);
+        assert.equal(ended.status, "ended");
+        assert.deepEqual(ended.transcript, transcript);
+        assert.equal(ended.outcome.status, "completed");
       } else {
         await finishCall({ callSid: call_id });
       }

@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live transcript</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font: 14px/1.5 system-ui, sans-serif;
+      color: var(--color-text-primary, CanvasText);
+      background: var(--color-background-primary, Canvas);
+      --line: color-mix(in srgb, CanvasText 16%, transparent);
+      --muted: var(--color-text-secondary, color-mix(in srgb, CanvasText 68%, Canvas));
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { padding: 16px; }
+    header { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; justify-content: space-between; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: 16px; }
+    h2 { font-size: 14px; }
+    #status, #empty { color: var(--muted); }
+    #empty, #lines { margin: 12px 0 0; }
+    #lines { list-style: none; padding: 0; max-height: 16rem; overflow-y: auto; }
+    #lines:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+    li { padding: 7px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+    li:last-child { padding-bottom: 0; }
+    .speaker { display: block; font-size: 12px; font-weight: 650; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    #outcome { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+    dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; margin: 6px 0 0; overflow-wrap: anywhere; }
+    dt { color: var(--muted); }
+    dd { margin: 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1 id="title">Live transcript</h1>
+      <p id="status" role="status">Opening transcript</p>
+    </header>
+    <p id="empty">Waiting for speech.</p>
+    <ol id="lines" aria-label="Transcript" tabindex="0" hidden></ol>
+    <div id="announcements" class="visually-hidden" role="log" aria-label="New transcript speech" aria-live="polite" aria-relevant="additions"></div>
+    <section id="outcome" aria-labelledby="outcome-title" hidden>
+      <h2 id="outcome-title">Outcome</h2>
+      <p id="result"></p>
+      <dl id="answers"></dl>
+    </section>
+  </main>
+  <script>
+    const title = document.getElementById("title");
+    const status = document.getElementById("status");
+    const empty = document.getElementById("empty");
+    const lines = document.getElementById("lines");
+    const announcements = document.getElementById("announcements");
+    const outcome = document.getElementById("outcome");
+    const result = document.getElementById("result");
+    const answers = document.getElementById("answers");
+    const parentWindow = window.parent;
+    const pending = new Map();
+    const activeStates = new Set(["ringing", "connected", "wrapping_up"]);
+    const labels = {
+      ringing: "Ringing", connected: "Connected", wrapping_up: "Finishing analysis",
+      ended: "Call ended", no_active_call: "No active call", unknown_call_id: "Call unavailable",
+    };
+    let nextId = 1;
+    let hostOrigin = "*";
+    let connected = false;
+    let polling = false;
+    let closed = false;
+    let timer;
+    let snapshot;
+    let lastTranscript;
+    let lastTranscriptKey;
+    let lastSize;
+    let resizeObserver;
+
+    function send(message) {
+      parentWindow.postMessage({ jsonrpc: "2.0", ...message }, hostOrigin);
+    }
+
+    function request(method, params) {
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error("Host response timed out"));
+        }, 8000);
+        pending.set(id, { resolve, reject, timeout });
+        send({ id, method, params });
+      });
+    }
+
+    function label(value) {
+      const words = String(value || "").replace(/[_-]+/g, " ");
+      return words.charAt(0).toUpperCase() + words.slice(1);
+    }
+
+    function announceNewSpeech(transcript) {
+      const speech = [];
+      for (const [index, { speaker, text }] of transcript.entries()) {
+        const previous = lastTranscript[index];
+        const part = previous?.speaker === speaker && text.startsWith(previous.text)
+          ? text.slice(previous.text.length).trim()
+          : text;
+        if (part) speech.push(speaker + ": " + part);
+      }
+      if (!speech.length) return;
+      const entry = document.createElement("div");
+      entry.textContent = speech.join("\n");
+      announcements.replaceChildren(entry);
+    }
+
+    function updateTranscript(transcript, sameCall) {
+      const serialized = JSON.stringify(transcript);
+      if (sameCall && serialized === lastTranscriptKey) return;
+      if (sameCall && lastTranscript) announceNewSpeech(transcript);
+      else announcements.replaceChildren();
+      lastTranscript = transcript;
+      lastTranscriptKey = serialized;
+      const top = lines.scrollTop;
+      const follow = lines.scrollHeight - top - lines.clientHeight < 32;
+      const rows = transcript.map(({ speaker, text }) => {
+        const row = document.createElement("li");
+        const name = document.createElement("span");
+        name.className = "speaker";
+        name.textContent = speaker;
+        row.append(name, document.createTextNode(text));
+        return row;
+      });
+      lines.replaceChildren(...rows);
+      lines.hidden = !rows.length;
+      empty.hidden = Boolean(rows.length);
+      lines.scrollTop = follow ? lines.scrollHeight : top;
+    }
+
+    function updateOutcome(data) {
+      outcome.hidden = data.status !== "ended";
+      if (outcome.hidden) return;
+      result.textContent = label(data.outcome?.status) || "No outcome available";
+      const entries = [];
+      for (const goal of data.goals || []) {
+        if (goal.value == null || (Array.isArray(goal.value) && !goal.value.length)) continue;
+        const term = document.createElement("dt");
+        const value = document.createElement("dd");
+        term.textContent = label(goal.key);
+        const captured = Array.isArray(goal.value) ? goal.value.join(", ") : (goal.value === true ? "Yes" : "No");
+        value.textContent = goal.status === "unverified" ? captured + " (incomplete)" : captured;
+        entries.push(term, value);
+      }
+      answers.replaceChildren(...entries);
+      answers.hidden = !entries.length;
+    }
+
+    function render(data) {
+      if (!data?.status || closed) return;
+      const sameCall = Boolean(data.call_id && data.call_id === snapshot?.call_id);
+      snapshot = data;
+      title.textContent = data.party ? "Live transcript · " + data.party : "Live transcript";
+      status.textContent = labels[data.status] || "Call status unavailable";
+      empty.textContent = data.status === "ended" ? "No speech was captured." :
+        activeStates.has(data.status) ? "Waiting for speech." : "There’s no transcript to display.";
+      updateTranscript(data.transcript || [], sameCall);
+      updateOutcome(data);
+      schedule();
+    }
+
+    function schedule() {
+      clearTimeout(timer);
+      if (connected && !polling && !closed && snapshot?.call_id && activeStates.has(snapshot.status)) {
+        timer = setTimeout(refresh, 2000);
+      }
+    }
+
+    async function refresh() {
+      polling = true;
+      try {
+        const response = await request("tools/call", {
+          name: "get_live_transcript", arguments: { call_id: snapshot.call_id },
+        });
+        if (response.isError || !response.structuredContent) throw new Error("Transcript unavailable");
+        render(response.structuredContent);
+      } catch {
+        if (!closed) status.textContent = "Reconnecting to transcript";
+      } finally {
+        polling = false;
+        schedule();
+      }
+    }
+
+    function stop() {
+      closed = true;
+      clearTimeout(timer);
+      resizeObserver?.disconnect();
+      for (const { reject, timeout } of pending.values()) {
+        clearTimeout(timeout);
+        reject(new Error("Transcript view closed"));
+      }
+      pending.clear();
+    }
+
+    function applyTheme(context) {
+      if (context?.theme === "light" || context?.theme === "dark") document.documentElement.style.colorScheme = context.theme;
+      for (const name of ["--color-background-primary", "--color-text-primary", "--color-text-secondary"]) {
+        const value = context?.styles?.variables?.[name];
+        if (value) document.documentElement.style.setProperty(name, value);
+      }
+    }
+
+    window.addEventListener("message", (event) => {
+      if (event.source !== parentWindow || (hostOrigin !== "*" && event.origin !== hostOrigin)) return;
+      const message = event.data;
+      if (message?.jsonrpc !== "2.0" || closed) return;
+      if (pending.has(message.id) && (Object.hasOwn(message, "result") || message.error)) {
+        if (!connected && event.origin && event.origin !== "null") hostOrigin = event.origin;
+        const { resolve, reject, timeout } = pending.get(message.id);
+        clearTimeout(timeout);
+        pending.delete(message.id);
+        if (message.error) reject(new Error("Host request failed"));
+        else resolve(message.result);
+      } else if (message.method === "ui/notifications/tool-result") {
+        render(message.params?.structuredContent);
+      } else if (message.method === "ui/notifications/host-context-changed") {
+        applyTheme(message.params);
+      } else if (message.method === "ui/resource-teardown") {
+        send({ id: message.id, result: {} });
+        stop();
+      } else if (message.method === "ui/notifications/tool-cancelled") {
+        status.textContent = "Transcript watch canceled";
+        stop();
+      }
+    });
+    window.addEventListener("pagehide", stop);
+
+    request("ui/initialize", {
+      protocolVersion: "2026-01-26",
+      appInfo: { name: "Callwright live transcript", version: "1.0.0" },
+      appCapabilities: { availableDisplayModes: ["inline"] },
+    }).then(({ hostContext }) => {
+      if (closed) return;
+      connected = true;
+      applyTheme(hostContext);
+      send({ method: "ui/notifications/initialized" });
+      resizeObserver = new ResizeObserver(() => {
+        const size = { width: document.documentElement.clientWidth, height: document.body.scrollHeight };
+        const key = size.width + ":" + size.height;
+        if (key === lastSize) return;
+        lastSize = key;
+        send({ method: "ui/notifications/size-changed", params: size });
+      });
+      resizeObserver.observe(document.body);
+      schedule();
+    }).catch(() => {
+      if (!closed) status.textContent = "Live card unavailable. Ask your agent for the transcript.";
+    });
+  </script>
+</body>
+</html>

@@ -390,6 +390,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   async function finishCall(call, transcript, gptLiveSessionId) {
     if (call.finished) return;
     call.finished = true;
+    // The media session can disappear before post-call analysis is saved.
+    call.finalTranscript = transcript;
+    pendingBySid.set(call.callSid, call);
     const record = {
       callSid: call.callSid,
       direction: call.direction,
@@ -521,6 +524,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
   });
 
+  function liveCall(callId) {
+    return (active && active.callSid === callId) ? active : pendingBySid.get(callId);
+  }
+
   return {
     capabilities: CAPABILITIES,
     fastify: server.fastify,
@@ -566,9 +573,34 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     getOutcome(callId) {
       const r = getCall(callId);
       if (r) return { ready: true, record: r };
-      const live = (active && active.callSid === callId) ? active : pendingBySid.get(callId);
+      const live = liveCall(callId);
       if (live) return { ready: false, status: live.ended ? "analyzing" : "in_progress" };
       return { ready: false, status: "unknown_call_id" };
+    },
+
+    getLiveTranscript(callId = active?.callSid) {
+      if (!callId) return { status: "no_active_call" };
+      const live = liveCall(callId);
+      if (live) {
+        const session = voiceChannel.getConversationSession(callId);
+        return {
+          call_id: callId,
+          status: live.ended || live.finished ? "wrapping_up" : live.connected || session ? "connected" : "ringing",
+          party: live.job?.business_name || "Caller",
+          transcript: live.finalTranscript ?? session?.metadata?.transcript ?? [],
+        };
+      }
+      const record = getCall(callId);
+      if (!record) return { call_id: callId, status: "unknown_call_id" };
+      return {
+        call_id: callId,
+        status: "ended",
+        party: record.job?.business_name || "Caller",
+        transcript: record.transcript || [],
+        final_status: record.finalStatus,
+        outcome: record.analysis?.outcome ?? null,
+        goals: record.analysis?.goals,
+      };
     },
   };
 }

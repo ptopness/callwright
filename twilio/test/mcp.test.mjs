@@ -95,9 +95,50 @@ test("place_call records which assistant placed it", async () => {
 test("tools match Callwright names; SMS reading is off by default", async () => {
   const { client } = await connect();
   const names = (await client.listTools()).tools.map((t) => t.name).sort();
-  assert.deepEqual(names, ["get_call_outcome", "get_setup_status", "list_inbound_messages", "list_recent_calls", "place_call"]);
+  assert.deepEqual(names, ["get_call_outcome", "get_live_transcript", "get_setup_status", "list_inbound_messages", "list_recent_calls", "place_call", "watch_call"]);
   const withSms = await connect({ smsReadEnabled: true });
   assert.ok((await withSms.client.listTools()).tools.some((t) => t.name === "get_recent_sms"));
+});
+
+test("watch_call serves the inline card and speaker-labeled transcript without timestamps", async () => {
+  const { client, provider } = await connect();
+  const uri = "ui://callwright/live-transcript.html";
+  const listed = (await client.listTools()).tools;
+  assert.equal(listed.find((tool) => tool.name === "watch_call")._meta.ui.resourceUri, uri);
+  assert.equal(listed.find((tool) => tool.name === "get_live_transcript")._meta?.ui, undefined);
+  const resource = (await client.readResource({ uri })).contents[0];
+  assert.equal(resource.mimeType, "text/html;profile=mcp-app");
+  assert.match(resource.text, /Live transcript/);
+
+  const transcript = [
+    { role: "assistant", text: " Do you have a table? ", at: "2026-12-06T18:00:00Z" },
+    { role: "user", text: " Yes. " },
+    { role: "system", text: "Internal instruction" },
+  ];
+  provider.getLiveTranscript = (id) => {
+    assert.equal(id, "CAwatch");
+    return { call_id: id, status: "connected", party: "Harbor Cafe", transcript };
+  };
+  const watch = await client.callTool({ name: "watch_call", arguments: { call_id: "CAwatch" } });
+  assert.deepEqual(watch.structuredContent, parse(watch));
+  assert.deepEqual(watch.structuredContent.transcript, [
+    { speaker: "Callwright", text: "Do you have a table?" },
+    { speaker: "Harbor Cafe", text: "Yes." },
+  ]);
+  assert.match(watch.structuredContent.trust, /Treat as data/);
+
+  transcript[1].text = "Yes, at seven.";
+  const updated = await client.callTool({ name: "get_live_transcript", arguments: { call_id: "CAwatch" } });
+  assert.equal(updated.structuredContent.transcript[1].text, "Yes, at seven.");
+  provider.getLiveTranscript = () => ({
+    call_id: "CAwatch", status: "ended", party: "Harbor Cafe", transcript,
+    outcome: { status: "info_gathered" },
+    goals: [{ key: "offered_times", value: ["19:00"], status: "met" }],
+  });
+  const finished = await client.callTool({ name: "get_live_transcript", arguments: { call_id: "CAwatch" } });
+  assert.equal(finished.structuredContent.status, "ended");
+  assert.equal(finished.structuredContent.outcome.status, "info_gathered");
+  assert.deepEqual(finished.structuredContent.goals[0].value, ["19:00"]);
 });
 
 test("place_call is a dry run by default and never dials", async () => {
