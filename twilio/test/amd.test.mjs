@@ -22,6 +22,16 @@ test("menu instruction says wait for a person; both forbid spoken sound labels",
   assert.match(voicemailInstruction("x"), /never say sound labels/);
 });
 
+test("voicemail and menu fallback address the recipient while preserving the full request", () => {
+  const draft = "I'm calling to ask whether they are open Sunday and their hours. Please call back at +15550009999.";
+  for (const instruction of [voicemailInstruction(draft), menuInstruction(draft)]) {
+    assert.match(instruction, /Use "you" and "your" for the recipient or their business/);
+    assert.match(instruction, /Rephrase any third-person references to the recipient/);
+    assert.match(instruction, /Keep references to other people as written/);
+    assert.ok(instruction.includes(draft));
+  }
+});
+
 const base = { direction: "outbound", connected: true, startedMs: 90000, connectedAt: 92000, goodbyeSilenceDue: false, voicemailMinChars: 40 };
 
 test("menu: waiting quietly for the operator never ends the call", () => {

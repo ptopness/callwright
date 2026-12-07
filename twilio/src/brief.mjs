@@ -291,16 +291,15 @@ export function validate(job, { lang = "en" } = {}) {
 
 function callTemplate(lang, plan) {
   const template = applyOpening(loadPromptTemplate(lang));
-  if (plan.scheduling) return template;
-  const unscheduled = template
+  const prompt = plan.scheduling ? template : template
     .replace(/^- Preferred: .*\n/m, "")
     .replace(/^- Do NOT state the preferred date\/time[^\n]*\n(?: {2}[^\n]*\n)*/m, "")
     .replace(/## Flexibility — your negotiation ladder[\s\S]*?(?=\n## )/, "## Scope\nGather the requested answers or deliver the requested message. Do not book, change, or cancel an appointment or make any commitment.\n")
     .replace(/## Before ending — confirm ONCE[\s\S]*?(?=\n## )/, "## Before ending\nOnce the applicable goals are answered, thank them and wrap up. If the business gives you a reference number, say it back only once.\n")
     .replace("NEVER accept terms beyond the goal and acceptable windows above.", "NEVER accept terms on this call.");
-  if (plan.type !== "message") return unscheduled;
-  return unscheduled.replace(/## Voicemail\n[\s\S]*?(?=\n## )/,
-    `## Voicemail\nWhen you are sure the recording has started, follow this instruction.\n${voicemailInstruction("{{voicemail_message}}", { deliver: true })}\n`);
+  const voicemail = voicemailInstruction("{{voicemail_message}}", { deliver: plan.type === "message" });
+  return prompt.replace(/## Voicemail\n[\s\S]*?(?=\n## )/,
+    `## Voicemail\nWhen you are sure the recording has started, follow this instruction.\n${voicemail}\n`);
 }
 
 export function buildBrief(job, { lang = "en", now = new Date(), speak = null } = {}) {

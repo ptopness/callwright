@@ -15,13 +15,15 @@ export function classifyAmd(answeredBy) {
 }
 
 const NO_SOUND_LABELS = "Speak only words: never say sound labels such as \"[beep]\" or \"[click]\".";
+const ADDRESS_RECIPIENT = "Speak directly to the recipient. Use \"you\" and \"your\" for the recipient or their business. " +
+  "Rephrase any third-person references to the recipient. Keep references to other people as written.";
 
 function leaveMessage(message, deliver) {
   if (deliver) {
     return `Disclose that you're an AI assistant and say the actual message requested here: "${message}". ` +
-      "Deliver the message directly, without adding private details or just describing why you're calling. Speak once, then stop.";
+      `${ADDRESS_RECIPIENT} Deliver the message itself, without adding private details. Speak once, then stop.`;
   }
-  return `Leave this message once, clearly, then stop talking: "${message}"`;
+  return `Leave one clear message, then stop talking. ${ADDRESS_RECIPIENT} Keep the full purpose, AI disclosure, and any callback details in this draft: "${message}"`;
 }
 
 export function voicemailInstruction(message, { deliver = false } = {}) {
