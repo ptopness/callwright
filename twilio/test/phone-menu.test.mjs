@@ -55,7 +55,7 @@ test("ignores unrelated, qualified, negated and ambiguous choices", () => {
 });
 
 test("Fireline's repeated greeting and extension notice do not block its approved menu option", () => {
-  const intro = "Thank you for calling Encore Fire Protection. We appreciate your patience. Please listen closely as our menu options have changed.";
+  const intro = "Thank you for calling Encore Fire Protection. We appreciate your patience. Our team is currently assisting other customers, but your call is important to us. Please listen closely as our menu options have changed.";
   const notice = "If you know your party's extension, you may dial it at any time.";
   const options = "For existing customers, press one. For new customers, press two";
   const menu = `${intro} ${notice} ${options} ${intro} ${notice} ${options}.`;
@@ -63,6 +63,8 @@ test("Fireline's repeated greeting and extension notice do not block its approve
   assert.equal(findMenuDigit(menu, "office hours"), null);
   assert.equal(findMenuDigit(`${menu} This option is for emergencies only.`, "existing customers"), null);
   assert.equal(findMenuDigit(menu.replaceAll(notice, "If you know your party's extension, this option is for emergencies only."), "existing customers"), null);
+  const conflict = "For office hours, press one and then three. For office hours, press two.";
+  assert.equal(findMenuDigit(`${conflict} ${conflict}`, "office hours"), null);
 });
 
 test("an explicit transfer starts a new menu without relaxing restrictions in that menu", () => {

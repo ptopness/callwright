@@ -6,6 +6,8 @@ const KEY_FIRST = new RegExp(`^press\\s+${KEY}\\s+(?:for|to)\\s+${LABEL}$`, "i")
 const SELECTION_CUE = /^(?:please\s+)?(?:(?:make|enter)\s+your\s+selection|select\s+an\s+option)(?:\s+now)?$/i;
 const EXTENSION_NOTICE = /^if you know your party['’]s extension,? you may dial it at any time$/i;
 const TRANSFER_NOTICE = /(?:^|[.!?]\s*)(?:let me transfer you|please hold while i transfer (?:you|your call)|i['’]m transferring you now)[.!?]/gi;
+const NEUTRAL_INTRO = /^(?:thank you for calling [a-z0-9 ]+|we appreciate your patience|our team is currently assisting other customers,? but your call is important to us|please listen closely as our menu options have changed)$/i;
+const KEYPAD_INSTRUCTION = /\b(?:press|dial|enter|select|choose|keypad|extension)\b/i;
 const RESTRICTION = /\b(?:not|never|only|unless|except|otherwise|cannot|need to|must|if|eligible|eligibility)\b|\b(?:don['’]t|can['’]t)\b/i;
 // Published automated DTMF echo line. Ordinary destinations keep AI disclosure.
 export const KEYPAD_TEST_NUMBER = "+15403053020";
@@ -75,9 +77,10 @@ export function findMenuDigit(text, option) {
     if (choices.some((choice) => !choice)) {
       // A repeating preamble is expected on menu loops. New unparsed language
       // after a match may qualify or retract the choice.
+      if (KEYPAD_INSTRUCTION.test(sentence)) return null;
       const line = normalizeLabel(sentence);
-      if (!announced) preamble.add(line);
-      else if (!preamble.has(line)) return null;
+      if (announced && !preamble.has(line)) return null;
+      if (!announced && NEUTRAL_INTRO.test(line)) preamble.add(line);
       continue;
     }
     const matching = choices.filter(({ label }) => normalizeLabel(label) === approved);
