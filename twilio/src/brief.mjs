@@ -272,14 +272,17 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.C
           ? `Disclosure:  "I'm an AI assistant" up front, question last; enforced if someone talks over it`
           : "Disclosure:  original prompt wording; enforced if someone talks over it",
       ])
-      .concat(`Phone menus: ${keypadReadback(job)}`);
+      .concat(`Phone menus: ${keypadReadback(job, listenOnly)}`);
   });
 }
 
-function keypadReadback(job) {
+function keypadReadback(job, listenOnly) {
   const route = phoneKeypadRoute(job);
   if (route?.option) return `press the key announced for "${route.option}" once`;
-  if (route?.prompt) return `press ${route.digit} once after hearing "${route.prompt}" and waiting four seconds`;
+  if (route?.prompt) {
+    const wait = listenOnly ? "waiting four seconds after the rest of the announcement" : "waiting four seconds";
+    return `press ${route.digit} once after hearing "${route.prompt}" and ${wait}`;
+  }
   return "no keypad option approved";
 }
 

@@ -7,6 +7,7 @@ const SELECTION_CUE = /^(?:please\s+)?(?:(?:make|enter)\s+your\s+selection|selec
 const RESTRICTION = /\b(?:not|never|only|unless|except|otherwise|cannot|need to|must|if|eligible|eligibility)\b|\b(?:don['’]t|can['’]t)\b/i;
 // Published automated DTMF echo line. Ordinary destinations keep AI disclosure.
 export const KEYPAD_TEST_NUMBER = "+15403053020";
+const ECHO_LINE_END = /(?:^|[.!?]\s*)press the (?:hash|pound) key to end the call[.!?]?$/i;
 
 export function phoneKeypadRoute(job) {
   const { phone_menu_option: option, phone_keypad_prompt: prompt, phone_keypad_digit: digit } = job.scenario_details ?? {};
@@ -22,8 +23,9 @@ export function validKeypadPrompt(prompt, digit) {
     typeof digit === "string" && digit.length === 1 && /[0-9*#]/.test(digit);
 }
 
-export function findPromptDigit(text, prompt, digit) {
+export function findPromptDigit(text, prompt, digit, { waitForEchoLineEnd = false } = {}) {
   if (!validKeypadPrompt(prompt, digit) || RESTRICTION.test(text)) return null;
+  if (waitForEchoLineEnd && !ECHO_LINE_END.test(text.trim())) return null;
   for (const [, sentence] of text.matchAll(/([^.!?]+)[.!?]/g)) {
     if (normalizeLabel(sentence.trim()) === normalizeLabel(prompt)) return digit;
   }

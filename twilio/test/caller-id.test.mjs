@@ -198,6 +198,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.equal(sent.mock.callCount(), 2);
       await voice.dispatchModelEvent(echoId, echoSession, { type: "session.input_transcript.delta", delta: " back." });
       assert.deepEqual(echoSession.metadata.transcript, [{ role: "user", text: `${prompt}.` }]);
+      assert.equal(sent.mock.callCount(), 2);
+      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.input_transcript.delta", delta: " Press the star key to hear this menu again. Press the hash key to end the call" });
       assert.deepEqual(frames[2], {
         event: "dtmf", streamSid: "MZecho", dtmf: { digits: "WWWW1" },
       });
