@@ -15,6 +15,7 @@ import { checkDial, dialPolicy } from "./guard.mjs";
 import { listCalls, listSms, listCallbacksFor, listTextsFor, maskNumber, extractCode } from "./store.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import { resolveCallerId } from "./caller-id.mjs";
+import { queuedKeypadTones } from "./phone-menu.mjs";
 import { formatStoredGoal, goalRequestFields } from "./goals.mjs";
 import { SMS_PROGRAM_NAME, SMS_REPLY_WINDOW_HOURS_DEFAULT, outboundSmsStatus, planCallNotify, sendOutboundSms } from "./outbound-sms.mjs";
 
@@ -116,7 +117,7 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
       : undefined,
     reply_latency_ms: r.latency?.replies ? { median: r.latency.medianMs, p90: r.latency.p90Ms } : null,
     transcript: r.transcript,
-    keypad_tones_queued: r.events?.filter(({ evt }) => evt === "phone_menu.tone_queued").length ?? 0,
+    keypad_tones_queued: queuedKeypadTones(r.events),
   };
 }
 
@@ -234,7 +235,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           acceptable_windows: z.array(z.object({ date: z.string(), earliest: z.string(), latest: z.string() })).optional(),
         }),
         scenario_details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional()
-          .describe("Optional scenario details. Set phone_menu_option to one user-approved menu label, such as office hours. If omitted, no keypad tones are sent."),
+          .describe("Set phone_menu_option to one approved menu label, or phone_keypad_prompt to an approved exact 'press any key' prompt together with one phone_keypad_digit. Without either approval no keypad tones are sent."),
         preferences: z.array(z.string()).optional(),
         constraints: z.array(z.string()).optional(),
         must_confirm: z.array(z.string()).optional(),

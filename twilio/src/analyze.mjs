@@ -236,7 +236,7 @@ function scoredCall(plan, parsed, transport) {
 }
 
 export async function analyzeCall({
-  transcript, vars, plan, booking, finalStatus, voicemail = false,
+  transcript, vars, plan, booking, finalStatus, voicemail = false, keypadTones,
   apiKey = process.env.OPENAI_API_KEY, model, fetchImpl = fetch,
 }) {
   const analysisModel = model || process.env.CALLWRIGHT_ANALYSIS_MODEL || "gpt-5.6-terra";
@@ -289,6 +289,7 @@ export async function analyzeCall({
           role: "user",
           content:
             `Business: ${vars.business_name}\nObjective: ${vars.objective}\n${context}\n` +
+            (keypadTones === undefined ? "" : `Telephony log: ${keypadTones} keypad tone(s) queued. A spoken digit is speech. Report a keypress only when the log shows a queued tone, and report acceptance only if the phone system responds to it.\n`) +
             `Transcript:\n${text}`,
         },
       ],

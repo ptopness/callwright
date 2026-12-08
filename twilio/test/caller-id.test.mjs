@@ -163,6 +163,18 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       await hear(" Press 2 for office hours.");
       assert.equal(sent.mock.callCount(), 1);
       assert.equal(provider.getOutcome(call_id).record.events.filter(({ evt }) => evt === "phone_menu.tone_queued").length, 1);
+
+      const prompt = "Press any key on your keypad and you will hear it played back";
+      const echoJob = { ...job, scenario_details: { phone_keypad_prompt: prompt, phone_keypad_digit: "1" } };
+      const { call_id: echoId } = await provider.placeCall({ job: echoJob, dialTo: job.target.phone_number });
+      const echoSession = { metadata: { streamSid: "MZecho" } };
+      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.input_transcript.delta", delta: prompt });
+      assert.equal(sent.mock.callCount(), 1);
+      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.input_transcript.delta", delta: "." });
+      assert.deepEqual(JSON.parse(sent.mock.calls[1].arguments[0]), {
+        event: "dtmf", streamSid: "MZecho", dtmf: { digits: "1" },
+      });
+      await finishCall({ callSid: echoId });
     } finally {
       await provider.fastify.close();
     }

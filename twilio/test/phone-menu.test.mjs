@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findMenuDigit } from "../src/phone-menu.mjs";
+import { findMenuDigit, findPromptDigit, queuedKeypadTones } from "../src/phone-menu.mjs";
 
 test("recognizes an exact menu option in either announcement order", () => {
   assert.equal(findMenuDigit("For office hours, press two. For billing, press 3. Please make your selection.", "office hours"), "2");
@@ -9,6 +9,24 @@ test("recognizes an exact menu option in either announcement order", () => {
   assert.equal(findMenuDigit("Press 3 for a DTMF echo test. Enter your selection now.", "DTMF echo test"), "3");
   assert.equal(findMenuDigit("For lost or stolen cards, press one. Please select an option.", "lost or stolen cards"), "1");
   assert.equal(findMenuDigit("Press 1 for lost or stolen cards. Please select an option.", "lost or stolen cards"), "1");
+});
+
+test("an approved echo-test key is sent only after the complete exact prompt", () => {
+  const prompt = "Press any key on your keypad and you will hear it played back";
+  assert.equal(findPromptDigit(`You are now entering the DTMF echo test. ${prompt}.`, prompt, "1"), "1");
+  assert.equal(findPromptDigit(prompt, prompt, "1"), null);
+  assert.equal(findPromptDigit(`${prompt} for emergency dispatch.`, prompt, "1"), null);
+  assert.equal(findPromptDigit(`Do not press a key. ${prompt}.`, prompt, "1"), null);
+  assert.equal(findPromptDigit(`${prompt}.`, prompt, "123"), null);
+});
+
+test("counts queued keypad sends in both current and historical records", () => {
+  assert.equal(queuedKeypadTones([
+    { evt: "tool.press_digit", sent: false },
+    { evt: "tool.press_digit", queued: true },
+    { evt: "phone_menu.tone_queued" },
+    { evt: "phone_menu.tone_failed" },
+  ]), 2);
 });
 
 test("ignores unrelated, qualified, negated and ambiguous choices", () => {
