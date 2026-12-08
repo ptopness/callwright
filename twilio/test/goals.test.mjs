@@ -38,6 +38,27 @@ async function assess(job, transcript, goals, extra = {}) {
   return { result, request };
 }
 
+test("analysis distinguishes spoken digits from keypad tones recorded by the provider", async () => {
+  const brief = buildBrief(legacyJob);
+  const messages = new Map();
+  for (const keypadTones of [undefined, 0, 1]) {
+    await analyzeCall({
+      ...brief, keypadTones, transcript: [{ role: "assistant", text: "One." }], apiKey: "test-placeholder",
+      fetchImpl: async (_url, options) => {
+        const { input } = JSON.parse(options.body);
+        messages.set(keypadTones, input[1].content);
+        return { ok: true, json: async () => ({ output_text: '{"status":"failed","call_successful":false}' }) };
+      },
+    });
+  }
+  assert.doesNotMatch(messages.get(undefined), /Telephony log/);
+  for (const count of [0, 1]) {
+    const guidance = `Telephony log: ${count} keypad tone(s) queued. A spoken digit is speech. Report a keypress only when the log shows a queued tone, and report acceptance only if the phone system responds to it.\n`;
+    assert.equal(messages.get(count).includes(guidance), true);
+    assert.equal(messages.get(count).replace(guidance, ""), messages.get(undefined));
+  }
+});
+
 test("only Twilio's booking jobs require preferred scheduling details", () => {
   assert.equal(validate(inquiry).ok, true);
   assert.equal(dispatch.validateJob(inquiry).ok, false);
