@@ -37,9 +37,16 @@ export function findMenuDigit(text, option) {
   let ready = false;
   for (const [, fragment] of announcement.matchAll(/([^.!?]+)[.!?]/g)) {
     const sentence = fragment.trim();
-    if (announced && SELECTION_CUE.test(sentence)) ready = true;
+    if (SELECTION_CUE.test(sentence)) {
+      if (announced) ready = true;
+      continue;
+    }
     const choices = sentence.split(/,?\s+or\s+(?=(?:press|for)\s)/i).map(menuChoice);
-    if (choices.some((choice) => !choice)) continue;
+    if (choices.some((choice) => !choice)) {
+      // Unparsed language after an option may qualify or retract that option.
+      if (announced) return null;
+      continue;
+    }
     const matching = choices.filter(({ label }) => normalizeLabel(label) === approved);
     if (!matching.length) continue;
     announced++;
