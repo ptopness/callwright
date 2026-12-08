@@ -14,8 +14,9 @@ test("only a beep or silence after the greeting counts as voicemail", () => {
   assert.equal(classifyAmd(undefined), "unknown");
 });
 
-test("menu instruction says wait for a person; both forbid spoken sound labels", () => {
+test("menu instruction prefers keypad navigation when possible; both forbid spoken sound labels", () => {
   const m = menuInstruction("Please call back.");
+  assert.match(m, /Use press_digit for the key that matches the call's task, then wait for the next prompt/);
   assert.match(m, /stay quiet and wait on the line for a person/);
   assert.match(m, /Only if you hear a beep or it asks you to leave a message/);
   assert.match(m, /never say sound labels/);

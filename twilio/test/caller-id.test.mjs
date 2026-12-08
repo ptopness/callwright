@@ -51,8 +51,12 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
 
   let finishCall;
   let reportStatus;
+  let channel;
   const mediaSessions = new Map();
-  t.mock.method(VoiceChannel.prototype, "onCallEnded", (handler) => { finishCall = handler; });
+  t.mock.method(VoiceChannel.prototype, "onCallEnded", function (handler) {
+    channel = this;
+    finishCall = handler;
+  });
   t.mock.method(VoiceChannel.prototype, "onCallStatus", (handler) => { reportStatus = handler; });
   t.mock.method(VoiceChannel.prototype, "getConversationSession", (id) => mediaSessions.get(id));
   const createCall = t.mock.fn(async () => ({ sid: `CAfake${createCall.mock.callCount()}` }));
@@ -112,4 +116,47 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       await provider.fastify.close();
     }
   }
+
+  await t.test("press_digit queues a DTMF frame on its own active outbound stream", async (st) => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
+      const voice = channel.provider;
+      const sent = st.mock.fn((_payload, callback) => callback());
+      const socket = { OPEN: 1, readyState: 1, send: sent };
+      st.mock.method(voice, "getWebSocket", () => socket);
+      const responses = st.mock.method(voice, "modelSend", () => {});
+      const session = { metadata: { streamSid: "MZfixture" } };
+      const press = async (digit, id = call_id) => {
+        await voice.dispatchModelEvent(id, session, {
+          type: "response.event",
+          event: { type: "response.output_item.done", item: {
+            type: "function_call", name: "press_digit", status: "completed",
+            call_id: "fc_fixture", arguments: JSON.stringify({ digit }),
+          } },
+        });
+        return JSON.parse(responses.mock.calls.at(-2).arguments[1].item.output);
+      };
+
+      assert.equal(provider.capabilities.dtmf, true);
+      assert.deepEqual(await press("2"), { ok: true, queued: true });
+      assert.deepEqual(JSON.parse(sent.mock.calls[0].arguments[0]), {
+        event: "dtmf", streamSid: "MZfixture", dtmf: { digits: "2" },
+      });
+      for (const invalid of ["23", "2\n", 2, "A"]) {
+        assert.match((await press(invalid)).error, /Choose one keypad digit/);
+      }
+      assert.match((await press("#", "CAstale")).error, /No active outbound/);
+      socket.readyState = 3;
+      assert.match((await press("*")).error, /media stream is unavailable/);
+      assert.equal(sent.mock.callCount(), 1);
+      socket.readyState = 1;
+      socket.send = (_payload, callback) => callback(new Error("Socket closed during send"));
+      assert.match((await press("#")).error, /Could not send/);
+      await finishCall({ callSid: call_id });
+      assert.match((await press("0")).error, /No active outbound/);
+    } finally {
+      await provider.fastify.close();
+    }
+  });
 });

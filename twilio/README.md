@@ -7,7 +7,7 @@ and exposes them to any MCP client (Claude, ChatGPT, Grok, etc.). It started as 
 are in [`docs/gpt-live-spike-findings.md`](../docs/gpt-live-spike-findings.md).
 
 > The Retell server (`callwright-retell`, `server.js` at the repo root) remains a supported
-> alternative. Use it when you need phone menus (keypad tones), Japanese or other added languages,
+> alternative. Use it when you need Japanese or other added languages,
 > or many calls at once. Read **Limits** below.
 
 ## What it does
@@ -26,8 +26,8 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
 
 ## Limits (read these)
 
-- **No keypad tones.** The agent can't press digits, so phone menus ("press 2 for…") fail. A known gap
-  of Twilio Media Streams with GPT-Live. Use the Retell server for those calls.
+- **Outbound phone menus.** The voice agent can send `0`–`9`, `*`, and `#` one at a time through
+  [Twilio Media Streams](https://www.twilio.com/docs/voice/media-streams/websocket-messages#send-a-dtmf-message).
 - **One call at a time.**
 - **English only** so far (German is experimental). Japanese is untested; the Retell server handles it.
 - **Outbound texts are off** until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`, a Messaging Service SID, and a recipient allowlist are all set. The A2P 10DLC campaign also has to be approved by the carrier before a real send succeeds.

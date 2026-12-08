@@ -3,8 +3,8 @@
 > **Decision (2026-12-01): GPT-Live + Twilio is the default; Retell is a supported alternative.**
 > After the [GPT-Live spike](../docs/gpt-live-spike-findings.md) (issue #2), the GPT-Live + Twilio
 > server (`twilio/`, the `callwright` command) became the default in v2.0.0. The Retell server
-> (`server.js`, `callwright-retell`) stays supported for what GPT-Live lacks today: keypad tones
-> for phone menus, Japanese and runtime-added languages, profile learning, retries and concurrent
+> (`server.js`, `callwright-retell`) stays supported for Japanese and runtime-added languages,
+> profile learning, retries and concurrent
 > calls.
 >
 > The two still run as **separate servers** sharing the brain (job schema, `composeCall()`,
