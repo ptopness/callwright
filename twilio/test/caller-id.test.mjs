@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { TACConfig, VoiceChannel } from "twilio-agent-connect";
 import { callerIdConfig } from "../src/caller-id.mjs";
+import { KEYPAD_TEST_NUMBER } from "../src/phone-menu.mjs";
 
 const primary = "+15550009999";
 const tollFree = "+18005550199";
@@ -136,6 +137,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: sent });
       st.mock.method(voice, "getWebSocket", () => socket);
       const session = { metadata: { streamSid: "MZfixture" } };
+      await voice.dispatchModelEvent(call_id, session, { type: "session.started" });
       const hear = async (delta, id = call_id) => {
         await voice.dispatchModelEvent(id, id === call_id ? session : { metadata: {} }, {
           type: "session.input_transcript.delta", delta,
@@ -184,11 +186,13 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
 
       const prompt = "Press any key on your keypad and you will hear it played back";
       const echoJob = { ...job, scenario_details: { phone_keypad_prompt: prompt, phone_keypad_digit: "1" } };
-      const { call_id: echoId } = await provider.placeCall({ job: echoJob, dialTo: job.target.phone_number });
+      const { call_id: echoId } = await provider.placeCall({ job: echoJob, dialTo: KEYPAD_TEST_NUMBER });
       const echoSession = { metadata: { streamSid: "MZecho" } };
       await voice.dispatchModelEvent(echoId, echoSession, { type: "session.started" });
       assert.equal(dial.mock.calls.at(-1).arguments[0].sessionConfig.delegation.responses.tool_choice, "none");
       await voice.dispatchModelEvent(echoId, echoSession, { type: "session.input_transcript.delta", delta: prompt.replace(/ back$/, "") });
+      await reportAmd({ callSid: echoId, answeredBy: "machine_end_silence", isMachine: true });
+      assert.equal(endCall.mock.callCount(), 0);
       await voice.dispatchModelEvent(echoId, echoSession, { type: "session.output_transcript.delta", delta: "One." });
       await voice.dispatchModelEvent(echoId, echoSession, { type: "session.output_audio.delta", delta: "AAAAAA==" });
       assert.equal(sent.mock.callCount(), 2);
@@ -212,7 +216,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
         [20000, 50000, "hangup.max_duration"],
       ]) {
         const before = endCall.mock.callCount();
-        const { call_id } = await provider.placeCall({ job: echoJob, dialTo: job.target.phone_number });
+        const { call_id } = await provider.placeCall({ job: echoJob, dialTo: KEYPAD_TEST_NUMBER });
         t.mock.timers.tick(answerDelay);
         await voice.dispatchModelEvent(call_id, { metadata: {} }, { type: "session.started" });
         t.mock.timers.tick(connectedTime - 1);
@@ -222,6 +226,9 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
         await finishCall({ callSid: call_id });
         assert.ok(provider.getOutcome(call_id).record.events.some(({ evt }) => evt === reason));
       }
+      const { call_id: regularId } = await provider.placeCall({ job: echoJob, dialTo: job.target.phone_number });
+      assert.equal(dial.mock.calls.at(-1).arguments[0].sessionConfig.delegation.responses.tool_choice, "auto");
+      await finishCall({ callSid: regularId });
     } finally {
       await provider.fastify.close();
     }

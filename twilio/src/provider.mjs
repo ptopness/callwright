@@ -37,7 +37,7 @@ import {
   DEFAULT_LIMITS,
 } from "./endrules.mjs";
 import { classifyAmd, voicemailInstruction, menuInstruction } from "./amd.mjs";
-import { findMenuDigit, findPromptDigit, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
+import { KEYPAD_TEST_NUMBER, findMenuDigit, findPromptDigit, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
 
 const HANGUP_DELAY_MS = Number(process.env.CALLWRIGHT_HANGUP_DELAY_MS || 2500);
@@ -91,7 +91,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   GPTLiveProvider.prototype.dispatchModelEvent = async function (conversationId, session, event) {
     const now = Date.now();
     const type = event?.type;
-    const listenOnly = active?.callSid === conversationId && active.phoneKeypadRoute?.prompt;
+    const listenOnly = active?.callSid === conversationId && active.listenOnly;
     // Ignore generated speech on exact-prompt tests so it cannot interrupt the
     // recording or divide the incoming transcript.
     if (listenOnly && (type === "session.output_audio.delta" || type === "session.output_transcript.delta")) return;
@@ -331,7 +331,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   setInterval(() => {
     if (!active?.callSid || active.ended) return;
     const now = Date.now();
-    if (active.phoneKeypadRoute?.prompt) {
+    if (active.listenOnly) {
       if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
       if (active.keypadMarkAt && now - active.keypadMarkAt >= KEYPAD_TEST_READBACK_MS) return endActive("hangup.keypad_test_complete");
       if (active.connectedAt && now - active.connectedAt >= KEYPAD_TEST_MAX_MS) return endActive("hangup.keypad_test_timeout");
@@ -395,10 +395,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     active.answeredBy = event.answeredBy;
     if (active.direction !== "outbound" || !liveProvider || active.ended) return;
     const kind = classifyAmd(event.answeredBy);
-    if (active.phoneKeypadRoute?.prompt) {
-      if (kind === "voicemail" && !active.keypadAttempted) endActive("hangup.keypad_test_voicemail");
-      return;
-    }
+    if (active.listenOnly) return;  // This line is a recording by design.
     const msg = active.brief?.vars?.voicemail_message || "";
     const messageOptions = { deliver: active.brief?.plan?.type === "message" };
     if (kind === "voicemail") {
@@ -597,7 +594,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const brief = buildBrief(job, { lang, speak });
       if (brief.unfilled.length) throw new Error(`Unfilled prompt variables: ${brief.unfilled.join(", ")}`);
       const keypadRoute = phoneKeypadRoute(job);
-      const listenOnly = Boolean(keypadRoute?.prompt);
+      const listenOnly = dialTo === KEYPAD_TEST_NUMBER && Boolean(keypadRoute?.prompt);
       const { callSid } = await voiceChannel.initiateOutboundConversation({
         to: dialTo,
         from,
@@ -617,7 +614,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           if_they_call_back: ifTheyCallBack,
         },
         dialTo, from, brief, placedBy, speak, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
-        phoneKeypadRoute: keypadRoute,
+        phoneKeypadRoute: keypadRoute, listenOnly,
         notify: notifyIntentFromJob(job),
         // Dialed somewhere other than the business (test_to / --to): never a callback source.
         testCall: !sameNumber(dialTo, job.target?.phone_number),

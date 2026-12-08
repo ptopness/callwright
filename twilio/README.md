@@ -34,7 +34,9 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   with `press any key` and set `scenario_details.phone_keypad_digit` to one key. Use either the
   approved label or the approved prompt and key. `get_call_outcome` reports how many tones were
   queued and the milliseconds until Twilio returned a playback marker, when available. A keypad
-  test listens silently and pauses four seconds before sending its key so the recording can finish. Use the next menu
+  test pauses four seconds before sending its key so the recording can finish. Calls to the
+  [public DTMF echo line](https://sazrika.org/tools/dtmf-test/) with an approved test prompt also
+  listen silently. Ordinary calls retain the voice agent and its AI disclosure. Use the next menu
   prompt to check whether the phone system accepted the key.
 - **One call at a time.**
 - **English only** so far (German is experimental). Japanese is untested; the Retell server handles it.

@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeGoal, parseGoalRequest, planCallGoals, validateGoalPlan } from "./goals.mjs";
 import { voicemailInstruction } from "./amd.mjs";
-import { phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
+import { KEYPAD_TEST_NUMBER, phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
 
 const require = createRequire(import.meta.url);
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -251,7 +251,7 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.C
     const lines = core.buildReadback(job, composed, { testTo, agentId: "GPT-Live (instructions sent per call)" });
     const short = mode !== "original";
     const spoken = CALL_LANGUAGES[speak];
-    const listenOnly = Boolean(phoneKeypadRoute(job)?.prompt);
+    const listenOnly = (testTo || job.target.phone_number) === KEYPAD_TEST_NUMBER && Boolean(phoneKeypadRoute(job)?.prompt);
     return lines
       .map((l) => {
         if (l.startsWith("Retry:")) return "Retry:       none (this provider doesn't redial; place the call again if needed)";
