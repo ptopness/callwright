@@ -64,3 +64,10 @@ test("Fireline's repeated greeting and extension notice do not block its approve
   assert.equal(findMenuDigit(`${menu} This option is for emergencies only.`, "existing customers"), null);
   assert.equal(findMenuDigit(menu.replaceAll(notice, "If you know your party's extension, this option is for emergencies only."), "existing customers"), null);
 });
+
+test("an explicit transfer starts a new menu without relaxing restrictions in that menu", () => {
+  const menu = "For office hours, press two. Please make your selection.";
+  assert.equal(findMenuDigit(`I cannot help with that. Let me transfer you. ${menu}`, "office hours"), "2");
+  assert.equal(findMenuDigit(`I cannot help with that. ${menu}`, "office hours"), null);
+  assert.equal(findMenuDigit(`Let me transfer you. Emergency calls only. ${menu}`, "office hours"), null);
+});

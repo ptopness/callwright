@@ -5,6 +5,7 @@ const LABEL_FIRST = new RegExp(`^for\\s+${LABEL}\\s*,?\\s+press\\s+${KEY}$`, "i"
 const KEY_FIRST = new RegExp(`^press\\s+${KEY}\\s+(?:for|to)\\s+${LABEL}$`, "i");
 const SELECTION_CUE = /^(?:please\s+)?(?:(?:make|enter)\s+your\s+selection|select\s+an\s+option)(?:\s+now)?$/i;
 const EXTENSION_NOTICE = /^if you know your party['’]s extension,? you may dial it at any time$/i;
+const TRANSFER_NOTICE = /(?:^|[.!?]\s*)(?:let me transfer you|please hold while i transfer (?:you|your call)|i['’]m transferring you now)[.!?]/gi;
 const RESTRICTION = /\b(?:not|never|only|unless|except|otherwise|cannot|need to|must|if|eligible|eligibility)\b|\b(?:don['’]t|can['’]t)\b/i;
 // Published automated DTMF echo line. Ordinary destinations keep AI disclosure.
 export const KEYPAD_TEST_NUMBER = "+15403053020";
@@ -54,7 +55,8 @@ function normalizeLabel(label) {
 export function findMenuDigit(text, option) {
   if (!validPhoneMenuOption(option)) return null;
   // A returning greeting can follow the last spoken key without punctuation.
-  const announcement = text.trim().replace(/(\bpress\s+[a-z0-9*#]+)\s+(?=thank you for calling\b)/gi, "$1. ");
+  const announcement = text.split(TRANSFER_NOTICE).at(-1).trim()
+    .replace(/(\bpress\s+[a-z0-9*#]+)\s+(?=thank you for calling\b)/gi, "$1. ");
   if (!/[.!?]$/.test(announcement)) return null;
   const approved = normalizeLabel(option);
   const digits = new Set();
