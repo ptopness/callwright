@@ -253,12 +253,39 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const socket = provider.getWebSocket(call.callSid);
     if (!streamSid || !socket || socket.readyState !== socket.OPEN) return;
     call.keypadAttempted = true;
-    const payload = JSON.stringify({ event: "dtmf", streamSid, dtmf: { digits: digit } });
+    // A keypad-test introduction can continue after the approved sentence. Let
+    // that recording finish before delivering the single authorized key.
+    const digits = route.prompt ? `WWWW${digit}` : digit;
+    const payload = JSON.stringify({ event: "dtmf", streamSid, dtmf: { digits } });
     const report = (error) => {
       if (call !== active || call.finished) return;
       note(error ? "phone_menu.tone_failed" : "phone_menu.tone_queued", { callSid: call.callSid });
+      if (!error) trackKeypadPlayback(socket, streamSid, call);
     };
     try { socket.send(payload, report); } catch (error) { report(error); }
+  }
+
+  function trackKeypadPlayback(socket, streamSid, call) {
+    const name = "callwright-keypad";
+    const sentAt = Date.now();
+    const cleanup = () => {
+      socket.off("message", onMessage);
+      socket.off("close", cleanup);
+    };
+    const onMessage = (data) => {
+      let event;
+      try { event = JSON.parse(data.toString()); } catch { return; }
+      if (event.event !== "mark" || event.streamSid !== streamSid || event.mark?.name !== name) return;
+      cleanup();
+      if (call === active && !call.finished) {
+        note("phone_menu.playback_mark", { callSid: call.callSid, afterMs: Date.now() - sentAt });
+      }
+    };
+    socket.on("message", onMessage);
+    socket.once("close", cleanup);
+    try {
+      socket.send(JSON.stringify({ event: "mark", streamSid, mark: { name } }), (error) => { if (error) cleanup(); });
+    } catch { cleanup(); }
   }
 
   function sessionConfig(instructions) {

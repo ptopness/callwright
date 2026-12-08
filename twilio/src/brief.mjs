@@ -277,7 +277,7 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.C
 function keypadReadback(job) {
   const route = phoneKeypadRoute(job);
   if (route?.option) return `press the key announced for "${route.option}" once`;
-  if (route?.prompt) return `press ${route.digit} once after hearing "${route.prompt}"`;
+  if (route?.prompt) return `press ${route.digit} once after hearing "${route.prompt}" and waiting four seconds`;
   return "no keypad option approved";
 }
 
