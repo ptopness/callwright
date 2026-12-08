@@ -253,8 +253,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const turn = session.metadata.transcript?.at(-1);
     if (turn?.role !== "user") return;
     const route = call.phoneKeypadRoute;
-    const digit = route.option ? findMenuDigit(turn.text, route.option) :
-      findPromptDigit(turn.text, route.prompt, route.digit, { waitForEchoLineEnd: call.listenOnly });
+    const callerText = route.option
+      ? session.metadata.transcript.filter(({ role }) => role === "user").map(({ text }) => text).join("")
+      : turn.text;
+    const digit = route.option
+      ? findMenuDigit(callerText, route.option)
+      : findPromptDigit(callerText, route.prompt, route.digit, { waitForEchoLineEnd: call.listenOnly });
     if (!digit) return;
     const { streamSid } = session.metadata;
     const socket = provider.getWebSocket(call.callSid);

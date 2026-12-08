@@ -4,6 +4,10 @@ const LABEL = "([a-z0-9]+(?:\\s+[a-z0-9]+)*)";
 const LABEL_FIRST = new RegExp(`^for\\s+${LABEL}\\s*,?\\s+press\\s+${KEY}$`, "i");
 const KEY_FIRST = new RegExp(`^press\\s+${KEY}\\s+(?:for|to)\\s+${LABEL}$`, "i");
 const SELECTION_CUE = /^(?:please\s+)?(?:(?:make|enter)\s+your\s+selection|select\s+an\s+option)(?:\s+now)?$/i;
+const EXTENSION_NOTICE = /^if you know your party['’]s extension,? you may dial it at any time$/i;
+const TRANSFER_NOTICE = /(?:^|[.!?]\s*)(?:let me transfer you|please hold while i transfer (?:you|your call)|i['’]m transferring you now)[.!?]/gi;
+const NEUTRAL_INTRO = /^(?:thank you for calling [a-z0-9 ]+|we appreciate your patience|our team is currently assisting other customers,? but your call is important to us|please listen closely as our menu options have changed)$/i;
+const KEYPAD_INSTRUCTION = /\b(?:press|dial|enter|select|choose|keypad|extension)\b/i;
 const RESTRICTION = /\b(?:not|never|only|unless|except|otherwise|cannot|need to|must|if|eligible|eligibility)\b|\b(?:don['’]t|can['’]t)\b/i;
 // Published automated DTMF echo line. Ordinary destinations keep AI disclosure.
 export const KEYPAD_TEST_NUMBER = "+15403053020";
@@ -52,14 +56,18 @@ function normalizeLabel(label) {
 // Neither a pause in audio nor a gap between transcript chunks ends a menu.
 export function findMenuDigit(text, option) {
   if (!validPhoneMenuOption(option)) return null;
-  const announcement = text.trim();
+  // A returning greeting can follow the last spoken key without punctuation.
+  const announcement = text.split(TRANSFER_NOTICE).at(-1).trim()
+    .replace(/(\bpress\s+[a-z0-9*#]+)\s+(?=thank you for calling\b)/gi, "$1. ");
   if (!/[.!?]$/.test(announcement)) return null;
   const approved = normalizeLabel(option);
   const digits = new Set();
+  const preamble = new Set();
   let announced = 0;
   let ready = false;
   for (const [, fragment] of announcement.matchAll(/([^.!?]+)[.!?]/g)) {
     const sentence = fragment.trim();
+    if (EXTENSION_NOTICE.test(sentence)) continue;
     if (RESTRICTION.test(sentence)) return null;
     if (SELECTION_CUE.test(sentence)) {
       if (announced) ready = true;
@@ -67,8 +75,12 @@ export function findMenuDigit(text, option) {
     }
     const choices = sentence.split(/,?\s+or\s+(?=(?:press|for)\s)/i).map(menuChoice);
     if (choices.some((choice) => !choice)) {
-      // Unparsed language after an option may qualify or retract that option.
-      if (announced) return null;
+      // A repeating preamble is expected on menu loops. New unparsed language
+      // after a match may qualify or retract the choice.
+      if (KEYPAD_INSTRUCTION.test(sentence)) return null;
+      const line = normalizeLabel(sentence);
+      if (announced && !preamble.has(line)) return null;
+      if (!announced && NEUTRAL_INTRO.test(line)) preamble.add(line);
       continue;
     }
     const matching = choices.filter(({ label }) => normalizeLabel(label) === approved);
