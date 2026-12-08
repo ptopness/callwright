@@ -28,7 +28,8 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
 
 - **Outbound phone menus.** Set `scenario_details.phone_menu_option` to the exact menu label you
   approve, such as `office hours`. The dry run shows the label. Callwright listens for the recorded
-  prompt and sends the key once via [Twilio Media Streams](https://www.twilio.com/docs/voice/media-streams/websocket-messages#send-a-dtmf-message).
+  prompt and sends the key once after an explicit selection cue or when the same choice repeats.
+  The key is sent via [Twilio Media Streams](https://www.twilio.com/docs/voice/media-streams/websocket-messages#send-a-dtmf-message).
   Calls without an approved label send no keypad tones. `get_call_outcome` reports how many tones
   were queued. Use the next menu prompt to check whether the phone system accepted the key.
 - **One call at a time.**

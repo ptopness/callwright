@@ -3,6 +3,7 @@ const KEY = `([0-9*#]|${Object.keys(DIGITS).join("|")})`;
 const LABEL = "([a-z0-9]+(?:\\s+[a-z0-9]+)*)";
 const LABEL_FIRST = new RegExp(`^for\\s+${LABEL}\\s*,?\\s+press\\s+${KEY}$`, "i");
 const KEY_FIRST = new RegExp(`^press\\s+${KEY}\\s+(?:for|to)\\s+${LABEL}$`, "i");
+const SELECTION_CUE = /^(?:please\s+)?(?:(?:make|enter)\s+your\s+selection|select\s+an\s+option)(?:\s+now)?$/i;
 
 export function phoneMenuOption(job) {
   return job.scenario_details?.phone_menu_option;
@@ -24,18 +25,25 @@ function normalizeLabel(label) {
   return label.toLowerCase().replace(/\s+/g, " ").replace(/^(?:a|an|the) /, "");
 }
 
-// Only complete sentences are eligible. Every alternative in the same
-// sentence must itself announce a complete option, or we skip the sentence.
+// Wait for an explicit selection cue or a repeat of the approved choice.
+// Neither a pause in audio nor a gap between transcript chunks ends a menu.
 export function findMenuDigit(text, option) {
   if (!validPhoneMenuOption(option)) return null;
+  const announcement = text.trim();
+  if (!/[.!?]$/.test(announcement)) return null;
   const approved = normalizeLabel(option);
   const digits = new Set();
-  for (const [, sentence] of text.matchAll(/([^.!?]+)[.!?]/g)) {
-    const choices = sentence.trim().split(/,?\s+or\s+(?=(?:press|for)\s)/i).map(menuChoice);
+  let announced = 0;
+  let ready = false;
+  for (const [, fragment] of announcement.matchAll(/([^.!?]+)[.!?]/g)) {
+    const sentence = fragment.trim();
+    if (announced && SELECTION_CUE.test(sentence)) ready = true;
+    const choices = sentence.split(/,?\s+or\s+(?=(?:press|for)\s)/i).map(menuChoice);
     if (choices.some((choice) => !choice)) continue;
-    for (const { label, key } of choices) {
-      if (normalizeLabel(label) === approved) digits.add(DIGITS[key.toLowerCase()] ?? key);
-    }
+    const matching = choices.filter(({ label }) => normalizeLabel(label) === approved);
+    if (!matching.length) continue;
+    announced++;
+    for (const { key } of matching) digits.add(DIGITS[key.toLowerCase()] ?? key);
   }
-  return digits.size === 1 ? digits.values().next().value : null;
+  return (ready || announced > 1) && digits.size === 1 ? digits.values().next().value : null;
 }
