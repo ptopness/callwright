@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildBrief, fillTemplate, applyDisclosure, applyOpening, platformNoteVars } from "../src/brief.mjs";
+import { buildBrief, fillTemplate, applyDisclosure, applyOpening, platformNoteVars, readback, validate } from "../src/brief.mjs";
 import { hasDisclosed } from "../src/disclosure.mjs";
 import { assertDialAllowed, checkDial } from "../src/guard.mjs";
 import { transcriptToText } from "../src/analyze.mjs";
@@ -64,6 +64,15 @@ test("read-back previews the disclosure the agent actually says", async () => {
   assert.doesNotMatch(short, /calling on someone's behalf|making this call on someone's behalf/);
   const original = readback(job, { mode: "original" }).join("\n");
   assert.match(original, /Disclosure:\s+original prompt wording/);
+});
+
+test("the keypad test prompt and digit must be approved together", () => {
+  const prompt = "Press any key on your keypad and you will hear it played back";
+  const keypad = { ...job, scenario_details: { phone_keypad_prompt: prompt, phone_keypad_digit: "1" } };
+  assert.equal(validate(keypad).ok, true);
+  assert.ok(readback(keypad).includes(`Phone menus: press 1 once after hearing "${prompt}"`));
+  assert.equal(validate({ ...keypad, scenario_details: { ...keypad.scenario_details, phone_keypad_digit: "11" } }).ok, false);
+  assert.equal(validate({ ...keypad, scenario_details: { ...keypad.scenario_details, phone_menu_option: "hours" } }).ok, false);
 });
 
 test("the outbound brief addresses the voicemail recipient directly", () => {

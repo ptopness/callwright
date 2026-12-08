@@ -37,7 +37,7 @@ import {
   DEFAULT_LIMITS,
 } from "./endrules.mjs";
 import { classifyAmd, voicemailInstruction, menuInstruction } from "./amd.mjs";
-import { findMenuDigit, phoneMenuOption } from "./phone-menu.mjs";
+import { findMenuDigit, findPromptDigit, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
 
 const HANGUP_DELAY_MS = Number(process.env.CALLWRIGHT_HANGUP_DELAY_MS || 2500);
@@ -135,7 +135,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
     const result = await origDispatch.call(this, conversationId, session, event);
     liveProvider = this;   // so out-of-band events (AMD) can talk to the model
-    if (type === "session.input_transcript.delta" && active?.callSid === conversationId && active.phoneMenuOption) {
+    if (type === "session.input_transcript.delta" && active?.callSid === conversationId && active.phoneKeypadRoute) {
       checkPhoneMenu(this, session, active);
     }
     if (type === "session.started" && active && active.callSid === conversationId) {
@@ -245,7 +245,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   function checkPhoneMenu(provider, session, call) {
     if (call.keypadAttempted || call.ended || call.ending || call.finished || call.voicemailAt) return;
     const turn = session.metadata.transcript?.at(-1);
-    const digit = turn?.role === "user" ? findMenuDigit(turn.text, call.phoneMenuOption) : null;
+    if (turn?.role !== "user") return;
+    const route = call.phoneKeypadRoute;
+    const digit = route.option ? findMenuDigit(turn.text, route.option) : findPromptDigit(turn.text, route.prompt, route.digit);
     if (!digit) return;
     const { streamSid } = session.metadata;
     const socket = provider.getWebSocket(call.callSid);
@@ -446,6 +448,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           booking: call.brief?.booking,
           finalStatus: record.finalStatus,
           voicemail: Boolean(call.voicemailAt),
+          keypadTones: queuedKeypadTones(record.events),
         });
       }
     } catch (err) {
@@ -568,7 +571,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           if_they_call_back: ifTheyCallBack,
         },
         dialTo, from, brief, placedBy, speak, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
-        phoneMenuOption: phoneMenuOption(job),
+        phoneKeypadRoute: phoneKeypadRoute(job),
         notify: notifyIntentFromJob(job),
         // Dialed somewhere other than the business (test_to / --to): never a callback source.
         testCall: !sameNumber(dialTo, job.target?.phone_number),
