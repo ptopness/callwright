@@ -26,8 +26,11 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
 
 ## Limits (read these)
 
-- **Outbound phone menus.** The voice agent can send `0`–`9`, `*`, and `#` one at a time through
-  [Twilio Media Streams](https://www.twilio.com/docs/voice/media-streams/websocket-messages#send-a-dtmf-message).
+- **Outbound phone menus.** Set `scenario_details.phone_menu_option` to the exact menu label you
+  approve, such as `office hours`. The dry run shows the label. Callwright listens for the recorded
+  prompt and sends the key once via [Twilio Media Streams](https://www.twilio.com/docs/voice/media-streams/websocket-messages#send-a-dtmf-message).
+  Calls without an approved label send no keypad tones. `get_call_outcome` reports how many tones
+  were queued. Use the next menu prompt to check whether the phone system accepted the key.
 - **One call at a time.**
 - **English only** so far (German is experimental). Japanese is untested; the Retell server handles it.
 - **Outbound texts are off** until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`, a Messaging Service SID, and a recipient allowlist are all set. The A2P 10DLC campaign also has to be approved by the carrier before a real send succeeds.

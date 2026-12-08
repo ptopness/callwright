@@ -8,9 +8,7 @@
 // verifyKey / resolveFromNumber live in verify.mjs; ensureGenericAgent is a
 // no-op here (GPT-Live has no server-side agent; config is sent per session).
 //
-// One active Callwright call at a time. Keypad actions are additionally bound to
-// the originating media session because Agent Connect passes only tool arguments.
-import { AsyncLocalStorage } from "node:async_hooks";
+// One active Callwright call at a time.
 import {
   TAC, TACConfig, TACServer, VoiceChannel, GPTLiveProviderConfig, GPTLiveProvider,
   TWILIO_AUDIO_FORMAT_FOR_GPT_LIVE, defineTool,
@@ -39,6 +37,7 @@ import {
   DEFAULT_LIMITS,
 } from "./endrules.mjs";
 import { classifyAmd, voicemailInstruction, menuInstruction } from "./amd.mjs";
+import { findMenuDigit, phoneMenuOption } from "./phone-menu.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
 
 const HANGUP_DELAY_MS = Number(process.env.CALLWRIGHT_HANGUP_DELAY_MS || 2500);
@@ -72,7 +71,6 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   let active = null;
   let liveProvider = null;   // the GPTLiveProvider instance (captured from its dispatcher)
   const pendingBySid = new Map();
-  const keypadContext = new AsyncLocalStorage();
   function note(evt, data = {}) {
     const e = { t: new Date().toISOString(), evt, ...data };
     if (active) active.events.push(e);
@@ -91,7 +89,6 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   GPTLiveProvider.prototype.dispatchModelEvent = async function (conversationId, session, event) {
     const now = Date.now();
     const type = event?.type;
-    let keypadRequest = false;
     if (type === "session.input_transcript.delta") {
       probe.lastUserAt = now;
       if (active && !active.callerSpokeAt) active.callerSpokeAt = now;
@@ -114,7 +111,6 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       probe.delegationInGap.push(inner.type || "unknown");
       if (inner.type === "response.output_item.done" && inner.item?.type === "function_call") {
         note("model.function_call", { name: inner.item.name, status: inner.item.status });
-        keypadRequest = inner.item.name === "press_digit" && inner.item.status === "completed";
       }
     } else if (type === "session.output_audio.delta") {
       probe.audioDeltas += 1;
@@ -137,11 +133,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (active && !active.firstAgentSpeechAt) active.firstAgentSpeechAt = now;
       hangup.onAgentAudio(now);
     }
-    const result = await (keypadRequest
-      ? keypadContext.run({ provider: this, conversationId, streamSid: session?.metadata?.streamSid },
-        () => origDispatch.call(this, conversationId, session, event))
-      : origDispatch.call(this, conversationId, session, event));
+    const result = await origDispatch.call(this, conversationId, session, event);
     liveProvider = this;   // so out-of-band events (AMD) can talk to the model
+    if (type === "session.input_transcript.delta" && active?.callSid === conversationId && active.phoneMenuOption) {
+      checkPhoneMenu(this, session, active);
+    }
     if (type === "session.started" && active && active.callSid === conversationId) {
       active.connected = true;
       active.connectedAt = now;
@@ -244,35 +240,29 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return { ok: true };
     },
   );
-  const pressDigit = defineTool(
-    "press_digit",
-    "Press one keypad digit (0-9, *, #) to navigate an automated menu on an outbound call. Wait for the next prompt after pressing.",
-    { type: "object", properties: { digit: { type: "string", pattern: "^[0-9*#]$" } }, required: ["digit"] },
-    async ({ digit } = {}) => {
-      if (typeof digit !== "string" || digit.length !== 1 || !/[0-9*#]/.test(digit)) {
-        return { ok: false, error: "Choose one keypad digit (0-9, *, or #)." };
-      }
-      const context = keypadContext.getStore();
-      if (!context || active?.callSid !== context.conversationId || active.direction !== "outbound" ||
-          active.ended || active.ending || active.finished || active.voicemailAt) {
-        return { ok: false, error: "No active outbound phone menu call." };
-      }
-      const { provider, conversationId, streamSid } = context;
-      const socket = provider.getWebSocket(conversationId);
-      if (!streamSid || !socket || socket.readyState !== socket.OPEN) {
-        return { ok: false, error: "The call's media stream is unavailable." };
-      }
-      try {
-        const payload = JSON.stringify({ event: "dtmf", streamSid, dtmf: { digits: digit } });
-        await new Promise((resolve, reject) => socket.send(payload, (error) => error ? reject(error) : resolve()));
-      } catch {
-        return { ok: false, error: "Could not send the keypad tone." };
-      }
-      if (active?.callSid === conversationId) note("tool.press_digit", { queued: true, callSid: conversationId });
-      return { ok: true, queued: true };
-    },
-  );
-  const TOOLS = [endCall, pressDigit];
+  const TOOLS = [endCall];
+
+  function checkPhoneMenu(provider, session, call) {
+    if (call.keypadAttempted) return;
+    const turn = session.metadata.transcript?.at(-1);
+    clearTimeout(call.menuTimer);
+    call.menuTimer = setTimeout(() => {
+      if (call !== active || call.ended || call.ending || call.finished || call.voicemailAt) return;
+      const digit = turn?.role === "user" ? findMenuDigit(turn.text, call.phoneMenuOption) : null;
+      if (!digit) return;
+      const { streamSid } = session.metadata;
+      const socket = provider.getWebSocket(call.callSid);
+      if (!streamSid || !socket || socket.readyState !== socket.OPEN) return;
+      call.keypadAttempted = true;
+      const payload = JSON.stringify({ event: "dtmf", streamSid, dtmf: { digits: digit } });
+      const report = (error) => {
+        if (call !== active || call.finished) return;
+        note(error ? "phone_menu.tone_failed" : "phone_menu.tone_queued", { callSid: call.callSid });
+      };
+      try { socket.send(payload, report); } catch (error) { report(error); }
+    }, 600);
+    call.menuTimer.unref?.();
+  }
 
   function sessionConfig(instructions) {
     return {
@@ -413,6 +403,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   async function finishCall(call, transcript, gptLiveSessionId) {
     if (call.finished) return;
     call.finished = true;
+    clearTimeout(call.menuTimer);
     // The media session can disappear before post-call analysis is saved.
     call.finalTranscript = transcript;
     pendingBySid.set(call.callSid, call);
@@ -583,6 +574,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           if_they_call_back: ifTheyCallBack,
         },
         dialTo, from, brief, placedBy, speak, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
+        phoneMenuOption: phoneMenuOption(job),
         notify: notifyIntentFromJob(job),
         // Dialed somewhere other than the business (test_to / --to): never a callback source.
         testCall: !sameNumber(dialTo, job.target?.phone_number),

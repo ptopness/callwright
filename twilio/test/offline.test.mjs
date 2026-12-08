@@ -19,7 +19,7 @@ test("brief fills every {{var}} from composeCall", () => {
   assert.match(b.instructions, /Callwright Test Line/);
   assert.match(b.instructions, /open this Sunday/);
   assert.match(b.instructions, /AI assistant/);          // disclosure rule kept
-  assert.match(b.instructions, /press_digit/);
+  assert.match(b.instructions, /Never announce a keypress or guess another option/);
   assert.match(b.instructions, /end_call/);
   assert.doesNotMatch(b.instructions, /RETELL AGENT PROMPT/); // header comment stripped
 });
