@@ -53,3 +53,14 @@ test("ignores unrelated, qualified, negated and ambiguous choices", () => {
   assert.equal(findMenuDigit("If you have an active service ticket. Press 2 for office hours. Please select an option.", "office hours"), null);
   assert.equal(findMenuDigit("Press 1 for office hours.", undefined), null);
 });
+
+test("Fireline's repeated greeting and extension notice do not block its approved menu option", () => {
+  const intro = "Thank you for calling Encore Fire Protection. We appreciate your patience. Please listen closely as our menu options have changed.";
+  const notice = "If you know your party's extension, you may dial it at any time.";
+  const options = "For existing customers, press one. For new customers, press two";
+  const menu = `${intro} ${notice} ${options} ${intro} ${notice} ${options}.`;
+  assert.equal(findMenuDigit(menu, "existing customers"), "1");
+  assert.equal(findMenuDigit(menu, "office hours"), null);
+  assert.equal(findMenuDigit(`${menu} This option is for emergencies only.`, "existing customers"), null);
+  assert.equal(findMenuDigit(menu.replaceAll(notice, "If you know your party's extension, this option is for emergencies only."), "existing customers"), null);
+});

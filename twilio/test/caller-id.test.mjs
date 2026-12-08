@@ -162,6 +162,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       session.metadata.transcript = [];
       await hear(" Press 2 for office");
       assert.equal(sent.mock.callCount(), 0);
+      await voice.dispatchModelEvent(call_id, session, { type: "session.output_transcript.delta", delta: "Mm-hmm." });
       await hear(" hours.");
       assert.equal(sent.mock.callCount(), 0);
       await hear(" Please make your selection.");
