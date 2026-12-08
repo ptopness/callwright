@@ -180,9 +180,13 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const echoJob = { ...job, scenario_details: { phone_keypad_prompt: prompt, phone_keypad_digit: "1" } };
       const { call_id: echoId } = await provider.placeCall({ job: echoJob, dialTo: job.target.phone_number });
       const echoSession = { metadata: { streamSid: "MZecho" } };
-      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.input_transcript.delta", delta: prompt });
+      assert.equal(dial.mock.calls.at(-1).arguments[0].sessionConfig.delegation.responses.tool_choice, "none");
+      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.input_transcript.delta", delta: prompt.replace(/ back$/, "") });
+      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.output_transcript.delta", delta: "One." });
+      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.output_audio.delta", delta: "AAAAAA==" });
       assert.equal(sent.mock.callCount(), 2);
-      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.input_transcript.delta", delta: "." });
+      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.input_transcript.delta", delta: " back." });
+      assert.deepEqual(echoSession.metadata.transcript, [{ role: "user", text: `${prompt}.` }]);
       assert.deepEqual(frames[2], {
         event: "dtmf", streamSid: "MZecho", dtmf: { digits: "WWWW1" },
       });

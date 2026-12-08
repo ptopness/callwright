@@ -71,6 +71,8 @@ test("the keypad test prompt and digit must be approved together", () => {
   const keypad = { ...job, scenario_details: { phone_keypad_prompt: prompt, phone_keypad_digit: "1" } };
   assert.equal(validate(keypad).ok, true);
   assert.ok(readback(keypad).includes(`Phone menus: press 1 once after hearing "${prompt}" and waiting four seconds`));
+  assert.match(readback(keypad).join("\n"), /silent listening for the approved test prompt/);
+  assert.doesNotMatch(readback(keypad).join("\n"), /Disclosure:/);
   assert.equal(validate({ ...keypad, scenario_details: { ...keypad.scenario_details, phone_keypad_digit: "11" } }).ok, false);
   assert.equal(validate({ ...keypad, scenario_details: { ...keypad.scenario_details, phone_menu_option: "hours" } }).ok, false);
 });
