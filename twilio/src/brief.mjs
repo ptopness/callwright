@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeGoal, parseGoalRequest, planCallGoals, validateGoalPlan } from "./goals.mjs";
 import { voicemailInstruction } from "./amd.mjs";
-import { phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
+import { KEYPAD_TEST_NUMBER, phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
 
 const require = createRequire(import.meta.url);
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -251,11 +251,13 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.C
     const lines = core.buildReadback(job, composed, { testTo, agentId: "GPT-Live (instructions sent per call)" });
     const short = mode !== "original";
     const spoken = CALL_LANGUAGES[speak];
+    const listenOnly = (testTo || job.target.phone_number) === KEYPAD_TEST_NUMBER && Boolean(phoneKeypadRoute(job)?.prompt);
     return lines
       .map((l) => {
         if (l.startsWith("Retry:")) return "Retry:       none (this provider doesn't redial; place the call again if needed)";
         // The shared phrase file previews the long disclosure; show what this agent actually says.
         if (l.startsWith("Opens with:")) {
+          if (listenOnly) return "Opens with:  silent listening for the approved test prompt";
           if (spoken) return `Opens with:  "${spoken.disclosureGreeting}" followed by this ask in ${spoken.name}: ${composed.vars.opening_ask}`;
           if (short) return `Opens with:  "Hi! I'm an AI assistant — ${composed.vars.opening_ask}"`;
         }
@@ -263,14 +265,14 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.C
       })
       .concat(plan.goals.length ? ["Success means:", ...plan.goals.map((goal) => `  - ${describeGoal(goal)}`)] : [])
       .concat(plan.legacy && job.must_confirm?.length ? [`Must confirm: ${job.must_confirm.join("; ")}`] : [])
-      .concat(spoken ? [`Language:    ${spoken.name} (spoken) — experimental`] : [])
+      .concat(spoken && !listenOnly ? [`Language:    ${spoken.name} (spoken) — experimental`] : [])
       .concat(businessNow(job.target) ? [`Their time:  ${businessNow(job.target).text} (${businessNow(job.target).tz})`] : [])
-      .concat([
+      .concat(listenOnly ? [] : [
         short
           ? `Disclosure:  "I'm an AI assistant" up front, question last; enforced if someone talks over it`
           : "Disclosure:  original prompt wording; enforced if someone talks over it",
-        `Phone menus: ${keypadReadback(job)}`,
-      ]);
+      ])
+      .concat(`Phone menus: ${keypadReadback(job)}`);
   });
 }
 

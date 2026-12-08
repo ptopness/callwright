@@ -37,7 +37,7 @@ import {
   DEFAULT_LIMITS,
 } from "./endrules.mjs";
 import { classifyAmd, voicemailInstruction, menuInstruction } from "./amd.mjs";
-import { findMenuDigit, findPromptDigit, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
+import { KEYPAD_TEST_NUMBER, findMenuDigit, findPromptDigit, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
 
 const HANGUP_DELAY_MS = Number(process.env.CALLWRIGHT_HANGUP_DELAY_MS || 2500);
@@ -54,6 +54,8 @@ const VOICEMAIL_MAX_MS = 60000;
 // Outbound dead air after answer: "Hello?" after the first, hang up at the second if they never spoke.
 const OUTBOUND_HELLO_MS = Number(process.env.CALLWRIGHT_OUTBOUND_HELLO_MS || 4000);
 const OUTBOUND_SILENT_MS = Number(process.env.CALLWRIGHT_OUTBOUND_SILENT_MS || 20000);
+const KEYPAD_TEST_MAX_MS = 55000;
+const KEYPAD_TEST_READBACK_MS = 12000;
 // Save the agent's own audio (never the other party's) to results/audio/<callSid>.wav.
 const RECORD_AGENT_AUDIO = process.env.CALLWRIGHT_RECORD_AGENT_AUDIO === "1";
 // Owner test calls only: also record the other side when it's a number in CALLWRIGHT_ALLOWED_NUMBERS.
@@ -89,6 +91,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   GPTLiveProvider.prototype.dispatchModelEvent = async function (conversationId, session, event) {
     const now = Date.now();
     const type = event?.type;
+    const listenOnly = active?.callSid === conversationId && active.listenOnly;
+    // Ignore generated speech on exact-prompt tests so it cannot interrupt the
+    // recording or divide the incoming transcript.
+    if (listenOnly && (type === "session.output_audio.delta" || type === "session.output_transcript.delta")) return;
     if (type === "session.input_transcript.delta") {
       probe.lastUserAt = now;
       if (active && !active.callerSpokeAt) active.callerSpokeAt = now;
@@ -278,7 +284,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (event.event !== "mark" || event.streamSid !== streamSid || event.mark?.name !== name) return;
       cleanup();
       if (call === active && !call.finished) {
-        note("phone_menu.playback_mark", { callSid: call.callSid, afterMs: Date.now() - sentAt });
+        call.keypadMarkAt = Date.now();
+        note("phone_menu.playback_mark", { callSid: call.callSid, afterMs: call.keypadMarkAt - sentAt });
       }
     };
     socket.on("message", onMessage);
@@ -288,12 +295,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     } catch { cleanup(); }
   }
 
-  function sessionConfig(instructions) {
+  function sessionConfig(instructions, { listenOnly = false } = {}) {
     return {
       model: config.models.live,
       instructions,
       audio: { format: TWILIO_AUDIO_FORMAT_FOR_GPT_LIVE, output: { voice: config.models.voice } },
-      delegation: { type: "responses", responses: { model: config.models.delegate, tools: TOOLS.map((t) => t.toRealtimeFormat()), tool_choice: "auto" } },
+      delegation: { type: "responses", responses: { model: config.models.delegate, tools: listenOnly ? [] : TOOLS.map((t) => t.toRealtimeFormat()), tool_choice: listenOnly ? "none" : "auto" } },
     };
   }
 
@@ -324,6 +331,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   setInterval(() => {
     if (!active?.callSid || active.ended) return;
     const now = Date.now();
+    if (active.listenOnly) {
+      if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
+      if (active.keypadMarkAt && now - active.keypadMarkAt >= KEYPAD_TEST_READBACK_MS) return endActive("hangup.keypad_test_complete");
+      if (active.connectedAt && now - active.connectedAt >= KEYPAD_TEST_MAX_MS) return endActive("hangup.keypad_test_timeout");
+      return;
+    }
     const r = endReason({
       now, direction: active.direction, connected: active.connected, startedMs: active.startedMs,
       goodbyeSilenceDue: hangup.shouldHangUp(now), voicemailAt: active.voicemailAt,
@@ -382,6 +395,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     active.answeredBy = event.answeredBy;
     if (active.direction !== "outbound" || !liveProvider || active.ended) return;
     const kind = classifyAmd(event.answeredBy);
+    if (active.listenOnly) return;  // This line is a recording by design.
     const msg = active.brief?.vars?.voicemail_message || "";
     const messageOptions = { deliver: active.brief?.plan?.type === "message" };
     if (kind === "voicemail") {
@@ -579,13 +593,15 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       job = withDefaultCallback(job, from);
       const brief = buildBrief(job, { lang, speak });
       if (brief.unfilled.length) throw new Error(`Unfilled prompt variables: ${brief.unfilled.join(", ")}`);
+      const keypadRoute = phoneKeypadRoute(job);
+      const listenOnly = dialTo === KEYPAD_TEST_NUMBER && Boolean(keypadRoute?.prompt);
       const { callSid } = await voiceChannel.initiateOutboundConversation({
         to: dialTo,
         from,
-        sessionConfig: sessionConfig(brief.instructions),
+        sessionConfig: sessionConfig(brief.instructions, { listenOnly }),
         // DetectMessageEnd: Twilio reports a machine only after the greeting/beep, so
         // the voicemail message is left at the right moment (not over the greeting).
-        callOptions: { machineDetection: "DetectMessageEnd", asyncAmd: true, timeLimit: 600, timeout: 30 },
+        callOptions: { machineDetection: "DetectMessageEnd", asyncAmd: true, timeLimit: listenOnly ? 75 : 600, timeout: 30 },
       });
       active = {
         callSid, direction: "outbound",
@@ -598,7 +614,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           if_they_call_back: ifTheyCallBack,
         },
         dialTo, from, brief, placedBy, speak, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
-        phoneKeypadRoute: phoneKeypadRoute(job),
+        phoneKeypadRoute: keypadRoute, listenOnly,
         notify: notifyIntentFromJob(job),
         // Dialed somewhere other than the business (test_to / --to): never a callback source.
         testCall: !sameNumber(dialTo, job.target?.phone_number),

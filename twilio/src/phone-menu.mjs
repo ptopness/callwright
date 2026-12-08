@@ -5,6 +5,8 @@ const LABEL_FIRST = new RegExp(`^for\\s+${LABEL}\\s*,?\\s+press\\s+${KEY}$`, "i"
 const KEY_FIRST = new RegExp(`^press\\s+${KEY}\\s+(?:for|to)\\s+${LABEL}$`, "i");
 const SELECTION_CUE = /^(?:please\s+)?(?:(?:make|enter)\s+your\s+selection|select\s+an\s+option)(?:\s+now)?$/i;
 const RESTRICTION = /\b(?:not|never|only|unless|except|otherwise|cannot|need to|must|if|eligible|eligibility)\b|\b(?:don['’]t|can['’]t)\b/i;
+// Published automated DTMF echo line. Ordinary destinations keep AI disclosure.
+export const KEYPAD_TEST_NUMBER = "+15403053020";
 
 export function phoneKeypadRoute(job) {
   const { phone_menu_option: option, phone_keypad_prompt: prompt, phone_keypad_digit: digit } = job.scenario_details ?? {};

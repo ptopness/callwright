@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { TACConfig, VoiceChannel } from "twilio-agent-connect";
 import { callerIdConfig } from "../src/caller-id.mjs";
+import { KEYPAD_TEST_NUMBER } from "../src/phone-menu.mjs";
 
 const primary = "+15550009999";
 const tollFree = "+18005550199";
@@ -28,6 +29,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   const dir = mkdtempSync(path.join(tmpdir(), "caller-id-"));
   process.env.CALLWRIGHT_RESULTS_DIR = dir;
   process.env.OPENAI_API_KEY = "test-openai-placeholder";
+  process.env.CALLWRIGHT_MAX_CALL_MS = "70000";
   delete process.env.CALLWRIGHT_DEFAULT_CALLBACK;
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -39,7 +41,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     opening_ask: "Are you open today?",
     success_when: [{ key: "open_today", criterion: "Find out whether they are open today.", capture: "boolean" }],
   } };
-  t.mock.timers.enable({ apis: ["setInterval"] });
+  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.now() });
   t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
     accountSid: "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     authToken: "test-auth-placeholder",
@@ -52,6 +54,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
 
   let finishCall;
   let reportStatus;
+  let reportAmd;
   let channel;
   const mediaSessions = new Map();
   t.mock.method(VoiceChannel.prototype, "onCallEnded", function (handler) {
@@ -59,6 +62,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     finishCall = handler;
   });
   t.mock.method(VoiceChannel.prototype, "onCallStatus", (handler) => { reportStatus = handler; });
+  t.mock.method(VoiceChannel.prototype, "onAmd", (handler) => { reportAmd = handler; });
+  const endCall = t.mock.method(VoiceChannel.prototype, "endCall", async () => true);
   t.mock.method(VoiceChannel.prototype, "getConversationSession", (id) => mediaSessions.get(id));
   const createCall = t.mock.fn(async () => ({ sid: `CAfake${createCall.mock.callCount()}` }));
   t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({ calls: { create: createCall } }));
@@ -132,6 +137,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: sent });
       st.mock.method(voice, "getWebSocket", () => socket);
       const session = { metadata: { streamSid: "MZfixture" } };
+      await voice.dispatchModelEvent(call_id, session, { type: "session.started" });
       const hear = async (delta, id = call_id) => {
         await voice.dispatchModelEvent(id, id === call_id ? session : { metadata: {} }, {
           type: "session.input_transcript.delta", delta,
@@ -168,6 +174,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.equal(socket.listenerCount("message"), 1);
       socket.emit("message", JSON.stringify(marker));
       assert.equal(socket.listenerCount("message"), 0);
+      t.mock.timers.tick(12000);
+      assert.equal(endCall.mock.callCount(), 0);
       await hear(" Press 2 for office hours.");
       assert.equal(sent.mock.callCount(), 2);
       await finishCall({ callSid: call_id });
@@ -178,17 +186,49 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
 
       const prompt = "Press any key on your keypad and you will hear it played back";
       const echoJob = { ...job, scenario_details: { phone_keypad_prompt: prompt, phone_keypad_digit: "1" } };
-      const { call_id: echoId } = await provider.placeCall({ job: echoJob, dialTo: job.target.phone_number });
+      const { call_id: echoId } = await provider.placeCall({ job: echoJob, dialTo: KEYPAD_TEST_NUMBER });
       const echoSession = { metadata: { streamSid: "MZecho" } };
-      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.input_transcript.delta", delta: prompt });
+      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.started" });
+      assert.equal(dial.mock.calls.at(-1).arguments[0].sessionConfig.delegation.responses.tool_choice, "none");
+      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.input_transcript.delta", delta: prompt.replace(/ back$/, "") });
+      await reportAmd({ callSid: echoId, answeredBy: "machine_end_silence", isMachine: true });
+      assert.equal(endCall.mock.callCount(), 0);
+      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.output_transcript.delta", delta: "One." });
+      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.output_audio.delta", delta: "AAAAAA==" });
       assert.equal(sent.mock.callCount(), 2);
-      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.input_transcript.delta", delta: "." });
+      await voice.dispatchModelEvent(echoId, echoSession, { type: "session.input_transcript.delta", delta: " back." });
+      assert.deepEqual(echoSession.metadata.transcript, [{ role: "user", text: `${prompt}.` }]);
       assert.deepEqual(frames[2], {
         event: "dtmf", streamSid: "MZecho", dtmf: { digits: "WWWW1" },
       });
-      socket.emit("close");
+      socket.emit("message", JSON.stringify(frames[3]));
       assert.equal(socket.listenerCount("message"), 0);
+      await reportAmd({ callSid: echoId, answeredBy: "machine_end_silence", isMachine: true });
+      t.mock.timers.tick(11999);
+      assert.equal(endCall.mock.callCount(), 0);
+      t.mock.timers.tick(1);
+      assert.deepEqual(endCall.mock.calls[0].arguments, [echoId]);
       await finishCall({ callSid: echoId });
+      assert.ok(provider.getOutcome(echoId).record.events.some(({ evt }) => evt === "hangup.keypad_test_complete"));
+
+      for (const [answerDelay, connectedTime, reason] of [
+        [0, 55000, "hangup.keypad_test_timeout"],
+        [20000, 50000, "hangup.max_duration"],
+      ]) {
+        const before = endCall.mock.callCount();
+        const { call_id } = await provider.placeCall({ job: echoJob, dialTo: KEYPAD_TEST_NUMBER });
+        t.mock.timers.tick(answerDelay);
+        await voice.dispatchModelEvent(call_id, { metadata: {} }, { type: "session.started" });
+        t.mock.timers.tick(connectedTime - 1);
+        assert.equal(endCall.mock.callCount(), before);
+        t.mock.timers.tick(1);
+        assert.deepEqual(endCall.mock.calls.at(-1).arguments, [call_id]);
+        await finishCall({ callSid: call_id });
+        assert.ok(provider.getOutcome(call_id).record.events.some(({ evt }) => evt === reason));
+      }
+      const { call_id: regularId } = await provider.placeCall({ job: echoJob, dialTo: job.target.phone_number });
+      assert.equal(dial.mock.calls.at(-1).arguments[0].sessionConfig.delegation.responses.tool_choice, "auto");
+      await finishCall({ callSid: regularId });
     } finally {
       await provider.fastify.close();
     }
