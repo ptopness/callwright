@@ -118,6 +118,7 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     reply_latency_ms: r.latency?.replies ? { median: r.latency.medianMs, p90: r.latency.p90Ms } : null,
     transcript: r.transcript,
     keypad_tones_queued: queuedKeypadTones(r.events),
+    keypad_playback_marks: (r.events ?? []).filter(({ evt }) => evt === "phone_menu.playback_mark").map(({ afterMs }) => afterMs),
   };
 }
 

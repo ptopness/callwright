@@ -33,7 +33,9 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   For a controlled keypad test, approve an exact `scenario_details.phone_keypad_prompt` beginning
   with `press any key` and set `scenario_details.phone_keypad_digit` to one key. Use either the
   approved label or the approved prompt and key. `get_call_outcome` reports how many tones were
-  queued. Use the next menu prompt to check whether the phone system accepted the key.
+  queued and the milliseconds until Twilio returned a playback marker, when available. A keypad
+  test pauses four seconds before sending its key so the recording can finish. Use the next menu
+  prompt to check whether the phone system accepted the key.
 - **One call at a time.**
 - **English only** so far (German is experimental). Japanese is untested; the Retell server handles it.
 - **Outbound texts are off** until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`, a Messaging Service SID, and a recipient allowlist are all set. The A2P 10DLC campaign also has to be approved by the carrier before a real send succeeds.

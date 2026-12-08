@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -123,8 +124,12 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const menuJob = { ...job, scenario_details: { ...job.scenario_details, phone_menu_option: "office hours" } };
       const { call_id } = await provider.placeCall({ job: menuJob, dialTo: job.target.phone_number });
       const voice = channel.provider;
-      const sent = st.mock.fn((_payload, callback) => callback());
-      const socket = { OPEN: 1, readyState: 1, send: sent };
+      const frames = [];
+      const sent = st.mock.fn((payload, callback) => {
+        frames.push(JSON.parse(payload));
+        callback();
+      });
+      const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: sent });
       st.mock.method(voice, "getWebSocket", () => socket);
       const session = { metadata: { streamSid: "MZfixture" } };
       const hear = async (delta, id = call_id) => {
@@ -154,26 +159,35 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       await hear(" hours.");
       assert.equal(sent.mock.callCount(), 0);
       await hear(" Please make your selection.");
-      assert.deepEqual(JSON.parse(sent.mock.calls[0].arguments[0]), {
+      assert.deepEqual(frames[0], {
         event: "dtmf", streamSid: "MZfixture", dtmf: { digits: "2" },
       });
+      const marker = frames[1];
+      assert.deepEqual(marker, { event: "mark", streamSid: "MZfixture", mark: { name: "callwright-keypad" } });
+      socket.emit("message", JSON.stringify({ ...marker, streamSid: "MZother" }));
+      assert.equal(socket.listenerCount("message"), 1);
+      socket.emit("message", JSON.stringify(marker));
+      assert.equal(socket.listenerCount("message"), 0);
       await hear(" Press 2 for office hours.");
-      assert.equal(sent.mock.callCount(), 1);
+      assert.equal(sent.mock.callCount(), 2);
       await finishCall({ callSid: call_id });
       await hear(" Press 2 for office hours.");
-      assert.equal(sent.mock.callCount(), 1);
+      assert.equal(sent.mock.callCount(), 2);
       assert.equal(provider.getOutcome(call_id).record.events.filter(({ evt }) => evt === "phone_menu.tone_queued").length, 1);
+      assert.equal(provider.getOutcome(call_id).record.events.filter(({ evt }) => evt === "phone_menu.playback_mark").length, 1);
 
       const prompt = "Press any key on your keypad and you will hear it played back";
       const echoJob = { ...job, scenario_details: { phone_keypad_prompt: prompt, phone_keypad_digit: "1" } };
       const { call_id: echoId } = await provider.placeCall({ job: echoJob, dialTo: job.target.phone_number });
       const echoSession = { metadata: { streamSid: "MZecho" } };
       await voice.dispatchModelEvent(echoId, echoSession, { type: "session.input_transcript.delta", delta: prompt });
-      assert.equal(sent.mock.callCount(), 1);
+      assert.equal(sent.mock.callCount(), 2);
       await voice.dispatchModelEvent(echoId, echoSession, { type: "session.input_transcript.delta", delta: "." });
-      assert.deepEqual(JSON.parse(sent.mock.calls[1].arguments[0]), {
-        event: "dtmf", streamSid: "MZecho", dtmf: { digits: "1" },
+      assert.deepEqual(frames[2], {
+        event: "dtmf", streamSid: "MZecho", dtmf: { digits: "WWWW1" },
       });
+      socket.emit("close");
+      assert.equal(socket.listenerCount("message"), 0);
       await finishCall({ callSid: echoId });
     } finally {
       await provider.fastify.close();
