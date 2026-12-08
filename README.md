@@ -45,7 +45,7 @@ You (chat) --> Host LLM --gathers context from other MCPs--> shapes a place_call
 | Command | `callwright` | `callwright-retell` |
 | Outbound calls | ✅ same job format, prompt and outcome fields | ✅ |
 | Turn-taking | full-duplex: listens while it speaks | silence-based |
-| Phone menus (press 1…) | ❌ no keypad tones | ✅ `press_digit` |
+| Phone menus (press 1…) | ✅ outbound `press_digit` | ✅ `press_digit` |
 | Inbound calls to your number | ✅ message-taking agent, uses caller ID | — |
 | Callbacks from businesses you called | ✅ recognised; answers attach to the original call | — |
 | Inbound texts | ✅ stored, linked to calls; opt-in `wait_for_code` | — |
@@ -250,7 +250,7 @@ is **not deployed or wired by default**.
 
 ## Alternative: Retell server
 
-Use the Retell server when you need phone menus (keypad tones), Japanese or another added
+Use the Retell server when you need Japanese or another added
 language, profile learning and automatic retries, or several calls at once. It's in the same
 package: run `callwright-retell` instead of `callwright`.
 

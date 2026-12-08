@@ -103,7 +103,7 @@ export const CAPABILITIES = {
   inbound_calls: true,
   inbound_sms: true,
   outbound_sms: env.CALLWRIGHT_ENABLE_OUTBOUND_SMS === "1", // off unless explicitly enabled
-  dtmf: false,                  // no mid-call keypad tones on Media Streams / Agent Connect
+  dtmf: true,                   // outbound keypad tones via Twilio Media Streams
   model_tools: false,           // GPT-Live never delegated on tests; hang-up is code-driven
   concurrent_calls: 1,          // Agent Connect tools get no call context
   languages: ["en"],            // Japanese untested
