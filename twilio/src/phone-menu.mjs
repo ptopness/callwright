@@ -4,6 +4,7 @@ const LABEL = "([a-z0-9]+(?:\\s+[a-z0-9]+)*)";
 const LABEL_FIRST = new RegExp(`^for\\s+${LABEL}\\s*,?\\s+press\\s+${KEY}$`, "i");
 const KEY_FIRST = new RegExp(`^press\\s+${KEY}\\s+(?:for|to)\\s+${LABEL}$`, "i");
 const SELECTION_CUE = /^(?:please\s+)?(?:(?:make|enter)\s+your\s+selection|select\s+an\s+option)(?:\s+now)?$/i;
+const RESTRICTION = /\b(?:not|never|only|unless|except|otherwise|cannot|need to|must|if|eligible|eligibility)\b|\b(?:don['’]t|can['’]t)\b/i;
 
 export function phoneMenuOption(job) {
   return job.scenario_details?.phone_menu_option;
@@ -37,6 +38,7 @@ export function findMenuDigit(text, option) {
   let ready = false;
   for (const [, fragment] of announcement.matchAll(/([^.!?]+)[.!?]/g)) {
     const sentence = fragment.trim();
+    if (RESTRICTION.test(sentence)) return null;
     if (SELECTION_CUE.test(sentence)) {
       if (announced) ready = true;
       continue;

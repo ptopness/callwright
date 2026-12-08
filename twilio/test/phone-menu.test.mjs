@@ -28,5 +28,7 @@ test("ignores unrelated, qualified, negated and ambiguous choices", () => {
   assert.equal(findMenuDigit("Press 2 for office hours. Please make your", "office hours"), null);
   assert.equal(findMenuDigit("Press 2 for office hours. This is for emergencies only. Please make your selection.", "office hours"), null);
   assert.equal(findMenuDigit("Press 2 for office hours. Do not press 2. Press 2 for office hours.", "office hours"), null);
+  assert.equal(findMenuDigit("This option is for emergencies only. Press 2 for office hours. Please select an option.", "office hours"), null);
+  assert.equal(findMenuDigit("If you have an active service ticket. Press 2 for office hours. Please select an option.", "office hours"), null);
   assert.equal(findMenuDigit("Press 1 for office hours.", undefined), null);
 });
