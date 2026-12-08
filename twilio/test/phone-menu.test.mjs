@@ -7,6 +7,8 @@ test("recognizes an exact menu option in either announcement order", () => {
   assert.equal(findMenuDigit("Press pound for office hours, or press 2 for billing.", "office hours"), "#");
   assert.equal(findMenuDigit("Press star to repeat menu.", "repeat menu"), "*");
   assert.equal(findMenuDigit("Press 3 for a DTMF echo test.", "DTMF echo test"), "3");
+  assert.equal(findMenuDigit("For lost or stolen cards, press one.", "lost or stolen cards"), "1");
+  assert.equal(findMenuDigit("Press 1 for lost or stolen cards.", "lost or stolen cards"), "1");
 });
 
 test("ignores unrelated, qualified, negated and ambiguous choices", () => {

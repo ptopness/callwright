@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -38,7 +39,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     opening_ask: "Are you open today?",
     success_when: [{ key: "open_today", criterion: "Find out whether they are open today.", capture: "boolean" }],
   } };
-  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: Date.now() });
   t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
     accountSid: "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     authToken: "test-auth-placeholder",
@@ -124,14 +125,18 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const { call_id } = await provider.placeCall({ job: menuJob, dialTo: job.target.phone_number });
       const voice = channel.provider;
       const sent = st.mock.fn((_payload, callback) => callback());
-      const socket = { OPEN: 1, readyState: 1, send: sent };
+      const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: sent });
       st.mock.method(voice, "getWebSocket", () => socket);
       const session = { metadata: { streamSid: "MZfixture" } };
+      mediaSessions.set(call_id, session);
+      await voice.dispatchModelEvent(call_id, session, { type: "session.started" });
+      const audibleSpeech = () => socket.emit("message", JSON.stringify({ event: "media", media: { track: "inbound", payload: "AAAAAA==" } }));
       const hear = async (delta, id = call_id) => {
-        await voice.dispatchModelEvent(id, session, {
+        audibleSpeech();
+        await voice.dispatchModelEvent(id, id === call_id ? session : { metadata: {} }, {
           type: "session.input_transcript.delta", delta,
         });
-        t.mock.timers.tick(650);
+        t.mock.timers.tick(1500);
       };
 
       assert.equal(provider.capabilities.dtmf, true);
@@ -144,6 +149,15 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.equal(sent.mock.callCount(), 0);
       await hear(" and emergency dispatch.");
       assert.equal(sent.mock.callCount(), 0);
+      await voice.dispatchModelEvent(call_id, session, { type: "session.input_transcript.delta", delta: " Press 2 for office hours." });
+      for (let i = 0; i < 4; i++) {
+        audibleSpeech();
+        t.mock.timers.tick(500);
+      }
+      assert.equal(sent.mock.callCount(), 0);
+      await hear(" Press 3 for office hours.");
+      assert.equal(sent.mock.callCount(), 0);
+      session.metadata.transcript = [];
       await hear(" Press 2 for office");
       assert.equal(sent.mock.callCount(), 0);
       await hear(" hours.");

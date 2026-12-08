@@ -54,6 +54,7 @@ const VOICEMAIL_MAX_MS = 60000;
 // Outbound dead air after answer: "Hello?" after the first, hang up at the second if they never spoke.
 const OUTBOUND_HELLO_MS = Number(process.env.CALLWRIGHT_OUTBOUND_HELLO_MS || 4000);
 const OUTBOUND_SILENT_MS = Number(process.env.CALLWRIGHT_OUTBOUND_SILENT_MS || 20000);
+const MENU_QUIET_MS = 1200;
 // Save the agent's own audio (never the other party's) to results/audio/<callSid>.wav.
 const RECORD_AGENT_AUDIO = process.env.CALLWRIGHT_RECORD_AGENT_AUDIO === "1";
 // Owner test calls only: also record the other side when it's a number in CALLWRIGHT_ALLOWED_NUMBERS.
@@ -136,7 +137,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const result = await origDispatch.call(this, conversationId, session, event);
     liveProvider = this;   // so out-of-band events (AMD) can talk to the model
     if (type === "session.input_transcript.delta" && active?.callSid === conversationId && active.phoneMenuOption) {
-      checkPhoneMenu(this, session, active);
+      active.menuTranscriptAt = now;
+      active.menuTurn = session.metadata.transcript?.at(-1);
     }
     if (type === "session.started" && active && active.callSid === conversationId) {
       active.connected = true;
@@ -177,9 +179,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   };
 
   // Audio-timing talk-over (language-neutral): read the caller's audio off the call's Twilio
-  // socket (Agent Connect forwards it to GPT-Live; we only measure its loudness).
+  // socket (Agent Connect also forwards it to GPT-Live).
   function watchCallerAudio(provider, conversationId, call, now) {
-    const ws = provider.calls?.get?.(conversationId)?.twilioWs;
+    const ws = provider.getWebSocket(conversationId);
     if (!ws) { note("talkover_audio.unavailable"); return; }
     call.audioTalk = createAudioTalkOver({ startMs: now, callerRms: CALLER_SPEECH_RMS });
     if (shouldRecordOtherSide(call, { enabled: RECORD_OWNER_CALLS, allowed: allowedNumbers() })) {
@@ -194,6 +196,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const track = msg.media?.track;
       if (track && track !== "inbound") return;
       const t = Date.now();
+      if (call.phoneMenuOption && isSpeech(msg.media?.payload)) call.menuSpeechAt = t;
       call.audioTalk.callerChunk(msg.media?.payload, t);
       if (call.callerRecorder) call.callerRecorder.add(msg.media?.payload, t);
     };
@@ -242,26 +245,24 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   );
   const TOOLS = [endCall];
 
-  function checkPhoneMenu(provider, session, call) {
-    if (call.keypadAttempted) return;
-    const turn = session.metadata.transcript?.at(-1);
-    clearTimeout(call.menuTimer);
-    call.menuTimer = setTimeout(() => {
-      if (call !== active || call.ended || call.ending || call.finished || call.voicemailAt) return;
-      const digit = turn?.role === "user" ? findMenuDigit(turn.text, call.phoneMenuOption) : null;
-      if (!digit) return;
-      const { streamSid } = session.metadata;
-      const socket = provider.getWebSocket(call.callSid);
-      if (!streamSid || !socket || socket.readyState !== socket.OPEN) return;
-      call.keypadAttempted = true;
-      const payload = JSON.stringify({ event: "dtmf", streamSid, dtmf: { digits: digit } });
-      const report = (error) => {
-        if (call !== active || call.finished) return;
-        note(error ? "phone_menu.tone_failed" : "phone_menu.tone_queued", { callSid: call.callSid });
-      };
-      try { socket.send(payload, report); } catch (error) { report(error); }
-    }, 600);
-    call.menuTimer.unref?.();
+  function checkPhoneMenu(call, now) {
+    if (!liveProvider || !call.phoneMenuOption || call.keypadAttempted || call.ending || call.finished ||
+        call.voicemailAt || !call.menuSpeechAt || !call.menuTranscriptAt ||
+        now - Math.max(call.menuSpeechAt, call.menuTranscriptAt) < MENU_QUIET_MS) return;
+    const text = call.menuTurn?.text;
+    if (call.menuTurn?.role !== "user" || text === call.checkedMenuText) return;
+    const digit = findMenuDigit(text, call.phoneMenuOption);
+    if (!digit) { call.checkedMenuText = text; return; }
+    const streamSid = voiceChannel.getConversationSession(call.callSid)?.metadata?.streamSid;
+    const socket = liveProvider.getWebSocket(call.callSid);
+    if (!streamSid || !socket || socket.readyState !== socket.OPEN) return;
+    call.keypadAttempted = true;
+    const payload = JSON.stringify({ event: "dtmf", streamSid, dtmf: { digits: digit } });
+    const report = (error) => {
+      if (call !== active || call.finished) return;
+      note(error ? "phone_menu.tone_failed" : "phone_menu.tone_queued", { callSid: call.callSid });
+    };
+    try { socket.send(payload, report); } catch (error) { report(error); }
   }
 
   function sessionConfig(instructions) {
@@ -300,6 +301,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   setInterval(() => {
     if (!active?.callSid || active.ended) return;
     const now = Date.now();
+    checkPhoneMenu(active, now);
     const r = endReason({
       now, direction: active.direction, connected: active.connected, startedMs: active.startedMs,
       goodbyeSilenceDue: hangup.shouldHangUp(now), voicemailAt: active.voicemailAt,
@@ -403,7 +405,6 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   async function finishCall(call, transcript, gptLiveSessionId) {
     if (call.finished) return;
     call.finished = true;
-    clearTimeout(call.menuTimer);
     // The media session can disappear before post-call analysis is saved.
     call.finalTranscript = transcript;
     pendingBySid.set(call.callSid, call);

@@ -31,7 +31,7 @@ export function findMenuDigit(text, option) {
   const approved = normalizeLabel(option);
   const digits = new Set();
   for (const [, sentence] of text.matchAll(/([^.!?]+)[.!?]/g)) {
-    const choices = sentence.trim().split(/,?\s+or\s+/i).map(menuChoice);
+    const choices = sentence.trim().split(/,?\s+or\s+(?=(?:press|for)\s)/i).map(menuChoice);
     if (choices.some((choice) => !choice)) continue;
     for (const { label, key } of choices) {
       if (normalizeLabel(label) === approved) digits.add(DIGITS[key.toLowerCase()] ?? key);
