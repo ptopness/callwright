@@ -140,7 +140,11 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       await hear(" Press 2 for office hours.", "CAstale");
       assert.equal(sent.mock.callCount(), 0);
       session.metadata.transcript = [];
-      await hear("Press 2 for office");
+      await hear("Press 2 for office hours");
+      assert.equal(sent.mock.callCount(), 0);
+      await hear(" and emergency dispatch.");
+      assert.equal(sent.mock.callCount(), 0);
+      await hear(" Press 2 for office");
       assert.equal(sent.mock.callCount(), 0);
       await hear(" hours.");
       assert.deepEqual(JSON.parse(sent.mock.calls[0].arguments[0]), {
