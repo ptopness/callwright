@@ -116,6 +116,7 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
       : undefined,
     reply_latency_ms: r.latency?.replies ? { median: r.latency.medianMs, p90: r.latency.p90Ms } : null,
     transcript: r.transcript,
+    keypad_tones_queued: r.events?.filter(({ evt }) => evt === "phone_menu.tone_queued").length ?? 0,
   };
 }
 
@@ -203,7 +204,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description:
         "Place a call on the user's behalf via GPT-Live + Twilio. DRY-RUN by default: returns a read-back and does NOT dial. Review it with the user, then call again with confirm:true. " +
-        "State what should be achieved in request.success_when, with named typed captures for values the user wants back. Set request.goal_type to booking when authorized to book. The voice agent can press keypad digits in outbound phone menus. Limits: one call at a time, English (German via the experimental speak option), no automatic retry. " +
+        "State what should be achieved in request.success_when, with named typed captures for values the user wants back. Set request.goal_type to booking when authorized to book. Set scenario_details.phone_menu_option only when the user approves an exact outbound keypad menu label. Limits: one call at a time, English (German via the experimental speak option), no automatic retry. " +
         "The server's dial policy decides which numbers are allowed (see get_setup_status); always show the dry-run read-back to the user and get their explicit yes before confirm:true. Fire-and-forget: read the result later with get_call_outcome. " +
         "Optional notify.sms texts the user when the call finishes, and only when outbound SMS is enabled.",
       inputSchema: {
@@ -232,7 +233,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
             .optional().describe("Required for booking calls. Omit it for an inquiry or message."),
           acceptable_windows: z.array(z.object({ date: z.string(), earliest: z.string(), latest: z.string() })).optional(),
         }),
-        scenario_details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+        scenario_details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional()
+          .describe("Optional scenario details. Set phone_menu_option to one user-approved menu label, such as office hours. If omitted, no keypad tones are sent."),
         preferences: z.array(z.string()).optional(),
         constraints: z.array(z.string()).optional(),
         must_confirm: z.array(z.string()).optional(),

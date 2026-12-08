@@ -1,0 +1,58 @@
+const DIGITS = { zero: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", star: "*", pound: "#", hash: "#" };
+const KEY = `([0-9*#]|${Object.keys(DIGITS).join("|")})`;
+const LABEL = "([a-z0-9]+(?:\\s+[a-z0-9]+)*)";
+const LABEL_FIRST = new RegExp(`^for\\s+${LABEL}\\s*,?\\s+press\\s+${KEY}$`, "i");
+const KEY_FIRST = new RegExp(`^press\\s+${KEY}\\s+(?:for|to)\\s+${LABEL}$`, "i");
+const SELECTION_CUE = /^(?:please\s+)?(?:(?:make|enter)\s+your\s+selection|select\s+an\s+option)(?:\s+now)?$/i;
+const RESTRICTION = /\b(?:not|never|only|unless|except|otherwise|cannot|need to|must|if|eligible|eligibility)\b|\b(?:don['’]t|can['’]t)\b/i;
+
+export function phoneMenuOption(job) {
+  return job.scenario_details?.phone_menu_option;
+}
+
+export function validPhoneMenuOption(value) {
+  return typeof value === "string" && /^[a-z0-9]+(?: [a-z0-9]+)*$/i.test(value) && value.length <= 80;
+}
+
+function menuChoice(clause) {
+  const labelFirst = clause.match(LABEL_FIRST);
+  const keyFirst = clause.match(KEY_FIRST);
+  if (labelFirst) return { label: labelFirst[1], key: labelFirst[2] };
+  if (keyFirst) return { label: keyFirst[2], key: keyFirst[1] };
+  return null;
+}
+
+function normalizeLabel(label) {
+  return label.toLowerCase().replace(/\s+/g, " ").replace(/^(?:a|an|the) /, "");
+}
+
+// Wait for an explicit selection cue or a repeat of the approved choice.
+// Neither a pause in audio nor a gap between transcript chunks ends a menu.
+export function findMenuDigit(text, option) {
+  if (!validPhoneMenuOption(option)) return null;
+  const announcement = text.trim();
+  if (!/[.!?]$/.test(announcement)) return null;
+  const approved = normalizeLabel(option);
+  const digits = new Set();
+  let announced = 0;
+  let ready = false;
+  for (const [, fragment] of announcement.matchAll(/([^.!?]+)[.!?]/g)) {
+    const sentence = fragment.trim();
+    if (RESTRICTION.test(sentence)) return null;
+    if (SELECTION_CUE.test(sentence)) {
+      if (announced) ready = true;
+      continue;
+    }
+    const choices = sentence.split(/,?\s+or\s+(?=(?:press|for)\s)/i).map(menuChoice);
+    if (choices.some((choice) => !choice)) {
+      // Unparsed language after an option may qualify or retract that option.
+      if (announced) return null;
+      continue;
+    }
+    const matching = choices.filter(({ label }) => normalizeLabel(label) === approved);
+    if (!matching.length) continue;
+    announced++;
+    for (const { key } of matching) digits.add(DIGITS[key.toLowerCase()] ?? key);
+  }
+  return (ready || announced > 1) && digits.size === 1 ? digits.values().next().value : null;
+}

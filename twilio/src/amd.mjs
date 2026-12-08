@@ -32,8 +32,8 @@ export function voicemailInstruction(message, { deliver = false } = {}) {
 
 export function menuInstruction(message, { deliver = false } = {}) {
   return "This may be an automated phone menu or a voicemail greeting, not a person. " +
-    "If it's a menu, listen to the options. Use press_digit for the key that matches the call's task, then wait for the next prompt. " +
-    "If it asks you to SAY an option, say the department you need. If no appropriate option is given, stay quiet and wait on the line for a person. When a person answers, greet them and continue " +
+    "If it's a menu, listen quietly. Callwright will send a keypad tone if the menu offers the exact approved option. Never narrate a keypress or guess another option. " +
+    "If it asks you to SAY an option, say it only if it is the approved option. If the menu repeats without an approved option, end the call. When a person answers, greet them and continue " +
     "normally. Only if you hear a beep or it asks you to leave a message, follow this instruction. " +
     `${leaveMessage(message, deliver)} ${NO_SOUND_LABELS}`;
 }

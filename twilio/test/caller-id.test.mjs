@@ -117,44 +117,52 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
   }
 
-  await t.test("press_digit queues a DTMF frame on its own active outbound stream", async (st) => {
+  await t.test("outbound menu sends one tone for the approved option without model delegation", async (st) => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
-      const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
+      const menuJob = { ...job, scenario_details: { ...job.scenario_details, phone_menu_option: "office hours" } };
+      const { call_id } = await provider.placeCall({ job: menuJob, dialTo: job.target.phone_number });
       const voice = channel.provider;
       const sent = st.mock.fn((_payload, callback) => callback());
       const socket = { OPEN: 1, readyState: 1, send: sent };
       st.mock.method(voice, "getWebSocket", () => socket);
-      const responses = st.mock.method(voice, "modelSend", () => {});
       const session = { metadata: { streamSid: "MZfixture" } };
-      const press = async (digit, id = call_id) => {
-        await voice.dispatchModelEvent(id, session, {
-          type: "response.event",
-          event: { type: "response.output_item.done", item: {
-            type: "function_call", name: "press_digit", status: "completed",
-            call_id: "fc_fixture", arguments: JSON.stringify({ digit }),
-          } },
+      const hear = async (delta, id = call_id) => {
+        await voice.dispatchModelEvent(id, id === call_id ? session : { metadata: {} }, {
+          type: "session.input_transcript.delta", delta,
         });
-        return JSON.parse(responses.mock.calls.at(-2).arguments[1].item.output);
       };
 
       assert.equal(provider.capabilities.dtmf, true);
-      assert.deepEqual(await press("2"), { ok: true, queued: true });
+      await hear("For existing customers, press one. For new customers, press two.");
+      assert.equal(sent.mock.callCount(), 0);
+      await hear(" Press 2 for office hours. Please select an option.", "CAstale");
+      assert.equal(sent.mock.callCount(), 0);
+      session.metadata.transcript = [];
+      await hear("Press 2 for office hours");
+      assert.equal(sent.mock.callCount(), 0);
+      await hear(" and emergency dispatch.");
+      assert.equal(sent.mock.callCount(), 0);
+      await hear(" Press 2 for office hours.");
+      t.mock.timers.tick(5000);
+      assert.equal(sent.mock.callCount(), 0);
+      await hear(" Press 3 for office hours. Please select an option.");
+      assert.equal(sent.mock.callCount(), 0);
+      session.metadata.transcript = [];
+      await hear(" Press 2 for office");
+      assert.equal(sent.mock.callCount(), 0);
+      await hear(" hours.");
+      assert.equal(sent.mock.callCount(), 0);
+      await hear(" Please make your selection.");
       assert.deepEqual(JSON.parse(sent.mock.calls[0].arguments[0]), {
         event: "dtmf", streamSid: "MZfixture", dtmf: { digits: "2" },
       });
-      for (const invalid of ["23", "2\n", 2, "A"]) {
-        assert.match((await press(invalid)).error, /Choose one keypad digit/);
-      }
-      assert.match((await press("#", "CAstale")).error, /No active outbound/);
-      socket.readyState = 3;
-      assert.match((await press("*")).error, /media stream is unavailable/);
+      await hear(" Press 2 for office hours.");
       assert.equal(sent.mock.callCount(), 1);
-      socket.readyState = 1;
-      socket.send = (_payload, callback) => callback(new Error("Socket closed during send"));
-      assert.match((await press("#")).error, /Could not send/);
       await finishCall({ callSid: call_id });
-      assert.match((await press("0")).error, /No active outbound/);
+      await hear(" Press 2 for office hours.");
+      assert.equal(sent.mock.callCount(), 1);
+      assert.equal(provider.getOutcome(call_id).record.events.filter(({ evt }) => evt === "phone_menu.tone_queued").length, 1);
     } finally {
       await provider.fastify.close();
     }
