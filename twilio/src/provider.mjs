@@ -332,6 +332,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (!active?.callSid || active.ended) return;
     const now = Date.now();
     if (active.phoneKeypadRoute?.prompt) {
+      if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
       if (active.keypadMarkAt && now - active.keypadMarkAt >= KEYPAD_TEST_READBACK_MS) return endActive("hangup.keypad_test_complete");
       if (active.connectedAt && now - active.connectedAt >= KEYPAD_TEST_MAX_MS) return endActive("hangup.keypad_test_timeout");
       return;
@@ -395,7 +396,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (active.direction !== "outbound" || !liveProvider || active.ended) return;
     const kind = classifyAmd(event.answeredBy);
     if (active.phoneKeypadRoute?.prompt) {
-      if (kind === "voicemail") endActive("hangup.keypad_test_voicemail");
+      if (kind === "voicemail" && !active.keypadAttempted) endActive("hangup.keypad_test_voicemail");
       return;
     }
     const msg = active.brief?.vars?.voicemail_message || "";
