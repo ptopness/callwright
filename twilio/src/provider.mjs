@@ -84,6 +84,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   let liveProvider = null;   // the GPTLiveProvider instance (captured from its dispatcher)
   let handoff = null;
   let reportedAttempt = null;
+  let anchoredResume = 0;
   const pendingBySid = new Map();
   const timedOutSids = new Set();
   let realtime = {
@@ -95,6 +96,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (!view?.terminal || view.attempt_id === reportedAttempt) return;
     reportedAttempt = view.attempt_id;
     if (view.outcome !== "bridged" && active?.handoffRule?.id) handoff?.release?.(active.handoffRule.id);
+    handoff?.noteRealtime?.(view.call_id, view.outcome);
     if (active?.callSid === view.call_id) active.handoff = view;
     onHandoffResult?.(view);
   }
@@ -490,6 +492,15 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (active.ended && !realtime.holding()) return;
     realtime.tick(now, { lastAgentAudioAt: probe.lastAgentAudioAt, lastCallerAt: probe.lastUserAt });
     publishRealtime();
+    const resumedAt = realtime.resumedAt();
+    if (resumedAt && resumedAt !== anchoredResume) {
+      anchoredResume = resumedAt;
+      probe.lastAgentAudioAt = resumedAt;
+      probe.lastUserAt = Math.max(probe.lastUserAt || 0, resumedAt);
+      active.checkInAt = null;
+      active.silentGoodbyeSent = false;
+    }
+    if (realtime.snapshot()?.status === "bridged" || active.handoffBridging) return;
     if (active.listenOnly) {
       if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
       if (active.keypadMarkAt && now - active.keypadMarkAt >= KEYPAD_TEST_READBACK_MS) return endActive("hangup.keypad_test_complete");
@@ -778,6 +789,13 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     model: config.models?.live,
     voice: config.models?.voice || "marin",
     onChange: () => publishRealtime(),
+    onCallerCompleted: ({ callSid, status } = {}) => {
+      const call = (active?.callSid === callSid && active) || pendingBySid.get(callSid);
+      if (!call || call.finished) return;
+      call.callerCompleted = true;
+      if (status) call.finalStatus = status;
+      if (call.streamClosed) void finishCall(call, call.finalTranscript || [], call.gptLiveSessionId || null);
+    },
     getTranscript: () => voiceChannel.getConversationSession?.(active?.callSid)?.metadata?.transcript || [],
     telephony: {
       async dial(params) {

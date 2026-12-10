@@ -737,6 +737,47 @@ test("an in-flight on the line phrase is not the introduction", () => {
   assert.deepEqual(marks, [JOIN_MARK]);
 });
 
+test("a dial result that arrives after the bridge does not hang up the owner", async () => {
+  let resolveDial;
+  const hungup = [];
+  const controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    publicDomain: "voice.example.test",
+    telephony: {
+      dial: () => new Promise((resolve) => { resolveDial = resolve; }),
+      async update() {},
+      async hangup(sid) { hungup.push(sid); },
+    },
+    modelSend() {},
+    modelInstruct() {},
+    openBriefing: ({ onFailure }) => { onFailure(); return { close() {} }; },
+    timing,
+  });
+  const call = { callSid: "CAcaller", direction: "inbound" };
+  controller.begin(call, { source: "screened_caller", alreadySpoken: true });
+  controller.onOwnerStatus({ CallStatus: "in-progress", CallSid: "CAowner" }, controller.snapshot().attempt_id);
+  const socket = new EventEmitter();
+  socket.readyState = 1;
+  socket.close = () => {};
+  socket.send = () => {};
+  controller.onOwnerSocket(controller.snapshot().attempt_id, socket);
+  socket.emit("message", Buffer.from(JSON.stringify({ event: "start", start: { streamSid: "MZ1" } })));
+  const joined = controller.acceptFromGather();
+  assert.match(joined || "", /Conference/);
+  controller.onOwnerConferenceJoin({
+    StatusCallbackEvent: "participant-join", CallSid: "CAowner",
+  }, controller.snapshot().attempt_id);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(controller.snapshot().phase, "answered");
+  resolveDial("CAowner");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(hungup, []);
+});
+
 test("a caller hangup during the hold cancels the owner leg", async () => {
   const hungup = [];
   const controller = createHandoffController({

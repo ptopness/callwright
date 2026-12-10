@@ -349,6 +349,11 @@ export function createHandoffController({
         statusCallbackMethod: "POST",
         statusCallbackEvent: ["answered", "completed"],
       });
+      if (state?.attemptId === attemptId && state?.phase === "bridged") {
+        ownerSid = sid;
+        log("handoff.owner_dialed", { attemptId });
+        return;
+      }
       if (state?.attemptId !== attemptId || !inProgress()) {
         try { await phone.hangup(sid); } catch { /* caller already left, or a newer attempt replaced this one */ }
         return;
@@ -445,9 +450,11 @@ export function createHandoffController({
     onOutputAudio(delta, now, { speech = false } = {}) {
       if (!state) return;
       const duringPrivateBriefing = state.phase === "screening" && state.privateBriefing && !state.briefingHeard;
-      if (speech && state.phase === "introducing" && introDraining) {
+      if (speech && duringPrivateBriefing) {
+        step({ type: "agent_audio", now, source: "caller" });
+      } else if (speech && state.phase === "introducing" && introDraining) {
         step({ type: "agent_audio", now, source: "carryover" });
-      } else if (speech && !duringPrivateBriefing) {
+      } else if (speech) {
         step({ type: "agent_audio", now, source: "caller" });
       }
       if (typeof delta === "string") sendAudio(delta);

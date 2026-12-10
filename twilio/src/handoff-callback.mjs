@@ -117,6 +117,21 @@ export function createCallbackHandoff({
     if (id) claims.delete(id);
   }
 
+  function noteRealtime(callId, outcome) {
+    const call = calls.get(callId);
+    const attempt = call?.current;
+    if (!call || !attempt || attempt.outcome || call.phase === "complete") return;
+    const missed = outcome === "no_answer" || outcome === "busy" ? "target_no_answer"
+      : outcome === "declined" ? "target_declined"
+        : outcome === "failed" ? "carrier_error"
+          : outcome === "bridged" ? "bridged"
+            : "target_unconfirmed";
+    attempt.outcome = missed;
+    attempt.reported = true;
+    attempt.retryable = missed !== "bridged";
+    call.phase = missed === "bridged" ? "complete" : "answered";
+  }
+
   function track({ callId, caller, called }) {
     if (!enabled || !SID.test(callId || "") || calls.has(callId)) return;
     calls.set(callId, { callId, caller, called, startedAt: now(), phase: "answering", attempts: new Map() });
@@ -345,7 +360,7 @@ export function createCallbackHandoff({
 
   return {
     enabled, arm, list, cancel, begin, ready, connect, voiceResponse, screen, accept, done, end, bridge, parentEnded, legEnded,
-    matchingRule, claim, release, track,
+    matchingRule, claim, release, track, noteRealtime,
     screenFirst: enabled && screenFirst, canConnect, connectScreened, settleWarm,
     warmRoute(token, step, body) {
       return warm ? warm.handle(tokens.get(token), step, body) : null;

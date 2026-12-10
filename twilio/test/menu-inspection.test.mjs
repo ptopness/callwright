@@ -99,6 +99,19 @@ test("navigation accepts the approved public ID, waits for a new prompt, and ver
   assert.deepEqual(recorded, ["The next bus is due in seven minutes."]);
 });
 
+test("navigation can record an answer given before any keypress", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 2000 });
+  const call = { connectedAt: 1, callSid: "this-call" };
+  const provider = { modelSend() {} };
+  const menu = createMenuInspection({ call, sequence: "7136", isActive: () => true, onTone() {}, onDecision() {} });
+  menu.transcript(1, provider, "stream", "The office is open until 6.");
+  menu.tick(Date.now());
+  const result = keypadToolContext.run({ conversationId: call.callSid, actionId: "answer" }, () => (
+    menu.finish({ status: "found", quote: "The office is open until 6." })
+  ));
+  assert.equal(result.status, "ending");
+});
+
 test("navigation blocks operator and help shortcuts before sending any tone", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 2000 });
   for (const keys of ["0", "*", "#"]) {

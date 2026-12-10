@@ -124,7 +124,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, seque
       if (!navigate || !actionId() || !turnOpen || ended) return { status: "wait_for_announcement" };
       if (status === "found") {
         const answer = typeof quote === "string" ? quote.trim() : "";
-        if (!toneAt || answer.length < 5 || answer.length > 240 || !normalizeQuote(spoken).includes(normalizeQuote(answer)) || !normalizeQuote(answer)) {
+        if (answer.length < 5 || answer.length > 240 || !normalizeQuote(spoken).includes(normalizeQuote(answer)) || !normalizeQuote(answer)) {
           return { status: "quote_not_found", instruction: "Provide a verbatim excerpt of the incoming recorded answer, or stop." };
         }
         onDecision("phone_menu.answer", { answer });
@@ -194,7 +194,8 @@ export function menuInspectionOutcome(events) {
   const routeReached = navigated || has("hangup.menu_inspection_complete");
   const queued = events.filter(({ evt }) => evt === "phone_menu.tone_queued").length;
   const marks = events.filter(({ evt }) => evt === "phone_menu.playback_mark").length;
-  const verified = routeReached && (navigated ? queued > 0 && marks >= queued : marks > 0);
+  const tonesVerified = queued === 0 || marks >= queued;
+  const verified = routeReached && (navigated ? tonesVerified : marks > 0);
   const status = verified ? "completed" : routeReached ? "partial" : "failed";
   const callSummary = verified
     ? navigated ? "Navigated the recorded menu and captured the requested answer."

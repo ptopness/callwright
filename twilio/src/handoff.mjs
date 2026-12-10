@@ -460,7 +460,8 @@ export function reduceHandoff(state, event) {
   if (event.type === "agent_audio") {
     // The caller keeps talking during the private briefing. That audio is not the briefing.
     if (event.source === "caller" && state.phase === "screening" && state.privateBriefing && !state.briefingHeard) {
-      return { state, commands: [] };
+      // The caller is still talking. That keeps the introduction from using this utterance, and it is not the briefing.
+      return { state: { ...state, lastAgentAudioAt: now }, commands: [] };
     }
     // Audio still playing from before the introduction is not the introduction.
     if (event.source === "carryover") return { state: { ...state, lastAgentAudioAt: now }, commands: [] };

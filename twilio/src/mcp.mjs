@@ -231,7 +231,9 @@ export function buildMcpServer({ provider, config, client = "local" }) {
     },
     async ({ call_id, target_number, idempotency_key, label }) => {
       if (provider.handoff?.connect) {
-        return text(await provider.handoff.connect({ callId: call_id, destination: target_number, key: idempotency_key, label }));
+        const configured = config.handoffTarget || config.handoffNumber;
+        const destination = configured && sameNumber(target_number, configured) ? configured : target_number;
+        return text(await provider.handoff.connect({ callId: call_id, destination, key: idempotency_key, label }));
       }
       if (!config.handoffNumber) return text({ status: "disabled" });
       if (!sameNumber(target_number, config.handoffNumber)) return text({ status: "target_not_configured" });
