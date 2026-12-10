@@ -209,7 +209,7 @@ export function createHandoffController({
   async function restoreCallerStream(caller) {
     clearCallerHandoff(caller);
     if (!phone || !caller?.callSid || !publicDomain) return;
-    const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response><Redirect method="POST">https://${publicDomain}/twiml</Redirect></Response>`;
+    const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response><Redirect method="POST">https://${publicDomain}/twiml?handoff_return=1</Redirect></Response>`;
     try { await phone.update(caller.callSid, twiml); } catch { /* the caller already hung up */ }
   }
 

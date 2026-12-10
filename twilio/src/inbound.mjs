@@ -121,7 +121,11 @@ export function screenedHandoffDetails(turns, { request_quote, caller_name, reas
   const topic = clean(reason);
   if (quote.length < 3 || quote.length > 200 || !caller.includes(" " + quote + " ")) return null;
   if (!name || name.length > 60 || !normalize(name) || !caller.includes(" " + normalize(name) + " ")) return null;
-  if (!topic || topic.length > 100 || !normalize(topic)) return null;
+  const topicNorm = normalize(topic);
+  const privacySaid = /\b(private|personal|rather not|prefer not)\b/.test(caller);
+  const privacyReason = /^(a )?(private|personal)( matter)?$/.test(topicNorm);
+  if (!topic || topic.length > 100 || !topicNorm) return null;
+  if (!caller.includes(` ${topicNorm} `) && !(privacySaid && privacyReason)) return null;
   return { name, reason: topic };
 }
 
