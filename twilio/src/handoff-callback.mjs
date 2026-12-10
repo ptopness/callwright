@@ -101,6 +101,27 @@ export function createCallbackHandoff({
     return attempt;
   }
 
+  function matchingRule({ caller, called }) {
+    if (!enabled || !caller || caller === target || served.includes(caller)) return null;
+    if (called && !served.includes(called)) return null;
+    const rule = liveRules().find((r) => r.callers.includes(caller) && !claims.has(r.id));
+    if (!rule) return null;
+    return { id: rule.id, label: rule.label || "", evidence: rule.evidence || "" };
+  }
+
+  function claim(id) {
+    if (id) claims.add(id);
+  }
+
+  function release(id) {
+    if (id) claims.delete(id);
+  }
+
+  function track({ callId, caller, called }) {
+    if (!enabled || !SID.test(callId || "") || calls.has(callId)) return;
+    calls.set(callId, { callId, caller, called, startedAt: now(), phase: "answering", attempts: new Map() });
+  }
+
   function begin({ callId, caller, called }) {
     if (!enabled || !SID.test(callId || "") || caller === target ||
         served.includes(caller) || !served.includes(called)) return null;
@@ -324,6 +345,7 @@ export function createCallbackHandoff({
 
   return {
     enabled, arm, list, cancel, begin, ready, connect, voiceResponse, screen, accept, done, end, bridge, parentEnded, legEnded,
+    matchingRule, claim, release, track,
     screenFirst: enabled && screenFirst, canConnect, connectScreened, settleWarm,
     warmRoute(token, step, body) {
       return warm ? warm.handle(tokens.get(token), step, body) : null;

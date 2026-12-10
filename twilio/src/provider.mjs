@@ -19,8 +19,8 @@ import { createMenuInspection, defineApologyTool, defineMenuResultTool, inspecti
 import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createCallbackHandoff, createHandoffRuleStore, registerHandoffRoutes } from "./handoff-callback.mjs";
-import { createWarmHandoff, summarizeWarmHandoff } from "./warm-handoff.mjs";
-import { setTimeout as delay } from "node:timers/promises";
+import { createHandoffController } from "./handoff-controller.mjs";
+import { handoffIdleAnchor } from "./handoff.mjs";
 import { buildBrief, speakReminder } from "./brief.mjs";
 import { analyzeCall, analyzeInbound } from "./analyze.mjs";
 import {
@@ -82,7 +82,21 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   // ---- per-call state (one live call at a time) ------------------------
   let active = null;
   let liveProvider = null;   // the GPTLiveProvider instance (captured from its dispatcher)
+  let handoff = null;
+  let reportedAttempt = null;
   const pendingBySid = new Map();
+  let realtime = {
+    holding() { return false; }, tick() {}, snapshot() { return null; }, resumedAt() { return 0; },
+    onAgentText() {}, onOutputAudio() {}, onCallerLeaving() {}, begin() { return null; }, attach() {},
+  };
+  function publishRealtime() {
+    const view = realtime.snapshot();
+    if (!view?.terminal || view.attempt_id === reportedAttempt) return;
+    reportedAttempt = view.attempt_id;
+    if (view.outcome !== "bridged" && active?.handoffRule?.id) handoff?.release?.(active.handoffRule.id);
+    if (active?.callSid === view.call_id) active.handoff = view;
+    onHandoffResult?.(view);
+  }
   function note(evt, data = {}) {
     const e = { t: new Date().toISOString(), evt, ...data };
     if (active) active.events.push(e);
@@ -98,8 +112,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   }
 
   const screeningContext = new AsyncLocalStorage();
-  const screenFirst = Boolean(config.handoffScreenFirst && isCanonicalE164(config.handoffTarget) &&
+  const handoffOn = Boolean(isCanonicalE164(config.handoffTarget) &&
     !config.twilio.callerIdOptions.includes(config.handoffTarget));
+  const screenFirst = Boolean(config.handoffScreenFirst && handoffOn);
   const originalFunctionCall = GPTLiveProvider.prototype.handleFunctionCall;
   GPTLiveProvider.prototype.handleFunctionCall = function (conversationId, item) {
     if (item.name === "request_screened_handoff") {
@@ -125,6 +140,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     } else if (type === "session.output_transcript.delta") {
       if (typeof event.delta === "string") {
         if (active) active.agentText = (active.agentText || "") + event.delta;
+        if (active?.callSid === conversationId && active.direction === "inbound") realtime.onAgentText(active, active.agentText);
         if (active?.voicemailAt) active.voicemailAgentChars = (active.voicemailAgentChars || 0) + event.delta.length;
         if (active?.possibleMachineAt) {
           active.machineAgentChars = (active.machineAgentChars || 0) + event.delta.length;
@@ -142,6 +158,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         note("model.function_call", { name: inner.item.name, status: inner.item.status });
       }
     } else if (type === "session.output_audio.delta") {
+      if (active?.callSid === conversationId) realtime.onOutputAudio(event.delta, now, { speech: isSpeech(event.delta) });
       probe.audioDeltas += 1;
       if (active?.recorder && active.callSid === conversationId) active.recorder.add(event.delta, now);
       if (active?.audioTalk && active.callSid === conversationId) active.audioTalk.agentChunk(event.delta, now);
@@ -197,11 +214,19 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           content: "A saved rule already tried to ring the owner on this call. If the caller asks to speak to them, offer to take a message. Do not offer another transfer.",
         });
       }
-      if (!resumed && !screenFirst && onInboundMessage && handoff.canConnect(conversationId)) {
+      if (!resumed && !screenFirst && !handoffOn && onInboundMessage && handoff.canConnect(conversationId)) {
         this.modelSend(conversationId, {
           type: "session.instructions.append", delegation_id: null,
           content: inboundHandoffCheckInstruction(config.principalName),
         });
+      }
+      if (!resumed && handoffOn) {
+        const rule = handoff.matchingRule({ caller: inbound.callerId, called: inbound.called });
+        if (rule && realtime.snapshot()?.call_id !== inbound.callSid) {
+          handoff.claim(rule.id);
+          inbound.handoffRule = rule;
+          realtime.begin(inbound, { source: "callback_rule", ruleId: rule.id, alreadySpoken: false });
+        }
       }
       if (resumed && inbound.handoffTransfer) {
         inbound.handoffTranscript = inbound.handoffTransfer.transcript;
@@ -406,7 +431,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   // Extra numbers (including toll-free) join the inbound allowlist.
   applyServedNumbers();
   const tac = await TAC.create({ config: TACConfig.fromEnv() });
-  const inboundPrompt = inboundInstructions(config.principalName, { goals: config.inboundGoals || undefined, screenFirst });
+  const inboundPrompt = inboundInstructions(config.principalName, {
+    goals: config.inboundGoals || undefined, screenFirst, handoff: handoffOn && !screenFirst,
+  });
   const screenPrompt = screenFirst ? inboundScreenFirstInstruction(config.principalName) : "";
   const inboundTools = screenFirst ? [...TOOLS, requestScreenedHandoff] : TOOLS;
   const inboundSession = liveSessionConfig(config.models, [inboundPrompt, screenPrompt].filter(Boolean).join("\n\n"), inboundTools);
@@ -447,7 +474,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       log("[callwright] inbound.media_timeout", JSON.stringify({ callSid: abandoned.callSid }));
       return;
     }
-    if (active.ended) return;
+    if (active.ended && !realtime.holding()) return;
+    realtime.tick(now, { lastAgentAudioAt: probe.lastAgentAudioAt, lastCallerAt: probe.lastUserAt });
+    publishRealtime();
     if (active.listenOnly) {
       if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
       if (active.keypadMarkAt && now - active.keypadMarkAt >= KEYPAD_TEST_READBACK_MS) return endActive("hangup.keypad_test_complete");
@@ -464,12 +493,13 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       goodbyeSilenceDue: hangup.shouldHangUp(now), voicemailAt: active.voicemailAt,
       voicemailAgentChars: active.voicemailAgentChars,
       voicemailMinChars: Math.min(60, Math.max(20, Math.floor((active.brief?.vars?.voicemail_message || "").length * 0.5))),
-      lastAgentSpeechAt: probe.lastAgentAudioAt, lastCallerSpeechAt: probe.lastUserAt,
+      lastAgentSpeechAt: handoffIdleAnchor(probe.lastAgentAudioAt, realtime.resumedAt()), lastCallerSpeechAt: probe.lastUserAt,
       connectedAt: active.connectedAt,
       possibleMachineAt: active.possibleMachineAt, machineAgentChars: active.machineAgentChars,
       agentSpokeAfterMachineAt: active.agentSpokeAfterMachineAt,
     }, LIMITS);
-    if (r) return endActive(r.reason, r.data);
+    if (r && !(realtime.holding() && r.reason === "hangup.inbound_idle")) return endActive(r.reason, r.data);
+    if (realtime.holding()) return;
     // Inbound dead air: check in, then say goodbye (the goodbye-silence rule hangs up after).
     if (active.direction === "inbound" && liveProvider) {
       if (active.checkInAt && probe.lastUserAt && probe.lastUserAt > active.checkInAt) {
@@ -543,7 +573,13 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const call = (active && active.callSid === event.callSid) ? active : pendingBySid.get(event.callSid);
     if (call && /completed|busy|failed|no-answer|canceled/.test(status)) {
       if (call.handoffTransfer) return;  // The signed handoff status and Dial callbacks settle the bridge.
-      if (call.direction === "inbound") handoff.end(call.callSid);
+      if (call.direction === "inbound") {
+        const liveHandoff = realtime.snapshot();
+        if (liveHandoff && !liveHandoff.terminal && active?.callSid === call.callSid && !call.handoffBridging) {
+          realtime.onCallerLeaving();
+        }
+        handoff.end(call.callSid);
+      }
       call.ended = true;
       call.finalStatus = status;
       // Calls that never connected (busy / no answer) never fire onCallEnded: record them here.
@@ -567,6 +603,13 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return;
     }
     if (call.previousHandoffStream && session.metadata?.streamSid === call.previousHandoffStream) return;
+    if ((call.handoffBridging || call.handoffKeepAlive || call.handoffStreamIntent) && !call.callerCompleted) {
+      call.finalTranscript = transcript;
+      call.streamClosed = true;
+      call.gptLiveSessionId = session.metadata?.gpt_live_session_id || null;
+      note("handoff.stream_closed", { callSid });
+      return;
+    }
     if (call.direction === "inbound") handoff.end(callSid);
     call.ended = true;
     const allTurns = [...(call.handoffTranscript || []), ...transcript];
@@ -697,80 +740,98 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       });
     }
   }
-  const warm = createWarmHandoff({
-    client: () => voiceChannel.getTwilioClientInternal(),
-    domain: config.twilio.publicDomain,
-    principalName: config.principalName,
-    canRing(attempt) {
-      return Boolean(activeInbound(attempt));
-    },
-    introduction(attempt) {
-      const turns = voiceChannel.getConversationSession(attempt.call.callId)?.metadata?.transcript || [];
-      return summarizeWarmHandoff([...(active?.handoffTranscript || []), ...turns], {
-        apiKey: config.openaiKey, model: config.models.delegate,
-      });
-    },
-    settle: (attempt, outcome, details) => handoff.settleWarm(attempt, outcome, details),
-    async resume(attempt, outcome) {
-      const call = activeInbound(attempt);
-      if (!call || !handoff.settleWarm(attempt, outcome, { resuming: true })) return;
-      const destination = "https://" + config.twilio.publicDomain + "/twiml?handoff_fallback=1";
-      try {
-        await voiceChannel.getTwilioClientInternal().calls(call.callSid).update({ url: destination, method: "POST" });
-      } catch (error) {
-        if (error.status === 404) finishHandoff(attempt.call, handoff.missed(call.callSid));
-        handoff.end(call.callSid);
-      }
-    },
-    async transfer(attempt, destination) {
-      const call = activeInbound(attempt);
-      if (!call) return "ended";
-      const deadline = Date.now() + 1400;
-      while (Date.now() < deadline &&
-        Date.now() - Math.max(call.lastCallerAudioAt || 0, probe.lastUserAt || 0, probe.lastAgentAudioAt || 0) < 350) {
-        await delay(100);
-      }
-      if (!activeInbound(attempt) || attempt.outcome) return "ended";
-      if (attempt.warm.targetEnded) return "target_ended";
-      const session = voiceChannel.getConversationSession(call.callSid);
-      if (!session?.metadata?.streamSid) return "rejected";
-      call.handoffTransfer = {
-        streamSid: session.metadata.streamSid,
-        streamClosed: Promise.withResolvers(),
-        transcript: [...(call.handoffTranscript || []), ...(session.metadata.transcript || [])],
-        sessionId: session.metadata.gpt_live_session_id,
-      };
-      const base = "https://" + config.twilio.publicDomain + "/handoff/" + attempt.token;
-      try {
-        await voiceChannel.getTwilioClientInternal().calls(call.callSid).update({
-          url: destination, method: "POST", statusCallback: base + "/status", statusCallbackMethod: "POST",
-        });
-        return "redirected";
-      } catch (error) {
-        if (error.status === 404) return "ended";
-        if (error.status >= 400 && error.status < 500) {
-          call.handoffTransfer = null;
-          return error.status === 429 ? "retryable" : "rejected";
-        }
-        // Keep the attempt reserved if the update might have reached Twilio.
-        setTimeout(() => {
-          if (call === active && voiceChannel.getConversationSession(call.callSid) === session) {
-            call.handoffTransfer = null;
-          }
-        }, 15000).unref();
-        return "unconfirmed";
-      }
-    },
-  });
   function activeInbound(attempt) {
     const call = active;
     return call?.callSid === attempt.call.callId && call.direction === "inbound" &&
       !call.ended && !call.finished && !call.ending ? call : null;
   }
-  const handoff = createCallbackHandoff({
+  const phone = () => voiceChannel.getTwilioClientInternal();
+  realtime = createHandoffController({
+    enabled: handoffOn,
+    principalName: config.principalName,
+    ownerNumber: config.handoffTarget,
+    fromNumber: () => active?.called || config.twilio?.callFrom || config.twilio?.phoneNumber || "",
+    publicDomain: config.twilio?.publicDomain || "",
+    authToken: config.twilio?.authToken || "",
+    rules: { match() { return null; }, consume(id) { handoff?.cancel?.(id); } },
+    log: (evt, data) => note(evt, data),
+    modelSend: (callSid, content) => {
+      liveProvider?.modelSend(callSid, { type: "session.commentary.append", delegation_id: null, content });
+    },
+    modelInstruct: (callSid, content) => {
+      liveProvider?.modelSend(callSid, { type: "session.instructions.append", delegation_id: null, content });
+    },
+    openaiKey: config.openaiKey || process.env.OPENAI_API_KEY || "",
+    model: config.models?.live,
+    voice: config.models?.voice || "marin",
+    onChange: () => publishRealtime(),
+    getTranscript: () => voiceChannel.getConversationSession?.(active?.callSid)?.metadata?.transcript || [],
+    telephony: {
+      async dial(params) {
+        const call = await phone().calls.create(params);
+        return call.sid;
+      },
+      async update(sid, twiml, extra) {
+        await phone().calls(sid).update({ twiml, ...(extra || {}) });
+      },
+      async hangup(sid) {
+        await phone().calls(sid).update({ status: "completed" });
+      },
+    },
+    sendPlaybackMark: (name) => {
+      if (!active || !liveProvider) return false;
+      const session = voiceChannel.getConversationSession?.(active.callSid);
+      const streamSid = session?.metadata?.streamSid;
+      const ws = liveProvider.getWebSocket?.(active.callSid);
+      if (!ws || !streamSid) return false;
+      const onMessage = (data) => {
+        let msg;
+        try { msg = JSON.parse(data.toString()); } catch { return; }
+        if (msg?.event !== "mark" || msg.mark?.name !== name) return;
+        ws.off?.("message", onMessage);
+        realtime.onPlaybackAck(name);
+      };
+      ws.on?.("message", onMessage);
+      ws.once?.("close", () => ws.off?.("message", onMessage));
+      try {
+        if (typeof liveProvider.twilioSend === "function") liveProvider.twilioSend(active.callSid, { event: "mark", streamSid, mark: { name } });
+        else ws.send(JSON.stringify({ event: "mark", streamSid, mark: { name } }));
+      } catch { return false; }
+      return true;
+    },
+  });
+  const voiceHandoff = {
+    async start(attempt) {
+      const call = activeInbound(attempt);
+      if (!call || !handoffOn) return "ended";
+      const screening = attempt.screening;
+      const noteText = [
+        attempt.rule?.evidence || "",
+        screening?.name ? `The caller said their name is ${screening.name}.` : "",
+        screening?.reason ? `Reason: ${screening.reason}.` : "",
+      ].filter(Boolean).join(" ");
+      call.handoffRule = {
+        id: attempt.rule?.id || null,
+        label: attempt.label || screening?.name || "",
+        evidence: noteText,
+      };
+      const view = realtime.begin(call, {
+        source: "screened_caller",
+        ruleId: attempt.rule?.id || null,
+        alreadySpoken: false,
+      });
+      return view?.attempt_id ? "redirected" : "rejected";
+    },
+    async cancel(attempt) {
+      const view = realtime.snapshot();
+      if (view && !view.terminal && view.call_id === attempt.call.callId) realtime.onCallerLeaving();
+    },
+    handle() { return null; },
+  };
+  handoff = createCallbackHandoff({
     target: config.handoffTarget, served: config.twilio.callerIdOptions, principalName: config.principalName,
     rules: createHandoffRuleStore(path.join(RESULTS_DIR, "callback-handoff", "rules.json")),
-    warm, screenFirst,
+    warm: voiceHandoff, screenFirst,
     onResult(result, attempt) {
       const call = active;
       if (attempt.warm && call?.callSid === result.call_id) {
@@ -839,13 +900,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return reply.type("text/xml").send(trialResponse);
     }
     if (verifyHandoff && !fallback && verifyHandoff(req)) {
-      try {
-        const call = handoff.begin({ callId: req.body?.CallSid, caller: req.body?.From, called: req.body?.To });
-        if (call) {
-          bridgedRequests.add(req);
-          return reply.type("text/xml").send(handoff.voiceResponse(call));
-        }
-      } catch { log("[callwright] handoff unavailable; continuing inbound handling"); }
+      try { handoff.track({ callId: req.body?.CallSid, caller: req.body?.From, called: req.body?.To }); }
+      catch { log("[callwright] handoff unavailable; continuing inbound handling"); }
     }
     if (fallback && active?.callSid === req.body?.CallSid && handoff.missed(active.callSid) && verifyHandoff?.(req)) {
       if (active.handoffTransfer) {
@@ -897,7 +953,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     capabilities: CAPABILITIES,
     handoff,
     fastify: server.fastify,
-    start: () => server.start(),
+    start: async () => {
+      await realtime.attach(server.fastify);
+      return server.start();
+    },
+    realtimeHandoff: realtime,
     isBusy: () => Boolean(active && !active.finished),
 
     // README method 4. job = Callwright place_call job; dialTo must already be allow-listed.

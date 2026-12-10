@@ -45,16 +45,10 @@ test("a saved match falls back and releases the call slot if media never arrives
     });
   }
   assert.equal((await post("/twiml", inbound, false)).statusCode, 403);
-  const bridged = await post("/twiml", inbound);
-  assert.equal(bridged.statusCode, 200);
-  assert.match(bridged.body, /<Dial[^>]+answerOnBridge="true"/);
-  assert.equal(provider.isBusy(), false);
-  const done = bridged.body.match(/action="(\/handoff\/[^"]+\/done)"/)[1];
-  const fallback = await post(done, { CallSid: callSid, DialCallStatus: "no-answer" });
-  assert.match(fallback.body, /\/twiml\?handoff_fallback=1/);
-  const answered = await post("/twiml?handoff_fallback=1", inbound);
+  const answered = await post("/twiml", inbound);
   assert.equal(answered.statusCode, 200);
   assert.match(answered.body, /<Connect>/);
+  assert.doesNotMatch(answered.body, /<Dial/);
   assert.equal(provider.isBusy(), true);
   assert.equal(provider.handoff.list().rules.length, 1);
   const next = { ...inbound, CallSid: "CA" + "a".repeat(32), From: "+12025550199" };
@@ -64,6 +58,7 @@ test("a saved match falls back and releases the call slot if media never arrives
   await released.promise;
   clock.mock.restore();
   assert.equal(provider.isBusy(), false);
+  assert.equal(provider.handoff.list().rules.length, 1);
   assert.match((await post("/twiml", next)).body, /<Connect>/);
 });
 
@@ -128,7 +123,6 @@ test("an accepted warm handoff that loses the target resumes the original messag
   }
   assert.match((await post("/twiml", inbound)).body, /<Connect>/);
   await channel.provider.dispatchModelEvent(callSid, session, { type: "session.started" });
-  assert.ok(prompts.some((text) => text.includes("Let me check if Alex is available.") && text.includes("Keep talking")));
   await channel.provider.dispatchModelEvent(callSid, session, { type: "session.input_transcript.delta", delta: "This is Sarah from Kia service." });
   assert.deepEqual(messages.map(({ call_id, phase }) => [call_id, phase]), [[callSid, "answered"]]);
 
@@ -137,43 +131,23 @@ test("an accepted warm handoff that loses the target resumes the original messag
   assert.equal(connected.phase, "answered");
   assert.equal(provider.handoff.connect(request).status, "duplicate");
   assert.equal(dials.length, 1);
-  assert.equal(updates.length, 0, "the live caller stays on the message stream while the target rings");
-  const screen = new URL(dials[0].url).pathname;
-  const base = screen.replace(/screen$/, "");
-  assert.match((await post(screen, { CallSid: legSid })).body, /Press one to accept/);
-  assert.match((await post(base + "accept", { CallSid: legSid, Digits: "1" })).body, /<Conference[^>]*startConferenceOnEnter="false"/);
-  assert.equal(updates.length, 0, "the target has not yet joined the conference");
-  await post(base + "room", {
-    StatusCallbackEvent: "participant-join", CallSid: legSid, ParticipantLabel: "target", ConferenceSid: conferenceSid,
-  });
-  await callerMoved.promise;
-  assert.equal(updates[0].id, callSid);
-  const pathName = new URL(updates[0].url).pathname;
-  const response = await post(pathName, { CallSid: callSid });
-  assert.match(response.body, /<Conference[^>]*startConferenceOnEnter="true"/);
-  await closeStream(session);
-  assert.equal(provider.getOutcome(callSid).ready, false);
-  assert.match(provider.getLiveTranscript(callSid).transcript[0].text, /Sarah from Kia/);
-  const done = response.body.match(/action="(\/handoff\/[^"]+\/warm-done)"/)[1];
-  assert.match((await post(done, { CallSid: callSid, DialCallStatus: "no-answer" })).body, /handoff_fallback=1/);
-  assert.match((await post("/twiml?handoff_fallback=1", inbound)).body, /<Connect>/);
-  session = { callSid, metadata: { streamSid: "replacement-media", transcript: [] } };
-  await channel.provider.dispatchModelEvent(callSid, session, { type: "session.started" });
-  await channel.provider.dispatchModelEvent(callSid, session, { type: "session.input_transcript.delta", delta: "The car is ready for pickup." });
-  assert.ok(prompts.some((text) => text.includes("Sarah from Kia")));
-  assert.ok(prompts.some((text) => text.includes("I couldn't reach Alex. I can pass along what you've already told me.")));
-  assert.equal(prompts.filter((text) => text.includes("Let me check if Alex is available.")).length, 1);
-  assert.deepEqual(provider.getLiveTranscript(callSid).transcript.map(({ text }) => text), [
-    "This is Sarah from Kia service.", "The car is ready for pickup.",
-  ]);
+  assert.match(dials[0].twiml, /<Connect><Stream /);
+  assert.doesNotMatch(dials[0].twiml, /<Say[\s>]/);
+  assert.equal(dials[0].to, target);
+  assert.equal(updates.length, 0, "the caller stays on the realtime stream while Phil's phone rings");
+  assert.ok(prompts.some((text) => text.includes("Connecting you to Alex now.")));
+  const statusUrl = new URL(dials[0].statusCallback);
+  await post(statusUrl.pathname + statusUrl.search, { CallSid: legSid, CallStatus: "completed" });
+  assert.ok(prompts.some((text) => text.includes("didn't pick up")));
   assert.equal(outcomes[0].resumed_message_taking, true);
-  assert.equal(outcomes[0].outcome, "target_unconfirmed");
+  assert.equal(outcomes[0].outcome, "no_answer");
   assert.equal(messages.length, 1);
+  assert.match(provider.getLiveTranscript(callSid).transcript[0].text, /Sarah from Kia/);
   t.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ output_text: "{}" }) }));
   await closeStream(session);
   const saved = provider.getOutcome(callSid).record;
-  assert.equal(saved.handoff.resumed_message_taking, true);
-  assert.deepEqual(saved.transcript.map(({ text }) => text), ["This is Sarah from Kia service.", "The car is ready for pickup."]);
+  assert.equal(saved.handoff.outcome, "no_answer");
+  assert.deepEqual(saved.transcript.map(({ text }) => text), ["This is Sarah from Kia service."]);
 });
 
 
@@ -242,13 +216,68 @@ test("screen-first mode rings only after the active inbound caller gives their n
   assert.equal((await askTool(callSid, request)).status, "duplicate");
   assert.equal(dials.length, 1);
   assert.equal(dials[0].to, target);
-  const screen = new URL(dials[0].url).pathname;
-  assert.match((await post(screen, { CallSid: ownerSid })).body, /name is Cathy\. Reason for the call: an appointment/);
-  const accept = screen.replace(/screen$/, "accept");
-  const status = new URL(dials[0].statusCallback).pathname;
-  await post(accept, { CallSid: ownerSid, Digits: "2" });
-  await post(status, { CallSid: ownerSid, CallStatus: "completed" });
+  assert.match(dials[0].twiml, /<Connect><Stream /);
+  assert.doesNotMatch(dials[0].twiml, /<Say[\s>]/);
+  assert.ok(modelEvents.some((event) => event.content?.includes("Connecting you to Alex now.")));
+  const status = new URL(dials[0].statusCallback);
+  await post(status.pathname + status.search, { CallSid: ownerSid, CallStatus: "completed" });
   assert.equal(dials.length, 1);
-  assert.equal(modelEvents.filter((event) => event.content?.includes("I couldn't reach Alex")).length, 1);
+  assert.equal(modelEvents.filter((event) => event.content?.includes("didn't pick up")).length, 1);
   assert.equal(provider.isBusy(), true);
+});
+
+test("a saved rule rings the owner on the realtime stream instead of a Twilio Say screen", async (t) => {
+  const { VoiceChannel } = await import("twilio-agent-connect");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-saved-rule-realtime-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  process.env.CALLWRIGHT_RESULTS_DIR = dir;
+  process.env.OPENAI_API_KEY = "test-openai-placeholder";
+  const { createGptLiveProvider } = await import("../src/provider.mjs");
+  const secret = "test-auth-placeholder";
+  const publicDomain = "voice.example.test";
+  const primary = "+12025550113";
+  const target = "+12025550111";
+  const caller = "+12025550112";
+  const callSid = "CA" + "7".repeat(32);
+  t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
+    accountSid: "AC" + "a".repeat(32), authToken: secret, apiKey: "SK" + "b".repeat(32),
+    apiSecret: "test-api-placeholder", phoneNumber: primary, phoneNumbers: [primary],
+    voicePublicDomain: publicDomain,
+  }));
+  const dials = [];
+  let channel;
+  const session = { callSid, metadata: { streamSid: "saved-media", transcript: [] } };
+  t.mock.method(VoiceChannel.prototype, "onCallEnded", function () { channel = this; });
+  t.mock.method(VoiceChannel.prototype, "getConversationSession", () => session);
+  t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({
+    calls: Object.assign(() => ({ async update() {} }), {
+      async create(options) { dials.push(options); return { sid: "CA" + "8".repeat(32) }; },
+    }),
+  }));
+  const provider = await createGptLiveProvider({
+    models: { live: "gpt-live-1", delegate: "gpt-5.6-terra", voice: "marin" },
+    port: 0, principalName: "Alex", handoffTarget: target,
+    twilio: { authToken: secret, publicDomain, callerIdOptions: [primary] },
+  }, { log() {} });
+  t.after(() => provider.fastify.close());
+  await provider.start();
+  const prompts = [];
+  t.mock.method(channel.provider, "modelSend", (_id, event) => { if (event.content) prompts.push(event.content); });
+  assert.equal(provider.handoff.arm({ caller, destination: target, label: "Kia service" }).status, "armed");
+  function post(url, params) {
+    return provider.fastify.inject({
+      method: "POST", url, payload: new URLSearchParams(params).toString(),
+      headers: { host: publicDomain, "x-forwarded-proto": "https", "content-type": "application/x-www-form-urlencoded",
+        "x-twilio-signature": twilio.getExpectedTwilioSignature(secret, "https://" + publicDomain + url, params) },
+    });
+  }
+  const inbound = await post("/twiml", { CallSid: callSid, From: caller, To: primary });
+  assert.match(inbound.body, /<Connect>/);
+  assert.doesNotMatch(inbound.body, /<Say[\s>]/);
+  await channel.provider.dispatchModelEvent(callSid, session, { type: "session.started" });
+  assert.equal(dials.length, 1);
+  assert.equal(dials[0].to, target);
+  assert.match(dials[0].twiml, /<Connect><Stream /);
+  assert.doesNotMatch(dials[0].twiml, /<Say[\s>]/);
+  assert.ok(prompts.some((text) => text.includes("Connecting you to Alex now.")));
 });

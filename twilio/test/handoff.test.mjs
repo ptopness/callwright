@@ -326,8 +326,8 @@ test("the controller dials and bridges without putting Say on the caller", async
   socket.emit("message", Buffer.from(JSON.stringify({ event: "mark", streamSid: "MZ1", mark: { name: BRIEFING_MARK } })));
   assert.equal(controller.mutesCaller(), false);
   socket.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
-  assert.match(said.join("\n"), /Both people can hear you now/);
   controller.tick(Date.now() + 80, {});
+  assert.match(said.join("\n"), /Both people can hear you now/);
   call.agentText = "John, Phil is on the line now.";
   controller.onAgentText(call, call.agentText);
   const heardAt = Date.now();

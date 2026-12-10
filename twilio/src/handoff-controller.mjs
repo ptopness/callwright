@@ -55,6 +55,7 @@ export function createHandoffController({
   model = "",
   voice = "marin",
   onCallerCompleted = null,
+  onChange = null,
   timing = {},
 } = {}) {
   const phone = telephony || (enabled && accountSid ? defaultTelephony({ accountSid, apiKey, apiSecret }) : null);
@@ -69,6 +70,7 @@ export function createHandoffController({
   let resumedAtMs = 0;
   let introFloor = 0;
   let introDraining = false;
+  let pendingIntro = null;
   let pendingCallerBridge = null;
   const idempotency = new Map();
 
@@ -225,6 +227,13 @@ export function createHandoffController({
   }
 
   function apply(commands) {
+    // Ask for the introduction only after the previous utterance has gone quiet,
+    // so its own words are not drained away.
+    if (introDraining && state?.phase === "introducing") {
+      const held = commands.filter((cmd) => cmd.type === "commentary");
+      if (held.length) pendingIntro = held;
+      commands = commands.filter((cmd) => cmd.type !== "commentary");
+    }
     const bridge = commands.filter((cmd) => cmd.bridge);
     for (const cmd of commands) {
       if (cmd.bridge) continue;
@@ -282,6 +291,7 @@ export function createHandoffController({
     }
     if (bridge.length) void commitBridge(bridge);
     snapshot();
+    try { onChange?.(); } catch { /* outcome reporting must not break the call */ }
   }
 
   function holdCallerAfterSessionLoss() {
@@ -306,11 +316,14 @@ export function createHandoffController({
     }
     if ((state.phase === "resumed" || state.phase === "failed") && before !== state.phase) resumedAtMs = Date.now();
     if (state.phase === "introducing" && before !== "introducing") {
-      // The utterance already in progress is not the introduction. Drain it first.
-      introDraining = true;
+      const audioAt = state.lastAgentAudioAt;
+      const quietFor = audioAt == null ? Infinity : Date.now() - audioAt;
+      // Only drain when speech is still in flight. Hold the introduction until that ends.
+      introDraining = quietFor < (state.timing?.markQuietMs ?? 400);
       introFloor = (callRef?.agentText || "").length;
     } else if (state.phase !== "introducing") {
       introDraining = false;
+      pendingIntro = null;
     }
     if (state.briefingHeard || state.phase !== "screening") closeBriefing();
     return result;
@@ -321,14 +334,15 @@ export function createHandoffController({
   }
 
   async function dial(attemptId) {
-    if (!phone || !ownerNumber || !fromNumber) {
+    const from = typeof fromNumber === "function" ? fromNumber() : fromNumber;
+    if (!phone || !ownerNumber || !from) {
       if (state?.attemptId === attemptId) apply(step({ type: "dial_failed", now: Date.now() }).commands);
       return;
     }
     try {
       const sid = await phone.dial({
         to: ownerNumber,
-        from: fromNumber,
+        from,
         twiml: ownerStreamTwiml({ streamUrl: mediaUrl(attemptId), attemptId }),
         timeout: 40,
         statusCallback: ownerStatusUrl(attemptId),
@@ -447,6 +461,11 @@ export function createHandoffController({
           introDraining = false;
           introFloor = (callRef?.agentText || "").length;
           step({ type: "intro_open", now });
+          if (pendingIntro) {
+            const held = pendingIntro;
+            pendingIntro = null;
+            apply(held);
+          }
         }
       }
       const since = Math.max(lastAgentAudioAt || 0, lastCallerAt || 0, state.startedAt || now);
