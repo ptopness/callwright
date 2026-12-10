@@ -497,7 +497,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   setInterval(() => {
     if (!active?.callSid || active.finished) return;
     const now = Date.now();
-    liveConference?.tick(active.liveRoom, now);
+    const lastCallerAt = Math.max(probe.lastUserAt ?? 0, active.lastCallerAudioAt ?? 0);
+    const waitingForHandoff = liveConference?.tick(active.liveRoom, now, { lastCallerAt, lastAgentAt: probe.lastAgentAudioAt });
     if (active.handoffTransfer) return;
     if (!active.threeWay && now - active.startedMs >= INBOUND_MEDIA_TIMEOUT_MS && inboundWithoutMedia(active)) {
 
@@ -523,11 +524,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const handedOff = Boolean(liveView && liveView.call_id === active.callSid && (
       active.handoffBridging || active.handoffKeepAlive || active.handoffStreamIntent || liveView.status === "bridged"
     ));
-    realtime.tick(now, { lastAgentAudioAt: probe.lastAgentAudioAt, lastCallerAt: probe.lastUserAt });
+    realtime.tick(now, { lastAgentAudioAt: probe.lastAgentAudioAt, lastCallerAt });
     publishRealtime();
-    // The two people are already together, or the caller is on a fallback hold.
-    // Keep the handoff timer, and do not treat that quiet as the assistant going idle.
-    if (handedOff) return;
+    // Handoff timing takes precedence over ordinary dead-air prompts.
+    if (handedOff || (waitingForHandoff && now - active.startedMs < MAX_CALL_MS)) return;
     const resumedAt = realtime.resumedAt();
     if (resumedAt && resumedAt !== anchoredResume) {
       anchoredResume = resumedAt;
@@ -838,7 +838,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   const liveSettings = liveConferenceSettings(config.handoffLiveAppSid, config.handoffLiveRouteKey);
   if (liveSettings && isCanonicalE164(config.handoffTarget) && !config.twilio.callerIdOptions.includes(config.handoffTarget)) {
     liveConference = createLiveConference({
-      settings: liveSettings, domain: config.twilio.publicDomain, authToken: config.twilio.authToken, log,
+      settings: liveSettings, domain: config.twilio.publicDomain, authToken: config.twilio.authToken, principalName: config.principalName, log,
       client: () => voiceChannel.getTwilioClientInternal(),
       connectMedia: (socket) => voiceChannel.handleWebSocketConnection(socket),
       instruct(callId, content) {

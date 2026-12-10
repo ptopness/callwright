@@ -27,24 +27,24 @@ function stayWithCaller(principalName) {
     `Keep talking with the caller about what they called for. Do not mention the briefing or say that the caller cannot hear it.`;
 }
 
-export const HANDOFF_LINES = {
-  stillThere: "Are you still there?",
-  hangingOn: "Thanks for hanging on. Just a moment more.",
-  onTheLine: "I have you on the line.",
-};
-
 export const JOIN_MARK = "handoff-join";
 export const BRIEFING_MARK = "handoff-briefing";
 export const CALLER_HOLD_PATH = "/handoff/caller-hold";
 
-const COMFORT_LINES = [HANDOFF_LINES.stillThere, HANDOFF_LINES.hangingOn];
+export const HANDOFF_WAIT_MS = 6000;
+
+export function handoffWaitLine(name, index) {
+  const who = String(name || "").trim() || "the person you asked for";
+  const lines = [`I'm still trying to reach ${who}.`, "Thanks for your patience.", "One more moment, please."];
+  return lines[index % lines.length];
+}
 
 export const DEFAULT_HANDOFF_TIMING = {
   ringTimeoutMs: 45000,
   acceptTimeoutMs: 20000,
   introSilenceMs: 1500,
   introGiveUpMs: 8000,
-  comfortMs: 10000,
+  comfortMs: HANDOFF_WAIT_MS,
   // Quiet after the join line's audio before asking Twilio to confirm playback.
   markQuietMs: 400,
   markAckTimeoutMs: 8000,
@@ -73,7 +73,7 @@ export function speakExactly(line) {
 export function keepCompanyInstruction(name) {
   const who = String(name || "").trim() || "they";
   return `You are staying on this call while ${who}'s phone rings. The caller still hears your voice. ` +
-    `Keep them company. Do not go silent for long, do not say goodbye, and do not claim ${who} has answered until you are told they have. ` +
+    `Speak naturally if they talk. Wait for the system's status updates and do not say goodbye or claim ${who} has answered before the system confirms it. ` +
     `If they speak, answer briefly and stay with them.`;
 }
 
@@ -609,7 +609,7 @@ export function reduceHandoff(state, event) {
       const quiet = event.quietForMs ?? 0;
       const sinceComfort = state.lastComfortAt == null ? Infinity : now - state.lastComfortAt;
       if (quiet >= timing.comfortMs && sinceComfort >= timing.comfortMs) {
-        const line = COMFORT_LINES[state.comfortIndex % COMFORT_LINES.length];
+        const line = handoffWaitLine(state.principalName, state.comfortIndex);
         let next = { ...state, comfortIndex: state.comfortIndex + 1, lastComfortAt: now };
         const spoken = speak(next, line);
         next = { ...spoken.state, comfortIndex: next.comfortIndex, lastComfortAt: now, phase: "ringing" };
