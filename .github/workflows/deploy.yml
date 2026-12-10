@@ -53,6 +53,13 @@ jobs:
         # twilio/fly.toml is callwright-gptlive (gptlive_data, port 8080).
         # The repo-root fly.toml is virtuphil and must not be used here.
         run: |
+          FLY_API_TOKEN="$(printf '%s' "$FLY_API_TOKEN" | sed '1s/^\xEF\xBB\xBF//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
+          if [[ "$FLY_API_TOKEN" != "FlyV1 "* || "$FLY_API_TOKEN" == *$'\n'* ]]; then
+            echo '::error::FLY_API_TOKEN must contain one FlyV1 deploy token.'
+            exit 1
+          fi
+          echo "::add-mask::$FLY_API_TOKEN"
+          flyctl status -a callwright-gptlive > /dev/null
           flyctl deploy --remote-only --ha=false \
             --config twilio/fly.toml \
             --dockerfile twilio/Dockerfile \
