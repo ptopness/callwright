@@ -7,10 +7,10 @@ import twilio from "twilio";
 import { randomUUID } from "node:crypto";
 import {
   CALLER_HOLD_PATH, callerHoldTwiml, callerMuted, containsSay, fallbackSayTwiml,
-  handoffLineSpoken, handoffSnapshot, initialHandoffState, ownerStreamTwiml, reduceHandoff,
+  handoffLineSpoken, handoffSnapshot, initialHandoffState, ownerScreenFallbackTwiml, ownerStreamTwiml, reduceHandoff,
   suppressInboundIdle,
 } from "./handoff.mjs";
-import { briefingLine, extractHandoffContext, introductionLine } from "./handoff-brief.mjs";
+import { PRESS_ONE, briefingInstruction } from "./handoff-brief.mjs";
 
 export const OWNER_STATUS_PATH = "/handoff/owner-status";
 
@@ -77,14 +77,6 @@ export function createHandoffController({
     } catch {
       return false;
     }
-  }
-
-  function linesForOwner() {
-    const context = extractHandoffContext({ transcript: getTranscript() || [], rule: callRef?.handoffRule });
-    return {
-      briefing: briefingLine(principalName, context),
-      introduction: introductionLine(principalName, context),
-    };
   }
 
   function sendAudio(payload) {
@@ -166,6 +158,11 @@ export function createHandoffController({
         }
         continue;
       }
+      if (cmd.type === "owner_screen_fallback") {
+        const action = `https://${publicDomain}/handoff/owner-digit?attempt=${encodeURIComponent(state?.attemptId || "")}`;
+        void applyTelephony({ type: "owner_twiml", fallback: true, twiml: ownerScreenFallbackTwiml(action) });
+        continue;
+      }
       if (cmd.type === "send_mark") {
         const sent = cmd.target === "owner" ? sendOwnerMark(cmd.name) : sendPlaybackMark(cmd.name) !== false;
         if (!sent) log("handoff.mark_unavailable", { attemptId: state?.attemptId || null });
@@ -232,7 +229,8 @@ export function createHandoffController({
     ownerSid = null;
     streamSid = null;
     state = initialHandoffState({
-      attemptId, callSid: call.callSid, principalName, source, ruleId, realtimeAlive: true, holdUrl, timing,
+      attemptId, callSid: call.callSid, principalName, source, ruleId,
+      rule: call.handoffRule || null, realtimeAlive: true, holdUrl, timing,
     });
     apply(step({ type: "start", now: Date.now(), alreadySpoken }).commands);
     if (idempotencyKey) idempotency.set(idempotencyKey, attemptId);
@@ -277,15 +275,9 @@ export function createHandoffController({
     onAgentText(call, text) {
       if (!enabled || call?.direction !== "inbound") return;
       callRef = call;
-      if (state?.callSid === call.callSid && state.phase === "screening" && state.briefingLine) {
-        if (String(text || "").toLowerCase().includes(state.briefingLine.toLowerCase())) {
+      if (state?.callSid === call.callSid && state.phase === "screening") {
+        if (String(text || "").toLowerCase().includes(PRESS_ONE.toLowerCase())) {
           apply(step({ type: "briefing_line", now: Date.now() }).commands);
-        }
-        return;
-      }
-      if (state?.callSid === call.callSid && state.phase === "introducing" && state.introductionLine) {
-        if (String(text || "").toLowerCase().includes(state.introductionLine.toLowerCase())) {
-          apply(step({ type: "join_line", now: Date.now() }).commands);
         }
         return;
       }
@@ -345,8 +337,7 @@ export function createHandoffController({
         try { msg = JSON.parse(data.toString()); } catch { return; }
         if (msg.event === "start") {
           streamSid = msg.start?.streamSid || msg.streamSid || streamSid;
-          const lines = linesForOwner();
-          apply(step({ type: "owner_answered", now: Date.now(), ...lines }).commands);
+          apply(step({ type: "owner_answered", now: Date.now() }).commands);
         } else if (msg.event === "mark" && msg.mark?.name) {
           apply(step({ type: "playback_ack", name: msg.mark.name, now: Date.now() }).commands);
         } else if (msg.event === "dtmf") {
@@ -372,6 +363,16 @@ export function createHandoffController({
       };
       fastify.post(CALLER_HOLD_PATH, hold);
       fastify.get(CALLER_HOLD_PATH, hold);
+      fastify.post("/handoff/owner-digit", async (req, reply) => {
+        const params = req.body && typeof req.body === "object" ? req.body : {};
+        const attemptId = String(req.query?.attempt || "");
+        const url = `https://${publicDomain}/handoff/owner-digit?attempt=${encodeURIComponent(attemptId)}`;
+        const signature = req.headers["x-twilio-signature"];
+        const valid = typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params);
+        if (!valid) return reply.code(403).type("text/plain").send("Forbidden");
+        if (String(params.Digits || "") === "1") apply(step({ type: "dtmf", digit: "1", now: Date.now() }).commands);
+        return reply.type("text/xml").send(`<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="30"/></Response>`);
+      });
       fastify.post(OWNER_STATUS_PATH, async (req, reply) => {
         const params = req.body && typeof req.body === "object" ? req.body : {};
         if (!this.statusRequestValid(req.headers["x-twilio-signature"], params)) {

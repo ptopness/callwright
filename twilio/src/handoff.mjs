@@ -19,7 +19,7 @@
 // After they press 1, one introduction is spoken to both sides, then the
 // assistant leaves.
 
-import { briefingLine, introductionLine } from "./handoff-brief.mjs";
+import { PRESS_ONE, briefingInstruction, fallbackIntroLine, introductionInstruction } from "./handoff-brief.mjs";
 
 export const HANDOFF_LINES = {
   stillThere: "Are you still there?",
@@ -113,6 +113,10 @@ export function fallbackSayTwiml(line, { conferenceName: name, holdUrl } = {}) {
   return `<?xml version="1.0" encoding="UTF-8"?><Response>${say}${rest}</Response>`;
 }
 
+export function ownerScreenFallbackTwiml(actionUrl) {
+  return `<?xml version="1.0" encoding="UTF-8"?><Response><Gather numDigits="1" timeout="20" action="${xmlEscape(actionUrl)}" method="POST"><Say>A caller is holding. ${PRESS_ONE}</Say></Gather></Response>`;
+}
+
 export function callerHoldTwiml(holdUrl) {
   return `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="20"/><Redirect method="POST">${xmlEscape(holdUrl)}</Redirect></Response>`;
 }
@@ -174,7 +178,7 @@ function bridge(state, _now, { sayLine } = {}) {
 }
 
 export function initialHandoffState({
-  attemptId, callSid, principalName, source, ruleId = null, realtimeAlive = true, holdUrl = "", timing = {},
+  attemptId, callSid, principalName, source, ruleId = null, rule = null, realtimeAlive = true, holdUrl = "", timing = {},
 } = {}) {
   return {
     attemptId,
@@ -182,6 +186,7 @@ export function initialHandoffState({
     principalName: String(principalName || "").trim(),
     source,
     ruleId,
+    rule: rule || null,
     phase: "idle",
     outcome: null,
     realtimeAlive: Boolean(realtimeAlive),
@@ -240,13 +245,16 @@ export function handoffSnapshot(state, now = Date.now()) {
 }
 
 function beginIntroduction(state, now) {
-  const line = state.introductionLine || introductionLine(state.principalName, {});
+  const instruction = introductionInstruction(state.principalName);
   let next = {
     ...state, phase: "introducing", introPromptedAt: now, briefingHeard: true,
-    joinLineSeenAt: null, joinAudioAt: null, markSent: false, joinPlayed: false, introductionLine: line,
+    joinLineSeenAt: null, joinAudioAt: null, markSent: false, joinPlayed: false,
   };
-  const spoken = speak(next, line);
-  next = { ...spoken.state, phase: "introducing", introPromptedAt: now, briefingHeard: true, introductionLine: line };
+  if (state.realtimeAlive && !state.callerOffStream) {
+    return { state: next, commands: [{ type: "commentary", content: instruction }] };
+  }
+  const spoken = speak(next, fallbackIntroLine(state.principalName));
+  next = { ...spoken.state, phase: "introducing", introPromptedAt: now, briefingHeard: true };
   return { state: next, commands: spoken.commands };
 }
 
@@ -303,15 +311,13 @@ export function reduceHandoff(state, event) {
 
   if (event.type === "owner_answered") {
     if (state.phase !== "ringing") return { state, commands: [] };
-    const briefing = event.briefing || briefingLine(state.principalName, {});
-    const introduction = event.introduction || introductionLine(state.principalName, {});
-    let next = {
-      ...state, phase: "screening", screeningStartedAt: now,
-      briefingLine: briefing, introductionLine: introduction, briefingHeard: false, acceptPending: false,
+    const next = {
+      ...state, phase: "screening", screeningStartedAt: now, briefingHeard: false, acceptPending: false,
     };
-    const spoken = speak(next, briefing);
-    next = { ...spoken.state, phase: "screening", screeningStartedAt: now, briefingLine: briefing, introductionLine: introduction, briefingHeard: false };
-    return { state: next, commands: spoken.commands };
+    if (state.realtimeAlive && !state.callerOffStream) {
+      return { state: next, commands: [{ type: "commentary", content: briefingInstruction(state.principalName, state.rule) }] };
+    }
+    return { state: next, commands: [{ type: "owner_screen_fallback", fallback: true }] };
   }
 
   if (event.type === "dtmf") {
@@ -335,7 +341,10 @@ export function reduceHandoff(state, event) {
   if (event.type === "agent_audio") {
     const next = { ...state, lastAgentAudioAt: now };
     if (state.phase === "screening" && state.briefingLineSeenAt != null && now >= state.briefingLineSeenAt) next.briefingAudioAt = now;
-    if (state.phase === "introducing" && state.joinLineSeenAt != null && now >= state.joinLineSeenAt) next.joinAudioAt = now;
+    if (state.phase === "introducing" && state.introPromptedAt != null && now >= state.introPromptedAt) {
+      if (!next.joinLineSeenAt) next.joinLineSeenAt = now;
+      next.joinAudioAt = now;
+    }
     return { state: next, commands: [] };
   }
 
@@ -405,16 +414,14 @@ export function reduceHandoff(state, event) {
         return { state: { ...state, markSent: true, markSentAt: now }, commands: [{ type: "send_mark", name: JOIN_MARK }] };
       }
       if (state.markSent && state.markSentAt != null && now - state.markSentAt >= timing.markAckTimeoutMs) {
-        return bridge(state, now, { sayLine: state.introductionLine });
+        return bridge(state, now, { sayLine: fallbackIntroLine(state.principalName) });
       }
-      if (!state.joinLineSeenAt && sincePrompt >= timing.introGiveUpMs) {
+      if (!state.joinAudioAt && sincePrompt >= timing.introGiveUpMs) {
         if (!state.introRetried && state.realtimeAlive && !state.callerOffStream) {
-          let next = { ...state, introRetried: true, introPromptedAt: now };
-          const spoken = speak(next, state.introductionLine);
-          next = { ...spoken.state, introRetried: true, introPromptedAt: now, phase: "introducing" };
-          return { state: next, commands: spoken.commands };
+          const next = { ...state, introRetried: true, introPromptedAt: now };
+          return { state: next, commands: [{ type: "commentary", content: introductionInstruction(state.principalName) }] };
         }
-        return bridge(state, now, { sayLine: state.introductionLine });
+        return bridge(state, now, { sayLine: fallbackIntroLine(state.principalName) });
       }
     }
     if (state.phase === "ringing" && !state.ownerPickedUpAt) {

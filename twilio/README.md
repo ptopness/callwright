@@ -177,14 +177,13 @@ for any of the caller's name, company, or reason that they have not already give
 run through a checklist. The realtime voice then says it is connecting them and keeps them company
 while that phone rings.
 
-When the owner answers, only they hear a short briefing built from what the caller said, filled
-in from an armed rule's label and evidence when the caller left a gap: who is holding and why,
-then "Press 1 to take it." The caller does not hear that briefing. After press 1, the same voice
-introduces both sides ("Phil, I have John from Kia service, calling about the recall. John, Phil's
-on the line now.") and both hear it. Both legs then join a silent conference and the assistant
-drops off. It does not stay on the bridged call. A missing detail is named lightly ("a caller from
-Kia service", "a caller who didn't give a reason") rather than invented. The name in the connecting
-line is `CALLWRIGHT_PRINCIPAL_NAME`, not a hardcoded name.
+When the owner answers, only they hear the realtime model. It writes the briefing itself from
+the conversation, and from an armed rule's label and note when the caller left a gap. The caller
+does not hear it. The model ends that private line with "Press 1 to take it." After press 1, the
+same voice introduces both sides in one short sentence, using only details it actually has, and
+both hear that. Both legs then join a silent conference and the assistant drops off. It does not
+stay on the bridged call. The name in the connecting line is `CALLWRIGHT_PRINCIPAL_NAME`, not a
+hardcoded name.
 
 Twilio's built-in `<Say>` voice is not used on this path. The one exception is a fallback when
 the realtime session is already dead, or when it never produces the join line: that fallback

@@ -1,96 +1,42 @@
-// Short, factual lines for a warm handoff. The briefing is spoken only to the
-// owner. The introduction is spoken to both sides after the owner presses 1.
-// Missing details are left out or named as missing. Nothing here is hardcoded
-// to one person: the principal name is whoever the server is configured for.
+// The realtime model writes the briefing and the introduction. It already
+// heard the caller. These are instructions to that model, not a second parse
+// of the transcript. The only fixed words are the press-1 ending, so the
+// server knows the private line has finished.
+
+export const PRESS_ONE = "Press 1 to take it.";
 
 function clean(value) {
-  return String(value || "").replace(/\s+/g, " ").replace(/^[,.\s]+|[,.\s]+$/g, "").trim();
+  return String(value || "").replace(/\s+/g, " ").trim();
 }
 
-function clip(value, max = 120) {
-  const text = clean(value);
-  if (text.length <= max) return text;
-  return text.slice(0, max).replace(/\s+\S*$/, "").trim();
+function ruleNote(rule) {
+  const label = clean(rule?.label);
+  const evidence = clean(rule?.evidence);
+  if (!label && !evidence) return "";
+  const bits = [];
+  if (label) bits.push(`label "${label}"`);
+  if (evidence) bits.push(`note "${evidence}"`);
+  return `A saved note may fill a gap the caller did not already cover: ${bits.join("; ")}. Prefer what the caller said.`;
 }
 
-function firstMatch(text, patterns) {
-  for (const pattern of patterns) {
-    const found = pattern.exec(text);
-    if (found?.[1]) return clip(found[1], 80);
-  }
-  return "";
+export function briefingInstruction(principalName, rule) {
+  const who = principalName || "the person who just answered";
+  const note = ruleNote(rule);
+  return `Only ${who} can hear you right now. The caller cannot hear this. ` +
+    `In one or two short sentences, tell ${who} who is holding and why, using only what the caller told you. ` +
+    (note ? `${note} ` : "") +
+    `If you do not know their name, company, or reason, say that briefly. Do not guess or invent a detail. ` +
+    `End with exactly: "${PRESS_ONE}" Then stop. Do not speak to the caller.`;
 }
 
-function callerNameFrom(text) {
-  return firstMatch(text, [
-    /\bmy name is\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/,
-    /\bthis is\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/,
-    /\bI am\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/,
-    /\bI'm\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/,
-  ]);
+export function introductionInstruction(principalName) {
+  const who = principalName || "them";
+  return `Both people can hear you now. In one short sentence, introduce them. ` +
+    `Tell ${who} who is calling and why, then tell the caller that ${who} is on the line. ` +
+    `Use only details the caller actually gave. Leave out anything you do not know. Then stop talking.`;
 }
 
-function organizationFrom(text) {
-  return firstMatch(text, [
-    /\bfrom\s+([A-Z][\w&'’-]+(?:\s+[\w&'’-]+){0,3})/,
-    /\bwith\s+([A-Z][\w&'’-]+(?:\s+[\w&'’-]+){0,3})/,
-    /\bat\s+([A-Z][\w&'’-]+(?:\s+[\w&'’-]+){0,3})/,
-  ]);
-}
-
-function reasonFrom(text) {
-  return firstMatch(text, [
-    /\bcalling about\s+([^.]{3,120})/,
-    /\bregarding\s+([^.]{3,120})/,
-    /\babout\s+([^.]{3,120})/,
-  ]);
-}
-
-function userText(transcript) {
-  return (transcript || [])
-    .filter((turn) => turn && (turn.role === "user" || turn.role === "caller") && typeof turn.text === "string")
-    .map((turn) => turn.text.trim())
-    .filter(Boolean)
-    .join(" ");
-}
-
-// Conversation first. An armed rule fills only the gaps: its label is who or
-// where they are calling from, and its evidence note is why.
-export function extractHandoffContext({ transcript = [], rule = null } = {}) {
-  const said = userText(transcript);
-  return {
-    callerName: callerNameFrom(said),
-    // The caller's own words win. The rule's label fills only a missing organization.
-    organization: organizationFrom(said) || clip(rule?.label, 80),
-    reason: reasonFrom(said) || clip(rule?.evidence, 120),
-  };
-}
-
-function whoPhrase(context) {
-  if (context.callerName && context.organization) return `${context.callerName} from ${context.organization}`;
-  if (context.callerName) return context.callerName;
-  if (context.organization) return `a caller from ${context.organization}`;
-  if (!context.reason) return "a caller who didn't give a reason";
-  return "a caller";
-}
-
-export function briefingLine(principalName, context = {}) {
-  const who = whoPhrase(context);
-  const reason = context.reason
-    ? ` They're calling about ${context.reason}.`
-    : (context.callerName || context.organization) ? "" : "";
-  // "a caller who didn't give a reason" already covers a missing reason when
-  // nothing else is known. When we know who they are but not why, say so once.
-  const missingWhy = !context.reason && (context.callerName || context.organization) ? " They didn't give a reason." : "";
-  return `Hi ${principalName || "there"}, ${who} is holding.${reason}${missingWhy} Press 1 to take it.`;
-}
-
-export function introductionLine(principalName, context = {}) {
-  const principal = principalName || "they";
-  const who = whoPhrase(context);
-  const about = context.reason ? `, calling about ${context.reason}` : "";
-  const toCaller = context.callerName
-    ? `${context.callerName}, ${principal}'s on the line now.`
-    : `${principal} is on the line now.`;
-  return `${principal}, I have ${who}${about}. ${toCaller}`;
+export function fallbackIntroLine(principalName) {
+  const who = principalName || "They";
+  return `${who}, the caller is on the line now.`;
 }
