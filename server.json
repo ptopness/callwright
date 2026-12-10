@@ -88,6 +88,20 @@
           "format": "string"
         },
         {
+          "name": "CALLWRIGHT_HANDOFF_TARGET",
+          "description": "Configured owner mobile in E.164 for callback handoffs. Unset disables callback handoffs.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "CALLWRIGHT_HANDOFF_WEBHOOK_URL",
+          "description": "Optional agent endpoint for unmatched inbound call and handoff results. Signed with CALLWRIGHT_WEBHOOK_SECRET.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
           "name": "CALLWRIGHT_DIAL_POLICY",
           "description": "allowlist (default) or confirm",
           "isRequired": false,

@@ -413,3 +413,35 @@ Run the offline tests (no network, no calls) from the repo root; this runs the R
 ```bash
 npm test
 ```
+
+## GPT-Live keypad evaluation
+
+Run the keypad evaluation locally with an OpenAI API key in the environment. It synthesizes test menus, streams them into the same GPT-Live SDK used by the provider, and captures keypad frames on an in-memory socket. It needs no Twilio credentials or phone call. OpenAI API usage applies.
+
+    node --env-file=.env twilio/eval/keypad-live.mjs invocation 5
+    node --env-file=.env twilio/eval/keypad-live.mjs inference
+    node --env-file=.env twilio/eval/keypad-live.mjs inspection
+
+The invocation cases expect exactly one tool request and one frame after an explicit keypad prompt, and zero requests or frames for a closed-office recording. The inference cases cover two levels of navigation, menu options in a different order, ambiguous eligibility, German, and an approved digit sequence. Each submenu is played only after the expected frame from the previous prompt. The unit tests cover replayed action IDs and exact sequence authorization.
+
+The evaluator can request a structured response after each scripted audio segment. A passing run verifies the model-to-handler path and frame construction in the simulator. To opt in to a live one-key inspection, set `scenario_details.phone_menu_mode` to `inspect` and give the caller’s goal in `request.summary`. The call listens for an applicable menu option, presses at most one key, captures the next announcement, and hangs up. If a person answers, the agent discloses that it is AI, apologizes briefly, and ends the call. Testing tone playback on the phone network is a separate step.
+
+For a controlled multi-step test of a recorded information line, use `phone_menu_mode: navigate`. If the menu may ask for an approved public ID such as a transit stop ID, supply it as `phone_menu_sequence`. Callwright stays silent, waits for a fresh prompt before each choice, blocks standalone operator shortcuts, and ends the call after it captures the recorded answer. Run `node --env-file=.env twilio/eval/keypad-live.mjs navigation` to exercise the same controller with six simulated steps before dialing.
+
+For a phone-number entry, set `phone_menu_sequence_type` to `phone_number` and supply the exact digits in `phone_menu_sequence`. Include a trailing # only when the caller approved it and the menu requires it. The model quotes the current prompt asking for the number before Callwright submits the entire sequence in one action. The read-back redacts the sequence. For menu navigation that needs no ID, omit `phone_menu_sequence`. Run `node --env-file=.env twilio/eval/keypad-live.mjs phone_number` to test the flow with synthetic audio.
+
+## Incoming callback handoff
+
+Set `CALLWRIGHT_HANDOFF_SCREEN_FIRST=1` and configure `CALLWRIGHT_HANDOFF_TARGET` to let inbound callers without a matching saved rule request a screened transfer. Callwright answers first, collects the caller's name and a brief reason, and rings the owner only after an explicit request to speak. It makes one attempt per call and privately shares the screening details before the owner presses 1 to accept or 2 to decline. A missed or declined attempt returns to message-taking. Saved rules still ring the owner before answer. For other calls in this mode, the voice agent must complete screening before a handoff can begin.
+
+Set `CALLWRIGHT_HANDOFF_TARGET` to the owner's mobile in E.164, separate from Callwright's served numbers. An agent can assemble a group of exact caller numbers and pass them in `caller_numbers` to `arm_callback_handoff`. Use label and evidence for the private announcement, such as "Kia service. Matched from your December 3 voicemail." The original singular `caller_number` field still works.
+
+Callwright checks the saved rules before answering. With a match, it rings the owner immediately and requires key 1 before bridging. Key 2 explicitly declines. A miss leaves the rule armed. Acceptance consumes the entire one-time rule, including all alternate numbers. Rules expire after 24 hours by default. `list_callback_handoffs` returns active rules, and `cancel_callback_handoff` removes a rule by ID.
+
+For unmatched calls, Callwright answers and starts taking a message. Set `CALLWRIGHT_HANDOFF_WEBHOOK_URL` to receive signed `call.inbound.message_taking` events after the caller starts speaking. The event includes `call_id`, from, to and phase. Use `get_live_transcript` or `watch_call` with that call ID to determine whether the caller matches the owner's instructions. Webhooks use `CALLWRIGHT_WEBHOOK_SECRET` and the existing t=…,v1=… signature format.
+
+To transfer, call `connect_inbound_call` with `call_id`, `target_number` and a stable `idempotency_key`. The target must match the configured owner number. A duplicate returns the existing attempt ID and state. An ambiguous carrier response keeps the attempt reserved because Twilio may already be ringing the owner.
+
+On an answered call, Callwright keeps talking to the caller while Twilio rings the owner on a separate call. The owner hears the private screening message and presses 1 to accept. Callwright then waits briefly for a pause and moves the original call into a private conference. Both people hear a short introduction based on what the caller said. If the owner declines, misses the ring, or voicemail answers, the caller stays on the original message-taking stream.
+
+The `call.handoff.completed` event includes the attempted phase, outcome, duration when available, and whether message-taking restarted after a failed transfer. Callwright reports `target_unconfirmed` when the mobile leg answers without acceptance and there is no explicit decline.

@@ -84,6 +84,12 @@ export const config = {
   smsReplyWindowHours: smsReplyWindowHours(env.CALLWRIGHT_SMS_REPLY_WINDOW_HOURS),
   // Push inbound texts and finished calls to CALLWRIGHT_WEBHOOK_URL (signed with CALLWRIGHT_WEBHOOK_SECRET). Off when unset.
   webhook: parseWebhookConfig(env),
+  handoffTarget: env.CALLWRIGHT_HANDOFF_TARGET?.trim(),
+  handoffScreenFirst: env.CALLWRIGHT_HANDOFF_SCREEN_FIRST === "1",
+  handoffWebhook: parseWebhookConfig({
+    CALLWRIGHT_WEBHOOK_URL: env.CALLWRIGHT_HANDOFF_WEBHOOK_URL,
+    CALLWRIGHT_WEBHOOK_SECRET: env.CALLWRIGHT_WEBHOOK_SECRET,
+  }),
 };
 
 export const REQUIRED_ENV = [

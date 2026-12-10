@@ -95,7 +95,9 @@ test("place_call records which assistant placed it", async () => {
 test("tools match Callwright names; SMS reading is off by default", async () => {
   const { client } = await connect();
   const names = (await client.listTools()).tools.map((t) => t.name).sort();
-  assert.deepEqual(names, ["get_call_outcome", "get_live_transcript", "get_setup_status", "list_inbound_messages", "list_recent_calls", "place_call", "watch_call"]);
+  assert.deepEqual(names, ["arm_callback_handoff", "cancel_callback_handoff", "connect_inbound_call", "get_call_outcome", "get_live_transcript", "get_setup_status", "list_callback_handoffs", "list_inbound_messages", "list_recent_calls", "place_call", "watch_call"]);
+  const handoff = await client.callTool({ name: "connect_inbound_call", arguments: { call_id: "CAfake", target_number: "+12025550111" } });
+  assert.equal(parse(handoff).status, "handoff_disabled");
   const withSms = await connect({ smsReadEnabled: true });
   assert.ok((await withSms.client.listTools()).tools.some((t) => t.name === "get_recent_sms"));
 });

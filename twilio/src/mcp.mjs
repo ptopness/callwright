@@ -15,6 +15,7 @@ import { checkDial, dialPolicy } from "./guard.mjs";
 import { listCalls, listSms, listCallbacksFor, listTextsFor, maskNumber, extractCode } from "./store.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import { resolveCallerId } from "./caller-id.mjs";
+import { inspectionAwareAnalysis } from "./menu-inspection.mjs";
 import { queuedKeypadTones } from "./phone-menu.mjs";
 import { formatStoredGoal, goalRequestFields } from "./goals.mjs";
 import { SMS_PROGRAM_NAME, SMS_REPLY_WINDOW_HOURS_DEFAULT, outboundSmsStatus, planCallNotify, sendOutboundSms } from "./outbound-sms.mjs";
@@ -87,6 +88,7 @@ function toInboundMessage(r) {
 }
 
 export function toOutcome(r, { smsReadEnabled = false } = {}) {
+  const analysis = inspectionAwareAnalysis(r);
   return {
     provider: r.provider,
     call_id: r.callSid,
@@ -95,11 +97,12 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     placed_by: r.placedBy || undefined,
     status: r.finalStatus,
     answered_by: r.answeredBy,
+    handoff: r.handoff,
     started_at: r.startedAt,
     ended_at: r.endedAt,
-    outcome: r.analysis?.outcome ?? null,
-    goals: r.analysis?.goals?.map(formatStoredGoal),
-    analysis: r.analysis?.custom_analysis_data ?? null,
+    outcome: analysis?.outcome ?? null,
+    goals: analysis?.goals?.map(formatStoredGoal),
+    analysis: analysis?.custom_analysis_data ?? null,
     inbound_message: r.direction === "inbound" ? toInboundMessage(r) : undefined,
     // Outbound: any callbacks from that number, with their answers to what was left open.
     callbacks: r.direction === "outbound"
@@ -118,6 +121,7 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     reply_latency_ms: r.latency?.replies ? { median: r.latency.medianMs, p90: r.latency.p90Ms } : null,
     transcript: r.transcript,
     keypad_tones_queued: queuedKeypadTones(r.events),
+    menu_inspection_key: r.events?.find(({ evt, key }) => evt === "phone_menu.tone_queued" && key)?.key,
     keypad_playback_marks: (r.events ?? []).filter(({ evt }) => evt === "phone_menu.playback_mark").map(({ afterMs }) => afterMs),
   };
 }
@@ -177,6 +181,11 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       return text({
         capabilities: { ...provider.capabilities, outbound_sms: sms.enabled },
         principal_name_set: Boolean(config.principalName),
+        callback_handoff: {
+          enabled: Boolean(provider.handoff?.enabled),
+          screen_first: Boolean(provider.handoff?.screenFirst),
+          agent_webhook: Boolean(provider.handoff?.enabled && config.handoffWebhook?.enabled),
+        },
         timezone: config.timezone,
         outbound_calls: {
           caller_id_default: maskNumber(config.twilio?.callFrom),
@@ -199,6 +208,38 @@ export function buildMcpServer({ provider, config, client = "local" }) {
     },
   );
 
+
+  server.registerTool(
+    "connect_inbound_call",
+    {
+      description: "Connect a live inbound call to the configured owner phone after matching the caller to the owner's instruction. Reuse the same idempotency key if retrying the request.",
+      inputSchema: { call_id: z.string(), target_number: z.string(), idempotency_key: z.string().min(1).max(100).optional(), label: z.string().max(100).optional() },
+    },
+    async ({ call_id, target_number, idempotency_key, label }) => text(await provider.handoff?.connect({ callId: call_id, destination: target_number, key: idempotency_key, label }) ?? { status: "handoff_disabled" }),
+  );
+  server.registerTool(
+    "arm_callback_handoff",
+    {
+      description: "On explicit user instruction, ring the configured owner phone when a call comes from any exact number in the rule. One accepted bridge consumes the entire rule.",
+      inputSchema: { caller_number: z.string().optional(), caller_numbers: z.array(z.string()).min(1).max(20).optional(), target_number: z.string(), label: z.string().max(100).optional(), evidence: z.string().max(140).optional(), expires_in_hours: z.number().int().min(1).max(168).optional() },
+    },
+    async ({ caller_number, caller_numbers, target_number, label, evidence, expires_in_hours }) => {
+      if (caller_number !== undefined && caller_numbers !== undefined) return text({ status: "choose_one_caller_field" });
+      return text(provider.handoff?.arm({ caller: caller_number, callers: caller_numbers, destination: target_number, label, evidence, ttlHours: expires_in_hours }) ?? { status: "handoff_disabled" });
+    },
+  );
+  server.registerTool(
+    "list_callback_handoffs",
+    { description: "List the saved callback handoff rules that have not expired.", annotations: { readOnlyHint: true }, inputSchema: {} },
+    async () => text(provider.handoff?.list() ?? { rules: [] }),
+  );
+  server.registerTool(
+    "cancel_callback_handoff",
+    { description: "Cancel a saved callback handoff using its rule ID.", inputSchema: { rule_id: z.string().uuid() } },
+    async ({ rule_id }) => text(provider.handoff?.cancel(rule_id) ?? { status: "handoff_disabled" }),
+  );
+
+
   server.registerTool(
     "place_call",
     {
@@ -206,7 +247,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description:
         "Place a call on the user's behalf via GPT-Live + Twilio. DRY-RUN by default: returns a read-back and does NOT dial. Review it with the user, then call again with confirm:true. " +
-        "State what should be achieved in request.success_when, with named typed captures for values the user wants back. Set request.goal_type to booking when authorized to book. Set scenario_details.phone_menu_option only when the user approves an exact outbound keypad menu label. Limits: one call at a time, English (German via the experimental speak option), no automatic retry. " +
+        "State what should be achieved in request.success_when, with named typed captures for values the user wants back. Set request.goal_type to booking when authorized to book. For an approved one-key menu inspection, set scenario_details.phone_menu_mode to inspect and describe the caller goal in request.summary. Limits: one call at a time, English (German via the experimental speak option), no automatic retry. " +
         "The server's dial policy decides which numbers are allowed (see get_setup_status); always show the dry-run read-back to the user and get their explicit yes before confirm:true. Fire-and-forget: read the result later with get_call_outcome. " +
         "Optional notify.sms texts the user when the call finishes, and only when outbound SMS is enabled.",
       inputSchema: {
@@ -236,7 +277,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           acceptable_windows: z.array(z.object({ date: z.string(), earliest: z.string(), latest: z.string() })).optional(),
         }),
         scenario_details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional()
-          .describe("Set phone_menu_option to one approved menu label, or phone_keypad_prompt to an approved exact 'press any key' prompt together with one phone_keypad_digit. Without either approval no keypad tones are sent."),
+          .describe("Set phone_menu_option to one approved menu label, or phone_keypad_prompt to an approved exact 'press any key' prompt together with one phone_keypad_digit. For an approved one-key menu inspection, set phone_menu_mode to inspect instead and describe the goal in request.summary. For multiple steps through a recorded menu, use phone_menu_mode navigate. Include phone_menu_sequence only for an approved value, and set phone_menu_sequence_type to phone_number when the approved value is a phone number. Without an approved mode or route no keypad tones are sent."),
         preferences: z.array(z.string()).optional(),
         constraints: z.array(z.string()).optional(),
         must_confirm: z.array(z.string()).optional(),
@@ -365,7 +406,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       callback_for_call_id: r.relatedCallId || undefined,
       result: r.direction === "inbound"
         ? (r.inbound_message?.message?.summary || r.inbound_message?.note || null)
-        : (r.analysis?.outcome?.status || null),
+        : (inspectionAwareAnalysis(r)?.outcome?.status || null),
     }))),
   );
 

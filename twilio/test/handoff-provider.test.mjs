@@ -1,0 +1,254 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import os from "node:os";
+import path from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import twilio from "twilio";
+import { TACConfig } from "twilio-agent-connect";
+
+test("a saved match falls back and releases the call slot if media never arrives", { timeout: 5000 }, async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-handoff-provider-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  process.env.CALLWRIGHT_RESULTS_DIR = dir;
+  process.env.OPENAI_API_KEY = "test-openai-placeholder";
+  const { createGptLiveProvider } = await import("../src/provider.mjs");
+  const secret = "test-auth-placeholder";
+  const publicDomain = "voice.example.test";
+  const primary = "+12025550113";
+  const tollFree = "+18665550114";
+  const target = "+12025550111";
+  const caller = "+12025550112";
+  const callSid = "CA" + "1".repeat(32);
+  const released = Promise.withResolvers();
+  t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
+    accountSid: "AC" + "a".repeat(32), authToken: secret, apiKey: "SK" + "b".repeat(32),
+    apiSecret: "test-api-placeholder", phoneNumber: primary, phoneNumbers: [primary, tollFree],
+    voicePublicDomain: publicDomain,
+  }));
+  const provider = await createGptLiveProvider({
+    models: { live: "gpt-live-1", delegate: "gpt-5.6-terra", voice: "marin" },
+    port: 0, handoffTarget: target, twilio: { authToken: secret, publicDomain, callerIdOptions: [primary, tollFree] },
+  }, {
+    log(event) { if (event === "[callwright] inbound.media_timeout") released.resolve(); },
+  });
+  t.after(() => provider.fastify.close());
+  await provider.start();
+  assert.equal(provider.handoff.arm({ caller, destination: target }).status, "armed");
+  const inbound = { CallSid: callSid, From: caller, To: tollFree };
+  function post(url, params, signed = true) {
+    return provider.fastify.inject({
+      method: "POST", url, payload: new URLSearchParams(params).toString(),
+      headers: {
+        host: publicDomain, "x-forwarded-proto": "https", "content-type": "application/x-www-form-urlencoded",
+        ...(signed && { "x-twilio-signature": twilio.getExpectedTwilioSignature(secret, "https://" + publicDomain + url, params) }),
+      },
+    });
+  }
+  assert.equal((await post("/twiml", inbound, false)).statusCode, 403);
+  const bridged = await post("/twiml", inbound);
+  assert.equal(bridged.statusCode, 200);
+  assert.match(bridged.body, /<Dial[^>]+answerOnBridge="true"/);
+  assert.equal(provider.isBusy(), false);
+  const done = bridged.body.match(/action="(\/handoff\/[^"]+\/done)"/)[1];
+  const fallback = await post(done, { CallSid: callSid, DialCallStatus: "no-answer" });
+  assert.match(fallback.body, /\/twiml\?handoff_fallback=1/);
+  const answered = await post("/twiml?handoff_fallback=1", inbound);
+  assert.equal(answered.statusCode, 200);
+  assert.match(answered.body, /<Connect>/);
+  assert.equal(provider.isBusy(), true);
+  assert.equal(provider.handoff.list().rules.length, 1);
+  const next = { ...inbound, CallSid: "CA" + "a".repeat(32), From: "+12025550199" };
+  assert.match((await post("/twiml", next)).body, /on another call/);
+
+  const clock = t.mock.method(Date, "now", () => Date.prototype.getTime.call(new Date()) + 21_000);
+  await released.promise;
+  clock.mock.restore();
+  assert.equal(provider.isBusy(), false);
+  assert.match((await post("/twiml", next)).body, /<Connect>/);
+});
+
+test("an accepted warm handoff that loses the target resumes the original message", async (t) => {
+  const { VoiceChannel } = await import("twilio-agent-connect");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-resume-provider-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  process.env.CALLWRIGHT_RESULTS_DIR = dir;
+  process.env.OPENAI_API_KEY = "test-openai-placeholder";
+  const { createGptLiveProvider } = await import("../src/provider.mjs");
+  const secret = "test-auth-placeholder";
+  const publicDomain = "voice.example.test";
+  const primary = "+12025550113";
+  const target = "+12025550111";
+  const caller = "+12025550112";
+  const callSid = "CA" + "2".repeat(32);
+  t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
+    accountSid: "AC" + "a".repeat(32), authToken: secret, apiKey: "SK" + "b".repeat(32),
+    apiSecret: "test-api-placeholder", phoneNumber: primary, phoneNumbers: [primary],
+    voicePublicDomain: publicDomain,
+  }));
+  const legSid = "CA" + "3".repeat(32);
+  const conferenceSid = "CF" + "4".repeat(32);
+  const updates = [];
+  const callerMoved = Promise.withResolvers();
+  const dials = [];
+  const outcomes = [];
+  const messages = [];
+  let closeStream;
+  let channel;
+  let session = { callSid, metadata: { streamSid: "old-media", transcript: [] } };
+  t.mock.method(VoiceChannel.prototype, "onCallEnded", function (fn) { channel = this; closeStream = fn; });
+  t.mock.method(VoiceChannel.prototype, "getConversationSession", () => session);
+  t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({
+    calls: Object.assign((id) => ({
+      async update(options) {
+        updates.push({ id, ...options });
+        if (id === callSid) callerMoved.resolve();
+      },
+    }), {
+      async create(options) { dials.push(options); return { sid: legSid }; },
+    }),
+  }));
+  const provider = await createGptLiveProvider({
+    models: { live: "gpt-live-1", delegate: "gpt-5.6-terra", voice: "marin" },
+    port: 0, timezone: "UTC", principalName: "Alex", handoffTarget: target,
+    twilio: { authToken: secret, publicDomain, callerIdOptions: [primary] },
+  }, {
+    log() {}, onInboundMessage(event) { messages.push(event); }, onHandoffResult(result) { outcomes.push(result); },
+  });
+  t.after(() => provider.fastify.close());
+  await provider.start();
+  const prompts = [];
+  t.mock.method(channel.provider, "modelSend", (_id, event) => { if (event.content) prompts.push(event.content); });
+  const inbound = { CallSid: callSid, From: caller, To: primary };
+  function post(url, params) {
+    return provider.fastify.inject({
+      method: "POST", url, payload: new URLSearchParams(params).toString(),
+      headers: { host: publicDomain, "x-forwarded-proto": "https", "content-type": "application/x-www-form-urlencoded",
+        "x-twilio-signature": twilio.getExpectedTwilioSignature(secret, "https://" + publicDomain + url, params) },
+    });
+  }
+  assert.match((await post("/twiml", inbound)).body, /<Connect>/);
+  await channel.provider.dispatchModelEvent(callSid, session, { type: "session.started" });
+  assert.ok(prompts.some((text) => text.includes("Let me check if Alex is available.") && text.includes("Keep talking")));
+  await channel.provider.dispatchModelEvent(callSid, session, { type: "session.input_transcript.delta", delta: "This is Sarah from Kia service." });
+  assert.deepEqual(messages.map(({ call_id, phase }) => [call_id, phase]), [[callSid, "answered"]]);
+
+  const request = { callId: callSid, destination: target, key: "kia-routing-2" };
+  const connected = await provider.handoff.connect(request);
+  assert.equal(connected.phase, "answered");
+  assert.equal(provider.handoff.connect(request).status, "duplicate");
+  assert.equal(dials.length, 1);
+  assert.equal(updates.length, 0, "the live caller stays on the message stream while the target rings");
+  const screen = new URL(dials[0].url).pathname;
+  const base = screen.replace(/screen$/, "");
+  assert.match((await post(screen, { CallSid: legSid })).body, /Press one to accept/);
+  assert.match((await post(base + "accept", { CallSid: legSid, Digits: "1" })).body, /<Conference[^>]*startConferenceOnEnter="false"/);
+  assert.equal(updates.length, 0, "the target has not yet joined the conference");
+  await post(base + "room", {
+    StatusCallbackEvent: "participant-join", CallSid: legSid, ParticipantLabel: "target", ConferenceSid: conferenceSid,
+  });
+  await callerMoved.promise;
+  assert.equal(updates[0].id, callSid);
+  const pathName = new URL(updates[0].url).pathname;
+  const response = await post(pathName, { CallSid: callSid });
+  assert.match(response.body, /<Conference[^>]*startConferenceOnEnter="true"/);
+  await closeStream(session);
+  assert.equal(provider.getOutcome(callSid).ready, false);
+  assert.match(provider.getLiveTranscript(callSid).transcript[0].text, /Sarah from Kia/);
+  const done = response.body.match(/action="(\/handoff\/[^"]+\/warm-done)"/)[1];
+  assert.match((await post(done, { CallSid: callSid, DialCallStatus: "no-answer" })).body, /handoff_fallback=1/);
+  assert.match((await post("/twiml?handoff_fallback=1", inbound)).body, /<Connect>/);
+  session = { callSid, metadata: { streamSid: "replacement-media", transcript: [] } };
+  await channel.provider.dispatchModelEvent(callSid, session, { type: "session.started" });
+  await channel.provider.dispatchModelEvent(callSid, session, { type: "session.input_transcript.delta", delta: "The car is ready for pickup." });
+  assert.ok(prompts.some((text) => text.includes("Sarah from Kia")));
+  assert.ok(prompts.some((text) => text.includes("I couldn't reach Alex. I can pass along what you've already told me.")));
+  assert.equal(prompts.filter((text) => text.includes("Let me check if Alex is available.")).length, 1);
+  assert.deepEqual(provider.getLiveTranscript(callSid).transcript.map(({ text }) => text), [
+    "This is Sarah from Kia service.", "The car is ready for pickup.",
+  ]);
+  assert.equal(outcomes[0].resumed_message_taking, true);
+  assert.equal(outcomes[0].outcome, "target_unconfirmed");
+  assert.equal(messages.length, 1);
+  t.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ output_text: "{}" }) }));
+  await closeStream(session);
+  const saved = provider.getOutcome(callSid).record;
+  assert.equal(saved.handoff.resumed_message_taking, true);
+  assert.deepEqual(saved.transcript.map(({ text }) => text), ["This is Sarah from Kia service.", "The car is ready for pickup."]);
+});
+
+
+test("screen-first mode rings only after the active inbound caller gives their name and asks to speak", async (t) => {
+  const { VoiceChannel } = await import("twilio-agent-connect");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-screen-first-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  process.env.CALLWRIGHT_RESULTS_DIR = dir;
+  process.env.OPENAI_API_KEY = "test-openai-placeholder";
+  const { createGptLiveProvider } = await import("../src/provider.mjs");
+  const secret = "test-auth-placeholder";
+  const publicDomain = "voice.example.test";
+  const primary = "+12025550113";
+  const target = "+12025550111";
+  const caller = "+12025550112";
+  const callSid = "CA" + "5".repeat(32);
+  const ownerSid = "CA" + "6".repeat(32);
+  t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
+    accountSid: "AC" + "a".repeat(32), authToken: secret, apiKey: "SK" + "b".repeat(32),
+    apiSecret: "test-api-placeholder", phoneNumber: primary, phoneNumbers: [primary],
+    voicePublicDomain: publicDomain,
+  }));
+  let channel;
+  const dials = [];
+  const session = { callSid, metadata: { streamSid: "test-media", transcript: [] } };
+  t.mock.method(VoiceChannel.prototype, "onCallEnded", function () { channel = this; });
+  t.mock.method(VoiceChannel.prototype, "getConversationSession", () => session);
+  t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({
+    calls: { async create(options) { dials.push(options); return { sid: ownerSid }; } },
+  }));
+  const provider = await createGptLiveProvider({
+    models: { live: "gpt-live-1", delegate: "gpt-5.6-terra", voice: "marin" },
+    port: 0, principalName: "Alex", handoffTarget: target, handoffScreenFirst: true,
+    twilio: { authToken: secret, publicDomain, callerIdOptions: [primary] },
+  }, { log() {} });
+  t.after(() => provider.fastify.close());
+  await provider.start();
+  const modelEvents = [];
+  t.mock.method(channel.provider, "modelSend", (_id, event) => modelEvents.push(event));
+  function post(url, params) {
+    return provider.fastify.inject({
+      method: "POST", url, payload: new URLSearchParams(params).toString(),
+      headers: { host: publicDomain, "x-forwarded-proto": "https", "content-type": "application/x-www-form-urlencoded",
+        "x-twilio-signature": twilio.getExpectedTwilioSignature(secret, "https://" + publicDomain + url, params) },
+    });
+  }
+  async function askTool(callId, args) {
+    await channel.provider.handleFunctionCall(callId, {
+      name: "request_screened_handoff", call_id: "delegated-request", arguments: JSON.stringify(args),
+    });
+    const result = modelEvents.findLast((event) => event.item?.type === "function_call_output");
+    return JSON.parse(result.item.output);
+  }
+  assert.match((await post("/twiml", { CallSid: callSid, From: caller, To: primary })).body, /<Connect>/);
+  await channel.provider.dispatchModelEvent(callSid, session, { type: "session.started" });
+  assert.deepEqual(provider.handoff.connect({ callId: callSid, destination: target }), { status: "caller_request_required" });
+  const request = { request_quote: "Can I speak with Alex?", caller_name: "Cathy", reason: "an appointment" };
+
+  session.metadata.transcript = [{ role: "user", text: "Cathy here, calling about an appointment." }];
+  assert.deepEqual(await askTool(callSid, request), { status: "screening_incomplete" });
+  assert.equal(dials.length, 0);
+  session.metadata.transcript.push({ role: "user", text: "Can I speak with Alex?" });
+  assert.deepEqual(await askTool("CA" + "a".repeat(32), request), { status: "call_not_ready" });
+  assert.equal(dials.length, 0);
+  assert.equal((await askTool(callSid, request)).source, "screened_caller");
+  assert.equal((await askTool(callSid, request)).status, "duplicate");
+  assert.equal(dials.length, 1);
+  assert.equal(dials[0].to, target);
+  const screen = new URL(dials[0].url).pathname;
+  assert.match((await post(screen, { CallSid: ownerSid })).body, /name is Cathy\. Reason for the call: an appointment/);
+  const accept = screen.replace(/screen$/, "accept");
+  const status = new URL(dials[0].statusCallback).pathname;
+  await post(accept, { CallSid: ownerSid, Digits: "2" });
+  await post(status, { CallSid: ownerSid, CallStatus: "completed" });
+  assert.equal(dials.length, 1);
+  assert.equal(modelEvents.filter((event) => event.content?.includes("I couldn't reach Alex")).length, 1);
+  assert.equal(provider.isBusy(), true);
+});
