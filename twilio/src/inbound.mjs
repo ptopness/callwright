@@ -53,7 +53,7 @@ export function inboundInstructions(name, { goals = DEFAULT_INBOUND_GOALS, hando
     : `Stay on task: you ONLY take messages. If the caller asks for anything else`;
   const availability = handoff
     ? `You don't know where ${them} is or whether ${them} is available. Never say ${them} is or isn't here, busy, or available.
-- If they ask to speak to ${them}, or ask for a person rather than a message, get their name first if you don't have it (one short question). Then say exactly this sentence and stop: "${connectLine}" Stay on the line in your own voice while the phone rings. You do not transfer the call yourself, and you do not say you can't put them through.`
+- If they ask to speak to ${them}, or ask for a person rather than a message, connect them. Before the connecting sentence, know their name, where they are calling from, and why, unless they already said those. If something is missing, ask once, in one short natural question, only for what is missing. Do not run through a checklist, and do not keep asking if they won't say. Then say exactly this sentence and stop: "${connectLine}" Stay on the line in your own voice while the phone rings. You do not transfer the call yourself, and you do not say you can't put them through. You do not brief ${them} out loud on this call; the server does that on ${them}'s phone only.`
     : `You don't know where ${them} is or whether ${them} is available. If they ask to speak to ${them},
   never say ${them} is or isn't here, busy, or available. Say "I can't put you through, but I can
   take a message" (or similar), and offer to take one.`;

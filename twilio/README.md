@@ -172,10 +172,19 @@ cap. Each must still show you `place_call`'s dry run and get your yes before `co
 ## Warm handoff
 
 When `CALLWRIGHT_HANDOFF_NUMBER` is the owner's mobile, an inbound caller who asks for them stays
-on the GPT-Live media stream. The realtime voice says it is connecting them, keeps them company
-while that phone rings, asks the owner to press 1, and — once they do — says "I have you on the
-line." Both legs then join a silent conference and the assistant drops off, so the two people
-talk without it. The assistant does not stay on the bridged call.
+on the GPT-Live media stream. Before it dials, the assistant asks once, in one natural question,
+for any of the caller's name, company, or reason that they have not already given. It does not
+run through a checklist. The realtime voice then says it is connecting them and keeps them company
+while that phone rings.
+
+When the owner answers, only they hear a short briefing built from what the caller said, filled
+in from an armed rule's label and evidence when the caller left a gap: who is holding and why,
+then "Press 1 to take it." The caller does not hear that briefing. After press 1, the same voice
+introduces both sides ("Phil, I have John from Kia service, calling about the recall. John, Phil's
+on the line now.") and both hear it. Both legs then join a silent conference and the assistant
+drops off. It does not stay on the bridged call. A missing detail is named lightly ("a caller from
+Kia service", "a caller who didn't give a reason") rather than invented. The name in the connecting
+line is `CALLWRIGHT_PRINCIPAL_NAME`, not a hardcoded name.
 
 Twilio's built-in `<Say>` voice is not used on this path. The one exception is a fallback when
 the realtime session is already dead, or when it never produces the join line: that fallback

@@ -8,10 +8,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { inboundInstructions } from "../src/inbound.mjs";
 import {
-  HANDOFF_LINES, JOIN_MARK, conferenceTwiml, connectingLine, containsSay, fallbackSayTwiml,
+  BRIEFING_MARK, JOIN_MARK, callerMuted, conferenceTwiml, connectingLine, containsSay, fallbackSayTwiml,
   handoffLineSpoken, handoffSnapshot, initialHandoffState, ownerStreamTwiml, reduceHandoff,
   screeningLine, suppressInboundIdle,
 } from "../src/handoff.mjs";
+import { briefingLine, extractHandoffContext, introductionLine } from "../src/handoff-brief.mjs";
 import { createHandoffRules } from "../src/handoff-rules.mjs";
 import { createHandoffController } from "../src/handoff-controller.mjs";
 
@@ -41,6 +42,39 @@ function callerTwiml(commands) {
   return commands.filter((cmd) => cmd.type === "caller_twiml").map((cmd) => cmd.twiml);
 }
 
+test("the owner briefing uses what the caller said, then the rule, and stays short", () => {
+  const transcript = [
+    { role: "assistant", text: "How can I help?" },
+    { role: "user", text: "I'm John from Kia service. I'm calling about scheduling your EV9 recall appointment. Can you connect me to Phil?" },
+  ];
+  const full = extractHandoffContext({ transcript });
+  assert.equal(full.callerName, "John");
+  assert.equal(full.organization, "Kia service");
+  assert.match(full.reason, /EV9 recall appointment/);
+  assert.equal(
+    briefingLine("Phil", full),
+    "Hi Phil, John from Kia service is holding. They're calling about scheduling your EV9 recall appointment. Press 1 to take it.",
+  );
+  assert.equal(
+    introductionLine("Phil", full),
+    "Phil, I have John from Kia service, calling about scheduling your EV9 recall appointment. John, Phil's on the line now.",
+  );
+  const partial = extractHandoffContext({
+    transcript: [{ role: "user", text: "This is the shop at Kia service." }],
+  });
+  assert.equal(partial.callerName, "");
+  assert.equal(partial.organization, "Kia service");
+  assert.match(briefingLine("Phil", partial), /a caller from Kia service is holding\. They didn't give a reason\./);
+  const fromRule = extractHandoffContext({
+    transcript: [{ role: "user", text: "Please put me through." }],
+    rule: { label: "Kia service", evidence: "EV9 recall appointment" },
+  });
+  assert.equal(fromRule.organization, "Kia service");
+  assert.equal(fromRule.reason, "EV9 recall appointment");
+  assert.match(briefingLine("Phil", {}), /a caller who didn't give a reason is holding/);
+  assert.equal(screeningLine("Phil").includes("Press 1"), true);
+});
+
 test("owner stream and conference TwiML never use Twilio Say or Play", () => {
   const owner = ownerStreamTwiml({ streamUrl: "wss://voice.example.test/handoff/owner-media/attempt-1", attemptId: "attempt-1" });
   const room = conferenceTwiml("handoff-attempt-1");
@@ -65,15 +99,21 @@ test("the Dec 9 lines are commentary while the realtime session is alive", () =>
     { type: "agent_audio", now: 33000 },
     { type: "tick", now: 34500, quietForMs: 0 },
   ]);
-  assert.equal(early.state.phase, "introducing");
+  assert.equal(early.state.phase, "screening");
+  assert.equal(callerMuted(early.state), true);
   assert.equal(callerTwiml(early.commands).length, 0);
+  const kia = { callerName: "John", organization: "Kia service", reason: "scheduling your EV9 recall appointment" };
   const { state, commands } = drive([
     { type: "start", now: 0, alreadySpoken: false },
     { type: "tick", now: 10000, quietForMs: 10000 },
     { type: "tick", now: 20000, quietForMs: 10000 },
     { type: "tick", now: 30000, quietForMs: 10000 },
-    { type: "owner_answered", now: 31000 },
-    { type: "dtmf", digit: "1", now: 32000 },
+    { type: "owner_answered", now: 31000, briefing: briefingLine("Phil", kia), introduction: introductionLine("Phil", kia) },
+    { type: "briefing_line", now: 32000 },
+    { type: "agent_audio", now: 32400 },
+    { type: "tick", now: 33000, quietForMs: 0 },
+    { type: "playback_ack", name: BRIEFING_MARK, now: 34000 },
+    { type: "dtmf", digit: "1", now: 34100 },
     { type: "join_line", now: 34800 },
     { type: "agent_audio", now: 35000 },
     { type: "tick", now: 35600, quietForMs: 0 },
@@ -84,8 +124,11 @@ test("the Dec 9 lines are commentary while the realtime session is alive", () =>
   assert.match(said, new RegExp(connectingLine("Phil").replace(/[.]/g, "\\.")));
   assert.match(said, /Are you still there\?/);
   assert.match(said, /Thanks for hanging on\. Just a moment more\./);
-  assert.match(said, /Press 1 to accept/);
-  assert.match(said, /I have you on the line/);
+  assert.match(said, /Hi Phil, John from Kia service is holding/);
+  assert.match(said, /scheduling your EV9 recall appointment/);
+  assert.match(said, /Press 1 to take it/);
+  assert.match(said, /John, Phil's on the line now/);
+  assert.equal(callerMuted(state), false);
   assert.equal(containsSay(callerTwiml(commands)[0] || ""), false);
   assert.equal(commands.filter((cmd) => cmd.type === "consume_rule").length, 1);
   assert.equal(commands.at(-1).type, "consume_rule");
@@ -126,19 +169,34 @@ test("Say is used only when the realtime session cannot speak", () => {
 
   // No join line: one retry in the realtime voice, then <Say> plus the conference.
   // The conference is only requested here; bridged waits for bridge_ok.
+  const intro = "Phil, I have a caller. Phil is on the line now.";
   const again = drive([
     { type: "start", now: 0, alreadySpoken: true },
-    { type: "owner_answered", now: 500 },
+    { type: "owner_answered", now: 500, briefing: "Hi Phil, a caller is holding. Press 1 to take it.", introduction: intro },
+    { type: "playback_ack", name: BRIEFING_MARK, now: 800 },
     { type: "dtmf", digit: "1", now: 1000 },
     { type: "tick", now: 9000, quietForMs: 0 },
     { type: "tick", now: 17000, quietForMs: 0 },
   ]);
-  assert.equal(again.state.phase, "bridging");
-  assert.equal(containsSay(callerTwiml(again.commands).at(-1)), true);
-  assert.equal(again.commands.at(-1).fallback, true);
-  assert.match(callerTwiml(again.commands).at(-1), new RegExp(HANDOFF_LINES.onTheLine));
+  // Briefing mark was not armed, so the ack does not finish it. Arm it, then accept.
+  const armed = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 500, briefing: "Hi Phil, a caller is holding. Press 1 to take it.", introduction: intro },
+    { type: "briefing_line", now: 600 },
+    { type: "agent_audio", now: 700 },
+    { type: "tick", now: 1200, quietForMs: 0 },
+    { type: "playback_ack", name: BRIEFING_MARK, now: 1300 },
+    { type: "dtmf", digit: "1", now: 1400 },
+    { type: "tick", now: 9400, quietForMs: 0 },
+    { type: "tick", now: 17400, quietForMs: 0 },
+  ]);
+  assert.equal(armed.state.phase, "bridging");
+  assert.equal(containsSay(callerTwiml(armed.commands).at(-1)), true);
+  assert.equal(armed.commands.at(-1).fallback, true);
+  assert.match(callerTwiml(armed.commands).at(-1), /Phil is on the line now/);
+  assert.equal(again.state.phase, "screening");
   assert.equal(again.commands.some((cmd) => cmd.type === "consume_rule"), false);
-  const committed = reduceHandoff(again.state, { type: "bridge_ok", now: 17100 });
+  const committed = reduceHandoff(armed.state, { type: "bridge_ok", now: 17500 });
   assert.equal(committed.state.phase, "bridged");
   assert.match(fallbackSayTwiml("Phil & co", { conferenceName: "handoff-1" }), /Phil &amp; co/);
   const held = fallbackSayTwiml("Still here.", { holdUrl: "https://voice.example.test/handoff/caller-hold" });
@@ -149,7 +207,11 @@ test("Say is used only when the realtime session cannot speak", () => {
 test("an owner hangup during the introduction does not bridge or consume the rule", () => {
   const { state, commands } = drive([
     { type: "start", now: 0, alreadySpoken: true },
-    { type: "owner_answered", now: 1000 },
+    { type: "owner_answered", now: 1000, briefing: "Hi Phil, a caller is holding. Press 1 to take it.", introduction: "Phil, I have a caller. Phil is on the line now." },
+    { type: "briefing_line", now: 1100 },
+    { type: "agent_audio", now: 1200 },
+    { type: "tick", now: 1700, quietForMs: 0 },
+    { type: "playback_ack", name: BRIEFING_MARK, now: 1800 },
     { type: "dtmf", digit: "1", now: 2000 },
     { type: "owner_ended", status: "completed", now: 3000 },
     { type: "playback_ack", name: JOIN_MARK, now: 4000 },
@@ -230,6 +292,7 @@ test("the controller dials and bridges without putting Say on the caller", async
     telephony,
     modelSend: (_sid, content) => said.push(content),
     sendPlaybackMark: (name) => { marks.push(name); return true; },
+    getTranscript: () => [{ role: "user", text: "I'm John from Kia service. I'm calling about scheduling your EV9 recall appointment." }],
     timing: { ...timing, markQuietMs: 50, introGiveUpMs: 60000, markAckTimeoutMs: 60000 },
     schedule: (fn) => fn(),
   });
@@ -251,17 +314,27 @@ test("the controller dials and bridges without putting Say on the caller", async
   socket.send = () => {};
   controller.onOwnerSocket(view.attempt_id, socket);
   socket.emit("message", Buffer.from(JSON.stringify({ event: "start", start: { streamSid: "MZ1" } })));
-  assert.match(said.join("\n"), /Press 1 to accept/);
+  const briefing = said.join("\n");
+  assert.match(briefing, /Hi Phil, John from Kia service is holding/);
+  assert.match(briefing, /scheduling your EV9 recall appointment/);
+  assert.match(briefing, /Press 1 to take it/);
+  assert.equal(briefing.includes("John, Phil's on the line now"), false);
+  assert.equal(controller.mutesCaller(), true);
+  controller.onAgentText(call, briefing);
+  const briefAt = Date.now();
+  controller.onOutputAudio("AAAA", briefAt, { speech: true });
+  controller.tick(briefAt + 80, {});
+  socket.emit("message", Buffer.from(JSON.stringify({ event: "mark", streamSid: "MZ1", mark: { name: BRIEFING_MARK } })));
+  assert.equal(controller.mutesCaller(), false);
   socket.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
-  assert.match(said.join("\n"), /I have you on the line/);
+  assert.match(said.join("\n"), /John, Phil's on the line now/);
   const early = Date.now();
-  controller.onOutputAudio("AAAA", early, { speech: true });
+  controller.onOutputAudio("BBBB", early, { speech: true });
   controller.tick(early + 1000, {});
   assert.equal(marks.length, 0);
-  assert.equal(call.handoffBridging, undefined);
-  controller.onAgentText(call, "I have you on the line.");
+  controller.onAgentText(call, said.join("\n"));
   const heardAt = Date.now();
-  controller.onOutputAudio("BBBB", heardAt, { speech: true });
+  controller.onOutputAudio("CCCC", heardAt, { speech: true });
   controller.tick(heardAt + 80, {});
   assert.deepEqual(marks, [JOIN_MARK]);
   controller.onPlaybackAck(JOIN_MARK);
@@ -346,12 +419,19 @@ test("a failed conference redirect is not recorded as bridged and does not consu
   socket.readyState = 1;
   socket.close = () => {};
   socket.send = () => {};
+  call.handoffRule = { label: "Kia service", evidence: "EV9 recall" };
   controller.onOwnerSocket(controller.snapshot().attempt_id, socket);
+  const intro = introductionLine("Phil", { organization: "Kia service", reason: "EV9 recall" });
   socket.emit("message", Buffer.from(JSON.stringify({ event: "start", start: { streamSid: "MZ1" } })));
+  controller.onAgentText(call, briefingLine("Phil", { organization: "Kia service", reason: "EV9 recall" }));
+  const briefAt = Date.now();
+  controller.onOutputAudio("AAAA", briefAt, { speech: true });
+  controller.tick(briefAt + 50, {});
+  socket.emit("message", Buffer.from(JSON.stringify({ event: "mark", mark: { name: BRIEFING_MARK } })));
   socket.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
-  controller.onAgentText(call, HANDOFF_LINES.onTheLine);
+  controller.onAgentText(call, intro);
   const at = Date.now();
-  controller.onOutputAudio("AAAA", at, { speech: true });
+  controller.onOutputAudio("BBBB", at, { speech: true });
   controller.tick(at + 50, {});
   controller.onPlaybackAck(JOIN_MARK);
   await new Promise((resolve) => setImmediate(resolve));
@@ -364,6 +444,8 @@ test("a failed conference redirect is not recorded as bridged and does not consu
 test("inbound prompt asks the realtime voice to connect, and stays a message-taker when handoff is off", () => {
   const on = inboundInstructions("Phil", { handoff: true });
   assert.match(on, /Connecting you to Phil now/);
+  assert.match(on, /one short natural question/);
+  assert.match(on, /Do not run through a checklist/);
   assert.doesNotMatch(on, /I can't put you through/);
   const off = inboundInstructions("Phil");
   assert.match(off, /I can't put you through, but I can\s+take a message/);

@@ -119,6 +119,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       note("handoff.join_mark_sent", { name });
       return true;
     },
+    getTranscript: () => voiceChannel?.getConversationSession?.(active?.callSid)?.metadata?.transcript || [],
   });
   function note(evt, data = {}) {
     const e = { t: new Date().toISOString(), evt, ...data };
@@ -167,11 +168,15 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         note("model.function_call", { name: inner.item.name, status: inner.item.status });
       }
     } else if (type === "session.output_audio.delta") {
+      const privateBriefing = active?.callSid === conversationId && handoff.mutesCaller();
       if (active?.callSid === conversationId) handoff.onOutputAudio(event.delta, now, { speech: isSpeech(event.delta) });
       probe.audioDeltas += 1;
       if (active?.recorder && active.callSid === conversationId) active.recorder.add(event.delta, now);
       if (active?.audioTalk && active.callSid === conversationId) active.audioTalk.agentChunk(event.delta, now);
       // GPT-Live streams silence too; only loud chunks count as agent speech.
+      // The owner's briefing is not played to the caller. Their stream simply
+      // gets no audio until that private line has been heard.
+      if (privateBriefing) return;
       if (!isSpeech(event.delta)) return origDispatch.call(this, conversationId, session, event);
       probe.speechDeltas += 1;
       const silentFor = probe.lastAgentAudioAt ? now - probe.lastAgentAudioAt : Infinity;
@@ -187,6 +192,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       probe.lastAgentAudioAt = now;
       if (active && !active.firstAgentSpeechAt) active.firstAgentSpeechAt = now;
       hangup.onAgentAudio(now);
+      if (privateBriefing) return;
     }
     const result = await origDispatch.call(this, conversationId, session, event);
     liveProvider = this;   // so out-of-band events (AMD) can talk to the model

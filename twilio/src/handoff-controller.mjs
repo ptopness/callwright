@@ -6,10 +6,11 @@ import websocket from "@fastify/websocket";
 import twilio from "twilio";
 import { randomUUID } from "node:crypto";
 import {
-  CALLER_HOLD_PATH, HANDOFF_LINES, callerHoldTwiml, containsSay, fallbackSayTwiml,
+  CALLER_HOLD_PATH, callerHoldTwiml, callerMuted, containsSay, fallbackSayTwiml,
   handoffLineSpoken, handoffSnapshot, initialHandoffState, ownerStreamTwiml, reduceHandoff,
   suppressInboundIdle,
 } from "./handoff.mjs";
+import { briefingLine, extractHandoffContext, introductionLine } from "./handoff-brief.mjs";
 
 export const OWNER_STATUS_PATH = "/handoff/owner-status";
 
@@ -45,6 +46,7 @@ export function createHandoffController({
   telephony = null,
   schedule = (fn, ms) => setTimeout(fn, ms),
   sendPlaybackMark = () => false,
+  getTranscript = () => [],
   timing = {},
 } = {}) {
   const phone = telephony || (enabled && accountSid ? defaultTelephony({ accountSid, apiKey, apiSecret }) : null);
@@ -65,6 +67,24 @@ export function createHandoffController({
 
   function mediaUrl(attemptId) {
     return `wss://${publicDomain}/handoff/owner-media/${attemptId}`;
+  }
+
+  function sendOwnerMark(name) {
+    if (!ownerSocket || ownerSocket.readyState !== 1 || !streamSid) return false;
+    try {
+      ownerSocket.send(JSON.stringify({ event: "mark", streamSid, mark: { name } }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function linesForOwner() {
+    const context = extractHandoffContext({ transcript: getTranscript() || [], rule: callRef?.handoffRule });
+    return {
+      briefing: briefingLine(principalName, context),
+      introduction: introductionLine(principalName, context),
+    };
   }
 
   function sendAudio(payload) {
@@ -147,7 +167,7 @@ export function createHandoffController({
         continue;
       }
       if (cmd.type === "send_mark") {
-        const sent = sendPlaybackMark(cmd.name) !== false;
+        const sent = cmd.target === "owner" ? sendOwnerMark(cmd.name) : sendPlaybackMark(cmd.name) !== false;
         if (!sent) log("handoff.mark_unavailable", { attemptId: state?.attemptId || null });
         continue;
       }
@@ -225,6 +245,9 @@ export function createHandoffController({
     holding() {
       return suppressInboundIdle(state?.phase);
     },
+    mutesCaller() {
+      return callerMuted(state);
+    },
     snapshot,
     begin,
     requestConnect({ call, callId, idempotencyKey } = {}) {
@@ -244,7 +267,7 @@ export function createHandoffController({
       if (!enabled || !rules) return;
       const rule = rules.match(call.callerId);
       if (!rule) return;
-      call.handoffRule = { id: rule.id };
+      call.handoffRule = { id: rule.id, label: rule.label || "", evidence: rule.evidence || "" };
       schedule(() => {
         if (call.ended || call.finished) return;
         if (state?.callSid === call.callSid && state.phase !== "idle") return;
@@ -254,8 +277,14 @@ export function createHandoffController({
     onAgentText(call, text) {
       if (!enabled || call?.direction !== "inbound") return;
       callRef = call;
-      if (state?.callSid === call.callSid && state.phase === "introducing") {
-        if (String(text || "").toLowerCase().includes(HANDOFF_LINES.onTheLine.toLowerCase())) {
+      if (state?.callSid === call.callSid && state.phase === "screening" && state.briefingLine) {
+        if (String(text || "").toLowerCase().includes(state.briefingLine.toLowerCase())) {
+          apply(step({ type: "briefing_line", now: Date.now() }).commands);
+        }
+        return;
+      }
+      if (state?.callSid === call.callSid && state.phase === "introducing" && state.introductionLine) {
+        if (String(text || "").toLowerCase().includes(state.introductionLine.toLowerCase())) {
           apply(step({ type: "join_line", now: Date.now() }).commands);
         }
         return;
@@ -316,7 +345,10 @@ export function createHandoffController({
         try { msg = JSON.parse(data.toString()); } catch { return; }
         if (msg.event === "start") {
           streamSid = msg.start?.streamSid || msg.streamSid || streamSid;
-          apply(step({ type: "owner_answered", now: Date.now() }).commands);
+          const lines = linesForOwner();
+          apply(step({ type: "owner_answered", now: Date.now(), ...lines }).commands);
+        } else if (msg.event === "mark" && msg.mark?.name) {
+          apply(step({ type: "playback_ack", name: msg.mark.name, now: Date.now() }).commands);
         } else if (msg.event === "dtmf") {
           apply(step({ type: "dtmf", digit: msg.dtmf?.digit, now: Date.now() }).commands);
         }

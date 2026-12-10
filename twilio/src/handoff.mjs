@@ -14,6 +14,12 @@
 // After Phil presses 1, the realtime voice says "I have you on the line."
 // Once that utterance has played, both legs move into a silent conference and
 // the assistant drops off. It does not stay on the bridged conversation.
+//
+// The press-1 briefing is private: only the owner hears who is calling and why.
+// After they press 1, one introduction is spoken to both sides, then the
+// assistant leaves.
+
+import { briefingLine, introductionLine } from "./handoff-brief.mjs";
 
 export const HANDOFF_LINES = {
   stillThere: "Are you still there?",
@@ -22,6 +28,7 @@ export const HANDOFF_LINES = {
 };
 
 export const JOIN_MARK = "handoff-join";
+export const BRIEFING_MARK = "handoff-briefing";
 export const CALLER_HOLD_PATH = "/handoff/caller-hold";
 
 const COMFORT_LINES = [HANDOFF_LINES.stillThere, HANDOFF_LINES.hangingOn];
@@ -118,6 +125,11 @@ export function suppressInboundIdle(phase) {
   return phase === "ringing" || phase === "screening" || phase === "introducing" || phase === "bridging";
 }
 
+// True only while the owner is hearing the private briefing. The caller must not.
+export function callerMuted(state) {
+  return state?.phase === "screening" && !state.briefingHeard;
+}
+
 // Commentary while the realtime session is on the call. Otherwise <Say> and a
 // hold redirect, which does not end the call.
 function speak(state, line) {
@@ -182,6 +194,14 @@ export function initialHandoffState({
     screeningStartedAt: null,
     introPromptedAt: null,
     introRetried: false,
+    briefingLine: "",
+    introductionLine: "",
+    briefingHeard: false,
+    briefingLineSeenAt: null,
+    briefingAudioAt: null,
+    briefingMarkSent: false,
+    briefingMarkSentAt: null,
+    acceptPending: false,
     joinLineSeenAt: null,
     joinAudioAt: null,
     markSent: false,
@@ -217,6 +237,23 @@ export function handoffSnapshot(state, now = Date.now()) {
     retryable: state.phase === "failed",
     terminal,
   };
+}
+
+function beginIntroduction(state, now) {
+  const line = state.introductionLine || introductionLine(state.principalName, {});
+  let next = {
+    ...state, phase: "introducing", introPromptedAt: now, briefingHeard: true,
+    joinLineSeenAt: null, joinAudioAt: null, markSent: false, joinPlayed: false, introductionLine: line,
+  };
+  const spoken = speak(next, line);
+  next = { ...spoken.state, phase: "introducing", introPromptedAt: now, briefingHeard: true, introductionLine: line };
+  return { state: next, commands: spoken.commands };
+}
+
+function finishBriefing(state, now) {
+  const next = { ...state, briefingHeard: true };
+  if (next.acceptPending) return beginIntroduction(next, now);
+  return { state: next, commands: [] };
 }
 
 // Pure transition. Never puts <Say> on a command unless fallback is true.
@@ -266,19 +303,28 @@ export function reduceHandoff(state, event) {
 
   if (event.type === "owner_answered") {
     if (state.phase !== "ringing") return { state, commands: [] };
-    let next = { ...state, phase: "screening", screeningStartedAt: now };
-    const spoken = speak(next, screeningLine(state.principalName));
-    next = { ...spoken.state, phase: "screening", screeningStartedAt: now };
+    const briefing = event.briefing || briefingLine(state.principalName, {});
+    const introduction = event.introduction || introductionLine(state.principalName, {});
+    let next = {
+      ...state, phase: "screening", screeningStartedAt: now,
+      briefingLine: briefing, introductionLine: introduction, briefingHeard: false, acceptPending: false,
+    };
+    const spoken = speak(next, briefing);
+    next = { ...spoken.state, phase: "screening", screeningStartedAt: now, briefingLine: briefing, introductionLine: introduction, briefingHeard: false };
     return { state: next, commands: spoken.commands };
   }
 
   if (event.type === "dtmf") {
-    if (event.digit !== "1") return { state, commands: [] };
-    if (state.phase !== "screening") return { state, commands: [] };
-    let next = { ...state, phase: "introducing", introPromptedAt: now, joinLineSeenAt: null, joinAudioAt: null, markSent: false, joinPlayed: false };
-    const spoken = speak(next, HANDOFF_LINES.onTheLine);
-    next = { ...spoken.state, phase: "introducing", introPromptedAt: now };
-    return { state: next, commands: spoken.commands };
+    if (event.digit !== "1" || state.phase !== "screening") return { state, commands: [] };
+    // Press 1 during the private briefing: remember it, and introduce both sides
+    // only after that briefing has finished, so the caller never hears it.
+    if (!state.briefingHeard) return { state: { ...state, acceptPending: true }, commands: [] };
+    return beginIntroduction(state, now);
+  }
+
+  if (event.type === "briefing_line") {
+    if (state.phase !== "screening" || state.briefingLineSeenAt) return { state, commands: [] };
+    return { state: { ...state, briefingLineSeenAt: now }, commands: [] };
   }
 
   if (event.type === "join_line") {
@@ -288,11 +334,15 @@ export function reduceHandoff(state, event) {
 
   if (event.type === "agent_audio") {
     const next = { ...state, lastAgentAudioAt: now };
+    if (state.phase === "screening" && state.briefingLineSeenAt != null && now >= state.briefingLineSeenAt) next.briefingAudioAt = now;
     if (state.phase === "introducing" && state.joinLineSeenAt != null && now >= state.joinLineSeenAt) next.joinAudioAt = now;
     return { state: next, commands: [] };
   }
 
   if (event.type === "playback_ack") {
+    if (event.name === BRIEFING_MARK && state.phase === "screening" && state.briefingMarkSent) {
+      return finishBriefing(state, now);
+    }
     if (state.phase !== "introducing" || !state.markSent || event.name !== JOIN_MARK) return { state, commands: [] };
     return bridge({ ...state, joinPlayed: true }, now);
   }
@@ -331,8 +381,21 @@ export function reduceHandoff(state, event) {
     if (state.phase === "ringing" && state.startedAt != null && now - state.startedAt >= timing.ringTimeoutMs) {
       return resume(state, now, "no_answer", "didn't pick up");
     }
-    if (state.phase === "screening" && state.screeningStartedAt != null && now - state.screeningStartedAt >= timing.acceptTimeoutMs) {
-      return resume(state, now, "declined", "didn't accept the call");
+    if (state.phase === "screening") {
+      const sinceAudio = state.lastAgentAudioAt == null ? Infinity : now - state.lastAgentAudioAt;
+      if (state.briefingAudioAt && !state.briefingMarkSent && sinceAudio >= timing.markQuietMs) {
+        return {
+          state: { ...state, briefingMarkSent: true, briefingMarkSentAt: now },
+          commands: [{ type: "send_mark", name: BRIEFING_MARK, target: "owner" }],
+        };
+      }
+      if (state.briefingMarkSent && !state.briefingHeard && now - state.briefingMarkSentAt >= timing.markAckTimeoutMs) {
+        return finishBriefing(state, now);
+      }
+      if (state.acceptPending && state.briefingHeard) return beginIntroduction(state, now);
+      if (state.screeningStartedAt != null && now - state.screeningStartedAt >= timing.acceptTimeoutMs) {
+        return resume(state, now, "declined", "didn't accept the call");
+      }
     }
     if (state.phase === "introducing") {
       const sincePrompt = state.introPromptedAt == null ? 0 : now - state.introPromptedAt;
@@ -342,16 +405,16 @@ export function reduceHandoff(state, event) {
         return { state: { ...state, markSent: true, markSentAt: now }, commands: [{ type: "send_mark", name: JOIN_MARK }] };
       }
       if (state.markSent && state.markSentAt != null && now - state.markSentAt >= timing.markAckTimeoutMs) {
-        return bridge(state, now, { sayLine: HANDOFF_LINES.onTheLine });
+        return bridge(state, now, { sayLine: state.introductionLine });
       }
       if (!state.joinLineSeenAt && sincePrompt >= timing.introGiveUpMs) {
         if (!state.introRetried && state.realtimeAlive && !state.callerOffStream) {
           let next = { ...state, introRetried: true, introPromptedAt: now };
-          const spoken = speak(next, HANDOFF_LINES.onTheLine);
+          const spoken = speak(next, state.introductionLine);
           next = { ...spoken.state, introRetried: true, introPromptedAt: now, phase: "introducing" };
           return { state: next, commands: spoken.commands };
         }
-        return bridge(state, now, { sayLine: HANDOFF_LINES.onTheLine });
+        return bridge(state, now, { sayLine: state.introductionLine });
       }
     }
     if (state.phase === "ringing" && !state.ownerPickedUpAt) {
