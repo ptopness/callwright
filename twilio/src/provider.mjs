@@ -461,6 +461,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   }
 
   function inboundWithoutMedia(call) {
+    if (call.threeWay) return false;
     return call.direction === "inbound" && !call.connectedAt &&
       !voiceChannel.getConversationSession(call.callSid)?.metadata?.streamSid;
   }

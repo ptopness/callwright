@@ -199,7 +199,15 @@ export function createHandoffController({
     return `https://${publicDomain}${OWNER_STATUS_PATH}?attempt=${encodeURIComponent(attemptId || "")}`;
   }
 
+  function clearCallerHandoff(caller) {
+    if (!caller) return;
+    caller.handoffBridging = false;
+    caller.handoffKeepAlive = false;
+    caller.handoffStreamIntent = null;
+  }
+
   async function restoreCallerStream(caller) {
+    clearCallerHandoff(caller);
     if (!phone || !caller?.callSid || !publicDomain) return;
     const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response><Redirect method="POST">https://${publicDomain}/twiml</Redirect></Response>`;
     try { await phone.update(caller.callSid, twiml); } catch { /* the caller already hung up */ }
@@ -231,9 +239,7 @@ export function createHandoffController({
     const callerOk = await applyTelephony(callerCmd, caller.callSid);
     if (!callerOk || !still()) {
       try { await phone.hangup(ownerLeg); } catch { /* already gone */ }
-      if (callerOk && state?.attemptId === attemptId && state?.phase !== "bridging") {
-        await restoreCallerStream(caller);
-      }
+      if (callerOk) await restoreCallerStream(caller);
       failThisAttempt();
       return;
     }
@@ -530,7 +536,7 @@ export function createHandoffController({
         const callerOk = callerCmd && caller ? await applyTelephony(callerCmd, caller.callSid) : false;
         if (state?.attemptId !== attemptId || state?.phase !== "bridging") {
           if (ownerLeg && phone) { try { await phone.hangup(ownerLeg); } catch { /* already gone */ } }
-          if (callerOk && state?.attemptId === attemptId) await restoreCallerStream(caller);
+          if (callerOk) await restoreCallerStream(caller);
           return;
         }
         if (!callerOk) {
