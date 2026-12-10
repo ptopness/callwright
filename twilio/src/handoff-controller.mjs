@@ -6,7 +6,7 @@ import websocket from "@fastify/websocket";
 import twilio from "twilio";
 import { randomUUID } from "node:crypto";
 import {
-  CALLER_HOLD_PATH, callerHoldTwiml, callerMuted, containsSay, fallbackSayTwiml,
+  CALLER_HOLD_PATH, JOIN_MARK, callerHoldTwiml, callerMuted, containsSay, fallbackSayTwiml,
   handoffLineSpoken, handoffSnapshot, initialHandoffState, ownerScreenFallbackTwiml, ownerStreamTwiml, reduceHandoff,
   suppressInboundIdle,
 } from "./handoff.mjs";
@@ -88,8 +88,9 @@ export function createHandoffController({
 
   function sendOwnerMark(name) {
     if (!ownerSocket || ownerSocket.readyState !== 1 || !streamSid) return false;
+    const wireName = name === JOIN_MARK && state?.attemptId ? `${name}:${state.attemptId}` : name;
     try {
-      ownerSocket.send(JSON.stringify({ event: "mark", streamSid, mark: { name } }));
+      ownerSocket.send(JSON.stringify({ event: "mark", streamSid, mark: { name: wireName } }));
       return true;
     } catch {
       return false;
@@ -478,7 +479,12 @@ export function createHandoffController({
     },
     onPlaybackAck(name) {
       if (!state || state.phase !== "introducing") return;
-      apply(step({ type: "playback_ack", name, now: Date.now() }).commands);
+      apply(step({ type: "playback_ack", name, source: "caller", now: Date.now() }).commands);
+    },
+    onCallerSessionLost() {
+      if (!state || !inProgress()) return;
+      const keepBriefing = Boolean(briefingSession) && state.phase === "screening" && !state.briefingHeard;
+      apply(step({ type: "caller_media_lost", keepBriefing, now: Date.now() }).commands);
     },
     onOutputAudio(delta, now, { speech = false } = {}) {
       if (!state) return;
@@ -621,7 +627,10 @@ export function createHandoffController({
           streamSid = msg.start?.streamSid || msg.streamSid || streamSid;
           apply(step({ type: "owner_answered", now: Date.now() }).commands);
         } else if (msg.event === "mark" && msg.mark?.name) {
-          apply(step({ type: "playback_ack", name: msg.mark.name, now: Date.now() }).commands);
+          let name = msg.mark.name;
+          if (state?.attemptId && name === `${JOIN_MARK}:${state.attemptId}`) name = JOIN_MARK;
+          else if (String(name).startsWith(`${JOIN_MARK}:`)) return;
+          apply(step({ type: "playback_ack", name, source: "owner", now: Date.now() }).commands);
         } else if (msg.event === "dtmf") {
           apply(step({ type: "dtmf", digit: msg.dtmf?.digit, now: Date.now() }).commands);
         }

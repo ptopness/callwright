@@ -260,6 +260,8 @@ export function initialHandoffState({
     joinAudioAt: null,
     markSent: false,
     markSentAt: null,
+    callerJoinAck: false,
+    ownerJoinAck: false,
     joinPlayed: false,
     lastAgentAudioAt: null,
     durationFrozen: false,
@@ -297,7 +299,7 @@ function beginIntroduction(state, now) {
   const instruction = introductionInstruction(state.principalName);
   let next = {
     ...state, phase: "introducing", introPromptedAt: now, briefingHeard: true,
-    joinLineSeenAt: null, joinAudioAt: null, markSent: false, joinPlayed: false,
+    joinLineSeenAt: null, joinAudioAt: null, markSent: false, callerJoinAck: false, ownerJoinAck: false, joinPlayed: false,
   };
   if (state.realtimeAlive && !state.callerOffStream) {
     return { state: next, commands: [{ type: "commentary", content: instruction }] };
@@ -347,6 +349,21 @@ export function reduceHandoff(state, event) {
 
   if (event.type === "caller_left") {
     return { state: freeze({ ...state, phase: "resumed", outcome: state.outcome || "no_answer" }, now), commands: [{ type: "hangup_owner" }] };
+  }
+
+  // The media websocket closed. The telephone call is still up unless caller_left
+  // already ran. Hold, or finish the introduction with <Say>, and leave the owner leg.
+  if (event.type === "caller_media_lost") {
+    if (!["ringing", "screening", "introducing"].includes(state.phase)) return { state, commands: [] };
+    if (state.callerOffStream && state.phase !== "introducing") return { state, commands: [] };
+    const dead = { ...state, realtimeAlive: false };
+    if (state.phase === "introducing") {
+      return bridge({ ...dead, callerOffStream: true }, now, { sayLine: fallbackIntroLine(state.principalName) });
+    }
+    if (state.phase === "screening" && !state.briefingHeard && !state.fallbackScreen && !event.keepBriefing) {
+      return reduceHandoff(dead, { type: "screen_fallback", holdCaller: true, now });
+    }
+    return reduceHandoff(dead, { type: "caller_hold", now });
   }
 
   if (event.type === "caller_off_stream") {
@@ -452,7 +469,7 @@ export function reduceHandoff(state, event) {
   if (event.type === "intro_open") {
     if (state.phase !== "introducing") return { state, commands: [] };
     return {
-      state: { ...state, joinLineSeenAt: null, joinAudioPendingAt: null, joinAudioAt: null, markSent: false },
+      state: { ...state, joinLineSeenAt: null, joinAudioPendingAt: null, joinAudioAt: null, markSent: false, callerJoinAck: false, ownerJoinAck: false },
       commands: [],
     };
   }
@@ -479,11 +496,16 @@ export function reduceHandoff(state, event) {
   }
 
   if (event.type === "playback_ack") {
-    if (event.name === BRIEFING_MARK && state.phase === "screening" && state.briefingMarkSent) {
+    if (event.name === BRIEFING_MARK && state.phase === "screening" && state.briefingMarkSent && event.source !== "caller") {
       return finishBriefing(state, now);
     }
     if (state.phase !== "introducing" || !state.markSent || event.name !== JOIN_MARK) return { state, commands: [] };
-    return bridge({ ...state, joinPlayed: true }, now);
+    const fromOwner = event.source === "owner";
+    const callerJoinAck = state.callerJoinAck || !fromOwner;
+    const ownerJoinAck = state.ownerJoinAck || fromOwner;
+    const next = { ...state, callerJoinAck, ownerJoinAck };
+    if (callerJoinAck && ownerJoinAck) return bridge({ ...next, joinPlayed: true }, now);
+    return { state: next, commands: [] };
   }
 
   if (event.type === "bridge_ok") {
@@ -547,7 +569,13 @@ export function reduceHandoff(state, event) {
       const sinceJoin = state.joinAudioAt == null ? Infinity : now - state.joinAudioAt;
       if (state.joinPlayed) return bridge(state, now);
       if (state.joinAudioAt && !state.markSent && sinceJoin >= timing.markQuietMs) {
-        return { state: { ...state, markSent: true, markSentAt: now }, commands: [{ type: "send_mark", name: JOIN_MARK }] };
+        return {
+          state: { ...state, markSent: true, markSentAt: now, callerJoinAck: false, ownerJoinAck: false },
+          commands: [
+            { type: "send_mark", name: JOIN_MARK, target: "caller" },
+            { type: "send_mark", name: JOIN_MARK, target: "owner" },
+          ],
+        };
       }
       if (state.markSent && state.markSentAt != null && now - state.markSentAt >= timing.markAckTimeoutMs) {
         return bridge(state, now, { sayLine: fallbackIntroLine(state.principalName) });

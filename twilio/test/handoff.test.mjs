@@ -107,7 +107,8 @@ test("the Dec 9 lines are commentary while the realtime session is alive", () =>
     { type: "join_line", now: 34800 },
     { type: "agent_audio", now: 35000 },
     { type: "tick", now: 35600, quietForMs: 0 },
-    { type: "playback_ack", name: JOIN_MARK, now: 36000 },
+    { type: "playback_ack", name: JOIN_MARK, source: "caller", now: 36000 },
+    { type: "playback_ack", name: JOIN_MARK, source: "owner", now: 36050 },
     { type: "bridge_ok", now: 36100 },
   ], { ruleId: "rule-1" });
   const said = spoken(commands);
@@ -336,6 +337,11 @@ test("the controller dials and bridges without putting Say on the caller", async
   assert.deepEqual(marks, [JOIN_MARK]);
   controller.onPlaybackAck(JOIN_MARK);
   await new Promise((resolve) => setImmediate(resolve));
+  assert.notEqual(call.handoffBridging, true);
+  socket.emit("message", Buffer.from(JSON.stringify({
+    event: "mark", streamSid: "MZ1", mark: { name: `${JOIN_MARK}:${controller.snapshot().attempt_id}` },
+  })));
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(call.handoffBridging, true);
   assert.ok(updates.filter((update) => update.twiml).length >= 2);
   assert.ok(updates.filter((update) => update.twiml).every((update) => !containsSay(update.twiml)));
@@ -437,6 +443,9 @@ test("a failed conference redirect is not recorded as bridged and does not consu
   controller.onOutputAudio("BBBB", at, { speech: true });
   controller.tick(at + 50, {});
   controller.onPlaybackAck(JOIN_MARK);
+  socket.emit("message", Buffer.from(JSON.stringify({
+    event: "mark", streamSid: "MZ1", mark: { name: `${JOIN_MARK}:${controller.snapshot().attempt_id}` },
+  })));
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
   assert.notEqual(call.handoffBridging, true);
@@ -908,6 +917,68 @@ test("a dropped owner briefing reports one failure and an intentional close does
   other.emit("open");
   closed.close();
   assert.deepEqual(quiet, []);
+});
+
+test("the conference waits until both sides have heard the introduction", () => {
+  const events = [
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 100 },
+    { type: "briefing_line", now: 200 },
+    { type: "agent_audio", now: 300, source: "briefing" },
+    { type: "tick", now: 800, quietForMs: 0 },
+    { type: "playback_ack", name: BRIEFING_MARK, now: 900 },
+    { type: "dtmf", digit: "1", now: 1000 },
+    { type: "join_line", now: 1200 },
+    { type: "agent_audio", now: 1300 },
+    { type: "tick", now: 1800, quietForMs: 0 },
+  ];
+  const marked = drive(events);
+  const joinMarks = marked.commands.filter((cmd) => cmd.name === JOIN_MARK);
+  assert.deepEqual(joinMarks.map((cmd) => cmd.target), ["caller", "owner"]);
+  const callerOnly = reduceHandoff(marked.state, { type: "playback_ack", name: JOIN_MARK, source: "caller", now: 1900 });
+  assert.equal(callerOnly.state.phase, "introducing");
+  assert.equal(callerOnly.commands.some((cmd) => cmd.bridge), false);
+  const ownerOnly = reduceHandoff(marked.state, { type: "playback_ack", name: JOIN_MARK, source: "owner", now: 1900 });
+  assert.equal(ownerOnly.state.phase, "introducing");
+  const both = reduceHandoff(callerOnly.state, { type: "playback_ack", name: JOIN_MARK, source: "owner", now: 2000 });
+  assert.equal(both.state.phase, "bridging");
+  assert.equal(both.state.joinPlayed, true);
+  assert.equal(both.commands.filter((cmd) => cmd.bridge).length, 2);
+});
+
+test("a dropped caller media session during screening holds and leaves the owner on the line", () => {
+  const lost = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 1000 },
+    { type: "caller_media_lost", now: 2000 },
+  ], { holdUrl: "https://voice.example.test/handoff/caller-hold" });
+  assert.equal(lost.state.phase, "screening");
+  assert.equal(lost.state.callerOffStream, true);
+  assert.equal(lost.commands.some((cmd) => cmd.type === "hangup_owner"), false);
+  assert.equal(lost.commands.some((cmd) => cmd.type === "owner_screen_fallback"), true);
+  assert.match(callerTwiml(lost.commands).join("\n"), /Thanks for holding/);
+  const briefing = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 1000 },
+    { type: "caller_media_lost", keepBriefing: true, now: 2000 },
+  ], { holdUrl: "https://voice.example.test/handoff/caller-hold" });
+  assert.equal(briefing.state.phase, "screening");
+  assert.equal(briefing.commands.some((cmd) => cmd.type === "hangup_owner"), false);
+  assert.equal(briefing.commands.some((cmd) => cmd.type === "owner_screen_fallback"), false);
+  assert.match(callerTwiml(briefing.commands).join("\n"), /caller-hold/);
+  const duringIntro = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 100 },
+    { type: "briefing_line", now: 200 },
+    { type: "agent_audio", now: 300, source: "briefing" },
+    { type: "tick", now: 800, quietForMs: 0 },
+    { type: "playback_ack", name: BRIEFING_MARK, now: 900 },
+    { type: "dtmf", digit: "1", now: 1000 },
+    { type: "caller_media_lost", now: 1500 },
+  ]);
+  assert.equal(duringIntro.state.phase, "bridging");
+  assert.equal(duringIntro.commands.some((cmd) => cmd.type === "hangup_owner"), false);
+  assert.match(duringIntro.commands.filter((cmd) => cmd.bridge).map((cmd) => cmd.twiml).join("\n"), /the caller is on the line now/);
 });
 
 test("inbound prompt asks the realtime voice to connect, and stays a message-taker when handoff is off", () => {

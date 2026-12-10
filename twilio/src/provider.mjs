@@ -662,7 +662,18 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
     if (call.direction === "inbound") {
       const live = realtime.snapshot();
-      if (live && live.call_id === callSid && !live.terminal) realtime.onCallerLeaving();
+      const liveHandoff = live && live.call_id === callSid && !live.terminal;
+      const recoverable = liveHandoff && !call.callerCompleted
+        && (live.phase === "ringing" || live.phase === "screening" || live.phase === "introducing");
+      if (recoverable) {
+        call.finalTranscript = [...(call.handoffTranscript || []), ...transcript];
+        call.streamClosed = true;
+        call.gptLiveSessionId = session.metadata?.gpt_live_session_id || null;
+        note("handoff.session_lost", { callSid });
+        realtime.onCallerSessionLost();
+        return;
+      }
+      if (liveHandoff) realtime.onCallerLeaving();
       handoff.end(callSid);
     }
     call.ended = true;
