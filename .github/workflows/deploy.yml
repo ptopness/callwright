@@ -22,10 +22,14 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.ref || github.sha }}
+      - id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -37,11 +41,10 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
+      # The SHA recorded before the tests, not a branch tip that moved while they ran.
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.ref || github.sha }}
-      - id: sha
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          ref: ${{ needs.test.outputs.sha }}
       - uses: superfly/flyctl-actions/setup-flyctl@master
       - name: Deploy callwright-gptlive
         env:
@@ -50,6 +53,6 @@ jobs:
           flyctl deploy --remote-only --ha=false \
             --config twilio/fly.toml \
             --dockerfile twilio/Dockerfile \
-            --build-arg "GIT_SHA=${{ steps.sha.outputs.sha }}" \
-            --image-label "git_sha=${{ steps.sha.outputs.sha }}" \
+            --build-arg "GIT_SHA=${{ needs.test.outputs.sha }}" \
+            --image-label "git-${{ needs.test.outputs.sha }}" \
             -a callwright-gptlive .
