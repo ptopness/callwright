@@ -231,6 +231,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         const rule = handoff.matchingRule({ caller: inbound.callerId, called: inbound.called });
         if (rule && realtime.snapshot()?.call_id !== inbound.callSid) {
           handoff.claim(rule.id);
+          handoff.adoptSavedRule(conversationId, rule);
           inbound.handoffRule = rule;
           realtime.begin(inbound, { source: "callback_rule", ruleId: rule.id, alreadySpoken: false });
         }
@@ -775,6 +776,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (settings) {
       threeWayTrial = await registerThreeWayTrial(server.fastify, {
         settings, config, log, client: () => voiceChannel.getTwilioClientInternal(),
+        onIdle(callSid) {
+          if (active?.threeWay && active.callSid === callSid) active = null;
+        },
       });
     }
   }
@@ -940,9 +944,16 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   server.fastify.addHook("preHandler", async (req, reply) => {
     if (req.method !== "POST" || req.url.split("?")[0] !== "/twiml") return;
     const fallback = req.query?.handoff_fallback === "1";
-    const trialResponse = !active || active.finished ? threeWayTrial?.inbound(req) : null;
+    const trialResponse = (!active || active.finished || active.threeWay) ? threeWayTrial?.inbound(req) : null;
     if (trialResponse) {
       bridgedRequests.add(req);
+      const sid = req.body?.CallSid;
+      if (sid && (!active || active.finished)) {
+        active = {
+          callSid: sid, direction: "inbound", callerId: req.body?.From || null, called: req.body?.To || null,
+          startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: true, threeWay: true,
+        };
+      }
       return reply.type("text/xml").send(trialResponse);
     }
     if (verifyHandoff && !fallback && verifyHandoff(req)) {

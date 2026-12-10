@@ -21,7 +21,7 @@ export function threeWayTrialSettings(raw) {
   return { app, caller, called, expiresAt, routeKey };
 }
 
-export async function registerThreeWayTrial(fastify, { settings, client, config, log }) {
+export async function registerThreeWayTrial(fastify, { settings, client, config, log, onIdle = () => {} }) {
   const { publicDomain: domain, authToken } = config.twilio;
   const target = config.handoffTarget;
   if (!/^\+[1-9]\d{7,14}$/.test(target || "") || target === settings.caller ||
@@ -75,6 +75,7 @@ export async function registerThreeWayTrial(fastify, { settings, client, config,
     trial.ended = true;
     clearTimeout(trial.agentDeadline);
     trial.socket?.close();
+    onIdle(trial.parent);
     try {
       await client().calls(trial.parent).update({
         url: "https://" + domain + "/twiml?handoff_fallback=1", method: "POST",
@@ -169,6 +170,7 @@ export async function registerThreeWayTrial(fastify, { settings, client, config,
         clearTimeout(trial.ownerJoinGrace);
         trial.socket?.close();
         note("conference_ended", { afterDepartureMs: trial.departedAt ? Date.now() - trial.departedAt : undefined });
+        onIdle(trial.parent);
       }
       return reply.code(204).send();
     }

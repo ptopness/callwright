@@ -440,7 +440,8 @@ export function createHandoffController({
       if (!enabled || call?.direction !== "inbound") return;
       if (!callRef || callRef.callSid === call.callSid) callRef = call;
       if (state?.callSid === call.callSid && state.phase === "screening") {
-        if (String(text || "").toLowerCase().includes(PRESS_ONE.toLowerCase())) {
+        // The caller's own session can mention the press-1 line. Only the private briefing counts.
+        if (!state.privateBriefing && String(text || "").toLowerCase().includes(PRESS_ONE.toLowerCase())) {
           apply(step({ type: "briefing_line", now: Date.now() }).commands);
         }
         return;
@@ -552,6 +553,9 @@ export function createHandoffController({
       streamSid = null;
       ownerSocket = null;
       callRef = null;
+    },
+    expectsLateCancel(attemptId) {
+      return cancelLateLegs.has(attemptId);
     },
     onOwnerStatus(params = {}, attemptId = "") {
       if (attemptId && cancelLateLegs.has(attemptId)) {
@@ -668,7 +672,7 @@ export function createHandoffController({
         const url = ownerStatusUrl(attemptId);
         const signature = req.headers["x-twilio-signature"];
         const valid = typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params);
-        if (!valid || !attemptId || attemptId !== state?.attemptId) {
+        if (!valid || !attemptId || (attemptId !== state?.attemptId && !this.expectsLateCancel(attemptId))) {
           log("handoff.status_rejected", {});
           return reply.code(403).type("text/plain").send("Forbidden");
         }

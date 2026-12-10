@@ -50,6 +50,7 @@ export function openPrivateBriefing({
     }));
   });
   ws.on("message", (raw) => {
+    if (closed || failed) return;
     let event;
     try { event = JSON.parse(raw.toString()); } catch { return; }
     if (event.type === "session.started") {

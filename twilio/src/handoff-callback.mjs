@@ -128,7 +128,7 @@ export function createCallbackHandoff({
             : "target_unconfirmed";
     attempt.outcome = missed;
     attempt.reported = true;
-    attempt.retryable = missed !== "bridged";
+    attempt.retryable = attempt.source === "saved_rule" ? false : missed !== "bridged";
     call.phase = missed === "bridged" ? "complete" : "answered";
   }
 
@@ -154,6 +154,18 @@ export function createCallbackHandoff({
     const call = { callId, caller, called, startedAt: now(), phase: "answering", attempts: new Map() };
     calls.set(callId, call);
     return rule ? start(call, "ringing", "saved_rule", "saved", { rule, label: rule.label }) : null;
+  }
+
+  function adoptSavedRule(callId, rule) {
+    const call = calls.get(callId);
+    if (!call || call.current) return;
+    const attempt = {
+      call, phase: "ringing", source: "saved_rule", key: "saved", token: randomUUID(),
+      rule: rule?.id ? { id: rule.id } : null,
+    };
+    call.current = attempt;
+    call.attempts.set("saved", attempt);
+    call.phase = "dialing";
   }
 
   function ready(callId) {
@@ -360,7 +372,7 @@ export function createCallbackHandoff({
 
   return {
     enabled, arm, list, cancel, begin, ready, connect, voiceResponse, screen, accept, done, end, bridge, parentEnded, legEnded,
-    matchingRule, claim, release, track, noteRealtime,
+    matchingRule, claim, release, track, adoptSavedRule, noteRealtime,
     screenFirst: enabled && screenFirst, canConnect, connectScreened, settleWarm,
     warmRoute(token, step, body) {
       return warm ? warm.handle(tokens.get(token), step, body) : null;
