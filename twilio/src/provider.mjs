@@ -490,8 +490,13 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return;
     }
     if (active.ended && !realtime.holding()) return;
+    const handedOff = active.handoffBridging || active.handoffKeepAlive || active.handoffStreamIntent
+      || realtime.snapshot()?.status === "bridged";
     realtime.tick(now, { lastAgentAudioAt: probe.lastAgentAudioAt, lastCallerAt: probe.lastUserAt });
     publishRealtime();
+    // The two people are already together, or the caller is on a fallback hold.
+    // Keep the handoff timer, and do not treat that quiet as the assistant going idle.
+    if (handedOff) return;
     const resumedAt = realtime.resumedAt();
     if (resumedAt && resumedAt !== anchoredResume) {
       anchoredResume = resumedAt;
@@ -500,7 +505,6 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       active.checkInAt = null;
       active.silentGoodbyeSent = false;
     }
-    if (realtime.snapshot()?.status === "bridged" || active.handoffBridging) return;
     if (active.listenOnly) {
       if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
       if (active.keypadMarkAt && now - active.keypadMarkAt >= KEYPAD_TEST_READBACK_MS) return endActive("hangup.keypad_test_complete");
@@ -634,7 +638,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       note("handoff.stream_closed", { callSid });
       return;
     }
-    if (call.direction === "inbound") handoff.end(callSid);
+    if (call.direction === "inbound") {
+      const live = realtime.snapshot();
+      if (live && live.call_id === callSid && !live.terminal) realtime.onCallerLeaving();
+      handoff.end(callSid);
+    }
     call.ended = true;
     const allTurns = [...(call.handoffTranscript || []), ...transcript];
     note("call.ended", { callSid, turns: allTurns.length });
