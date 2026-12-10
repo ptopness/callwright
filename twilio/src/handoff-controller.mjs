@@ -11,6 +11,7 @@ import {
   suppressInboundIdle,
 } from "./handoff.mjs";
 import { PRESS_ONE, privateBriefingInstruction } from "./handoff-brief.mjs";
+import { isSpeech } from "./audio.mjs";
 import { openPrivateBriefing } from "./handoff-briefing-session.mjs";
 
 export const OWNER_STATUS_PATH = "/handoff/owner-status";
@@ -66,6 +67,7 @@ export function createHandoffController({
   let bridgeToken = 0;
   let briefingSession = null;
   let resumedAtMs = 0;
+  let introBase = 0;
   const idempotency = new Map();
 
   function snapshot(now = Date.now()) {
@@ -108,7 +110,10 @@ export function createHandoffController({
       instruction,
       onAudio: (delta) => {
         playToOwner(delta);
-        if (state?.phase === "screening") step({ type: "agent_audio", now: Date.now() });
+        // Silence is streamed continuously. Only loud briefing audio arms the press-1 mark.
+        if (state?.phase === "screening" && isSpeech(delta)) {
+          step({ type: "agent_audio", now: Date.now(), source: "briefing" });
+        }
       },
       onTranscript: (text) => {
         if (state?.phase === "screening" && String(text || "").toLowerCase().includes(PRESS_ONE.toLowerCase())) {
@@ -287,6 +292,7 @@ export function createHandoffController({
     state = result.state;
     if (before === "bridging" && state.phase !== "bridging") bridgeToken += 1;
     if ((state.phase === "resumed" || state.phase === "failed") && before !== state.phase) resumedAtMs = Date.now();
+    if (state.phase === "introducing" && before !== "introducing") introBase = (callRef?.agentText || "").length;
     if (state.briefingHeard || state.phase !== "screening") closeBriefing();
     return result;
   }
@@ -382,11 +388,16 @@ export function createHandoffController({
     },
     onAgentText(call, text) {
       if (!enabled || call?.direction !== "inbound") return;
-      callRef = call;
+      if (!callRef || callRef.callSid === call.callSid) callRef = call;
       if (state?.callSid === call.callSid && state.phase === "screening") {
         if (String(text || "").toLowerCase().includes(PRESS_ONE.toLowerCase())) {
           apply(step({ type: "briefing_line", now: Date.now() }).commands);
         }
+        return;
+      }
+      if (state?.callSid === call.callSid && state.phase === "introducing") {
+        const fresh = String(text || "").slice(introBase);
+        if (/\bon the line\b/i.test(fresh)) apply(step({ type: "join_line", now: Date.now() }).commands);
         return;
       }
       if (state?.callSid === call.callSid && inProgress()) return;
@@ -399,7 +410,7 @@ export function createHandoffController({
     },
     onOutputAudio(delta, now, { speech = false } = {}) {
       if (!state) return;
-      if (speech) step({ type: "agent_audio", now });
+      if (speech) step({ type: "agent_audio", now, source: "caller" });
       if (typeof delta === "string") sendAudio(delta);
     },
     tick(now, { lastAgentAudioAt = null, lastCallerAt = null } = {}) {
@@ -408,11 +419,11 @@ export function createHandoffController({
       apply(step({ type: "tick", now, quietForMs: now - since }).commands);
     },
     acceptFromGather() {
-      if (!state || state.phase !== "screening" || !state.fallbackScreen) return null;
-      const result = step({ type: "dtmf", digit: "1", now: Date.now() });
+      if (!state || state.phase !== "screening") return null;
+      const result = step({ type: "gather_accept", now: Date.now() });
       const owner = result.commands.find((cmd) => cmd.type === "owner_twiml");
       const caller = result.commands.find((cmd) => cmd.type === "caller_twiml");
-      if (callRef) {
+      if (callRef?.callSid === state.callSid) {
         callRef.handoffStreamIntent = "bridge";
         callRef.handoffBridging = true;
       }
@@ -505,11 +516,11 @@ export function createHandoffController({
         const signature = req.headers["x-twilio-signature"];
         const valid = typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params);
         if (!valid || !attemptId || attemptId !== state?.attemptId) return reply.code(403).type("text/plain").send("Forbidden");
-        if (String(params.Digits || "") === "1" && state?.fallbackScreen) {
+        if (params.CallSid && ownerSid && params.CallSid !== ownerSid) return reply.code(403).type("text/plain").send("Forbidden");
+        if (String(params.Digits || "") === "1") {
           const twiml = this.acceptFromGather();
           if (twiml) return reply.type("text/xml").send(twiml);
         }
-        if (String(params.Digits || "") === "1") apply(step({ type: "dtmf", digit: "1", now: Date.now() }).commands);
         return reply.type("text/xml").send(`<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="30"/></Response>`);
       });
       fastify.post(OWNER_STATUS_PATH, async (req, reply) => {
@@ -528,15 +539,16 @@ export function createHandoffController({
       fastify.post("/handoff/caller-status", async (req, reply) => {
         const params = req.body && typeof req.body === "object" ? req.body : {};
         const attemptId = String(req.query?.attempt || "");
-        const url = callerStatusUrl();
+        const url = `https://${publicDomain}/handoff/caller-status?attempt=${encodeURIComponent(attemptId)}`;
         const signature = req.headers["x-twilio-signature"];
         const valid = typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params);
-        if (!valid || attemptId !== state?.attemptId) return reply.code(403).type("text/plain").send("Forbidden");
+        const callSid = String(params.CallSid || "");
+        if (!valid || !state || attemptId !== state.attemptId || !callSid || callSid !== state.callSid) {
+          return reply.code(403).type("text/plain").send("Forbidden");
+        }
         const status = String(params.CallStatus || "");
-        if (/^(completed|busy|failed|no-answer|canceled)$/.test(status) && callRef) {
-          callRef.callerCompleted = true;
-          callRef.finalStatus = status;
-          onCallerCompleted?.(callRef);
+        if (/^(completed|busy|failed|no-answer|canceled)$/.test(status)) {
+          onCallerCompleted?.({ callSid, status });
         }
         return reply.code(204).send();
       });

@@ -380,6 +380,12 @@ export function reduceHandoff(state, event) {
     };
   }
 
+  if (event.type === "gather_accept") {
+    // This digit arrived on the fallback Gather, which never plays a briefing mark.
+    if (state.phase !== "screening") return { state, commands: [] };
+    return bridge({ ...state, fallbackScreen: true, briefingHeard: true }, now, { sayLine: fallbackIntroLine(state.principalName) });
+  }
+
   if (event.type === "dtmf") {
     if (event.digit !== "1" || state.phase !== "screening") return { state, commands: [] };
     // The Gather fallback has no briefing audio and no playback mark. Press 1 joins now.
@@ -403,12 +409,14 @@ export function reduceHandoff(state, event) {
   }
 
   if (event.type === "agent_audio") {
+    // The caller keeps talking during the private briefing. That audio is not the briefing.
+    if (event.source === "caller" && state.phase === "screening" && state.privateBriefing && !state.briefingHeard) {
+      return { state, commands: [] };
+    }
     const next = { ...state, lastAgentAudioAt: now };
     if (state.phase === "screening" && state.briefingLineSeenAt != null && now >= state.briefingLineSeenAt) next.briefingAudioAt = now;
-    if (state.phase === "introducing" && state.introPromptedAt != null && now >= state.introPromptedAt) {
-      if (!next.joinLineSeenAt) next.joinLineSeenAt = now;
-      next.joinAudioAt = now;
-    }
+    // Only audio after the introduction's own words. Earlier caller-session speech does not count.
+    if (state.phase === "introducing" && state.joinLineSeenAt != null && now >= state.joinLineSeenAt) next.joinAudioAt = now;
     return { state: next, commands: [] };
   }
 

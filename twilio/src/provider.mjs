@@ -100,9 +100,15 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       liveProvider?.modelSend(callSid, { type: "session.instructions.append", delegation_id: null, content });
     },
     openaiKey: config.openaiKey,
-    onCallerCompleted: (call) => {
+    onCallerCompleted: ({ callSid, status } = {}) => {
+      const call = callSid && ((active?.callSid === callSid && active) || pendingBySid.get(callSid));
       if (!call || call.finished) return;
-      finishCall(call, call.finalTranscript || [], call.gptLiveSessionId || null);
+      call.callerCompleted = true;
+      if (status) call.finalStatus = status;
+      // A hang-up on hold or while ringing must stop the owner leg before the record is saved.
+      if (!call.handoffBridging) handoff.onCallerLeaving();
+      // The stream close saves the transcript. Finishing first would analyze an empty one.
+      if (call.streamClosed) finishCall(call, call.finalTranscript || [], call.gptLiveSessionId || null);
     },
     model: config.models?.live,
     voice: config.models?.voice,

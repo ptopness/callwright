@@ -282,9 +282,10 @@ test("the controller dials and bridges without putting Say on the caller", async
     modelInstruct: (_sid, content) => said.push(content),
     sendPlaybackMark: (name) => { marks.push(name); return true; },
     getTranscript: () => [{ role: "user", text: "I'm John from Kia service. I'm calling about scheduling your EV9 recall appointment." }],
-    openBriefing: ({ instruction, onTranscript }) => {
+    openBriefing: ({ instruction, onTranscript, onAudio }) => {
       briefings.push(instruction);
       onTranscript?.(`John from Kia service is holding. ${PRESS_ONE}`);
+      onAudio?.(Buffer.alloc(160, 0x00).toString("base64"));
       return { close() {} };
     },
     timing: { ...timing, markQuietMs: 50, introGiveUpMs: 60000, markAckTimeoutMs: 60000 },
@@ -323,6 +324,8 @@ test("the controller dials and bridges without putting Say on the caller", async
   assert.equal(controller.mutesCaller(), false);
   socket.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
   assert.match(said.join("\n"), /Both people can hear you now/);
+  call.agentText = "John, Phil is on the line now.";
+  controller.onAgentText(call, call.agentText);
   const heardAt = Date.now();
   controller.onOutputAudio("CCCC", heardAt, { speech: true });
   controller.tick(heardAt + 80, {});
@@ -401,7 +404,11 @@ test("a failed conference redirect is not recorded as bridged and does not consu
     },
     modelSend: () => {},
     sendPlaybackMark: () => true,
-    openBriefing: () => ({ close() {} }),
+    openBriefing: ({ onTranscript, onAudio }) => {
+      onTranscript?.(`John from Kia is holding. ${PRESS_ONE}`);
+      onAudio?.(Buffer.alloc(160, 0x00).toString("base64"));
+      return { close() {} };
+    },
     timing: { ...timing, markQuietMs: 10, introGiveUpMs: 60000 },
   });
   controller.begin(call, { source: "callback_rule", ruleId: "rule-1", alreadySpoken: true });
@@ -419,6 +426,8 @@ test("a failed conference redirect is not recorded as bridged and does not consu
   controller.tick(briefAt + 50, {});
   socket.emit("message", Buffer.from(JSON.stringify({ event: "mark", mark: { name: BRIEFING_MARK } })));
   socket.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
+  call.agentText = "John, Phil is on the line now.";
+  controller.onAgentText(call, call.agentText);
   const at = Date.now();
   controller.onOutputAudio("BBBB", at, { speech: true });
   controller.tick(at + 50, {});
@@ -449,6 +458,57 @@ test("a missing introduction still hits the fallback deadline", () => {
 test("returning to the caller restarts the idle clock", () => {
   assert.equal(handoffIdleAnchor(1000, 50000), 50000);
   assert.equal(handoffIdleAnchor(60000, 50000), 60000);
+});
+
+test("caller speech during the briefing does not arm the press-1 mark", () => {
+  const { state, commands } = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 1000 },
+    { type: "briefing_line", now: 1100 },
+    { type: "agent_audio", now: 2000, source: "caller" },
+    { type: "tick", now: 3000, quietForMs: 0 },
+  ]);
+  assert.equal(state.briefingAudioAt, null);
+  assert.equal(commands.some((cmd) => cmd.type === "send_mark"), false);
+});
+
+test("speech already in flight is not treated as the introduction", () => {
+  const early = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 100 },
+    { type: "briefing_line", now: 200 },
+    { type: "agent_audio", now: 300 },
+    { type: "tick", now: 800, quietForMs: 0 },
+    { type: "playback_ack", name: BRIEFING_MARK, now: 900 },
+    { type: "dtmf", digit: "1", now: 1000 },
+    { type: "agent_audio", now: 1100 },
+    { type: "tick", now: 2000, quietForMs: 0 },
+  ]);
+  assert.equal(early.state.phase, "introducing");
+  assert.equal(early.commands.some((cmd) => cmd.name === JOIN_MARK), false);
+  const ready = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 100 },
+    { type: "briefing_line", now: 200 },
+    { type: "agent_audio", now: 300 },
+    { type: "tick", now: 800, quietForMs: 0 },
+    { type: "playback_ack", name: BRIEFING_MARK, now: 900 },
+    { type: "dtmf", digit: "1", now: 1000 },
+    { type: "join_line", now: 1200 },
+    { type: "agent_audio", now: 1300 },
+    { type: "tick", now: 1800, quietForMs: 0 },
+  ]);
+  assert.equal(ready.commands.some((cmd) => cmd.name === JOIN_MARK), true);
+});
+
+test("a Gather digit joins even if the fallback flag was missed", () => {
+  const { state, commands } = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 1000 },
+    { type: "gather_accept", now: 2000 },
+  ]);
+  assert.equal(state.phase, "bridging");
+  assert.match(commands.find((cmd) => cmd.type === "owner_twiml")?.twiml || "", /Conference/);
 });
 
 test("fallback screening joins on press 1 without waiting for a playback mark", () => {
