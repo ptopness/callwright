@@ -1,0 +1,87 @@
+name: Configure live handoff
+
+on:
+  push:
+    tags: [callwright-gptlive-handoff-config-20261210]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: callwright-gptlive-deploy
+  cancel-in-progress: false
+
+jobs:
+  configure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Verify Twilio callback and apply Fly secrets
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        shell: bash
+        run: |
+          FLY_API_TOKEN="$(printf '%s' "$FLY_API_TOKEN" | sed '1s/^\xEF\xBB\xBF//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
+          echo "::add-mask::$FLY_API_TOKEN"
+          cat > "$RUNNER_TEMP/configure-handoff.js" <<'NODE'
+          const { randomBytes } = require("node:crypto");
+
+          async function main() {
+            const account = process.env.TWILIO_ACCOUNT_SID;
+            const token = process.env.TWILIO_AUTH_TOKEN;
+            if (!account || !token) throw new Error("Twilio credentials are unavailable on the Machine.");
+
+            const sid = "AP22c218ead1da9dfe5b9073e356e37c79";
+            const origin = "https://callwright-gptlive.fly.dev";
+            const endpoint = "https://api.twilio.com/2010-04-01/Accounts/" + account + "/Applications/" + sid + ".json";
+            const authorization = "Basic " + Buffer.from(account + ":" + token).toString("base64");
+
+            async function request(fields) {
+              const response = await fetch(endpoint, {
+                method: fields ? "POST" : "GET",
+                headers: { authorization },
+                body: fields ? new URLSearchParams(fields) : undefined,
+                signal: AbortSignal.timeout(10000),
+              });
+              if (!response.ok) throw new Error("Twilio returned HTTP " + response.status + ".");
+              return response.json();
+            }
+
+            let app = await request();
+            if (app.sid !== sid || app.friendly_name !== "Callwright Three-Way Trial") {
+              throw new Error("The dedicated TwiML application did not match the expected SID and name.");
+            }
+            const existing = new URL(app.voice_url);
+            if (existing.origin !== origin || !["/three-way-trial/agent", "/handoff/live/agent"].includes(existing.pathname)) {
+              throw new Error("The dedicated TwiML application's current Voice URL was unexpected.");
+            }
+
+            const existingKey = existing.pathname === "/handoff/live/agent" ? existing.searchParams.get("key") : null;
+            const key = /^[0-9a-f]{32}$/.test(existingKey ?? "") ? existingKey : randomBytes(16).toString("hex");
+            const url = origin + "/handoff/live/agent?key=" + key;
+            if (app.voice_url !== url || app.voice_method !== "POST") {
+              app = await request({ VoiceUrl: url, VoiceMethod: "POST" });
+            }
+            if (app.voice_url !== url || app.voice_method !== "POST") {
+              throw new Error("Twilio did not confirm the requested Voice URL and POST method.");
+            }
+            process.stdout.write("ROUTE_KEY=" + key + "\n");
+          }
+
+          main().catch((error) => {
+            console.error(error.message);
+            process.exitCode = 1;
+          });
+          NODE
+          script="$(base64 -w0 "$RUNNER_TEMP/configure-handoff.js")"
+          result="$(flyctl ssh console -a callwright-gptlive -C "node -e 'eval(Buffer.from(process.argv[1],\"base64\").toString())' $script")"
+          route_key="$(printf '%s\n' "$result" | tr -d '\r' | sed -n 's/^ROUTE_KEY=\([a-f0-9]\{32\}\)$/\1/p')"
+          if [[ ! "$route_key" =~ ^[0-9a-f]{32}$ ]]; then
+            echo '::error::The Twilio update did not return a valid route key.'
+            exit 1
+          fi
+          echo "::add-mask::$route_key"
+          echo 'Twilio confirmed the dedicated Voice URL and POST method.'
+          printf 'CALLWRIGHT_LIVE_HANDOFF_APP_SID=%s\nCALLWRIGHT_LIVE_HANDOFF_ROUTE_KEY=%s\n' \
+            'AP22c218ead1da9dfe5b9073e356e37c79' "$route_key" |
+              flyctl secrets import -a callwright-gptlive
