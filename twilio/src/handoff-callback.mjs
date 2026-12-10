@@ -209,7 +209,6 @@ export function createCallbackHandoff({
     const response = new twilio.twiml.VoiceResponse();
     const attempt = tokens.get(token);
     if (attempt?.call.phase === "dialing" && !attempt.outcome && digits === "1" && !attempt.declined) {
-      if (!attempt.accepted && attempt.rule) cancel(attempt.rule.id);
       attempt.accepted = true;
     } else {
       if (attempt?.call.phase === "dialing" && !attempt.outcome && digits === "2" && !attempt.accepted) attempt.declined = true;
@@ -231,6 +230,7 @@ export function createCallbackHandoff({
     if (!attempt.outcome) {
       if (attempt.rule) claims.delete(attempt.rule.id);
       if (attempt.accepted && bridged === true) {
+        if (attempt.rule) cancel(attempt.rule.id);
         call.phase = "complete";
         attempt.outcome = "bridged";
         if (Number.isInteger(duration) && duration >= 0) attempt.duration = duration;

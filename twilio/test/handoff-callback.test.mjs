@@ -108,6 +108,8 @@ test("a grouped rule matches either number and pressing one consumes the whole g
   assert.match(controller.screen(attempt.token), /Kia service.*Matched from your voicemail/);
   assert.equal(controller.begin(inbound(21, caller)), null);
   controller.accept(attempt.token, "1");
+  assert.equal(setup({ rules: store }).controller.list().rules.length, 1);
+  controller.done(attempt.token, attempt.call.callId, "completed", true);
   const restarted = setup({ rules: store }).controller;
   assert.deepEqual(restarted.list().rules, []);
   assert.equal(restarted.begin(inbound(22, caller)), null);

@@ -16,6 +16,7 @@ import {
 import { PRESS_ONE, briefingInstruction, introductionInstruction, privateBriefingInstruction } from "../src/handoff-brief.mjs";
 import { createHandoffRules } from "../src/handoff-rules.mjs";
 import { createHandoffController } from "../src/handoff-controller.mjs";
+import { openPrivateBriefing } from "../src/handoff-briefing-session.mjs";
 import twilio from "twilio";
 
 const timing = {
@@ -758,6 +759,44 @@ test("a caller hangup during the hold cancels the owner leg", async () => {
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(hungup, ["CAowner"]);
   assert.equal(controller.snapshot().phase, "message");
+});
+
+test("a dropped owner briefing reports one failure and an intentional close does not", () => {
+  const failures = [];
+  let socket;
+  const session = openPrivateBriefing({
+    apiKey: "test",
+    model: "gpt-live-1",
+    instruction: "brief",
+    onFailure: () => failures.push("fail"),
+    socketFactory: () => {
+      socket = new EventEmitter();
+      socket.send = () => {};
+      socket.close = () => socket.emit("close");
+      return socket;
+    },
+  });
+  socket.emit("open");
+  socket.emit("error", new Error("reset"));
+  assert.deepEqual(failures, ["fail"]);
+  session.close();
+  const quiet = [];
+  let other;
+  const closed = openPrivateBriefing({
+    apiKey: "test",
+    model: "gpt-live-1",
+    instruction: "brief",
+    onFailure: () => quiet.push("fail"),
+    socketFactory: () => {
+      other = new EventEmitter();
+      other.send = () => {};
+      other.close = () => other.emit("close");
+      return other;
+    },
+  });
+  other.emit("open");
+  closed.close();
+  assert.deepEqual(quiet, []);
 });
 
 test("inbound prompt asks the realtime voice to connect, and stays a message-taker when handoff is off", () => {

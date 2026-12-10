@@ -19,8 +19,8 @@ export function openPrivateBriefing({
     return { close() {} };
   }
   let text = "";
-  let opened = false;
   let closed = false;
+  let failed = false;
   let ws;
   try {
     ws = socketFactory(LIVE_URL, { headers: { Authorization: `Bearer ${apiKey}` } });
@@ -33,8 +33,13 @@ export function openPrivateBriefing({
     closed = true;
     try { ws.close(); } catch { /* already gone */ }
   };
+  const fail = () => {
+    if (closed || failed) return;
+    failed = true;
+    onFailure?.();
+    close();
+  };
   ws.on("open", () => {
-    opened = true;
     ws.send(JSON.stringify({
       type: "session.start",
       session: {
@@ -59,13 +64,12 @@ export function openPrivateBriefing({
       text += event.delta;
       onTranscript?.(text);
     } else if (event.type === "error") {
-      onFailure?.();
-      close();
+      fail();
     }
   });
-  ws.on("error", () => {
-    if (!opened) onFailure?.();
-    close();
+  ws.on("error", () => fail());
+  ws.on("close", () => {
+    if (!closed) fail();
   });
   return { close };
 }
