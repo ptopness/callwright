@@ -4,6 +4,7 @@
 // server knows the private line has finished.
 
 export const PRESS_ONE = "Press 1 to take it.";
+export const INTRO_DONE = "You're connected now.";
 
 function clean(value) {
   return String(value || "").replace(/\s+/g, " ").trim();
@@ -46,7 +47,8 @@ export function introductionInstruction(principalName) {
   return `Both people can hear you now. In one short sentence, introduce them. ` +
     `Tell ${who} who is calling and why, then tell the caller that ${who} is on the line. ` +
     `Use only details the caller said during this call. Do not mention a saved note, label, or evidence. ` +
-    `Leave out anything the caller did not say. Then stop talking.`;
+    `Leave out anything the caller did not say. A pause is not the end of the introduction. ` +
+    `When the introduction is finished, end with exactly: "${INTRO_DONE}" Then stop talking.`;
 }
 
 export function fallbackIntroLine(principalName) {

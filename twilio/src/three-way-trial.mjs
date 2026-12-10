@@ -100,6 +100,18 @@ export async function registerThreeWayTrial(fastify, { settings, client, config,
     }
   }
 
+  function cancelOwnerLeg() {
+    trial.abandonOwner = true;
+    clearTimeout(trial.ownerDeadline);
+    clearTimeout(trial.ownerJoinGrace);
+    const sid = trial.ownerSid;
+    if (!sid || trial.ownerJoinedAt || trial.ownerCancelled) return;
+    trial.ownerCancelled = true;
+    const calls = client().calls;
+    if (typeof calls !== "function") return;
+    void Promise.resolve(calls(sid).update({ status: "completed" })).catch(() => note("owner_cancel_failed"));
+  }
+
   function ownerUnavailable(status) {
     if (trial.ended || trial.ownerJoinedAt || trial.ownerFailure) return;
     clearTimeout(trial.ownerDeadline);
@@ -121,6 +133,10 @@ export async function registerThreeWayTrial(fastify, { settings, client, config,
       });
       trial.ownerSid ??= leg.sid;
       note("owner_ring_requested");
+      if (trial.abandonOwner || trial.ended) {
+        cancelOwnerLeg();
+        return;
+      }
       if (OWNER_TERMINAL_STATUSES.has(leg.status)) ownerUnavailable(leg.status);
     } catch (error) {
       note("owner_ring_failed", { status: error.status, code: error.code });
@@ -163,14 +179,26 @@ export async function registerThreeWayTrial(fastify, { settings, client, config,
         trial.introduce?.();
       }
       if (StatusCallbackEvent === "participant-leave" && ParticipantLabel === "agent") note("agent_left_conference");
-      if (StatusCallbackEvent === "conference-end" && !trial.ended) {
-        trial.ended = true;
-        clearTimeout(trial.agentDeadline);
-        clearTimeout(trial.ownerDeadline);
-        clearTimeout(trial.ownerJoinGrace);
-        trial.socket?.close();
-        note("conference_ended", { afterDepartureMs: trial.departedAt ? Date.now() - trial.departedAt : undefined });
-        onIdle(trial.parent);
+      if (StatusCallbackEvent === "participant-leave" && ParticipantLabel === "caller" && CallSid === trial.parent && !trial.ownerJoinedAt) {
+        note("caller_left");
+        if (!trial.ended) {
+          trial.ended = true;
+          clearTimeout(trial.agentDeadline);
+          onIdle(trial.parent);
+        }
+        cancelOwnerLeg();
+      }
+      if (StatusCallbackEvent === "conference-end") {
+        if (!trial.ended) {
+          trial.ended = true;
+          clearTimeout(trial.agentDeadline);
+          clearTimeout(trial.ownerDeadline);
+          clearTimeout(trial.ownerJoinGrace);
+          trial.socket?.close();
+          note("conference_ended", { afterDepartureMs: trial.departedAt ? Date.now() - trial.departedAt : undefined });
+          onIdle(trial.parent);
+        }
+        if (!trial.ownerJoinedAt) cancelOwnerLeg();
       }
       return reply.code(204).send();
     }
@@ -317,6 +345,7 @@ export async function registerThreeWayTrial(fastify, { settings, client, config,
       clearTimeout(trial.ownerDeadline);
       clearTimeout(trial.ownerJoinGrace);
       void provider.cleanupCall(id).catch(() => {});
+      if (!trial.ownerJoinedAt) cancelOwnerLeg();
       // leave() and conference-end close this socket on purpose. An unexpected
       // close after the model is up, before Phil joins, would otherwise leave
       // the caller in a silent conference: this leg does not end the room.
@@ -327,22 +356,12 @@ export async function registerThreeWayTrial(fastify, { settings, client, config,
       }
       trial.ended = true;
       clearTimeout(trial.agentDeadline);
-      const owner = trial.ownerSid;
       const parent = trial.parent;
       note("audio_closed");
       onIdle(parent);
-      void (async () => {
-        if (owner) {
-          try { await client().calls(owner).update({ status: "completed" }); }
-          catch { note("owner_cancel_failed"); }
-        }
-        try {
-          await client().calls(parent).update({
-            url: "https://" + domain + "/twiml?handoff_fallback=1", method: "POST",
-          });
-          note("fallback_requested");
-        } catch { note("fallback_failed"); }
-      })();
+      void Promise.resolve(client().calls(parent).update({
+        url: "https://" + domain + "/twiml?handoff_fallback=1", method: "POST",
+      })).then(() => note("fallback_requested")).catch(() => note("fallback_failed"));
     });
   });
 

@@ -56,6 +56,7 @@ test("the live model writes the briefing and the introduction", () => {
   assert.match(briefing, new RegExp(PRESS_ONE.replace(/[.]/g, "\\.")));
   const intro = introductionInstruction("Phil");
   assert.match(intro, /Both people can hear you now/);
+  assert.match(intro, /You're connected now/);
   assert.match(intro, /Do not mention a saved note/);
   assert.doesNotMatch(intro, /John|PRIVATE-NOTE/);
   const priv = privateBriefingInstruction("Phil", { label: "Kia", evidence: "PRIVATE-NOTE" }, [{ role: "user", text: "I'm John." }]);
@@ -329,7 +330,7 @@ test("the controller dials and bridges without putting Say on the caller", async
   socket.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
   controller.tick(Date.now() + 80, {});
   assert.match(said.join("\n"), /Both people can hear you now/);
-  call.agentText = "John, Phil is on the line now.";
+  call.agentText = "John, Phil is on the line now. You're connected now.";
   controller.onAgentText(call, call.agentText);
   const heardAt = Date.now();
   controller.onOutputAudio("CCCC", heardAt, { speech: true });
@@ -443,7 +444,7 @@ test("a failed conference redirect is not recorded as bridged and does not consu
   socket.emit("message", Buffer.from(JSON.stringify({ event: "mark", mark: { name: BRIEFING_MARK } })));
   socket.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
   controller.tick(Date.now() + 80, {});
-  call.agentText = "John, Phil is on the line now.";
+  call.agentText = "John, Phil is on the line now. You're connected now.";
   controller.onAgentText(call, call.agentText);
   const at = Date.now();
   controller.onOutputAudio("BBBB", at, { speech: true });
@@ -474,7 +475,7 @@ async function introduceBothSides(controller, call) {
   socket.emit("message", Buffer.from(JSON.stringify({ event: "mark", mark: { name: BRIEFING_MARK } })));
   socket.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
   controller.tick(Date.now() + 80, {});
-  call.agentText = "John, Phil is on the line now.";
+  call.agentText = "John, Phil is on the line now. You're connected now.";
   controller.onAgentText(call, call.agentText);
   const at = Date.now();
   controller.onOutputAudio("BBBB", at, { speech: true });
@@ -544,7 +545,7 @@ test("an ambiguous caller redirect is restored before the media close arrives", 
         updates.push(twiml);
         if (sid === "CAcaller" && /Conference/.test(twiml)) throw new Error("socket hang up");
       },
-      async hangup() {},
+      async hangup(sid) { updates.push(`hangup:${sid}`); },
     },
     modelSend: () => {},
     sendPlaybackMark: () => true,
@@ -559,10 +560,44 @@ test("an ambiguous caller redirect is restored before the media close arrives", 
   await new Promise((resolve) => setImmediate(resolve));
   await introduceBothSides(controller, call);
   assert.equal(call.streamClosed, undefined);
-  assert.match(updates.at(-1), /handoff_return=1/);
+  const restoredAt = updates.findIndex((item) => typeof item === "string" && item.includes("handoff_return=1"));
+  const hungupAt = updates.findIndex((item) => item === "hangup:CAowner");
+  assert.ok(restoredAt >= 0 && hungupAt > restoredAt);
   assert.equal(call.closingStreamSid, "MZcaller");
   assert.equal(call.handoffStreamIntent, "bridge");
   assert.equal(controller.snapshot().status, "resumed");
+});
+
+test("a caller hangup reported for the previous attempt ends the retry", async () => {
+  const hungup = [];
+  let dials = 0;
+  const call = { callSid: "CAcaller", direction: "inbound" };
+  const controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    publicDomain: "voice.example.test",
+    telephony: {
+      async dial() { dials += 1; return `CAowner${dials}`; },
+      async update() {},
+      async hangup(sid) { hungup.push(sid); },
+    },
+    modelSend() {},
+    timing,
+  });
+  controller.begin(call, { source: "screened_caller", alreadySpoken: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  const first = controller.snapshot().attempt_id;
+  controller.onOwnerStatus({ CallStatus: "no-answer", CallSid: "CAowner1" }, first);
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.begin(call, { source: "screened_caller", alreadySpoken: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.notEqual(controller.snapshot().attempt_id, first);
+  controller.onCallerStatus({ CallSid: "CAcaller", CallStatus: "completed" }, first);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(hungup.includes("CAowner2"));
+  assert.equal(controller.snapshot().phase, "message");
 });
 
 test("restoring the caller keeps the departing stream marked until its close is observed", async () => {
@@ -889,7 +924,13 @@ test("an in-flight on the line phrase is not the introduction", () => {
   controller.onAgentText(call, call.agentText);
   controller.tick(Date.now() + 200, {});
   assert.deepEqual(marks, []);
-  call.agentText += " John, Phil is on the line now.";
+  call.agentText += " John, Phil is on the line about brakes.";
+  controller.onAgentText(call, call.agentText);
+  const paused = Date.now();
+  controller.onOutputAudio(speech, paused, { speech: true });
+  controller.tick(paused + 500, {});
+  assert.deepEqual(marks, []);
+  call.agentText += " You're connected now.";
   controller.onAgentText(call, call.agentText);
   const at = Date.now();
   controller.onOutputAudio(speech, at, { speech: true });

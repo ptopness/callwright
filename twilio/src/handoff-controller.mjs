@@ -10,7 +10,7 @@ import {
   handoffLineSpoken, handoffSnapshot, initialHandoffState, ownerScreenFallbackTwiml, ownerStreamTwiml, reduceHandoff,
   suppressInboundIdle,
 } from "./handoff.mjs";
-import { PRESS_ONE, privateBriefingInstruction } from "./handoff-brief.mjs";
+import { INTRO_DONE, PRESS_ONE, privateBriefingInstruction } from "./handoff-brief.mjs";
 import { isSpeech } from "./audio.mjs";
 import { openPrivateBriefing } from "./handoff-briefing-session.mjs";
 
@@ -76,6 +76,7 @@ export function createHandoffController({
   let pendingCallerBridge = null;
   const idempotency = new Map();
   const cancelLateLegs = new Set();
+  const callerStatusAttempts = new Set();
 
   function snapshot(now = Date.now()) {
     const view = handoffSnapshot(state, now);
@@ -210,8 +211,9 @@ export function createHandoffController({
     if (sid) caller.closingStreamSid = sid;
   }
 
-  function callerStatusUrl() {
-    return `https://${publicDomain}/handoff/caller-status?attempt=${encodeURIComponent(state?.attemptId || "")}`;
+  function callerStatusUrl(attemptId = state?.attemptId) {
+    if (attemptId) callerStatusAttempts.add(attemptId);
+    return `https://${publicDomain}/handoff/caller-status?attempt=${encodeURIComponent(attemptId || "")}`;
   }
 
   function ownerStatusUrl(attemptId) {
@@ -229,14 +231,13 @@ export function createHandoffController({
   }
 
   async function abandonUnbridgedCaller(ownerLeg, caller, callerMoved, attemptId) {
+    // The conference ends when either leg leaves. Pull the caller back before
+    // hanging up the owner, or their Dial ends with no TwiML left to run.
+    const staleAttempt = attemptId && state?.attemptId && state.attemptId !== attemptId && state.callSid === caller?.callSid;
+    if (caller && callerMoved && !staleAttempt) await restoreCallerStream(caller);
     if (ownerLeg && phone) {
       try { await phone.hangup(ownerLeg); } catch { /* already gone */ }
     }
-    // Recovery belongs to the attempt that issued the redirect. A newer attempt
-    // already owns this caller.
-    if (!caller || !callerMoved) return;
-    if (attemptId && state?.attemptId && state.attemptId !== attemptId && state.callSid === caller.callSid) return;
-    await restoreCallerStream(caller);
   }
 
   async function commitBridge(commands) {
@@ -427,6 +428,7 @@ export function createHandoffController({
     const retryable = state && (state.phase === "resumed" || state.phase === "failed");
     if (state?.callSid === call.callSid && state.phase !== "idle" && !retryable) return snapshot() || { status: "in_progress" };
     const attemptId = randomUUID();
+    callerStatusAttempts.add(attemptId);
     callRef = call;
     resumedAtMs = 0;
     ownerSid = null;
@@ -491,7 +493,7 @@ export function createHandoffController({
       if (state?.callSid === call.callSid && state.phase === "introducing") {
         if (introDraining) return;
         const fresh = String(text || "").slice(introFloor);
-        if (/\bon the line\b/i.test(fresh)) apply(step({ type: "join_line", now: Date.now() }).commands);
+        if (fresh.toLowerCase().includes(INTRO_DONE.toLowerCase())) apply(step({ type: "join_line", now: Date.now() }).commands);
         return;
       }
       if (state?.callSid === call.callSid && inProgress()) return;
@@ -593,12 +595,12 @@ export function createHandoffController({
       apply(step({ type: "caller_left", now: Date.now() }).commands);
     },
     onCallerStatus(params = {}, attemptId = "") {
-      if (!state || attemptId !== state.attemptId) return;
       const callSid = String(params.CallSid || "");
-      if (!callSid || callSid !== state.callSid) return;
+      const sameCall = Boolean(callSid && (callSid === state?.callSid || callSid === callRef?.callSid));
+      if (!sameCall || !callerStatusAttempts.has(attemptId)) return;
       const status = String(params.CallStatus || "");
       if (!/^(completed|busy|failed|no-answer|canceled)$/.test(status)) return;
-      if (inProgress()) this.onCallerLeaving();
+      if (state && inProgress() && callSid === state.callSid) this.onCallerLeaving();
       onCallerCompleted?.({ callSid, status });
     },
     clear() {
@@ -749,7 +751,8 @@ export function createHandoffController({
         const signature = req.headers["x-twilio-signature"];
         const valid = typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params);
         const callSid = String(params.CallSid || "");
-        if (!valid || !state || attemptId !== state.attemptId || !callSid || callSid !== state.callSid) {
+        const sameCall = Boolean(callSid && (callSid === state?.callSid || callSid === callRef?.callSid));
+        if (!valid || !sameCall || !callerStatusAttempts.has(attemptId)) {
           return reply.code(403).type("text/plain").send("Forbidden");
         }
         this.onCallerStatus(params, attemptId);
