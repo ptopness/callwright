@@ -150,9 +150,19 @@ steps use Fly, as a **separate app** from any Retell Callwright server you run.
 The live app is deployed only from GitHub. Do not run `flyctl deploy` from a laptop. A local
 deploy is how the running image drifted from `main`.
 
-Merging to `main` runs `.github/workflows/deploy.yml`. That workflow runs `npm test`, then
-`flyctl deploy --remote-only -a callwright-gptlive` only if the tests pass. Deploys share one
-concurrency group so they do not overlap.
+Merging to `main` runs `.github/workflows/deploy.yml`. That workflow runs `npm test`, then,
+only if the tests pass, deploys from the repo root:
+
+```bash
+flyctl deploy --remote-only --ha=false \
+  --config twilio/fly.toml \
+  --dockerfile twilio/Dockerfile \
+  -a callwright-gptlive .
+```
+
+That config is the live app: volume `gptlive_data`, port 8080. The repo-root `fly.toml` is a
+different app (`virtuphil`, volume `virtuphil_data`, port 8787). Do not deploy it for
+`callwright-gptlive`. Deploys share one concurrency group so they do not overlap.
 
 To try a branch before it is on `main`, run the **Deploy** workflow with **Run workflow** and
 set `ref` to that branch. Merge the branch to `main` afterward. The next push to `main`
