@@ -568,6 +568,61 @@ test("an ambiguous caller redirect is restored before the media close arrives", 
   assert.equal(controller.snapshot().status, "resumed");
 });
 
+test("a hold still in flight cannot replace the conference redirect", async () => {
+  const updates = [];
+  let releaseHold;
+  const call = { callSid: "CAcaller", direction: "inbound" };
+  const controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    publicDomain: "voice.example.test",
+    telephony: {
+      async dial() { return "CAowner"; },
+      async update(sid, twiml) {
+        if (sid === "CAcaller" && !releaseHold) {
+          await new Promise((resolve) => { releaseHold = resolve; });
+        }
+        updates.push({ sid, twiml });
+      },
+      async hangup() {},
+    },
+    modelSend() {},
+    modelInstruct() {},
+    sendPlaybackMark: () => true,
+    openBriefing: ({ onTranscript, onAudio }) => {
+      onTranscript?.(`John is holding. ${PRESS_ONE}`);
+      onAudio?.(Buffer.alloc(160, 0x80).toString("base64"));
+      return { close() {} };
+    },
+    timing: { ...timing, markQuietMs: 10, introGiveUpMs: 60000 },
+  });
+  controller.begin(call, { source: "screened_caller", alreadySpoken: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  const socket = new EventEmitter();
+  socket.readyState = 1;
+  socket.close = () => {};
+  socket.send = () => {};
+  controller.onOwnerSocket(controller.snapshot().attempt_id, socket);
+  socket.emit("message", Buffer.from(JSON.stringify({ event: "start", start: { streamSid: "MZ1" } })));
+  controller.tick(Date.now() + 50, {});
+  socket.emit("message", Buffer.from(JSON.stringify({ event: "mark", mark: { name: BRIEFING_MARK } })));
+  controller.onCallerSessionLost();
+  for (let i = 0; i < 5 && !releaseHold; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(releaseHold, "the hold update started");
+  socket.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(updates.some((item) => item.sid === "CAcaller" && /Conference/.test(item.twiml)), false);
+  assert.notEqual(controller.snapshot().phase, "answered");
+  releaseHold();
+  for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  const callerTwiml = updates.filter((item) => item.sid === "CAcaller").map((item) => item.twiml);
+  assert.match(callerTwiml.at(-1) || "", /Conference/);
+  assert.match(callerTwiml.at(0) || "", /Thanks for holding|caller-hold/);
+  assert.equal(controller.snapshot().phase, "answered");
+});
+
 test("a caller hangup reported for the previous attempt ends the retry", async () => {
   const hungup = [];
   let dials = 0;

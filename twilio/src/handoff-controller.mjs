@@ -77,6 +77,27 @@ export function createHandoffController({
   const idempotency = new Map();
   const cancelLateLegs = new Set();
   const callerStatusAttempts = new Set();
+  const legTails = new Map();
+
+  // Twilio applies the last update that reaches it. A hold started when the
+  // media session drops must not land after the conference redirect.
+  function afterLeg(sid, task) {
+    const previous = legTails.get(sid);
+    const start = () => {
+      try { return Promise.resolve(task()); }
+      catch (err) { return Promise.reject(err); }
+    };
+    // An idle leg starts immediately. A leg with an update still in flight
+    // waits, so a later conference redirect cannot be overtaken by a hold.
+    const run = previous ? previous.catch(() => {}).then(start) : start();
+    const settled = run.then(() => {
+      if (legTails.get(sid) === settled) legTails.delete(sid);
+    }, () => {
+      if (legTails.get(sid) === settled) legTails.delete(sid);
+    });
+    legTails.set(sid, settled);
+    return run;
+  }
 
   function snapshot(now = Date.now()) {
     const view = handoffSnapshot(state, now);
@@ -164,7 +185,9 @@ export function createHandoffController({
         return;
       }
       if (!phone) return;
-      try { await phone.hangup(sid); } catch { /* already gone */ }
+      await afterLeg(sid, async () => {
+        try { await phone.hangup(sid); } catch { /* already gone */ }
+      });
       return;
     }
     if (!phone) return;
@@ -183,21 +206,23 @@ export function createHandoffController({
       if (cmd.bridge) call.handoffBridging = true;
       else if (cmd.fallback) call.handoffKeepAlive = true;
     }
-    try {
-      await phone.update(sid, cmd.twiml, callerUpdate ? { statusCallback: callerStatusUrl(), statusCallbackMethod: "POST" } : undefined);
-      return true;
-    } catch (err) {
-      log("handoff.update_failed", { attemptId: state?.attemptId || null });
-      if (callerUpdate && callRef === call) {
-        // A definite rejection did not move the caller. Anything else may have
-        // landed before the response was lost, even if the stream has not closed yet.
-        if (call.streamClosed || !callerRedirectRejected(err)) return "ambiguous";
-        call.handoffBridging = false;
-        call.handoffKeepAlive = false;
-        call.handoffStreamIntent = null;
+    return afterLeg(sid, async () => {
+      try {
+        await phone.update(sid, cmd.twiml, callerUpdate ? { statusCallback: callerStatusUrl(), statusCallbackMethod: "POST" } : undefined);
+        return true;
+      } catch (err) {
+        log("handoff.update_failed", { attemptId: state?.attemptId || null });
+        if (callerUpdate && callRef === call) {
+          // A definite rejection did not move the caller. Anything else may have
+          // landed before the response was lost, even if the stream has not closed yet.
+          if (call.streamClosed || !callerRedirectRejected(err)) return "ambiguous";
+          call.handoffBridging = false;
+          call.handoffKeepAlive = false;
+          call.handoffStreamIntent = null;
+        }
+        return false;
       }
-      return false;
-    }
+    });
   }
 
   function callerRedirectRejected(err) {
@@ -227,7 +252,9 @@ export function createHandoffController({
     rememberDepartingStream(caller);
     if (!phone || !caller.callSid || !publicDomain) return;
     const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response><Redirect method="POST">https://${publicDomain}/twiml?handoff_return=1</Redirect></Response>`;
-    try { await phone.update(caller.callSid, twiml); } catch { /* the caller already hung up */ }
+    await afterLeg(caller.callSid, async () => {
+      try { await phone.update(caller.callSid, twiml); } catch { /* the caller already hung up */ }
+    });
   }
 
   async function abandonUnbridgedCaller(ownerLeg, caller, callerMoved, attemptId) {
@@ -235,9 +262,9 @@ export function createHandoffController({
     // hanging up the owner, or their Dial ends with no TwiML left to run.
     const staleAttempt = attemptId && state?.attemptId && state.attemptId !== attemptId && state.callSid === caller?.callSid;
     if (caller && callerMoved && !staleAttempt) await restoreCallerStream(caller);
-    if (ownerLeg && phone) {
+    if (ownerLeg && phone) await afterLeg(ownerLeg, async () => {
       try { await phone.hangup(ownerLeg); } catch { /* already gone */ }
-    }
+    });
   }
 
   async function commitBridge(commands) {
@@ -259,7 +286,9 @@ export function createHandoffController({
     }
     const ownerOk = await applyTelephony(ownerCmd, ownerLeg);
     if (!ownerOk || !still()) {
-      if (ownerOk) { try { await phone.hangup(ownerLeg); } catch { /* already gone */ } }
+      if (ownerOk) await afterLeg(ownerLeg, async () => {
+        try { await phone.hangup(ownerLeg); } catch { /* already gone */ }
+      });
       failThisAttempt();
       return;
     }
@@ -406,7 +435,9 @@ export function createHandoffController({
         return;
       }
       if (state?.attemptId !== attemptId || !inProgress()) {
-        try { await phone.hangup(sid); } catch { /* caller already left, or a newer attempt replaced this one */ }
+        await afterLeg(sid, async () => {
+          try { await phone.hangup(sid); } catch { /* caller already left, or a newer attempt replaced this one */ }
+        });
         return;
       }
       ownerSid = sid;
@@ -618,10 +649,9 @@ export function createHandoffController({
     onOwnerStatus(params = {}, attemptId = "") {
       if (attemptId && cancelLateLegs.has(attemptId)) {
         if (params.CallSid && phone) {
-          try {
-            const pending = phone.hangup(params.CallSid);
-            if (pending && typeof pending.catch === "function") pending.catch(() => {});
-          } catch { /* already gone */ }
+          afterLeg(params.CallSid, async () => {
+            try { await phone.hangup(params.CallSid); } catch { /* already gone */ }
+          });
         }
         return;
       }
