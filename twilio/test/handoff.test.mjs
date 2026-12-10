@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { inboundInstructions } from "../src/inbound.mjs";
 import {
-  HANDOFF_LINES, conferenceTwiml, connectingLine, containsSay, fallbackSayTwiml,
+  HANDOFF_LINES, JOIN_MARK, conferenceTwiml, connectingLine, containsSay, fallbackSayTwiml,
   handoffLineSpoken, handoffSnapshot, initialHandoffState, ownerStreamTwiml, reduceHandoff,
   screeningLine, suppressInboundIdle,
 } from "../src/handoff.mjs";
@@ -54,6 +54,19 @@ test("owner stream and conference TwiML never use Twilio Say or Play", () => {
 });
 
 test("the Dec 9 lines are commentary while the realtime session is alive", () => {
+  const early = drive([
+    { type: "start", now: 0, alreadySpoken: false },
+    { type: "tick", now: 10000, quietForMs: 10000 },
+    { type: "tick", now: 20000, quietForMs: 10000 },
+    { type: "tick", now: 30000, quietForMs: 10000 },
+    { type: "owner_picked_up", now: 30500 },
+    { type: "owner_answered", now: 31000 },
+    { type: "dtmf", digit: "1", now: 32000 },
+    { type: "agent_audio", now: 33000 },
+    { type: "tick", now: 34500, quietForMs: 0 },
+  ]);
+  assert.equal(early.state.phase, "introducing");
+  assert.equal(callerTwiml(early.commands).length, 0);
   const { state, commands } = drive([
     { type: "start", now: 0, alreadySpoken: false },
     { type: "tick", now: 10000, quietForMs: 10000 },
@@ -61,27 +74,30 @@ test("the Dec 9 lines are commentary while the realtime session is alive", () =>
     { type: "tick", now: 30000, quietForMs: 10000 },
     { type: "owner_answered", now: 31000 },
     { type: "dtmf", digit: "1", now: 32000 },
-    { type: "agent_audio", now: 33000 },
-    { type: "tick", now: 34500, quietForMs: 0 },
-  ]);
+    { type: "join_line", now: 34800 },
+    { type: "agent_audio", now: 35000 },
+    { type: "tick", now: 35600, quietForMs: 0 },
+    { type: "playback_ack", name: JOIN_MARK, now: 36000 },
+    { type: "bridge_ok", now: 36100 },
+  ], { ruleId: "rule-1" });
   const said = spoken(commands);
   assert.match(said, new RegExp(connectingLine("Phil").replace(/[.]/g, "\\.")));
   assert.match(said, /Are you still there\?/);
   assert.match(said, /Thanks for hanging on\. Just a moment more\./);
   assert.match(said, /Press 1 to accept/);
   assert.match(said, /I have you on the line/);
-  assert.equal(callerTwiml(commands).length, 1);
-  assert.equal(containsSay(callerTwiml(commands)[0]), false);
-  assert.equal(commands.some((cmd) => cmd.type === "caller_twiml" && cmd.fallback), false);
+  assert.equal(containsSay(callerTwiml(commands)[0] || ""), false);
+  assert.equal(commands.filter((cmd) => cmd.type === "consume_rule").length, 1);
+  assert.equal(commands.at(-1).type, "consume_rule");
   assert.equal(state.phase, "bridged");
-  const view = handoffSnapshot(state, 34500);
+  const view = handoffSnapshot(state, 36100);
   assert.equal(view.status, "bridged");
   assert.equal(view.phase, "answered");
   assert.equal(view.outcome, "bridged");
   assert.equal(view.source, "screened_caller");
   assert.equal(view.resumed_message_taking, false);
   assert.equal(view.retryable, false);
-  assert.equal(view.duration_seconds, 35);
+  assert.equal(view.duration_seconds, 36);
 });
 
 test("a missed owner returns to message-taking in the realtime voice", () => {
@@ -105,23 +121,54 @@ test("Say is used only when the realtime session cannot speak", () => {
   assert.ok(callerTwiml(dead.commands).length >= 2);
   assert.ok(callerTwiml(dead.commands).every(containsSay));
   assert.ok(dead.commands.filter((cmd) => cmd.type === "caller_twiml").every((cmd) => cmd.fallback === true));
+  assert.ok(callerTwiml(dead.commands).every((twiml) => /<Redirect method="POST"/.test(twiml)));
   assert.equal(dead.commands.some((cmd) => cmd.type === "commentary"), false);
 
-  // No join audio: one retry in the realtime voice, then <Say> plus the conference.
+  // No join line: one retry in the realtime voice, then <Say> plus the conference.
+  // The conference is only requested here; bridged waits for bridge_ok.
   const again = drive([
     { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 500 },
     { type: "dtmf", digit: "1", now: 1000 },
     { type: "tick", now: 9000, quietForMs: 0 },
     { type: "tick", now: 17000, quietForMs: 0 },
   ]);
-  assert.equal(again.state.phase, "bridged");
+  assert.equal(again.state.phase, "bridging");
   assert.equal(containsSay(callerTwiml(again.commands).at(-1)), true);
-  assert.equal(again.commands.at(-2).fallback, true);
+  assert.equal(again.commands.at(-1).fallback, true);
   assert.match(callerTwiml(again.commands).at(-1), new RegExp(HANDOFF_LINES.onTheLine));
+  assert.equal(again.commands.some((cmd) => cmd.type === "consume_rule"), false);
+  const committed = reduceHandoff(again.state, { type: "bridge_ok", now: 17100 });
+  assert.equal(committed.state.phase, "bridged");
   assert.match(fallbackSayTwiml("Phil & co", { conferenceName: "handoff-1" }), /Phil &amp; co/);
+  const held = fallbackSayTwiml("Still here.", { holdUrl: "https://voice.example.test/handoff/caller-hold" });
+  assert.match(held, /<Redirect method="POST">https:\/\/voice\.example\.test\/handoff\/caller-hold<\/Redirect>/);
+  assert.doesNotMatch(held, /Pause length="2"/);
+});
+
+test("an owner hangup during the introduction does not bridge or consume the rule", () => {
+  const { state, commands } = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 1000 },
+    { type: "dtmf", digit: "1", now: 2000 },
+    { type: "owner_ended", status: "completed", now: 3000 },
+    { type: "playback_ack", name: JOIN_MARK, now: 4000 },
+    { type: "tick", now: 20000, quietForMs: 0 },
+  ], { ruleId: "rule-1" });
+  assert.equal(state.phase, "resumed");
+  assert.equal(state.outcome, "declined");
+  assert.match(spoken(commands), /hung up before you were connected/);
+  assert.equal(commands.some((cmd) => cmd.bridge), false);
+  assert.equal(commands.some((cmd) => cmd.type === "consume_rule"), false);
 });
 
 test("press 1 is what bridges; other digits do not", () => {
+  const pickedUp = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_picked_up", now: 1000 },
+  ]);
+  assert.equal(pickedUp.state.phase, "ringing");
+  assert.equal(spoken(pickedUp.commands).includes("Press 1"), false);
   const { state } = drive([
     { type: "start", now: 0, alreadySpoken: true },
     { type: "owner_answered", now: 1000 },
@@ -168,6 +215,7 @@ test("the controller dials and bridges without putting Say on the caller", async
   const updates = [];
   const dials = [];
   const said = [];
+  const marks = [];
   const telephony = {
     async dial(params) { dials.push(params); return "CAowner"; },
     async update(sid, twiml) { updates.push({ sid, twiml }); },
@@ -181,7 +229,8 @@ test("the controller dials and bridges without putting Say on the caller", async
     publicDomain: "voice.example.test",
     telephony,
     modelSend: (_sid, content) => said.push(content),
-    timing: { ...timing, introSilenceMs: 50, introGiveUpMs: 60000 },
+    sendPlaybackMark: (name) => { marks.push(name); return true; },
+    timing: { ...timing, markQuietMs: 50, introGiveUpMs: 60000, markAckTimeoutMs: 60000 },
     schedule: (fn) => fn(),
   });
   const call = { callSid: "CAcaller", direction: "inbound" };
@@ -193,6 +242,9 @@ test("the controller dials and bridges without putting Say on the caller", async
   assert.match(dials[0].twiml, /wss:\/\/voice\.example\.test\/handoff\/owner-media\//);
   assert.match(said.join("\n"), /still hears your voice/);
 
+  controller.onOwnerStatus({ CallStatus: "answered", CallSid: "CAowner" });
+  assert.equal(said.join("\n").includes("Press 1"), false);
+
   const socket = new EventEmitter();
   socket.readyState = 1;
   socket.close = () => {};
@@ -202,13 +254,21 @@ test("the controller dials and bridges without putting Say on the caller", async
   assert.match(said.join("\n"), /Press 1 to accept/);
   socket.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
   assert.match(said.join("\n"), /I have you on the line/);
+  const early = Date.now();
+  controller.onOutputAudio("AAAA", early, { speech: true });
+  controller.tick(early + 1000, {});
+  assert.equal(marks.length, 0);
+  assert.equal(call.handoffBridging, undefined);
+  controller.onAgentText(call, "I have you on the line.");
   const heardAt = Date.now();
-  controller.onOutputAudio("AAAA", heardAt, { speech: true });
-  controller.tick(heardAt + 80, { lastAgentAudioAt: heardAt, lastCallerAt: heardAt });
+  controller.onOutputAudio("BBBB", heardAt, { speech: true });
+  controller.tick(heardAt + 80, {});
+  assert.deepEqual(marks, [JOIN_MARK]);
+  controller.onPlaybackAck(JOIN_MARK);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(call.handoffBridging, true);
-  assert.ok(updates.length >= 2);
-  assert.ok(updates.every((update) => !containsSay(update.twiml)));
+  assert.ok(updates.filter((update) => update.twiml).length >= 2);
+  assert.ok(updates.filter((update) => update.twiml).every((update) => !containsSay(update.twiml)));
   assert.equal(controller.snapshot().phase, "answered");
   assert.equal(controller.holding(), false);
 });
@@ -231,8 +291,74 @@ test("a dead realtime session falls back to Say and is marked as such", async ()
   });
   controller.begin({ callSid: "CAcaller", direction: "inbound" }, { source: "screened_caller", alreadySpoken: false });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.ok(updates.some(containsSay));
-  assert.match(updates.find(containsSay), /Connecting you to Phil now/);
+  const said = updates.find(containsSay);
+  assert.match(said, /Connecting you to Phil now/);
+  assert.match(said, /<Redirect method="POST">https:\/\/voice\.example\.test\/handoff\/caller-hold<\/Redirect>/);
+  assert.doesNotMatch(said, /length="2"/);
+});
+
+test("a caller who leaves while the owner leg is still being dialed does not leave that phone ringing", async () => {
+  let resolveDial;
+  const hungup = [];
+  const controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    publicDomain: "voice.example.test",
+    telephony: {
+      dial: () => new Promise((resolve) => { resolveDial = resolve; }),
+      async update() {},
+      async hangup(sid) { hungup.push(sid); },
+    },
+    modelSend: () => {},
+    timing,
+  });
+  controller.begin({ callSid: "CAcaller", direction: "inbound" }, { source: "screened_caller", alreadySpoken: true });
+  controller.onCallerLeaving();
+  resolveDial("CAowner");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(hungup, ["CAowner"]);
+});
+
+test("a failed conference redirect is not recorded as bridged and does not consume the rule", async () => {
+  const consumed = [];
+  const call = { callSid: "CAcaller", direction: "inbound" };
+  const controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    publicDomain: "voice.example.test",
+    rules: { consume(id) { consumed.push(id); } },
+    telephony: {
+      async dial() { return "CAowner"; },
+      async update(sid) { if (sid === "CAcaller") throw new Error("redirect failed"); },
+      async hangup() {},
+    },
+    modelSend: () => {},
+    sendPlaybackMark: () => true,
+    timing: { ...timing, markQuietMs: 10, introGiveUpMs: 60000 },
+  });
+  controller.begin(call, { source: "callback_rule", ruleId: "rule-1", alreadySpoken: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  const socket = new EventEmitter();
+  socket.readyState = 1;
+  socket.close = () => {};
+  socket.send = () => {};
+  controller.onOwnerSocket(controller.snapshot().attempt_id, socket);
+  socket.emit("message", Buffer.from(JSON.stringify({ event: "start", start: { streamSid: "MZ1" } })));
+  socket.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
+  controller.onAgentText(call, HANDOFF_LINES.onTheLine);
+  const at = Date.now();
+  controller.onOutputAudio("AAAA", at, { speech: true });
+  controller.tick(at + 50, {});
+  controller.onPlaybackAck(JOIN_MARK);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(call.handoffBridging, undefined);
+  assert.equal(controller.snapshot().status, "resumed");
+  assert.deepEqual(consumed, []);
 });
 
 test("inbound prompt asks the realtime voice to connect, and stays a message-taker when handoff is off", () => {

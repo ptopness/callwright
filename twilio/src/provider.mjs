@@ -95,6 +95,30 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     modelSend: (callSid, content) => {
       liveProvider?.modelSend(callSid, { type: "session.commentary.append", delegation_id: null, content });
     },
+    sendPlaybackMark: (name) => {
+      if (!active || !liveProvider) return false;
+      const session = voiceChannel.getConversationSession?.(active.callSid);
+      const streamSid = session?.metadata?.streamSid;
+      const ws = liveProvider.calls?.get?.(active.callSid)?.twilioWs || liveProvider.getWebSocket?.(active.callSid);
+      if (!ws || !streamSid) return false;
+      const onMessage = (data) => {
+        let msg;
+        try { msg = JSON.parse(data.toString()); } catch { return; }
+        if (msg?.event !== "mark" || msg.mark?.name !== name) return;
+        ws.off?.("message", onMessage);
+        handoff.onPlaybackAck(name);
+      };
+      ws.on?.("message", onMessage);
+      ws.once?.("close", () => ws.off?.("message", onMessage));
+      try {
+        if (typeof liveProvider.twilioSend === "function") liveProvider.twilioSend(active.callSid, { event: "mark", streamSid, mark: { name } });
+        else ws.send(JSON.stringify({ event: "mark", streamSid, mark: { name } }));
+      } catch {
+        return false;
+      }
+      note("handoff.join_mark_sent", { name });
+      return true;
+    },
   });
   function note(evt, data = {}) {
     const e = { t: new Date().toISOString(), evt, ...data };

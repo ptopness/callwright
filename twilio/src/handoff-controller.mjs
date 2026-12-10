@@ -6,8 +6,9 @@ import websocket from "@fastify/websocket";
 import twilio from "twilio";
 import { randomUUID } from "node:crypto";
 import {
-  containsSay, fallbackSayTwiml, handoffLineSpoken, handoffSnapshot, initialHandoffState,
-  ownerStreamTwiml, reduceHandoff, suppressInboundIdle,
+  CALLER_HOLD_PATH, HANDOFF_LINES, callerHoldTwiml, containsSay, fallbackSayTwiml,
+  handoffLineSpoken, handoffSnapshot, initialHandoffState, ownerStreamTwiml, reduceHandoff,
+  suppressInboundIdle,
 } from "./handoff.mjs";
 
 export const OWNER_STATUS_PATH = "/handoff/owner-status";
@@ -43,14 +44,17 @@ export function createHandoffController({
   modelSend = () => {},
   telephony = null,
   schedule = (fn, ms) => setTimeout(fn, ms),
+  sendPlaybackMark = () => false,
   timing = {},
 } = {}) {
   const phone = telephony || (enabled && accountSid ? defaultTelephony({ accountSid, apiKey, apiSecret }) : null);
+  const holdUrl = publicDomain ? `https://${publicDomain}${CALLER_HOLD_PATH}` : "";
   let state = null;
   let ownerSid = null;
   let ownerSocket = null;
   let streamSid = null;
   let callRef = null;
+  let bridgeToken = 0;
   const idempotency = new Map();
 
   function snapshot(now = Date.now()) {
@@ -84,40 +88,85 @@ export function createHandoffController({
     }
     const sid = cmd.type === "owner_twiml" ? ownerSid : callRef?.callSid;
     if (!sid) return;
-    if (cmd.type === "caller_twiml" && cmd.bridge && callRef) callRef.handoffBridging = true;
     try {
       await phone.update(sid, cmd.twiml);
+      return true;
     } catch {
       log("handoff.update_failed", { attemptId: state?.attemptId || null });
+      return false;
     }
   }
 
+  async function commitBridge(commands) {
+    const token = ++bridgeToken;
+    const ownerCmd = commands.find((cmd) => cmd.type === "owner_twiml");
+    const callerCmd = commands.find((cmd) => cmd.type === "caller_twiml");
+    const still = () => token === bridgeToken && state?.phase === "bridging";
+    if (!phone || !ownerSid || !callRef?.callSid || !ownerCmd || !callerCmd) {
+      if (still()) apply(step({ type: "bridge_failed", now: Date.now() }).commands);
+      return;
+    }
+    let ownerMoved = false;
+    const ownerOk = await applyTelephony(ownerCmd);
+    ownerMoved = ownerOk;
+    if (!ownerOk || !still()) {
+      if (ownerMoved && ownerSid) { try { await phone.hangup(ownerSid); } catch { /* already gone */ } }
+      if (state?.phase === "bridging") apply(step({ type: "bridge_failed", now: Date.now() }).commands);
+      return;
+    }
+    const callerOk = await applyTelephony(callerCmd);
+    if (!callerOk || !still()) {
+      try { await phone.hangup(ownerSid); } catch { /* already gone */ }
+      if (state?.phase === "bridging") apply(step({ type: "bridge_failed", now: Date.now() }).commands);
+      return;
+    }
+    callRef.handoffBridging = true;
+    apply(step({ type: "bridge_ok", now: Date.now() }).commands);
+  }
+
   function apply(commands) {
+    const bridge = commands.filter((cmd) => cmd.bridge);
     for (const cmd of commands) {
+      if (cmd.bridge) continue;
+      if (cmd.type === "caller_twiml" && cmd.fallback && !cmd.bridge) {
+        void applyTelephony(cmd).then((ok) => {
+          if (ok && state) step({ type: "caller_off_stream", now: Date.now() });
+        });
+        continue;
+      }
       if (cmd.type === "commentary") {
-        if (!callRef || state?.realtimeAlive === false) continue;
+        if (!callRef || state?.realtimeAlive === false || state?.callerOffStream) continue;
         try {
           modelSend(callRef.callSid, cmd.content);
         } catch {
           state = reduceHandoff(state, { type: "realtime_dead", now: Date.now() }).state;
+          state = reduceHandoff(state, { type: "caller_off_stream", now: Date.now() }).state;
           log("handoff.realtime_failed", { attemptId: state?.attemptId || null });
-          if (cmd.line) void applyTelephony({ type: "caller_twiml", fallback: true, twiml: fallbackSayTwiml(cmd.line), line: cmd.line });
+          if (cmd.line) void applyTelephony({ type: "caller_twiml", fallback: true, twiml: fallbackSayTwiml(cmd.line, { holdUrl }) });
         }
         continue;
       }
+      if (cmd.type === "send_mark") {
+        const sent = sendPlaybackMark(cmd.name) !== false;
+        if (!sent) log("handoff.mark_unavailable", { attemptId: state?.attemptId || null });
+        continue;
+      }
       if (cmd.type === "consume_rule") {
-        try { rules?.consume(cmd.ruleId); } catch { /* the bridge still stands */ }
+        try { rules?.consume(cmd.ruleId); } catch { /* recorded after a successful bridge */ }
         continue;
       }
       void applyTelephony(cmd);
     }
+    if (bridge.length) void commitBridge(bridge);
     snapshot();
   }
 
   function step(event) {
     if (!state) return { commands: [] };
+    const before = state.phase;
     const result = reduceHandoff(state, event);
     state = result.state;
+    if (before === "bridging" && state.phase !== "bridging") bridgeToken += 1;
     return result;
   }
 
@@ -140,8 +189,8 @@ export function createHandoffController({
         statusCallbackMethod: "POST",
         statusCallbackEvent: ["answered", "completed"],
       });
-      if (state?.attemptId !== attemptId) {
-        try { await phone.hangup(sid); } catch { /* attempt already over */ }
+      if (state?.attemptId !== attemptId || !inProgress()) {
+        try { await phone.hangup(sid); } catch { /* caller already left, or a newer attempt replaced this one */ }
         return;
       }
       ownerSid = sid;
@@ -163,7 +212,7 @@ export function createHandoffController({
     ownerSid = null;
     streamSid = null;
     state = initialHandoffState({
-      attemptId, callSid: call.callSid, principalName, source, ruleId, realtimeAlive: true, timing,
+      attemptId, callSid: call.callSid, principalName, source, ruleId, realtimeAlive: true, holdUrl, timing,
     });
     apply(step({ type: "start", now: Date.now(), alreadySpoken }).commands);
     if (idempotencyKey) idempotency.set(idempotencyKey, attemptId);
@@ -205,9 +254,19 @@ export function createHandoffController({
     onAgentText(call, text) {
       if (!enabled || call?.direction !== "inbound") return;
       callRef = call;
+      if (state?.callSid === call.callSid && state.phase === "introducing") {
+        if (String(text || "").toLowerCase().includes(HANDOFF_LINES.onTheLine.toLowerCase())) {
+          apply(step({ type: "join_line", now: Date.now() }).commands);
+        }
+        return;
+      }
       if (state?.callSid === call.callSid && inProgress()) return;
       if (!handoffLineSpoken(text, principalName)) return;
       begin(call, { source: "screened_caller", alreadySpoken: true });
+    },
+    onPlaybackAck(name) {
+      if (!state || state.phase !== "introducing") return;
+      apply(step({ type: "playback_ack", name, now: Date.now() }).commands);
     },
     onOutputAudio(delta, now, { speech = false } = {}) {
       if (!state) return;
@@ -236,8 +295,10 @@ export function createHandoffController({
       if (params.CallSid && ownerSid && params.CallSid !== ownerSid) return;
       if (params.CallSid && !ownerSid) ownerSid = params.CallSid;
       const now = Date.now();
+      // Answered is not screening. The press-1 line waits until the owner stream
+      // starts, so its audio is not discarded before streamSid exists.
       if (status === "answered" || status === "in-progress") {
-        apply(step({ type: "owner_answered", now }).commands);
+        apply(step({ type: "owner_picked_up", now }).commands);
         return;
       }
       if (/^(completed|busy|no-answer|failed|canceled)$/.test(status)) {
@@ -273,6 +334,12 @@ export function createHandoffController({
       fastify.get("/handoff/owner-media/:attemptId", { websocket: true }, (socket, req) => {
         this.onOwnerSocket(req.params.attemptId, socket);
       });
+      const hold = async (_req, reply) => {
+        if (!holdUrl) return reply.code(404).send();
+        return reply.type("text/xml").send(callerHoldTwiml(holdUrl));
+      };
+      fastify.post(CALLER_HOLD_PATH, hold);
+      fastify.get(CALLER_HOLD_PATH, hold);
       fastify.post(OWNER_STATUS_PATH, async (req, reply) => {
         const params = req.body && typeof req.body === "object" ? req.body : {};
         if (!this.statusRequestValid(req.headers["x-twilio-signature"], params)) {

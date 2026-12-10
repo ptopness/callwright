@@ -21,6 +21,9 @@ export const HANDOFF_LINES = {
   onTheLine: "I have you on the line.",
 };
 
+export const JOIN_MARK = "handoff-join";
+export const CALLER_HOLD_PATH = "/handoff/caller-hold";
+
 const COMFORT_LINES = [HANDOFF_LINES.stillThere, HANDOFF_LINES.hangingOn];
 
 export const DEFAULT_HANDOFF_TIMING = {
@@ -29,6 +32,11 @@ export const DEFAULT_HANDOFF_TIMING = {
   introSilenceMs: 1500,
   introGiveUpMs: 8000,
   comfortMs: 10000,
+  // Quiet after the join line's audio before asking Twilio to confirm playback.
+  markQuietMs: 400,
+  markAckTimeoutMs: 8000,
+  // Owner answered, but their media stream has not started.
+  streamStartTimeoutMs: 8000,
 };
 
 export function connectingLine(name) {
@@ -88,29 +96,46 @@ export function conferenceTwiml(name) {
   return `<?xml version="1.0" encoding="UTF-8"?><Response><Dial><Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="true" waitUrl="">${xmlEscape(name)}</Conference></Dial></Response>`;
 }
 
-// Used only when the realtime session cannot speak. `fallback: true` on the command.
-export function fallbackSayTwiml(line, { conferenceName: name } = {}) {
+// Spoken only when the realtime session cannot. A line that is not the final
+// conference redirect must keep the call up: Twilio hangs up when the document ends.
+export function fallbackSayTwiml(line, { conferenceName: name, holdUrl } = {}) {
   const say = `<Say>${xmlEscape(line)}</Say>`;
   const rest = name
     ? `<Dial><Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="true" waitUrl="">${xmlEscape(name)}</Conference></Dial>`
-    : `<Pause length="2"/>`;
+    : `<Redirect method="POST">${xmlEscape(holdUrl || "")}</Redirect>`;
   return `<?xml version="1.0" encoding="UTF-8"?><Response>${say}${rest}</Response>`;
+}
+
+export function callerHoldTwiml(holdUrl) {
+  return `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="20"/><Redirect method="POST">${xmlEscape(holdUrl)}</Redirect></Response>`;
+}
+
+export function fallbackEndTwiml(line) {
+  return `<?xml version="1.0" encoding="UTF-8"?><Response><Say>${xmlEscape(line)}</Say><Hangup/></Response>`;
 }
 
 export function suppressInboundIdle(phase) {
   return phase === "ringing" || phase === "screening" || phase === "introducing" || phase === "bridging";
 }
 
+// Commentary while the realtime session is on the call. Otherwise <Say> and a
+// hold redirect, which does not end the call.
 function speak(state, line) {
-  if (state.realtimeAlive) return { type: "commentary", content: speakExactly(line), line };
-  return { type: "caller_twiml", fallback: true, twiml: fallbackSayTwiml(line), line };
+  if (state.realtimeAlive && !state.callerOffStream) {
+    return { state, commands: [{ type: "commentary", content: speakExactly(line), line }] };
+  }
+  return {
+    state,
+    commands: [{ type: "caller_twiml", fallback: true, twiml: fallbackSayTwiml(line, { holdUrl: state.holdUrl }), line }],
+  };
 }
 
-function resume(state, now, outcome, why) {
-  const next = freeze({ ...state, phase: "resumed", outcome }, now);
+function resume(state, now, outcome, why, phase = "resumed") {
+  const next = freeze({ ...state, phase, outcome }, now);
   const commands = [{ type: "hangup_owner" }];
-  if (next.realtimeAlive) commands.push({ type: "commentary", content: resumeInstruction(state.principalName, why) });
-  else commands.push({ type: "caller_twiml", fallback: true, twiml: fallbackSayTwiml(`${state.principalName || "They"} ${why}.`), line: why });
+  const line = `${state.principalName || "They"} ${why}.`;
+  if (state.realtimeAlive && !state.callerOffStream) commands.push({ type: "commentary", content: resumeInstruction(state.principalName, why) });
+  else commands.push({ type: "caller_twiml", fallback: true, twiml: fallbackEndTwiml(line), line });
   return { state: next, commands };
 }
 
@@ -123,23 +148,21 @@ function freeze(state, now) {
   };
 }
 
-function bridge(state, now, { sayLine } = {}) {
+// Ask to move both legs. Bridged is committed only after both updates succeed.
+function bridge(state, _now, { sayLine } = {}) {
   const name = conferenceName(state.attemptId);
   const twiml = sayLine ? fallbackSayTwiml(sayLine, { conferenceName: name }) : conferenceTwiml(name);
-  const next = freeze({ ...state, phase: "bridged", outcome: "bridged" }, now);
-  const spoken = { type: sayLine ? "caller_twiml" : "caller_twiml", twiml, bridge: true, fallback: Boolean(sayLine), line: sayLine };
   return {
-    state: next,
+    state: { ...state, phase: "bridging" },
     commands: [
       { type: "owner_twiml", twiml, bridge: true, fallback: Boolean(sayLine) },
-      spoken,
-      ...(state.ruleId ? [{ type: "consume_rule", ruleId: state.ruleId }] : []),
+      { type: "caller_twiml", twiml, bridge: true, fallback: Boolean(sayLine), line: sayLine },
     ],
   };
 }
 
 export function initialHandoffState({
-  attemptId, callSid, principalName, source, ruleId = null, realtimeAlive = true, timing = {},
+  attemptId, callSid, principalName, source, ruleId = null, realtimeAlive = true, holdUrl = "", timing = {},
 } = {}) {
   return {
     attemptId,
@@ -153,10 +176,17 @@ export function initialHandoffState({
     startedAt: null,
     lastComfortAt: null,
     comfortIndex: 0,
+    holdUrl,
+    callerOffStream: false,
+    ownerPickedUpAt: null,
     screeningStartedAt: null,
     introPromptedAt: null,
-    introHeard: false,
     introRetried: false,
+    joinLineSeenAt: null,
+    joinAudioAt: null,
+    markSent: false,
+    markSentAt: null,
+    joinPlayed: false,
     lastAgentAudioAt: null,
     durationFrozen: false,
     durationSeconds: 0,
@@ -193,15 +223,19 @@ export function handoffSnapshot(state, now = Date.now()) {
 export function reduceHandoff(state, event) {
   const now = event.now ?? state.startedAt ?? 0;
   if (event.type === "start") {
-    const next = {
+    let next = {
       ...state,
       phase: "ringing",
       startedAt: now,
       lastComfortAt: now,
     };
     const commands = [];
-    if (!event.alreadySpoken) commands.push(speak(next, connectingLine(state.principalName)));
-    if (next.realtimeAlive) commands.push({ type: "commentary", content: keepCompanyInstruction(state.principalName) });
+    if (!event.alreadySpoken) {
+      const spoken = speak(next, connectingLine(state.principalName));
+      next = spoken.state;
+      commands.push(...spoken.commands);
+    }
+    if (next.realtimeAlive && !next.callerOffStream) commands.push({ type: "commentary", content: keepCompanyInstruction(state.principalName) });
     return { state: next, commands };
   }
 
@@ -214,51 +248,86 @@ export function reduceHandoff(state, event) {
   }
 
   if (event.type === "dial_failed") {
-    const next = freeze({ ...state, phase: "failed", outcome: "failed", realtimeAlive: state.realtimeAlive }, now);
-    const why = "could not be reached just now";
-    const commands = [];
-    if (next.realtimeAlive) commands.push({ type: "commentary", content: resumeInstruction(state.principalName, why) });
-    else commands.push(speak({ ...next, realtimeAlive: false }, `${connectingLine(state.principalName)} I can't complete that right now.`));
-    return { state: next, commands };
+    return resume(state, now, "failed", "could not be reached just now", "failed");
   }
 
   if (event.type === "caller_left") {
-    if (state.phase === "bridging") return { state, commands: [] };
     return { state: freeze({ ...state, phase: "resumed", outcome: state.outcome || "no_answer" }, now), commands: [{ type: "hangup_owner" }] };
   }
 
+  if (event.type === "caller_off_stream") {
+    return { state: { ...state, callerOffStream: true, realtimeAlive: false }, commands: [] };
+  }
+
+  if (event.type === "owner_picked_up") {
+    if (state.phase !== "ringing" || state.ownerPickedUpAt) return { state, commands: [] };
+    return { state: { ...state, ownerPickedUpAt: now }, commands: [] };
+  }
+
   if (event.type === "owner_answered") {
-    if (state.phase !== "ringing" && state.phase !== "screening") return { state, commands: [] };
-    if (state.phase === "screening") return { state, commands: [] };
-    const next = { ...state, phase: "screening", screeningStartedAt: now };
-    return { state: next, commands: [speak(next, screeningLine(state.principalName))] };
+    if (state.phase !== "ringing") return { state, commands: [] };
+    let next = { ...state, phase: "screening", screeningStartedAt: now };
+    const spoken = speak(next, screeningLine(state.principalName));
+    next = { ...spoken.state, phase: "screening", screeningStartedAt: now };
+    return { state: next, commands: spoken.commands };
   }
 
   if (event.type === "dtmf") {
     if (event.digit !== "1") return { state, commands: [] };
-    if (state.phase !== "ringing" && state.phase !== "screening") return { state, commands: [] };
-    const next = { ...state, phase: "introducing", introPromptedAt: now, introHeard: false };
-    return { state: next, commands: [speak(next, HANDOFF_LINES.onTheLine)] };
+    if (state.phase !== "screening") return { state, commands: [] };
+    let next = { ...state, phase: "introducing", introPromptedAt: now, joinLineSeenAt: null, joinAudioAt: null, markSent: false, joinPlayed: false };
+    const spoken = speak(next, HANDOFF_LINES.onTheLine);
+    next = { ...spoken.state, phase: "introducing", introPromptedAt: now };
+    return { state: next, commands: spoken.commands };
+  }
+
+  if (event.type === "join_line") {
+    if (state.phase !== "introducing" || state.joinLineSeenAt) return { state, commands: [] };
+    return { state: { ...state, joinLineSeenAt: now }, commands: [] };
   }
 
   if (event.type === "agent_audio") {
-    const heardIntro = state.phase === "introducing" && state.introPromptedAt != null && now >= state.introPromptedAt;
-    return {
-      state: { ...state, lastAgentAudioAt: now, introHeard: state.introHeard || heardIntro },
-      commands: [],
-    };
+    const next = { ...state, lastAgentAudioAt: now };
+    if (state.phase === "introducing" && state.joinLineSeenAt != null && now >= state.joinLineSeenAt) next.joinAudioAt = now;
+    return { state: next, commands: [] };
+  }
+
+  if (event.type === "playback_ack") {
+    if (state.phase !== "introducing" || !state.markSent || event.name !== JOIN_MARK) return { state, commands: [] };
+    return bridge({ ...state, joinPlayed: true }, now);
+  }
+
+  if (event.type === "bridge_ok") {
+    if (state.phase !== "bridging") return { state, commands: [] };
+    const next = freeze({ ...state, phase: "bridged", outcome: "bridged" }, now);
+    return { state: next, commands: state.ruleId ? [{ type: "consume_rule", ruleId: state.ruleId }] : [] };
+  }
+
+  if (event.type === "bridge_failed") {
+    if (state.phase !== "bridging") return { state, commands: [] };
+    return resume(state, now, "failed", "could not be connected");
   }
 
   if (event.type === "owner_ended") {
     const status = String(event.status || "");
-    if (state.phase === "introducing" || state.phase === "bridging") return { state, commands: [] };
-    const outcome = status === "busy" ? "busy" : status === "failed" ? "failed" : state.phase === "screening" ? "declined" : "no_answer";
-    const why = outcome === "busy" ? "is on another call" : outcome === "declined" ? "didn't accept the call" : "didn't pick up";
+    const duringIntro = state.phase === "introducing" || state.phase === "bridging";
+    const outcome = status === "busy" ? "busy"
+      : status === "failed" ? "failed"
+        : (state.phase === "screening" || duringIntro) ? "declined"
+          : "no_answer";
+    const why = outcome === "busy" ? "is on another call"
+      : duringIntro ? "hung up before you were connected"
+        : outcome === "declined" ? "didn't accept the call"
+          : "didn't pick up";
     return resume(state, now, outcome, why);
   }
 
   if (event.type === "tick") {
     const timing = state.timing;
+    if (state.phase === "bridging") return { state, commands: [] };
+    if (state.phase === "ringing" && state.ownerPickedUpAt && now - state.ownerPickedUpAt >= timing.streamStartTimeoutMs) {
+      return resume(state, now, "failed", "could not be connected");
+    }
     if (state.phase === "ringing" && state.startedAt != null && now - state.startedAt >= timing.ringTimeoutMs) {
       return resume(state, now, "no_answer", "didn't pick up");
     }
@@ -268,23 +337,32 @@ export function reduceHandoff(state, event) {
     if (state.phase === "introducing") {
       const sincePrompt = state.introPromptedAt == null ? 0 : now - state.introPromptedAt;
       const sinceAudio = state.lastAgentAudioAt == null ? Infinity : now - state.lastAgentAudioAt;
-      if (state.introHeard && sinceAudio >= timing.introSilenceMs) return bridge(state, now);
-      if (!state.introHeard && sincePrompt >= timing.introGiveUpMs) {
-        if (!state.introRetried && state.realtimeAlive) {
-          const next = { ...state, introRetried: true, introPromptedAt: now, introHeard: false };
-          return { state: next, commands: [speak(next, HANDOFF_LINES.onTheLine)] };
+      if (state.joinPlayed) return bridge(state, now);
+      if (state.joinAudioAt && !state.markSent && sinceAudio >= timing.markQuietMs) {
+        return { state: { ...state, markSent: true, markSentAt: now }, commands: [{ type: "send_mark", name: JOIN_MARK }] };
+      }
+      if (state.markSent && state.markSentAt != null && now - state.markSentAt >= timing.markAckTimeoutMs) {
+        return bridge(state, now, { sayLine: HANDOFF_LINES.onTheLine });
+      }
+      if (!state.joinLineSeenAt && sincePrompt >= timing.introGiveUpMs) {
+        if (!state.introRetried && state.realtimeAlive && !state.callerOffStream) {
+          let next = { ...state, introRetried: true, introPromptedAt: now };
+          const spoken = speak(next, HANDOFF_LINES.onTheLine);
+          next = { ...spoken.state, introRetried: true, introPromptedAt: now, phase: "introducing" };
+          return { state: next, commands: spoken.commands };
         }
-        // The realtime session never produced the join line.
-        return bridge({ ...state, realtimeAlive: false }, now, { sayLine: HANDOFF_LINES.onTheLine });
+        return bridge(state, now, { sayLine: HANDOFF_LINES.onTheLine });
       }
     }
-    if (state.phase === "ringing") {
+    if (state.phase === "ringing" && !state.ownerPickedUpAt) {
       const quiet = event.quietForMs ?? 0;
       const sinceComfort = state.lastComfortAt == null ? Infinity : now - state.lastComfortAt;
       if (quiet >= timing.comfortMs && sinceComfort >= timing.comfortMs) {
         const line = COMFORT_LINES[state.comfortIndex % COMFORT_LINES.length];
-        const next = { ...state, comfortIndex: state.comfortIndex + 1, lastComfortAt: now };
-        return { state: next, commands: [speak(next, line)] };
+        let next = { ...state, comfortIndex: state.comfortIndex + 1, lastComfortAt: now };
+        const spoken = speak(next, line);
+        next = { ...spoken.state, comfortIndex: next.comfortIndex, lastComfortAt: now, phase: "ringing" };
+        return { state: next, commands: spoken.commands };
       }
     }
     return { state, commands: [] };
