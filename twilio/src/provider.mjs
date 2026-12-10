@@ -474,7 +474,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   setInterval(() => {
     if (!active?.callSid || active.finished || active.handoffTransfer) return;
     const now = Date.now();
-    if (now - active.startedMs >= INBOUND_MEDIA_TIMEOUT_MS && inboundWithoutMedia(active)) {
+    if (!active.threeWay && now - active.startedMs >= INBOUND_MEDIA_TIMEOUT_MS && inboundWithoutMedia(active)) {
       const abandoned = active;
       timedOutSids.add(abandoned.callSid);
       abandoned.ended = true;

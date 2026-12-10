@@ -199,6 +199,12 @@ export function createHandoffController({
     return `https://${publicDomain}${OWNER_STATUS_PATH}?attempt=${encodeURIComponent(attemptId || "")}`;
   }
 
+  async function restoreCallerStream(caller) {
+    if (!phone || !caller?.callSid || !publicDomain) return;
+    const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response><Redirect method="POST">https://${publicDomain}/twiml</Redirect></Response>`;
+    try { await phone.update(caller.callSid, twiml); } catch { /* the caller already hung up */ }
+  }
+
   async function commitBridge(commands) {
     const token = ++bridgeToken;
     const attemptId = state?.attemptId;
@@ -225,6 +231,9 @@ export function createHandoffController({
     const callerOk = await applyTelephony(callerCmd, caller.callSid);
     if (!callerOk || !still()) {
       try { await phone.hangup(ownerLeg); } catch { /* already gone */ }
+      if (callerOk && state?.attemptId === attemptId && state?.phase !== "bridging") {
+        await restoreCallerStream(caller);
+      }
       failThisAttempt();
       return;
     }
@@ -521,6 +530,7 @@ export function createHandoffController({
         const callerOk = callerCmd && caller ? await applyTelephony(callerCmd, caller.callSid) : false;
         if (state?.attemptId !== attemptId || state?.phase !== "bridging") {
           if (ownerLeg && phone) { try { await phone.hangup(ownerLeg); } catch { /* already gone */ } }
+          if (callerOk && state?.attemptId === attemptId) await restoreCallerStream(caller);
           return;
         }
         if (!callerOk) {
