@@ -74,6 +74,7 @@ export function createHandoffController({
   let pendingIntro = null;
   let pendingCallerBridge = null;
   const idempotency = new Map();
+  const cancelLateLegs = new Set();
 
   function snapshot(now = Date.now()) {
     const view = handoffSnapshot(state, now);
@@ -153,7 +154,11 @@ export function createHandoffController({
   async function applyTelephony(cmd, forcedSid) {
     if (cmd.type === "hangup_owner") {
       const sid = forcedSid || ownerSid;
-      if (!sid || !phone) return;
+      if (!sid) {
+        if (state?.attemptId) cancelLateLegs.add(state.attemptId);
+        return;
+      }
+      if (!phone) return;
       try { await phone.hangup(sid); } catch { /* already gone */ }
       return;
     }
@@ -363,8 +368,11 @@ export function createHandoffController({
       }
       ownerSid = sid;
       log("handoff.owner_dialed", { attemptId });
-    } catch {
-      log("handoff.owner_dial_failed", { attemptId });
+    } catch (error) {
+      const http = Number(error?.status);
+      const definite = http >= 400 && http < 500 && http !== 408 && http !== 429;
+      log("handoff.owner_dial_failed", { attemptId, ambiguous: !definite });
+      if (!definite) return;
       if (state?.attemptId === attemptId && state.phase === "ringing") {
         apply(step({ type: "dial_failed", now: Date.now() }).commands);
       }
@@ -543,6 +551,15 @@ export function createHandoffController({
       callRef = null;
     },
     onOwnerStatus(params = {}, attemptId = "") {
+      if (attemptId && cancelLateLegs.has(attemptId)) {
+        if (params.CallSid && phone) {
+          try {
+            const pending = phone.hangup(params.CallSid);
+            if (pending && typeof pending.catch === "function") pending.catch(() => {});
+          } catch { /* already gone */ }
+        }
+        return;
+      }
       if (!state || !inProgress()) return;
       if (attemptId && attemptId !== state.attemptId) return;
       const status = String(params.CallStatus || params.callStatus || "");

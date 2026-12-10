@@ -778,6 +778,51 @@ test("a dial result that arrives after the bridge does not hang up the owner", a
   assert.deepEqual(hungup, []);
 });
 
+test("an ambiguous dial failure keeps the attempt until a late owner leg can be cancelled", async () => {
+  const hungup = [];
+  const controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    publicDomain: "voice.example.test",
+    telephony: {
+      async dial() { const error = new Error("timeout"); error.status = 504; throw error; },
+      async update() {},
+      async hangup(sid) { hungup.push(sid); },
+    },
+    modelSend() {},
+    timing: { ...timing, ringTimeoutMs: 1000 },
+  });
+  controller.begin({ callSid: "CAcaller", direction: "inbound" }, { source: "screened_caller", alreadySpoken: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(controller.snapshot().phase, "ringing");
+  controller.tick(Date.now() + 1000, {});
+  assert.equal(controller.snapshot().phase, "message");
+  controller.onOwnerStatus({ CallStatus: "in-progress", CallSid: "CAlate" }, controller.snapshot().attempt_id);
+  assert.deepEqual(hungup, ["CAlate"]);
+});
+
+test("a definite dial rejection ends the handoff immediately", async () => {
+  const controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    publicDomain: "voice.example.test",
+    telephony: {
+      async dial() { const error = new Error("bad"); error.status = 400; throw error; },
+      async update() {},
+      async hangup() {},
+    },
+    modelSend() {},
+    timing,
+  });
+  controller.begin({ callSid: "CAcaller", direction: "inbound" }, { source: "screened_caller", alreadySpoken: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(controller.snapshot().phase, "failed");
+});
+
 test("a caller hangup during the hold cancels the owner leg", async () => {
   const hungup = [];
   const controller = createHandoffController({
