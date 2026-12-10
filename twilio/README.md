@@ -133,15 +133,46 @@ steps use Fly, as a **separate app** from any Retell Callwright server you run.
 
    On Windows PowerShell 5.1, pipe from Git Bash instead: PowerShell adds a byte-order mark that
    Fly rejects.
-5. Deploy from the **repo root**, because the image reuses Callwright's prompts and core files:
+5. For an app other than the live `callwright-gptlive` server, deploy from the **repo root**,
+   because the image reuses Callwright's prompts and core files:
    ```bash
    flyctl deploy --config twilio/fly.toml --dockerfile twilio/Dockerfile --ha=false .
    ```
+   Do not use that command for `callwright-gptlive`. See [Deploying callwright-gptlive](#deploying-callwright-gptlive).
 6. Point each Twilio number at it (the calling number, and any number in `TWILIO_EXTRA_NUMBERS`):
    - "A call comes in" → `https://<your-app>.fly.dev/twiml`
    - "A message comes in" → `https://<your-app>.fly.dev/sms`
-7. Check it: `https://<your-app>.fly.dev/health` returns `{"ok":true}`, and `/mcp` without a token
-   returns 401.
+7. Check it: `https://<your-app>.fly.dev/health` returns `{"ok":true,"sha":"..."}`, and `/mcp`
+   without a token returns 401.
+
+## Deploying callwright-gptlive
+
+The live app is deployed only from GitHub. Do not run `flyctl deploy` from a laptop. A local
+deploy is how the running image drifted from `main`.
+
+Merging to `main` runs `.github/workflows/deploy.yml`. That workflow runs `npm test`, then
+`flyctl deploy --remote-only -a callwright-gptlive` only if the tests pass. Deploys share one
+concurrency group so they do not overlap.
+
+To try a branch before it is on `main`, run the **Deploy** workflow with **Run workflow** and
+set `ref` to that branch. Merge the branch to `main` afterward. The next push to `main`
+deploys `main`, which replaces whatever the branch deploy put on the app.
+
+The image is labeled with the git SHA. `https://callwright-gptlive.fly.dev/health` returns
+`{"ok":true,"sha":"<commit>"}` and no other fields.
+
+The workflow reads the Actions secret `FLY_API_TOKEN`. Create a deploy token and store it there
+(the token value is not written in the repo):
+
+```bash
+fly tokens create deploy -a callwright-gptlive
+```
+
+GitHub → the repository → Settings → Secrets and variables → Actions → New repository secret,
+name `FLY_API_TOKEN`.
+
+Optional, not configured here: branch protection on `main` that requires the Tests check before
+merge.
 
 Expect a few dollars a month for one small always-on machine plus a 1 GB volume. Twilio and OpenAI
 bill per call.

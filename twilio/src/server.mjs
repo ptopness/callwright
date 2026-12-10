@@ -51,8 +51,8 @@ const smsUrl = registerSmsRoute(provider.fastify, {
   onStored: (s) => void webhook.emit("sms.received", smsEvent(s, { includeBody: config.smsReadEnabled })),
 });
 registerMcpRoute(provider.fastify, { provider, config });
-// Liveness for Fly's health check. Reveals nothing beyond "up".
-provider.fastify.get("/health", async () => ({ ok: true }));
+// Liveness for Fly's health check. The git SHA is the only extra field.
+provider.fastify.get("/health", async () => ({ ok: true, sha: process.env.GIT_SHA || null }));
 
 await provider.start();
 const d = config.twilio.publicDomain;
