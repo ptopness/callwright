@@ -453,6 +453,114 @@ test("a failed conference redirect is not recorded as bridged and does not consu
   assert.deepEqual(consumed, []);
 });
 
+async function introduceBothSides(controller, call) {
+  const socket = new EventEmitter();
+  socket.readyState = 1;
+  socket.close = () => {};
+  socket.send = () => {};
+  call.handoffRule = { label: "Kia service", evidence: "EV9 recall" };
+  controller.onOwnerSocket(controller.snapshot().attempt_id, socket);
+  socket.emit("message", Buffer.from(JSON.stringify({ event: "start", start: { streamSid: "MZ1" } })));
+  controller.onAgentText(call, `John from Kia is holding. ${PRESS_ONE}`);
+  const briefAt = Date.now();
+  controller.onOutputAudio("AAAA", briefAt, { speech: true });
+  controller.tick(briefAt + 50, {});
+  socket.emit("message", Buffer.from(JSON.stringify({ event: "mark", mark: { name: BRIEFING_MARK } })));
+  socket.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
+  controller.tick(Date.now() + 80, {});
+  call.agentText = "John, Phil is on the line now.";
+  controller.onAgentText(call, call.agentText);
+  const at = Date.now();
+  controller.onOutputAudio("BBBB", at, { speech: true });
+  controller.tick(at + 50, {});
+  controller.onPlaybackAck(JOIN_MARK);
+  socket.emit("message", Buffer.from(JSON.stringify({
+    event: "mark", streamSid: "MZ1", mark: { name: `${JOIN_MARK}:${controller.snapshot().attempt_id}` },
+  })));
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
+test("a lost caller redirect still returns the caller to message-taking", async () => {
+  const updates = [];
+  const hungup = [];
+  const call = { callSid: "CAcaller", direction: "inbound" };
+  const controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    publicDomain: "voice.example.test",
+    getStreamSid: () => "MZcaller",
+    telephony: {
+      async dial() { return "CAowner"; },
+      async update(sid, twiml) {
+        updates.push(twiml);
+        if (sid === "CAcaller" && /Conference/.test(twiml)) {
+          call.streamClosed = true;
+          throw new Error("response lost");
+        }
+      },
+      async hangup(sid) { hungup.push(sid); },
+    },
+    modelSend: () => {},
+    sendPlaybackMark: () => true,
+    openBriefing: ({ onTranscript, onAudio }) => {
+      onTranscript?.(`John from Kia is holding. ${PRESS_ONE}`);
+      onAudio?.(Buffer.alloc(160, 0x00).toString("base64"));
+      return { close() {} };
+    },
+    timing: { ...timing, markQuietMs: 10, introGiveUpMs: 60000 },
+  });
+  controller.begin(call, { source: "screened_caller", alreadySpoken: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  await introduceBothSides(controller, call);
+  assert.match(updates.at(-1), /handoff_return=1/);
+  assert.equal(call.closingStreamSid, "MZcaller");
+  assert.equal(call.handoffStreamIntent, "bridge");
+  assert.ok(hungup.includes("CAowner"));
+  assert.equal(controller.snapshot().status, "resumed");
+});
+
+test("restoring the caller keeps the departing stream marked until its close is observed", async () => {
+  const updates = [];
+  let controller;
+  const call = { callSid: "CAcaller", direction: "inbound" };
+  controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    publicDomain: "voice.example.test",
+    getStreamSid: () => "MZcaller",
+    telephony: {
+      async dial() { return "CAowner"; },
+      async update(sid, twiml) {
+        updates.push(twiml);
+        if (sid === "CAcaller" && /Conference/.test(twiml)) {
+          controller.onOwnerStatus({ CallStatus: "completed", CallSid: "CAowner" }, controller.snapshot().attempt_id);
+        }
+      },
+      async hangup() {},
+    },
+    modelSend: () => {},
+    sendPlaybackMark: () => true,
+    openBriefing: ({ onTranscript, onAudio }) => {
+      onTranscript?.(`John from Kia is holding. ${PRESS_ONE}`);
+      onAudio?.(Buffer.alloc(160, 0x00).toString("base64"));
+      return { close() {} };
+    },
+    timing: { ...timing, markQuietMs: 10, introGiveUpMs: 60000 },
+  });
+  controller.begin(call, { source: "screened_caller", alreadySpoken: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  await introduceBothSides(controller, call);
+  assert.match(updates.at(-1), /handoff_return=1/);
+  assert.equal(call.closingStreamSid, "MZcaller");
+  assert.equal(call.handoffBridging, true);
+  assert.equal(controller.snapshot().status, "resumed");
+});
+
 test("a missing introduction still hits the fallback deadline", () => {
   const { state } = drive([
     { type: "start", now: 0, alreadySpoken: true },

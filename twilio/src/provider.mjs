@@ -647,17 +647,31 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       callSid, direction: "inbound", startedAt: null, events: [],
     };
     const transcript = Array.isArray(session.metadata?.transcript) ? session.metadata.transcript : [];
-    if (call.handoffTransfer && session.metadata?.streamSid === call.handoffTransfer.streamSid) {
+    const streamSid = session.metadata?.streamSid || null;
+    if (call.handoffTransfer && streamSid === call.handoffTransfer.streamSid) {
       if (transcript.length) call.handoffTransfer.transcript = [...(call.handoffTranscript || []), ...transcript];
       call.handoffTransfer.streamClosed.resolve();
       return;
     }
-    if (call.previousHandoffStream && session.metadata?.streamSid === call.previousHandoffStream) return;
-    if ((call.handoffBridging || call.handoffKeepAlive || call.handoffStreamIntent) && !call.callerCompleted) {
-      call.finalTranscript = transcript;
+    const departingStream = Boolean(streamSid && (streamSid === call.closingStreamSid || streamSid === call.previousHandoffStream));
+    const flaggedClose = (call.handoffBridging || call.handoffKeepAlive || call.handoffStreamIntent)
+      && (!streamSid || !call.closingStreamSid || streamSid === call.closingStreamSid);
+    if (!call.callerCompleted && (departingStream || flaggedClose)) {
+      const prior = call.handoffTranscript || [];
+      const alreadyHeld = transcript.length > 0 && prior.length >= transcript.length && transcript.every((turn, index) => {
+        const held = prior[prior.length - transcript.length + index];
+        return held?.role === turn.role && held?.text === turn.text;
+      });
+      if (transcript.length && !alreadyHeld) call.handoffTranscript = [...prior, ...transcript];
+      call.finalTranscript = call.handoffTranscript || transcript;
       call.streamClosed = true;
       call.gptLiveSessionId = session.metadata?.gpt_live_session_id || null;
-      note("handoff.stream_closed", { callSid });
+      if (streamSid) call.previousHandoffStream = streamSid;
+      call.closingStreamSid = null;
+      call.handoffBridging = false;
+      call.handoffKeepAlive = false;
+      call.handoffStreamIntent = null;
+      note("handoff.stream_closed", { callSid, streamSid });
       return;
     }
     if (call.direction === "inbound") {
@@ -844,6 +858,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (call.streamClosed) void finishCall(call, call.finalTranscript || [], call.gptLiveSessionId || null);
     },
     getTranscript: () => voiceChannel.getConversationSession?.(active?.callSid)?.metadata?.transcript || [],
+    getStreamSid: () => voiceChannel.getConversationSession?.(active?.callSid)?.metadata?.streamSid || null,
     telephony: {
       async dial(params) {
         const call = await phone().calls.create(params);
@@ -980,12 +995,21 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const session = voiceChannel.getConversationSession?.(active.callSid);
       const prior = session?.metadata?.transcript;
       if (Array.isArray(prior) && prior.length) {
-        active.handoffTranscript = [...(active.handoffTranscript || []), ...prior];
+        const held = active.handoffTranscript || [];
+        const alreadyHeld = held.length >= prior.length && prior.every((turn, index) => {
+          const saved = held[held.length - prior.length + index];
+          return saved?.role === turn.role && saved?.text === turn.text;
+        });
+        if (!alreadyHeld) active.handoffTranscript = [...held, ...prior];
+      }
+      if (active.closingStreamSid) active.previousHandoffStream = active.closingStreamSid;
+      if (active.previousHandoffStream) {
+        active.closingStreamSid = null;
+        active.handoffBridging = false;
+        active.handoffKeepAlive = false;
+        active.handoffStreamIntent = null;
       }
       active.handoffReturn = true;
-      active.handoffBridging = false;
-      active.handoffKeepAlive = false;
-      active.handoffStreamIntent = null;
       return;
     }
     const trialResponse = (!active || active.finished || active.threeWay) ? threeWayTrial?.inbound(req) : null;

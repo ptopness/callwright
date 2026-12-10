@@ -343,3 +343,77 @@ test("a caller media-session failure during ringing holds the caller instead of 
   assert.match(held?.twiml || "", /handoff\/caller-hold/);
   assert.match(provider.getLiveTranscript(callSid).transcript.map(({ text }) => text).join(" "), /Dana/);
 });
+
+test("the redirected stream's close keeps the caller on the line and holds their transcript", async (t) => {
+  const { VoiceChannel } = await import("twilio-agent-connect");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-stream-restore-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  process.env.CALLWRIGHT_RESULTS_DIR = dir;
+  process.env.OPENAI_API_KEY = "test-openai-placeholder";
+  const { createGptLiveProvider } = await import("../src/provider.mjs");
+  const secret = "test-auth-placeholder";
+  const publicDomain = "voice.example.test";
+  const primary = "+12025550113";
+  const target = "+12025550111";
+  const caller = "+12025550198";
+  const callSid = "CA" + "b".repeat(32);
+  const ownerSid = "CA" + "c".repeat(32);
+  t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
+    accountSid: "AC" + "a".repeat(32), authToken: secret, apiKey: "SK" + "b".repeat(32),
+    apiSecret: "test-api-placeholder", phoneNumber: primary, phoneNumbers: [primary],
+    voicePublicDomain: publicDomain,
+  }));
+  let closeStream;
+  let channel;
+  let releaseUpdate;
+  const dials = [];
+  const session = {
+    callSid,
+    metadata: { streamSid: "MZold", transcript: [{ role: "user", text: "Dana is calling about the invoice." }] },
+  };
+  t.mock.method(VoiceChannel.prototype, "onCallEnded", function (fn) { channel = this; closeStream = fn; });
+  t.mock.method(VoiceChannel.prototype, "getConversationSession", () => session);
+  t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({
+    calls: Object.assign((id) => ({
+      async update() { await new Promise((resolve) => { releaseUpdate = resolve; }); return id; },
+    }), {
+      async create(options) { dials.push(options); return { sid: ownerSid }; },
+    }),
+  }));
+  const provider = await createGptLiveProvider({
+    models: { live: "gpt-live-1", delegate: "gpt-5.6-terra", voice: "marin" },
+    port: 0, principalName: "Alex", handoffTarget: target,
+    twilio: { authToken: secret, publicDomain, callerIdOptions: [primary] },
+  }, { log() {} });
+  t.after(() => provider.fastify.close());
+  await provider.start();
+  t.mock.method(channel.provider, "modelSend", (_id, event) => {
+    if (String(event?.content || "").includes("Connecting you")) throw new Error("session gone");
+  });
+  t.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ output_text: "{}" }) }));
+  function post(url, params) {
+    return provider.fastify.inject({
+      method: "POST", url, payload: new URLSearchParams(params).toString(),
+      headers: { host: publicDomain, "x-forwarded-proto": "https", "content-type": "application/x-www-form-urlencoded",
+        "x-twilio-signature": twilio.getExpectedTwilioSignature(secret, "https://" + publicDomain + url, params) },
+    });
+  }
+  assert.match((await post("/twiml", { CallSid: callSid, From: caller, To: primary })).body, /<Connect>/);
+  await channel.provider.dispatchModelEvent(callSid, session, { type: "session.started" });
+  await provider.handoff.connect({ callId: callSid, destination: target, key: "stream-restore" });
+  await closeStream(session);
+  assert.equal(provider.getOutcome(callSid).ready, false);
+  assert.match(provider.getLiveTranscript(callSid).transcript.map(({ text }) => text).join(" "), /invoice/);
+  session.metadata = { streamSid: "MZnew", transcript: [] };
+  await closeStream(session);
+  assert.equal(provider.getOutcome(callSid).ready, false);
+  const attempt = new URL(dials[0].statusCallback).searchParams.get("attempt");
+  await post(`/handoff/caller-status?attempt=${encodeURIComponent(attempt)}`, { CallSid: callSid, CallStatus: "completed" });
+  for (let i = 0; i < 20 && !provider.getOutcome(callSid).ready; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  releaseUpdate?.();
+  const saved = provider.getOutcome(callSid);
+  assert.equal(saved.ready, true);
+  assert.match(saved.record.transcript.map(({ text }) => text).join(" "), /invoice/);
+});
