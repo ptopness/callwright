@@ -661,6 +661,6 @@ test("inbound prompt asks the realtime voice to connect, and stays a message-tak
   assert.match(on, /Do not run through a checklist/);
   assert.doesNotMatch(on, /I can't put you through/);
   const off = inboundInstructions("Phil");
-  assert.match(off, /I can't put you through, but I can\s+take a message/);
+  assert.match(off, /Follow any per-call handoff instructions/);
   assert.doesNotMatch(off, /Connecting you to Phil now/);
 });

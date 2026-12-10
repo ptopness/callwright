@@ -100,6 +100,8 @@ test("tools match Callwright names; SMS reading is off by default", async () => 
     "get_call_outcome", "get_live_transcript", "get_setup_status", "list_callback_handoffs",
     "list_inbound_messages", "list_recent_calls", "place_call", "watch_call",
   ]);
+  const handoff = await client.callTool({ name: "connect_inbound_call", arguments: { call_id: "CAfake", target_number: "+12025550111" } });
+  assert.equal(parse(handoff).status, "disabled");
   const withSms = await connect({ smsReadEnabled: true });
   assert.ok((await withSms.client.listTools()).tools.some((t) => t.name === "get_recent_sms"));
 });

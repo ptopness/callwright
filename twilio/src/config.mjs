@@ -84,9 +84,16 @@ export const config = {
   smsReplyWindowHours: smsReplyWindowHours(env.CALLWRIGHT_SMS_REPLY_WINDOW_HOURS),
   // Push inbound texts and finished calls to CALLWRIGHT_WEBHOOK_URL (signed with CALLWRIGHT_WEBHOOK_SECRET). Off when unset.
   webhook: parseWebhookConfig(env),
-  // Mobile that accepts a warm handoff (press 1). Empty disables the feature.
-  // CALLWRIGHT_OWNER_NUMBER is accepted as an alias for an older setting name.
-  handoffNumber: normalizeE164(env.CALLWRIGHT_HANDOFF_NUMBER || env.CALLWRIGHT_OWNER_NUMBER || "") || "",
+  // Owner mobile for a warm handoff. The live app's secret is
+  // CALLWRIGHT_HANDOFF_TARGET. CALLWRIGHT_HANDOFF_NUMBER and
+  // CALLWRIGHT_OWNER_NUMBER are aliases. Empty disables the feature.
+  handoffTarget: (env.CALLWRIGHT_HANDOFF_TARGET || env.CALLWRIGHT_HANDOFF_NUMBER || env.CALLWRIGHT_OWNER_NUMBER || "").trim(),
+  handoffNumber: normalizeE164(env.CALLWRIGHT_HANDOFF_TARGET || env.CALLWRIGHT_HANDOFF_NUMBER || env.CALLWRIGHT_OWNER_NUMBER || "") || "",
+  handoffScreenFirst: env.CALLWRIGHT_HANDOFF_SCREEN_FIRST === "1",
+  handoffWebhook: parseWebhookConfig({
+    CALLWRIGHT_WEBHOOK_URL: env.CALLWRIGHT_HANDOFF_WEBHOOK_URL,
+    CALLWRIGHT_WEBHOOK_SECRET: env.CALLWRIGHT_WEBHOOK_SECRET,
+  }),
 };
 
 export const REQUIRED_ENV = [

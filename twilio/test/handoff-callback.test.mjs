@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import os from "node:os";
+import path from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import twilio from "twilio";
+import { createCallbackHandoff, createHandoffRuleStore, registerHandoffRoutes } from "../src/handoff-callback.mjs";
+
+const target = "+12025550111";
+const caller = "+12025550112";
+const primary = "+12025550113";
+const tollFree = "+18665550114";
+const callId = (n) => "CA" + String(n).padStart(32, "0");
+const inbound = (n, from = caller, called = tollFree) => ({ callId: callId(n), caller: from, called });
+
+function setup(options = {}) {
+  let saved = [];
+  const finished = [];
+  const controller = createCallbackHandoff({
+    target, served: [primary, tollFree], rules: { read: () => saved, write: (next) => { saved = next; } },
+    onFinished: (call, result) => finished.push(result), ...options,
+  });
+  return { controller, finished };
+}
+
+test("a pre-saved caller gets the same bridge and completion only once", () => {
+  const { controller, finished } = setup();
+  const call = inbound(1);
+  controller.arm({ caller, destination: target });
+  const state = controller.begin(call);
+  assert.equal(controller.begin(call), state);
+  assert.equal(controller.connect({ callId: call.callId, destination: primary }).status, "target_not_configured");
+  assert.equal(controller.connect({ callId: call.callId, destination: target }).phase, "ringing");
+  assert.match(controller.voiceResponse(state), /answerOnBridge="true"/);
+  assert.match(controller.voiceResponse(state), /\+12025550111/);
+  assert.match(controller.screen(state.token), /Press one to accept/);
+  assert.doesNotMatch(controller.accept(state.token, "1"), /Hangup/);
+  assert.equal(controller.done(state.token, callId(99), "completed"), null);
+  assert.match(controller.done(state.token, call.callId, "completed", true, 25), /Hangup/);
+  controller.done(state.token, call.callId, "completed", true, 25);
+  assert.equal(finished.length, 1);
+  assert.equal(finished[0].outcome, "bridged");
+  assert.equal(finished[0].duration_seconds, 25);
+});
+
+test("unmatched calls and unaccepted destination legs go to message handling", async () => {
+  const { controller, finished } = setup();
+  assert.equal(await controller.begin(inbound(2)), null);
+  assert.equal(controller.connect({ callId: callId(2), destination: target }).status, "call_not_ready");
+
+  controller.arm({ caller, destination: target });
+  const state = await controller.begin(inbound(3, caller, primary));
+  assert.match(controller.accept(state.token, "2"), /Hangup/);
+  // An answered destination, including voicemail, is insufficient without key 1.
+  assert.match(controller.done(state.token, callId(3), "completed"), /\/twiml\?handoff_fallback=1/);
+  assert.equal(controller.missed(callId(3)).outcome, "target_declined");
+  assert.equal(finished.length, 0);
+  assert.equal((await controller.begin(inbound(4))).source, "saved_rule");
+});
+
+test("saved rules survive reopening the store and are consumed by one accepted bridge", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-handoff-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "rules.json");
+  const first = setup({ rules: createHandoffRuleStore(file) }).controller;
+  assert.equal(first.arm({ caller, destination: target }).status, "armed");
+  const second = setup({ rules: createHandoffRuleStore(file) }).controller;
+  assert.equal(second.begin(inbound(10, "+12025550119")), null);
+  const state = await second.begin(inbound(11));
+  assert.equal(second.begin(inbound(12)), null);
+  second.accept(state.token, "1");
+  second.done(state.token, state.call.callId, "completed", true);
+  assert.equal(second.begin(inbound(13)), null);
+  assert.equal(first.arm({ caller: target, destination: target }).status, "invalid_caller");
+  assert.equal(setup({ target: primary }).controller.enabled, false);
+});
+
+test("handoff callbacks and inbound verification require Twilio signatures", async () => {
+  let handler;
+  const secret = "unit-test-only";
+  const domain = "voice.example.test";
+  const { controller } = setup();
+  const authenticate = registerHandoffRoutes({ post(_route, fn) { handler = fn; } }, controller, { authToken: secret, publicDomain: domain });
+  const url = "/handoff/invalid/done";
+  const body = { CallSid: callId(1), DialCallStatus: "completed" };
+  const req = { url, body, headers: {}, params: { token: "invalid", step: "done" } };
+  const reply = { code(status) { this.status = status; return this; }, type() { return this; }, send(body) { return body; } };
+  await handler(req, reply);
+  assert.equal(reply.status, 403);
+  req.headers["x-twilio-signature"] = twilio.getExpectedTwilioSignature(secret, "https://" + domain + url, body);
+  assert.equal(authenticate(req), true);
+  await handler(req, reply);
+  assert.equal(reply.status, 404);
+  assert.equal(authenticate({ ...req, body: { ...body, DialCallStatus: "busy" } }), false);
+});
+
+test("a grouped rule matches either number and pressing one consumes the whole group across restarts", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-handoff-group-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = createHandoffRuleStore(path.join(dir, "rules.json"));
+  const alternate = "+12025550120";
+  const { controller } = setup({ rules: store });
+  const rule = controller.arm({ callers: [alternate, caller, alternate], destination: target, label: "Kia service", evidence: "Matched from your voicemail." });
+  assert.equal(rule.status, "armed");
+  assert.deepEqual(controller.list().rules[0].caller_numbers, [caller, alternate]);
+  assert.equal(controller.arm({ caller, destination: target }).status, "caller_already_armed");
+  const attempt = await controller.begin(inbound(20, alternate));
+  assert.match(controller.screen(attempt.token), /Kia service.*Matched from your voicemail/);
+  assert.equal(controller.begin(inbound(21, caller)), null);
+  controller.accept(attempt.token, "1");
+  const restarted = setup({ rules: store }).controller;
+  assert.deepEqual(restarted.list().rules, []);
+  assert.equal(restarted.begin(inbound(22, caller)), null);
+});
+
+test("an answered call reuses the bridge, does not ring again on duplicate, and reports after message-taking resumes", async () => {
+  const redirects = [];
+  const outcomes = [];
+  const { controller } = setup({
+    redirect: async (attempt) => { redirects.push(attempt); return "redirected"; },
+    onResult: (result) => outcomes.push(result),
+  });
+  assert.equal(controller.begin(inbound(30)), null);
+  assert.equal(controller.connect({ callId: callId(30), destination: target }).status, "call_not_ready");
+  controller.ready(callId(30));
+  const request = { callId: callId(30), destination: target, key: "routine-30" };
+  const pending = controller.connect(request);
+  assert.equal(controller.connect(request).status, "duplicate");
+  const result = await pending;
+  assert.equal(result.phase, "answered");
+  assert.equal(redirects.length, 1);
+  assert.match(controller.bridge(result.attempt_id, callId(30)), /One moment while I try to connect you/);
+  assert.equal(controller.bridge(result.attempt_id, callId(99)), null);
+  assert.match(controller.done(result.attempt_id, callId(30), "no-answer", false), /handoff_fallback=1/);
+  assert.equal(outcomes.length, 0);
+  assert.equal(controller.ready(callId(30)), true);
+  assert.equal(outcomes[0].outcome, "target_no_answer");
+  assert.equal(outcomes[0].resumed_message_taking, true);
+  assert.equal(controller.connect(request).attempt_status, "target_no_answer");
+  assert.equal(controller.connect({ ...request, key: "different-key" }).status, "duplicate");
+});
+
+test("a definite failed redirect permits a new key while an uncertain redirect prevents a second ring", async () => {
+  const responses = ["retryable", "unconfirmed"];
+  let redirects = 0;
+  const outcomes = [];
+  const { controller } = setup({
+    redirect: () => { redirects++; return responses.shift(); },
+    onResult: (result) => outcomes.push(result),
+  });
+  controller.begin(inbound(40));
+  controller.ready(callId(40));
+  const request = { callId: callId(40), destination: target, key: "first" };
+  assert.equal((await controller.connect(request)).retryable, true);
+  assert.equal(controller.connect(request).status, "duplicate");
+  assert.equal((await controller.connect({ ...request, key: "retry" })).status, "redirect_unconfirmed");
+  assert.equal(controller.connect({ ...request, key: "never" }).status, "duplicate");
+  assert.equal(redirects, 2);
+  controller.end(callId(40));
+  assert.equal(outcomes.at(-1).outcome, "caller_hung_up");
+  assert.equal(controller.connect({ ...request, key: "late" }).status, "call_ended_before_request");
+});
+
+test("screen-first mode lets saved rules ring before screening and does not ring twice after a miss", () => {
+  const { controller } = setup({ screenFirst: true });
+  assert.equal(controller.screenFirst, true);
+  assert.equal(controller.arm({ caller, destination: target }).status, "armed");
+  const unknown = inbound(42, "+12025550199");
+  assert.equal(controller.begin(unknown), null);
+  assert.equal(controller.connect({ callId: unknown.callId, destination: target }).status, "caller_request_required");
+
+  const known = inbound(43);
+  const saved = controller.begin(known);
+  assert.equal(saved.source, "saved_rule");
+  assert.equal(saved.phase, "ringing");
+  assert.equal(controller.connect({ callId: known.callId, destination: target }).attempt_id, saved.token);
+  assert.match(controller.done(saved.token, known.callId, "no-answer", false), /handoff_fallback=1/);
+  assert.equal(controller.ready(known.callId), true);
+  assert.equal(controller.connectScreened(known.callId, { name: "Cathy", reason: "an appointment" }).status, "duplicate");
+  assert.equal(controller.list().rules.length, 1);
+});

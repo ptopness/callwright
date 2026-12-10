@@ -249,15 +249,22 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.C
     const plan = callGoalPlan(job, lang);
     const composed = core.composeCall(JSON.parse(JSON.stringify(job)), { lang, scheduling: plan.scheduling });
     const lines = core.buildReadback(job, composed, { testTo, agentId: "GPT-Live (instructions sent per call)" });
+    const navigate = job.scenario_details?.phone_menu_mode === "navigate";
+    const inspect = navigate || job.scenario_details?.phone_menu_mode === "inspect";
     const short = mode !== "original";
     const spoken = CALL_LANGUAGES[speak];
     const listenOnly = (testTo || job.target.phone_number) === KEYPAD_TEST_NUMBER && Boolean(phoneKeypadRoute(job)?.prompt);
     return lines
+      .filter((line) => !inspect || !/^(Preferred:|Windows:|Personal data sent)/.test(line))
+      .map((line) => navigate && job.scenario_details.phone_menu_sequence
+        ? line.split(job.scenario_details.phone_menu_sequence).join("the approved sequence") : line)
       .map((l) => {
         if (l.startsWith("Retry:")) return "Retry:       none (this provider doesn't redial; place the call again if needed)";
         // The shared phrase file previews the long disclosure; show what this agent actually says.
         if (l.startsWith("Opens with:")) {
           if (listenOnly) return "Opens with:  silent listening for the approved test prompt";
+          if (navigate) return "Opens with:  silent listening for recorded information; end on any live transfer.";
+          if (inspect) return "Opens with:  silent listening. If a person answers, disclose AI, say sorry to bother you, and hang up.";
           if (spoken) return `Opens with:  "${spoken.disclosureGreeting}" followed by this ask in ${spoken.name}: ${composed.vars.opening_ask}`;
           if (short) return `Opens with:  "Hi! I'm an AI assistant — ${composed.vars.opening_ask}"`;
         }
@@ -267,7 +274,7 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.C
       .concat(plan.legacy && job.must_confirm?.length ? [`Must confirm: ${job.must_confirm.join("; ")}`] : [])
       .concat(spoken && !listenOnly ? [`Language:    ${spoken.name} (spoken) — experimental`] : [])
       .concat(businessNow(job.target) ? [`Their time:  ${businessNow(job.target).text} (${businessNow(job.target).tz})`] : [])
-      .concat(listenOnly ? [] : [
+      .concat(listenOnly || inspect ? [] : [
         short
           ? `Disclosure:  "I'm an AI assistant" up front, question last; enforced if someone talks over it`
           : "Disclosure:  original prompt wording; enforced if someone talks over it",
@@ -277,6 +284,8 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.C
 }
 
 function keypadReadback(job, listenOnly) {
+  if (job.scenario_details?.phone_menu_mode === "navigate") return "follow the recorded options for the request, entering any approved sequence only when prompted";
+  if (job.scenario_details?.phone_menu_mode === "inspect") return "choose at most one announced key based on the request, capture the next announcement, then hang up";
   const route = phoneKeypadRoute(job);
   if (route?.option) return `press the key announced for "${route.option}" once`;
   if (route?.prompt) {
@@ -300,6 +309,19 @@ export function validate(job, { lang = "en" } = {}) {
   const plan = withRepoCwd(() => callGoalPlan({ ...job, request: { ...request, ...parsed.data } }, lang));
   const errors = validateGoalPlan(plan, request);
   const route = phoneKeypadRoute(job);
+  const mode = job.scenario_details?.phone_menu_mode;
+  if (mode !== undefined && (!["inspect", "navigate"].includes(mode) || route)) {
+    errors.push("/scenario_details/phone_menu_mode must be inspect or navigate and cannot be combined with an exact keypad route.");
+  }
+  const sequence = job.scenario_details?.phone_menu_sequence;
+  const type = job.scenario_details?.phone_menu_sequence_type;
+  const validSequence = type === "phone_number" ? /^\d{7,15}#?$/ : /^\d{2,12}$/;
+  if (sequence !== undefined && (mode !== "navigate" || typeof sequence !== "string" || !validSequence.test(sequence))) {
+    errors.push("/scenario_details/phone_menu_sequence must be an approved ID of 2–12 digits or, for phone_number, 7–15 digits with an optional trailing #. It requires navigate mode.");
+  }
+  if (type !== undefined && (type !== "phone_number" || sequence === undefined || mode !== "navigate")) {
+    errors.push("/scenario_details/phone_menu_sequence_type may be phone_number when the user authorizes a specific phone number in navigate mode.");
+  }
   if (route?.option !== undefined && !validPhoneMenuOption(route.option)) {
     errors.push("/scenario_details/phone_menu_option must be an exact menu option label of up to 80 characters using letters, numbers and single spaces.");
   }
