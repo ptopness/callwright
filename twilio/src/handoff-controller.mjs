@@ -87,9 +87,11 @@ export function createHandoffController({
     return `wss://${publicDomain}/handoff/owner-media/${attemptId}`;
   }
 
-  function sendOwnerMark(name) {
+  function sendOwnerMark(name, generation) {
     if (!ownerSocket || ownerSocket.readyState !== 1 || !streamSid) return false;
-    const wireName = name === JOIN_MARK && state?.attemptId ? `${name}:${state.attemptId}` : name;
+    const wireName = name === JOIN_MARK && state?.attemptId
+      ? `${name}:${state.attemptId}${generation ? `:${generation}` : ""}`
+      : name;
     try {
       ownerSocket.send(JSON.stringify({ event: "mark", streamSid, mark: { name: wireName } }));
       return true;
@@ -326,7 +328,8 @@ export function createHandoffController({
         continue;
       }
       if (cmd.type === "send_mark") {
-        const sent = cmd.target === "owner" ? sendOwnerMark(cmd.name) : sendPlaybackMark(cmd.name) !== false;
+        const callerMark = cmd.generation ? `${cmd.name}#${cmd.generation}` : cmd.name;
+        const sent = cmd.target === "owner" ? sendOwnerMark(cmd.name, cmd.generation) : sendPlaybackMark(callerMark) !== false;
         if (!sent) log("handoff.mark_unavailable", { attemptId: state?.attemptId || null });
         continue;
       }
@@ -502,7 +505,14 @@ export function createHandoffController({
     },
     onPlaybackAck(name) {
       if (!state || state.phase !== "introducing") return;
-      apply(step({ type: "playback_ack", name, source: "caller", now: Date.now() }).commands);
+      const versioned = /^(.+)#(\d+)$/.exec(String(name));
+      apply(step({
+        type: "playback_ack",
+        name: versioned ? versioned[1] : name,
+        generation: versioned ? Number(versioned[2]) : undefined,
+        source: "caller",
+        now: Date.now(),
+      }).commands);
     },
     onCallerSessionLost() {
       if (!state || !inProgress()) return;
@@ -652,9 +662,13 @@ export function createHandoffController({
           apply(step({ type: "owner_answered", now: Date.now() }).commands);
         } else if (msg.event === "mark" && msg.mark?.name) {
           let name = msg.mark.name;
-          if (state?.attemptId && name === `${JOIN_MARK}:${state.attemptId}`) name = JOIN_MARK;
-          else if (String(name).startsWith(`${JOIN_MARK}:`)) return;
-          apply(step({ type: "playback_ack", name, source: "owner", now: Date.now() }).commands);
+          let generation;
+          const versioned = state?.attemptId && new RegExp(`^${JOIN_MARK}:${state.attemptId}:(\\d+)$`).exec(String(name));
+          if (versioned) {
+            name = JOIN_MARK;
+            generation = Number(versioned[1]);
+          } else if (String(name).startsWith(`${JOIN_MARK}:`)) return;
+          apply(step({ type: "playback_ack", name, generation, source: "owner", now: Date.now() }).commands);
         } else if (msg.event === "dtmf") {
           apply(step({ type: "dtmf", digit: msg.dtmf?.digit, now: Date.now() }).commands);
         }

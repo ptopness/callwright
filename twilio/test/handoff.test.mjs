@@ -334,12 +334,12 @@ test("the controller dials and bridges without putting Say on the caller", async
   const heardAt = Date.now();
   controller.onOutputAudio("CCCC", heardAt, { speech: true });
   controller.tick(heardAt + 80, {});
-  assert.deepEqual(marks, [JOIN_MARK]);
+  assert.deepEqual(marks, [`${JOIN_MARK}#1`]);
   controller.onPlaybackAck(JOIN_MARK);
   await new Promise((resolve) => setImmediate(resolve));
   assert.notEqual(call.handoffBridging, true);
   socket.emit("message", Buffer.from(JSON.stringify({
-    event: "mark", streamSid: "MZ1", mark: { name: `${JOIN_MARK}:${controller.snapshot().attempt_id}` },
+    event: "mark", streamSid: "MZ1", mark: { name: `${JOIN_MARK}:${controller.snapshot().attempt_id}:1` },
   })));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(call.handoffBridging, true);
@@ -450,7 +450,7 @@ test("a failed conference redirect is not recorded as bridged and does not consu
   controller.tick(at + 50, {});
   controller.onPlaybackAck(JOIN_MARK);
   socket.emit("message", Buffer.from(JSON.stringify({
-    event: "mark", streamSid: "MZ1", mark: { name: `${JOIN_MARK}:${controller.snapshot().attempt_id}` },
+    event: "mark", streamSid: "MZ1", mark: { name: `${JOIN_MARK}:${controller.snapshot().attempt_id}:1` },
   })));
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
@@ -481,7 +481,7 @@ async function introduceBothSides(controller, call) {
   controller.tick(at + 50, {});
   controller.onPlaybackAck(JOIN_MARK);
   socket.emit("message", Buffer.from(JSON.stringify({
-    event: "mark", streamSid: "MZ1", mark: { name: `${JOIN_MARK}:${controller.snapshot().attempt_id}` },
+    event: "mark", streamSid: "MZ1", mark: { name: `${JOIN_MARK}:${controller.snapshot().attempt_id}:1` },
   })));
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
@@ -894,7 +894,7 @@ test("an in-flight on the line phrase is not the introduction", () => {
   const at = Date.now();
   controller.onOutputAudio(speech, at, { speech: true });
   controller.tick(at + 80, {});
-  assert.deepEqual(marks, [JOIN_MARK]);
+  assert.deepEqual(marks, [`${JOIN_MARK}#1`]);
 });
 
 test("a dial result that arrives after the bridge does not hang up the owner", async () => {
@@ -1150,6 +1150,38 @@ test("a dead caller session joins on press 1 without repeating the introduction"
   assert.match(joined[0].twiml, /the caller is on the line now/);
   assert.equal(joined.filter((cmd) => /the caller is on the line now/.test(cmd.twiml)).length, 2);
   assert.doesNotMatch(joined.map((cmd) => cmd.twiml).join("\n"), /caller-hold/);
+});
+
+test("introduction audio after a pause replaces the join marks", () => {
+  const events = [
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 100 },
+    { type: "briefing_line", now: 200 },
+    { type: "agent_audio", now: 300, source: "briefing" },
+    { type: "tick", now: 800, quietForMs: 0 },
+    { type: "playback_ack", name: BRIEFING_MARK, now: 900 },
+    { type: "dtmf", digit: "1", now: 1000 },
+    { type: "join_line", now: 1200 },
+    { type: "agent_audio", now: 1300 },
+    { type: "tick", now: 1800, quietForMs: 0 },
+  ];
+  const marked = drive(events);
+  assert.equal(marked.state.joinMarkGeneration, 1);
+  assert.equal(marked.state.markSent, true);
+  const resumed = reduceHandoff(marked.state, { type: "agent_audio", now: 1900 });
+  assert.equal(resumed.state.markSent, false);
+  assert.equal(resumed.state.callerJoinAck, false);
+  const staleWhileOpen = reduceHandoff(resumed.state, { type: "playback_ack", name: JOIN_MARK, generation: 1, source: "caller", now: 1950 });
+  assert.equal(staleWhileOpen.state.phase, "introducing");
+  const remarked = reduceHandoff(resumed.state, { type: "tick", now: 2400, quietForMs: 0 });
+  assert.equal(remarked.state.joinMarkGeneration, 2);
+  assert.equal(remarked.commands.some((cmd) => cmd.name === JOIN_MARK && cmd.generation === 2), true);
+  const oldCaller = reduceHandoff(remarked.state, { type: "playback_ack", name: JOIN_MARK, generation: 1, source: "caller", now: 2500 });
+  const oldOwner = reduceHandoff(oldCaller.state, { type: "playback_ack", name: JOIN_MARK, generation: 1, source: "owner", now: 2600 });
+  assert.equal(oldOwner.state.phase, "introducing");
+  const caller = reduceHandoff(remarked.state, { type: "playback_ack", name: JOIN_MARK, generation: 2, source: "caller", now: 2500 });
+  const both = reduceHandoff(caller.state, { type: "playback_ack", name: JOIN_MARK, generation: 2, source: "owner", now: 2600 });
+  assert.equal(both.state.phase, "bridging");
 });
 
 test("inbound prompt asks the realtime voice to connect, and stays a message-taker when handoff is off", () => {

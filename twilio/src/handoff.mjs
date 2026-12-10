@@ -260,6 +260,7 @@ export function initialHandoffState({
     joinAudioAt: null,
     markSent: false,
     markSentAt: null,
+    joinMarkGeneration: 0,
     callerJoinAck: false,
     ownerJoinAck: false,
     joinPlayed: false,
@@ -494,8 +495,16 @@ export function reduceHandoff(state, event) {
     }
     // Only audio for the introduction's own words. Earlier caller-session speech does not count.
     if (state.phase === "introducing") {
-      if (state.joinLineSeenAt != null && now >= state.joinLineSeenAt) next.joinAudioAt = now;
-      else next.joinAudioPendingAt = now;
+      if (state.joinLineSeenAt != null && now >= state.joinLineSeenAt) {
+        next.joinAudioAt = now;
+        // Marks queued during an earlier pause belong to audio that is no longer the end.
+        if (state.markSent && !state.joinPlayed) {
+          next.markSent = false;
+          next.markSentAt = null;
+          next.callerJoinAck = false;
+          next.ownerJoinAck = false;
+        }
+      } else next.joinAudioPendingAt = now;
     }
     return { state: next, commands: [] };
   }
@@ -505,6 +514,7 @@ export function reduceHandoff(state, event) {
       return finishBriefing(state, now);
     }
     if (state.phase !== "introducing" || !state.markSent || event.name !== JOIN_MARK) return { state, commands: [] };
+    if (event.generation != null && event.generation !== state.joinMarkGeneration) return { state, commands: [] };
     const fromOwner = event.source === "owner";
     const callerJoinAck = state.callerJoinAck || !fromOwner;
     const ownerJoinAck = state.ownerJoinAck || fromOwner;
@@ -574,11 +584,12 @@ export function reduceHandoff(state, event) {
       const sinceJoin = state.joinAudioAt == null ? Infinity : now - state.joinAudioAt;
       if (state.joinPlayed) return bridge(state, now);
       if (state.joinAudioAt && !state.markSent && sinceJoin >= timing.markQuietMs) {
+        const generation = (state.joinMarkGeneration || 0) + 1;
         return {
-          state: { ...state, markSent: true, markSentAt: now, callerJoinAck: false, ownerJoinAck: false },
+          state: { ...state, markSent: true, markSentAt: now, joinMarkGeneration: generation, callerJoinAck: false, ownerJoinAck: false },
           commands: [
-            { type: "send_mark", name: JOIN_MARK, target: "caller" },
-            { type: "send_mark", name: JOIN_MARK, target: "owner" },
+            { type: "send_mark", name: JOIN_MARK, target: "caller", generation },
+            { type: "send_mark", name: JOIN_MARK, target: "owner", generation },
           ],
         };
       }
