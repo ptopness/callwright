@@ -95,6 +95,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     modelSend: (callSid, content) => {
       liveProvider?.modelSend(callSid, { type: "session.commentary.append", delegation_id: null, content });
     },
+    modelInstruct: (callSid, content) => {
+      liveProvider?.modelSend(callSid, { type: "session.instructions.append", delegation_id: null, content });
+    },
+    openaiKey: config.openaiKey,
+    model: config.models?.live,
+    voice: config.models?.voice,
     sendPlaybackMark: (name) => {
       if (!active || !liveProvider) return false;
       const session = voiceChannel.getConversationSession?.(active.callSid);

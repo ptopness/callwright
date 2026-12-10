@@ -83,7 +83,9 @@ test("the Dec 9 lines are commentary while the realtime session is alive", () =>
     { type: "tick", now: 34500, quietForMs: 0 },
   ]);
   assert.equal(early.state.phase, "screening");
-  assert.equal(callerMuted(early.state), true);
+  assert.equal(early.state.privateBriefing, true);
+  assert.equal(callerMuted(early.state), false);
+  assert.equal(early.commands.some((cmd) => cmd.type === "private_briefing"), true);
   assert.equal(callerTwiml(early.commands).length, 0);
   const { state, commands } = drive([
     { type: "start", now: 0, alreadySpoken: false },
@@ -106,10 +108,9 @@ test("the Dec 9 lines are commentary while the realtime session is alive", () =>
   assert.match(said, new RegExp(connectingLine("Phil").replace(/[.]/g, "\\.")));
   assert.match(said, /Are you still there\?/);
   assert.match(said, /Thanks for hanging on\. Just a moment more\./);
-  assert.match(said, /The caller cannot hear this/);
-  assert.match(said, /who is holding and why/);
-  assert.match(said, /Press 1 to take it/);
+  assert.match(commands.map((cmd) => cmd.content || "").join("\n"), /Stay in conversation with the caller/);
   assert.match(said, /Both people can hear you now/);
+  assert.equal(commands.some((cmd) => cmd.type === "private_briefing"), true);
   assert.doesNotMatch(said, /John from Kia/);
   assert.equal(callerMuted(state), false);
   assert.equal(containsSay(callerTwiml(commands)[0] || ""), false);
@@ -261,6 +262,7 @@ test("the controller dials and bridges without putting Say on the caller", async
   const dials = [];
   const said = [];
   const marks = [];
+  const briefings = [];
   const telephony = {
     async dial(params) { dials.push(params); return "CAowner"; },
     async update(sid, twiml) { updates.push({ sid, twiml }); },
@@ -274,8 +276,14 @@ test("the controller dials and bridges without putting Say on the caller", async
     publicDomain: "voice.example.test",
     telephony,
     modelSend: (_sid, content) => said.push(content),
+    modelInstruct: (_sid, content) => said.push(content),
     sendPlaybackMark: (name) => { marks.push(name); return true; },
     getTranscript: () => [{ role: "user", text: "I'm John from Kia service. I'm calling about scheduling your EV9 recall appointment." }],
+    openBriefing: ({ instruction, onTranscript }) => {
+      briefings.push(instruction);
+      onTranscript?.(`John from Kia service is holding. ${PRESS_ONE}`);
+      return { close() {} };
+    },
     timing: { ...timing, markQuietMs: 50, introGiveUpMs: 60000, markAckTimeoutMs: 60000 },
     schedule: (fn) => fn(),
   });
@@ -298,10 +306,12 @@ test("the controller dials and bridges without putting Say on the caller", async
   controller.onOwnerSocket(view.attempt_id, socket);
   socket.emit("message", Buffer.from(JSON.stringify({ event: "start", start: { streamSid: "MZ1" } })));
   const briefing = said.join("\n");
-  assert.match(briefing, /The caller cannot hear this/);
-  assert.match(briefing, /Press 1 to take it/);
+  assert.match(briefing, /Stay in conversation with the caller/);
+  assert.match(briefings[0] || "", /The caller cannot hear this/);
+  assert.match(briefings[0] || "", /John from Kia service/);
+  assert.match(briefings[0] || "", /Press 1 to take it/);
   assert.equal(briefing.includes("Both people can hear you now"), false);
-  assert.equal(controller.mutesCaller(), true);
+  assert.equal(controller.mutesCaller(), false);
   controller.onAgentText(call, briefing);
   const briefAt = Date.now();
   controller.onOutputAudio("AAAA", briefAt, { speech: true });
@@ -388,6 +398,7 @@ test("a failed conference redirect is not recorded as bridged and does not consu
     },
     modelSend: () => {},
     sendPlaybackMark: () => true,
+    openBriefing: () => ({ close() {} }),
     timing: { ...timing, markQuietMs: 10, introGiveUpMs: 60000 },
   });
   controller.begin(call, { source: "callback_rule", ruleId: "rule-1", alreadySpoken: true });

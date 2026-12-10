@@ -19,7 +19,13 @@
 // After they press 1, one introduction is spoken to both sides, then the
 // assistant leaves.
 
-import { PRESS_ONE, briefingInstruction, fallbackIntroLine, introductionInstruction } from "./handoff-brief.mjs";
+import { fallbackIntroLine, introductionInstruction } from "./handoff-brief.mjs";
+
+function stayWithCaller(principalName) {
+  const who = principalName || "The person you asked for";
+  return `Stay in conversation with the caller. ${who} is being briefed on another line and cannot hear either of you. ` +
+    `Keep talking with the caller about what they called for. Do not mention the briefing or say that the caller cannot hear it.`;
+}
 
 export const HANDOFF_LINES = {
   stillThere: "Are you still there?",
@@ -129,9 +135,10 @@ export function suppressInboundIdle(phase) {
   return phase === "ringing" || phase === "screening" || phase === "introducing" || phase === "bridging";
 }
 
-// True only while the owner is hearing the private briefing. The caller must not.
+// The caller's session is muted only when the same voice is speaking the
+// briefing. A separate briefing session leaves the caller in conversation.
 export function callerMuted(state) {
-  return state?.phase === "screening" && !state.briefingHeard;
+  return state?.phase === "screening" && !state.briefingHeard && !state.privateBriefing;
 }
 
 // Commentary while the realtime session is on the call. Otherwise <Say> and a
@@ -312,10 +319,16 @@ export function reduceHandoff(state, event) {
   if (event.type === "owner_answered") {
     if (state.phase !== "ringing") return { state, commands: [] };
     const next = {
-      ...state, phase: "screening", screeningStartedAt: now, briefingHeard: false, acceptPending: false,
+      ...state, phase: "screening", screeningStartedAt: now, briefingHeard: false, acceptPending: false, privateBriefing: false,
     };
     if (state.realtimeAlive && !state.callerOffStream) {
-      return { state: next, commands: [{ type: "commentary", content: briefingInstruction(state.principalName, state.rule) }] };
+      return {
+        state: { ...next, privateBriefing: true },
+        commands: [
+          { type: "private_briefing" },
+          { type: "caller_instruction", content: stayWithCaller(state.principalName) },
+        ],
+      };
     }
     return { state: next, commands: [{ type: "owner_screen_fallback", fallback: true }] };
   }

@@ -10,7 +10,8 @@ import {
   handoffLineSpoken, handoffSnapshot, initialHandoffState, ownerScreenFallbackTwiml, ownerStreamTwiml, reduceHandoff,
   suppressInboundIdle,
 } from "./handoff.mjs";
-import { PRESS_ONE, briefingInstruction } from "./handoff-brief.mjs";
+import { PRESS_ONE, privateBriefingInstruction } from "./handoff-brief.mjs";
+import { openPrivateBriefing } from "./handoff-briefing-session.mjs";
 
 export const OWNER_STATUS_PATH = "/handoff/owner-status";
 
@@ -43,10 +44,15 @@ export function createHandoffController({
   rules = null,
   log = () => {},
   modelSend = () => {},
+  modelInstruct = () => {},
   telephony = null,
   schedule = (fn, ms) => setTimeout(fn, ms),
   sendPlaybackMark = () => false,
   getTranscript = () => [],
+  openBriefing = null,
+  openaiKey = "",
+  model = "",
+  voice = "marin",
   timing = {},
 } = {}) {
   const phone = telephony || (enabled && accountSid ? defaultTelephony({ accountSid, apiKey, apiSecret }) : null);
@@ -57,6 +63,7 @@ export function createHandoffController({
   let streamSid = null;
   let callRef = null;
   let bridgeToken = 0;
+  let briefingSession = null;
   const idempotency = new Map();
 
   function snapshot(now = Date.now()) {
@@ -79,7 +86,43 @@ export function createHandoffController({
     }
   }
 
+  function closeBriefing() {
+    briefingSession?.close();
+    briefingSession = null;
+  }
+
+  function playToOwner(payload) {
+    if (!ownerSocket || ownerSocket.readyState !== 1 || !streamSid || typeof payload !== "string") return;
+    try {
+      ownerSocket.send(JSON.stringify({ event: "media", streamSid, media: { payload } }));
+    } catch { /* the owner leg already hung up */ }
+  }
+
+  function startPrivateBriefing() {
+    closeBriefing();
+    const instruction = privateBriefingInstruction(principalName, callRef?.handoffRule || state?.rule, getTranscript() || []);
+    const open = openBriefing || ((handlers) => openPrivateBriefing({ apiKey: openaiKey, model, voice, ...handlers }));
+    briefingSession = open({
+      instruction,
+      onAudio: (delta) => {
+        playToOwner(delta);
+        if (state?.phase === "screening") step({ type: "agent_audio", now: Date.now() });
+      },
+      onTranscript: (text) => {
+        if (state?.phase === "screening" && String(text || "").toLowerCase().includes(PRESS_ONE.toLowerCase())) {
+          apply(step({ type: "briefing_line", now: Date.now() }).commands);
+        }
+      },
+      onFailure: () => {
+        if (state?.phase === "screening" && !state.briefingHeard) {
+          apply([{ type: "owner_screen_fallback", fallback: true }]);
+        }
+      },
+    });
+  }
+
   function sendAudio(payload) {
+    if (state?.privateBriefing && state.phase === "screening") return;
     if (!ownerSocket || ownerSocket.readyState !== 1 || !streamSid || typeof payload !== "string") return;
     if (state?.phase !== "screening" && state?.phase !== "introducing") return;
     try {
@@ -146,6 +189,14 @@ export function createHandoffController({
         });
         continue;
       }
+      if (cmd.type === "private_briefing") {
+        startPrivateBriefing();
+        continue;
+      }
+      if (cmd.type === "caller_instruction") {
+        try { modelInstruct(callRef?.callSid, cmd.content); } catch { /* the caller session keeps its previous instructions */ }
+        continue;
+      }
       if (cmd.type === "commentary") {
         if (!callRef || state?.realtimeAlive === false || state?.callerOffStream) continue;
         try {
@@ -184,6 +235,7 @@ export function createHandoffController({
     const result = reduceHandoff(state, event);
     state = result.state;
     if (before === "bridging" && state.phase !== "bridging") bridgeToken += 1;
+    if (state.briefingHeard || state.phase !== "screening") closeBriefing();
     return result;
   }
 
@@ -304,6 +356,7 @@ export function createHandoffController({
       apply(step({ type: "caller_left", now: Date.now() }).commands);
     },
     clear() {
+      closeBriefing();
       state = null;
       ownerSid = null;
       streamSid = null;
