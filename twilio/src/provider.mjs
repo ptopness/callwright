@@ -85,6 +85,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   let handoff = null;
   let reportedAttempt = null;
   const pendingBySid = new Map();
+  const timedOutSids = new Set();
   let realtime = {
     holding() { return false; }, tick() {}, snapshot() { return null; }, resumedAt() { return 0; },
     onAgentText() {}, onOutputAudio() {}, onCallerLeaving() {}, begin() { return null; }, attach() {},
@@ -126,6 +127,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
 
   const origDispatch = GPTLiveProvider.prototype.dispatchModelEvent;
   GPTLiveProvider.prototype.dispatchModelEvent = async function (conversationId, session, event) {
+    if (timedOutSids.has(conversationId)) {
+      voiceChannel.endCall(conversationId).catch(() => {});
+      return;
+    }
     const now = Date.now();
     const type = event?.type;
     const thisCall = active?.callSid === conversationId ? active : null;
@@ -468,7 +473,15 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const now = Date.now();
     if (now - active.startedMs >= INBOUND_MEDIA_TIMEOUT_MS && inboundWithoutMedia(active)) {
       const abandoned = active;
+      timedOutSids.add(abandoned.callSid);
+      abandoned.ended = true;
       handoff.end(abandoned.callSid);
+      try { realtime.onCallerLeaving(); } catch { /* no owner leg yet */ }
+      // Hang up before the slot is free, so a late media stream cannot start a second call.
+      try { void Promise.resolve(voiceChannel.endCall(abandoned.callSid)).catch(() => {}); }
+      catch { /* the media session was never created */ }
+      try { void Promise.resolve(voiceChannel.getTwilioClientInternal().calls(abandoned.callSid).update({ status: "completed" })).catch(() => {}); }
+      catch { /* the call never reached Twilio's client */ }
       active = null;
       resetCallState();
       log("[callwright] inbound.media_timeout", JSON.stringify({ callSid: abandoned.callSid }));
