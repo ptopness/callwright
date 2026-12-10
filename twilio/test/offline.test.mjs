@@ -219,6 +219,10 @@ test("business local time: inferred for +44, explicit zone wins, US never guesse
 test("inbound prompt: offer caller ID first, answer caller questions", () => {
   const p = inboundInstructions("Alex");
   assert.match(p, /Is the number you're calling from the best one to reach you/);
+  assert.match(p, /without saying\s+the digits/);
+  assert.match(callerIdInstruction("+12025550123"), /read the digits only if the caller explicitly asks/);
+  assert.match(p, /Skip the closing recap/);
+  assert.match(p, /Thanks\. I'll pass that along to Alex\. Goodbye\./);
   assert.match(p, /Answer the caller's questions/);
   assert.match(p, /BEFORE asking your next question/);
 });
@@ -282,7 +286,9 @@ test("inbound agent never claims the principal is or isn't available (owner test
   const i = inboundInstructions("Phil");
   assert.match(i, /You don't know where Phil is or whether Phil is available/);
   assert.match(i, /never say Phil is or isn't here, busy, or available/);
-  assert.match(i, /"I can't put you through, but I can\s+take a message"/);
+  assert.match(i, /Follow any per-call handoff instructions/);
+  assert.match(i, /Otherwise, offer to take a message/);
+  assert.doesNotMatch(i, /I can't put you through/);
 });
 
 test("UK accent line: only for +44 and only when CALLWRIGHT_LOCAL_ACCENT=1", async () => {

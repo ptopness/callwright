@@ -25,9 +25,12 @@ if (missing.length) {
 
 const logEvt = (evt, data) => console.log(`[callwright] ${evt}`, JSON.stringify(data));
 const webhook = createWebhookSender(config.webhook, { log: logEvt });
+const handoffWebhook = createWebhookSender(config.handoffWebhook, { log: logEvt });
 if (config.webhook.problem) console.log(`[callwright] webhooks OFF: ${config.webhook.problem}`);
 
 const provider = await createGptLiveProvider(config, {
+  onInboundMessage: handoffWebhook.enabled ? (event) => handoffWebhook.emit("call.inbound.message_taking", event) : null,
+  onHandoffResult: handoffWebhook.enabled ? (event) => { void handoffWebhook.emit("call.handoff.completed", event); } : null,
   onCallFinished: (record) => {
     const ev = callEvent(record, { outcome: (r) => toOutcome(r, { smsReadEnabled: config.smsReadEnabled }) });
     if (ev) void webhook.emit(...ev);
