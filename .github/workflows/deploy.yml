@@ -1,0 +1,60 @@
+# callwright-gptlive is deployed only from GitHub. Do not run flyctl deploy
+# from a laptop: that is how the live app drifted from main.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag, or SHA to deploy. Empty deploys this workflow's commit. Merge that branch to main afterward.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: callwright-gptlive-deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      # The SHA recorded before the tests, not a branch tip that moved while they ran.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.test.outputs.sha }}
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Deploy callwright-gptlive
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        # twilio/fly.toml is callwright-gptlive (gptlive_data, port 8080).
+        # The repo-root fly.toml is virtuphil and must not be used here.
+        run: |
+          flyctl deploy --remote-only --ha=false \
+            --config twilio/fly.toml \
+            --dockerfile twilio/Dockerfile \
+            --build-arg "GIT_SHA=${{ needs.test.outputs.sha }}" \
+            --image-label "git-${{ needs.test.outputs.sha }}" \
+            -a callwright-gptlive .
