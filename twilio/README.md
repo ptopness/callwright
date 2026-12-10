@@ -187,9 +187,15 @@ off. It does not stay on the bridged call. The name in the connecting line is
 
 Twilio's built-in `<Say>` voice is not used on this path. The one exception is a fallback when
 the realtime session is already dead, or when it never produces the join line: that fallback
-speaks the same sentence with `<Say>` and is marked in code as `fallback: true`. A normal
-handoff, including the Dec 9, 2026 case where those lines came out in Twilio's voice, does not
-hit it.
+speaks the same sentence with `<Say>` and is marked in code as `fallback: true`. If the owner's
+private briefing session fails, the owner hears a generic "A caller is holding. Press 1 to take
+it." Pressing 1 still joins the two legs. The caller stays in their own conversation unless that
+session has died too, in which case they are held until the owner decides. A normal handoff,
+including the Dec 9, 2026 case where those lines came out in Twilio's voice, does not hit it.
+
+Leaving the caller's media stream on purpose (the conference, or that hold) does not finish the
+record. The caller-leg update sets a signed status callback at `/handoff/caller-status`, and that
+callback finishes it when the caller hangs up. The number's voice webhook stays `POST /twiml`.
 
 The owner's phone is a second call leg. The caller's media stream stays up until the
 introduction has played. That is safe now that the account is not capped at three concurrent

@@ -19,7 +19,7 @@
 // After they press 1, one introduction is spoken to both sides, then the
 // assistant leaves.
 
-import { fallbackIntroLine, introductionInstruction } from "./handoff-brief.mjs";
+import { PRESS_ONE, fallbackIntroLine, introductionInstruction } from "./handoff-brief.mjs";
 
 function stayWithCaller(principalName) {
   const who = principalName || "The person you asked for";
@@ -146,7 +146,7 @@ export function suppressInboundIdle(phase) {
 // The caller's session is muted only when the same voice is speaking the
 // briefing. A separate briefing session leaves the caller in conversation.
 export function callerMuted(state) {
-  return state?.phase === "screening" && !state.briefingHeard && !state.privateBriefing;
+  return state?.phase === "screening" && !state.briefingHeard && !state.privateBriefing && !state.fallbackScreen;
 }
 
 // Commentary while the realtime session is on the call. Otherwise <Say> and a
@@ -217,6 +217,7 @@ export function initialHandoffState({
     briefingLine: "",
     introductionLine: "",
     briefingHeard: false,
+    fallbackScreen: false,
     briefingLineSeenAt: null,
     briefingAudioAt: null,
     briefingMarkSent: false,
@@ -338,11 +339,53 @@ export function reduceHandoff(state, event) {
         ],
       };
     }
-    return { state: next, commands: [{ type: "owner_screen_fallback", fallback: true }] };
+    // No realtime briefing, so there is no playback mark to wait for.
+    return { state: { ...next, fallbackScreen: true }, commands: [{ type: "owner_screen_fallback", fallback: true }] };
+  }
+
+  if (event.type === "screen_fallback") {
+    if (state.phase !== "screening" || state.briefingHeard || state.fallbackScreen) return { state, commands: [] };
+    let next = { ...state, fallbackScreen: true, privateBriefing: false, screeningStartedAt: now };
+    const commands = [{ type: "owner_screen_fallback", fallback: true }];
+    if (event.holdCaller) {
+      next = { ...next, realtimeAlive: false, callerOffStream: true };
+      if (state.holdUrl) {
+        commands.push({
+          type: "caller_twiml", fallback: true,
+          twiml: fallbackSayTwiml("Thanks for holding. Just a moment.", { holdUrl: state.holdUrl }),
+          line: "Thanks for holding. Just a moment.",
+        });
+      }
+    }
+    if (next.acceptPending) {
+      if (!next.realtimeAlive || next.callerOffStream) {
+        return bridge({ ...next, briefingHeard: true }, now, { sayLine: fallbackIntroLine(state.principalName) });
+      }
+      return beginIntroduction(next, now);
+    }
+    return { state: next, commands };
+  }
+
+  if (event.type === "caller_hold") {
+    if (state.callerOffStream || !state.holdUrl) {
+      return { state: { ...state, realtimeAlive: false, callerOffStream: true }, commands: [] };
+    }
+    return {
+      state: { ...state, realtimeAlive: false, callerOffStream: true },
+      commands: [{
+        type: "caller_twiml", fallback: true,
+        twiml: fallbackSayTwiml("Thanks for holding. Just a moment.", { holdUrl: state.holdUrl }),
+        line: "Thanks for holding. Just a moment.",
+      }],
+    };
   }
 
   if (event.type === "dtmf") {
     if (event.digit !== "1" || state.phase !== "screening") return { state, commands: [] };
+    // The Gather fallback has no briefing audio and no playback mark. Press 1 joins now.
+    if (state.fallbackScreen) {
+      return bridge({ ...state, briefingHeard: true }, now, { sayLine: fallbackIntroLine(state.principalName) });
+    }
     // Press 1 during the private briefing: remember it, and introduce both sides
     // only after that briefing has finished, so the caller never hears it.
     if (!state.briefingHeard) return { state: { ...state, acceptPending: true }, commands: [] };

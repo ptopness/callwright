@@ -451,6 +451,78 @@ test("returning to the caller restarts the idle clock", () => {
   assert.equal(handoffIdleAnchor(60000, 50000), 60000);
 });
 
+test("fallback screening joins on press 1 without waiting for a playback mark", () => {
+  const held = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 1000 },
+    { type: "dtmf", digit: "1", now: 2000 },
+    { type: "tick", now: 30000, quietForMs: 0 },
+  ], { realtimeAlive: false, holdUrl: "https://voice.example.test/handoff/caller-hold" });
+  assert.equal(held.state.fallbackScreen, true);
+  assert.equal(held.state.phase, "bridging");
+  assert.equal(held.commands.some((cmd) => cmd.type === "owner_screen_fallback"), true);
+  const bridged = held.commands.filter((cmd) => cmd.bridge);
+  assert.equal(bridged.length, 2);
+  assert.match(bridged[0].twiml, /Conference/);
+  assert.match(bridged[0].twiml, /Phil, the caller is on the line now/);
+  assert.doesNotMatch(bridged[0].twiml, /PRIVATE/);
+
+  const failed = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 1000 },
+    { type: "screen_fallback", now: 1500, holdCaller: false },
+    { type: "dtmf", digit: "1", now: 2000 },
+  ], { holdUrl: "https://voice.example.test/handoff/caller-hold" });
+  assert.equal(failed.state.phase, "bridging");
+  assert.equal(callerMuted(failed.state), false);
+});
+
+test("a failed owner briefing offers press 1 and joins on that digit", async () => {
+  const updates = [];
+  const controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    publicDomain: "voice.example.test",
+    telephony: {
+      async dial() { return "CAowner"; },
+      async update(sid, twiml) { updates.push({ sid, twiml }); },
+      async hangup() {},
+    },
+    modelSend: () => {},
+    modelInstruct: () => {},
+    openBriefing: ({ onFailure }) => {
+      onFailure();
+      return { close() {} };
+    },
+    timing,
+  });
+  const call = { callSid: "CAcaller", direction: "inbound", handoffRule: { label: "Kia", evidence: "PRIVATE-NOTE" } };
+  controller.begin(call, { source: "callback_rule", ruleId: "rule-1", alreadySpoken: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  const socket = new EventEmitter();
+  socket.readyState = 1;
+  socket.close = () => {};
+  socket.send = () => {};
+  controller.onOwnerSocket(controller.snapshot().attempt_id, socket);
+  socket.emit("message", Buffer.from(JSON.stringify({ event: "start", start: { streamSid: "MZ1" } })));
+  const owner = updates.filter((update) => update.sid === "CAowner").map((update) => update.twiml).join("\n");
+  assert.match(owner, /A caller is holding/);
+  assert.match(owner, /Press 1 to take it/);
+  assert.doesNotMatch(owner, /PRIVATE-NOTE/);
+  assert.equal(updates.some((update) => update.sid === "CAcaller"), false);
+  assert.equal(controller.snapshot().phase, "screening");
+  assert.equal(controller.mutesCaller(), false);
+  const joined = controller.acceptFromGather();
+  assert.match(joined, /<Conference /);
+  assert.match(joined, /Phil, the caller is on the line now/);
+  assert.doesNotMatch(joined, /PRIVATE-NOTE/);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(controller.snapshot().phase, "answered");
+});
+
 test("a dead realtime session asks the owner to press 1", () => {
   const { commands } = drive([
     { type: "start", now: 0, alreadySpoken: true },

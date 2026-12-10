@@ -104,7 +104,7 @@ export function createHandoffController({
     closeBriefing();
     const instruction = privateBriefingInstruction(principalName, callRef?.handoffRule || state?.rule, getTranscript() || []);
     const open = openBriefing || ((handlers) => openPrivateBriefing({ apiKey: openaiKey, model, voice, ...handlers }));
-    briefingSession = open({
+    const session = open({
       instruction,
       onAudio: (delta) => {
         playToOwner(delta);
@@ -116,11 +116,19 @@ export function createHandoffController({
         }
       },
       onFailure: () => {
-        if (state?.phase === "screening" && !state.briefingHeard) {
-          apply([{ type: "owner_screen_fallback", fallback: true }]);
-        }
+        if (!state || state.phase !== "screening" || state.briefingHeard || state.fallbackScreen) return;
+        const session = briefingSession;
+        briefingSession = null;
+        const holdCaller = state.realtimeAlive === false || state.callerOffStream;
+        apply(step({ type: "screen_fallback", holdCaller, now: Date.now() }).commands);
+        try { session?.close(); } catch { /* already closed */ }
       },
     });
+    if (!state || state.fallbackScreen || state.phase !== "screening") {
+      try { session?.close(); } catch { /* the briefing already failed */ }
+      return;
+    }
+    briefingSession = session;
   }
 
   function sendAudio(payload) {
@@ -216,7 +224,8 @@ export function createHandoffController({
         continue;
       }
       if (cmd.type === "caller_instruction") {
-        try { modelInstruct(callRef?.callSid, cmd.content); } catch { /* the caller session keeps its previous instructions */ }
+        try { modelInstruct(callRef?.callSid, cmd.content); }
+        catch { holdCallerAfterSessionLoss(); }
         continue;
       }
       if (cmd.type === "commentary") {
@@ -227,9 +236,15 @@ export function createHandoffController({
         } catch {
           state = reduceHandoff(state, { type: "realtime_dead", now: Date.now() }).state;
           log("handoff.realtime_failed", { attemptId: state?.attemptId || null });
-          // A private line is never read to the caller. Owner screening uses its own fallback.
+          // A private line is never read to the caller. Screening switches to the owner's press-1 prompt.
+          if (state?.phase === "screening" && !state.briefingHeard && !state.fallbackScreen) {
+            apply(step({ type: "screen_fallback", holdCaller: true, now: Date.now() }).commands);
+            continue;
+          }
           if (cmd.line && cmd.audience !== "owner") {
-            void applyTelephony({ type: "caller_twiml", fallback: true, twiml: fallbackSayTwiml(cmd.line, { holdUrl }) });
+            void applyTelephony({ type: "caller_twiml", fallback: true, twiml: fallbackSayTwiml(cmd.line, { holdUrl }) }).then((ok) => {
+              if (ok && state) step({ type: "caller_off_stream", now: Date.now() });
+            });
           }
         }
         continue;
@@ -252,6 +267,17 @@ export function createHandoffController({
     }
     if (bridge.length) void commitBridge(bridge);
     snapshot();
+  }
+
+  function holdCallerAfterSessionLoss() {
+    if (!state || state.callerOffStream) return;
+    state = reduceHandoff(state, { type: "realtime_dead", now: Date.now() }).state;
+    if (state.phase !== "screening" || state.briefingHeard) return;
+    if (!state.fallbackScreen && !briefingSession) {
+      apply(step({ type: "screen_fallback", holdCaller: true, now: Date.now() }).commands);
+      return;
+    }
+    apply(step({ type: "caller_hold", now: Date.now() }).commands);
   }
 
   function step(event) {
@@ -304,6 +330,7 @@ export function createHandoffController({
     if (state?.callSid === call.callSid && state.phase !== "idle") return snapshot() || { status: "in_progress" };
     const attemptId = randomUUID();
     callRef = call;
+    resumedAtMs = 0;
     ownerSid = null;
     streamSid = null;
     state = initialHandoffState({
@@ -380,12 +407,36 @@ export function createHandoffController({
       const since = Math.max(lastAgentAudioAt || 0, lastCallerAt || 0, state.startedAt || now);
       apply(step({ type: "tick", now, quietForMs: now - since }).commands);
     },
+    acceptFromGather() {
+      if (!state || state.phase !== "screening" || !state.fallbackScreen) return null;
+      const result = step({ type: "dtmf", digit: "1", now: Date.now() });
+      const owner = result.commands.find((cmd) => cmd.type === "owner_twiml");
+      const caller = result.commands.find((cmd) => cmd.type === "caller_twiml");
+      if (callRef) {
+        callRef.handoffStreamIntent = "bridge";
+        callRef.handoffBridging = true;
+      }
+      if (caller) {
+        void applyTelephony(caller).then(async (ok) => {
+          if (!state || state.phase !== "bridging") return;
+          if (!ok) {
+            if (ownerSid && phone) { try { await phone.hangup(ownerSid); } catch { /* already gone */ } }
+            apply(step({ type: "bridge_failed", now: Date.now() }).commands);
+            return;
+          }
+          if (callRef) callRef.handoffBridging = true;
+          apply(step({ type: "bridge_ok", now: Date.now() }).commands);
+        });
+      }
+      return owner?.twiml || null;
+    },
     onCallerLeaving() {
       if (!state || !inProgress()) return;
       apply(step({ type: "caller_left", now: Date.now() }).commands);
     },
     clear() {
       closeBriefing();
+      resumedAtMs = 0;
       state = null;
       ownerSid = null;
       streamSid = null;
@@ -453,7 +504,11 @@ export function createHandoffController({
         const url = `https://${publicDomain}/handoff/owner-digit?attempt=${encodeURIComponent(attemptId)}`;
         const signature = req.headers["x-twilio-signature"];
         const valid = typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params);
-        if (!valid) return reply.code(403).type("text/plain").send("Forbidden");
+        if (!valid || !attemptId || attemptId !== state?.attemptId) return reply.code(403).type("text/plain").send("Forbidden");
+        if (String(params.Digits || "") === "1" && state?.fallbackScreen) {
+          const twiml = this.acceptFromGather();
+          if (twiml) return reply.type("text/xml").send(twiml);
+        }
         if (String(params.Digits || "") === "1") apply(step({ type: "dtmf", digit: "1", now: Date.now() }).commands);
         return reply.type("text/xml").send(`<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="30"/></Response>`);
       });

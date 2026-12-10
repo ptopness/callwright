@@ -404,11 +404,20 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (!active?.callSid || active.ended || active.handoffBridging) return;
     const now = Date.now();
     handoff.tick(now, { lastAgentAudioAt: probe.lastAgentAudioAt, lastCallerAt: probe.lastUserAt });
-    if (handoff.resumedAt() && (!active.checkInAt || active.checkInAt < handoff.resumedAt())) {
-      active.checkInAt = null;
-      active.silentGoodbyeSent = false;
+    const resumedAt = handoff.resumedAt();
+    // The private briefing does not move the caller's speech clocks. Start the
+    // idle window at the resume, or this same tick can hang up a quiet caller.
+    if (resumedAt) {
+      if (!probe.lastAgentAudioAt || probe.lastAgentAudioAt < resumedAt) probe.lastAgentAudioAt = resumedAt;
+      if (!probe.lastUserAt || probe.lastUserAt < resumedAt) probe.lastUserAt = resumedAt;
+      hangup.onAgentAudio(resumedAt);
+      if (hangup.state().goodbyeAt && hangup.state().goodbyeAt < resumedAt) hangup.onUserText("still here with you", resumedAt);
+      if (!active.checkInAt || active.checkInAt < resumedAt) {
+        active.checkInAt = null;
+        active.silentGoodbyeSent = false;
+      }
     }
-    const lastAgentSpeechAt = handoffIdleAnchor(probe.lastAgentAudioAt, handoff.resumedAt());
+    const lastAgentSpeechAt = handoffIdleAnchor(probe.lastAgentAudioAt, resumedAt);
     if (active.handoffBridging || active.handoffKeepAlive) return;
     if (active.listenOnly) {
       if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
