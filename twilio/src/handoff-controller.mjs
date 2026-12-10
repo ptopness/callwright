@@ -1,0 +1,287 @@
+// Applies handoff decisions to Twilio. Caller-facing speech is realtime
+// commentary. A caller TwiML update that contains <Say> is sent only when the
+// command is marked fallback: the realtime session is dead, or the join line
+// never played.
+import websocket from "@fastify/websocket";
+import twilio from "twilio";
+import { randomUUID } from "node:crypto";
+import {
+  containsSay, fallbackSayTwiml, handoffLineSpoken, handoffSnapshot, initialHandoffState,
+  ownerStreamTwiml, reduceHandoff, suppressInboundIdle,
+} from "./handoff.mjs";
+
+export const OWNER_STATUS_PATH = "/handoff/owner-status";
+
+function defaultTelephony({ accountSid, apiKey, apiSecret }) {
+  const client = twilio(apiKey, apiSecret, { accountSid });
+  return {
+    async dial(params) {
+      const call = await client.calls.create(params);
+      return call.sid;
+    },
+    async update(sid, twiml) {
+      await client.calls(sid).update({ twiml });
+    },
+    async hangup(sid) {
+      await client.calls(sid).update({ status: "completed" });
+    },
+  };
+}
+
+export function createHandoffController({
+  enabled = false,
+  principalName = "",
+  ownerNumber = "",
+  fromNumber = "",
+  publicDomain = "",
+  authToken = "",
+  accountSid = "",
+  apiKey = "",
+  apiSecret = "",
+  rules = null,
+  log = () => {},
+  modelSend = () => {},
+  telephony = null,
+  schedule = (fn, ms) => setTimeout(fn, ms),
+  timing = {},
+} = {}) {
+  const phone = telephony || (enabled && accountSid ? defaultTelephony({ accountSid, apiKey, apiSecret }) : null);
+  let state = null;
+  let ownerSid = null;
+  let ownerSocket = null;
+  let streamSid = null;
+  let callRef = null;
+  const idempotency = new Map();
+
+  function snapshot(now = Date.now()) {
+    const view = handoffSnapshot(state, now);
+    if (callRef && view) callRef.handoffSnapshot = view;
+    return view;
+  }
+
+  function mediaUrl(attemptId) {
+    return `wss://${publicDomain}/handoff/owner-media/${attemptId}`;
+  }
+
+  function sendAudio(payload) {
+    if (!ownerSocket || ownerSocket.readyState !== 1 || !streamSid || typeof payload !== "string") return;
+    if (state?.phase !== "screening" && state?.phase !== "introducing") return;
+    try {
+      ownerSocket.send(JSON.stringify({ event: "media", streamSid, media: { payload } }));
+    } catch { /* the owner leg already hung up */ }
+  }
+
+  async function applyTelephony(cmd) {
+    if (cmd.type === "hangup_owner") {
+      if (!ownerSid || !phone) return;
+      try { await phone.hangup(ownerSid); } catch { /* already gone */ }
+      return;
+    }
+    if (!phone) return;
+    if ((cmd.type === "caller_twiml" || cmd.type === "owner_twiml") && containsSay(cmd.twiml) && !cmd.fallback) {
+      log("handoff.say_blocked", { attemptId: state?.attemptId || null });
+      return;
+    }
+    const sid = cmd.type === "owner_twiml" ? ownerSid : callRef?.callSid;
+    if (!sid) return;
+    if (cmd.type === "caller_twiml" && cmd.bridge && callRef) callRef.handoffBridging = true;
+    try {
+      await phone.update(sid, cmd.twiml);
+    } catch {
+      log("handoff.update_failed", { attemptId: state?.attemptId || null });
+    }
+  }
+
+  function apply(commands) {
+    for (const cmd of commands) {
+      if (cmd.type === "commentary") {
+        if (!callRef || state?.realtimeAlive === false) continue;
+        try {
+          modelSend(callRef.callSid, cmd.content);
+        } catch {
+          state = reduceHandoff(state, { type: "realtime_dead", now: Date.now() }).state;
+          log("handoff.realtime_failed", { attemptId: state?.attemptId || null });
+          if (cmd.line) void applyTelephony({ type: "caller_twiml", fallback: true, twiml: fallbackSayTwiml(cmd.line), line: cmd.line });
+        }
+        continue;
+      }
+      if (cmd.type === "consume_rule") {
+        try { rules?.consume(cmd.ruleId); } catch { /* the bridge still stands */ }
+        continue;
+      }
+      void applyTelephony(cmd);
+    }
+    snapshot();
+  }
+
+  function step(event) {
+    if (!state) return { commands: [] };
+    const result = reduceHandoff(state, event);
+    state = result.state;
+    return result;
+  }
+
+  function inProgress() {
+    return state && !["idle", "bridged", "resumed", "failed"].includes(state.phase);
+  }
+
+  async function dial(attemptId) {
+    if (!phone || !ownerNumber || !fromNumber) {
+      if (state?.attemptId === attemptId) apply(step({ type: "dial_failed", now: Date.now() }).commands);
+      return;
+    }
+    try {
+      const sid = await phone.dial({
+        to: ownerNumber,
+        from: fromNumber,
+        twiml: ownerStreamTwiml({ streamUrl: mediaUrl(attemptId), attemptId }),
+        timeout: 40,
+        statusCallback: `https://${publicDomain}${OWNER_STATUS_PATH}`,
+        statusCallbackMethod: "POST",
+        statusCallbackEvent: ["answered", "completed"],
+      });
+      if (state?.attemptId !== attemptId) {
+        try { await phone.hangup(sid); } catch { /* attempt already over */ }
+        return;
+      }
+      ownerSid = sid;
+      log("handoff.owner_dialed", { attemptId });
+    } catch {
+      log("handoff.owner_dial_failed", { attemptId });
+      if (state?.attemptId === attemptId && state.phase === "ringing") {
+        apply(step({ type: "dial_failed", now: Date.now() }).commands);
+      }
+    }
+  }
+
+  function begin(call, { source, alreadySpoken = false, ruleId = null, idempotencyKey = null } = {}) {
+    if (!enabled) return { status: "disabled" };
+    if (!call?.callSid) return { status: "not_in_progress" };
+    if (state?.callSid === call.callSid && state.phase !== "idle") return snapshot() || { status: "in_progress" };
+    const attemptId = randomUUID();
+    callRef = call;
+    ownerSid = null;
+    streamSid = null;
+    state = initialHandoffState({
+      attemptId, callSid: call.callSid, principalName, source, ruleId, realtimeAlive: true, timing,
+    });
+    apply(step({ type: "start", now: Date.now(), alreadySpoken }).commands);
+    if (idempotencyKey) idempotency.set(idempotencyKey, attemptId);
+    void dial(attemptId);
+    return snapshot();
+  }
+
+  return {
+    enabled: Boolean(enabled),
+    holding() {
+      return suppressInboundIdle(state?.phase);
+    },
+    snapshot,
+    begin,
+    requestConnect({ call, callId, idempotencyKey } = {}) {
+      if (!enabled) return { status: "disabled" };
+      if (idempotencyKey && idempotency.has(idempotencyKey)) {
+        const attemptId = idempotency.get(idempotencyKey);
+        if (state?.attemptId === attemptId) return snapshot() || { status: "in_progress", attempt_id: attemptId };
+      }
+      const live = call || callRef;
+      if (!live || live.callSid !== callId || live.direction !== "inbound" || live.ended || live.finished) {
+        return { status: "not_in_progress" };
+      }
+      return begin(live, { source: "screened_caller", alreadySpoken: false, idempotencyKey });
+    },
+    onInboundStarted(call) {
+      callRef = call;
+      if (!enabled || !rules) return;
+      const rule = rules.match(call.callerId);
+      if (!rule) return;
+      call.handoffRule = { id: rule.id };
+      schedule(() => {
+        if (call.ended || call.finished) return;
+        if (state?.callSid === call.callSid && state.phase !== "idle") return;
+        begin(call, { source: "callback_rule", ruleId: rule.id, alreadySpoken: false });
+      }, 1500);
+    },
+    onAgentText(call, text) {
+      if (!enabled || call?.direction !== "inbound") return;
+      callRef = call;
+      if (state?.callSid === call.callSid && inProgress()) return;
+      if (!handoffLineSpoken(text, principalName)) return;
+      begin(call, { source: "screened_caller", alreadySpoken: true });
+    },
+    onOutputAudio(delta, now, { speech = false } = {}) {
+      if (!state) return;
+      if (speech) step({ type: "agent_audio", now });
+      if (typeof delta === "string") sendAudio(delta);
+    },
+    tick(now, { lastAgentAudioAt = null, lastCallerAt = null } = {}) {
+      if (!state || !inProgress()) return;
+      const since = Math.max(lastAgentAudioAt || 0, lastCallerAt || 0, state.startedAt || now);
+      apply(step({ type: "tick", now, quietForMs: now - since }).commands);
+    },
+    onCallerLeaving() {
+      if (!state || !inProgress()) return;
+      apply(step({ type: "caller_left", now: Date.now() }).commands);
+    },
+    clear() {
+      state = null;
+      ownerSid = null;
+      streamSid = null;
+      ownerSocket = null;
+      callRef = null;
+    },
+    onOwnerStatus(params = {}) {
+      if (!state || !inProgress()) return;
+      const status = String(params.CallStatus || params.callStatus || "");
+      if (params.CallSid && ownerSid && params.CallSid !== ownerSid) return;
+      if (params.CallSid && !ownerSid) ownerSid = params.CallSid;
+      const now = Date.now();
+      if (status === "answered" || status === "in-progress") {
+        apply(step({ type: "owner_answered", now }).commands);
+        return;
+      }
+      if (/^(completed|busy|no-answer|failed|canceled)$/.test(status)) {
+        apply(step({ type: "owner_ended", status, now }).commands);
+      }
+    },
+    onOwnerSocket(attemptId, socket) {
+      if (!state || attemptId !== state.attemptId || !inProgress()) {
+        try { socket.close(); } catch { /* ignore */ }
+        return;
+      }
+      ownerSocket = socket;
+      socket.on("message", (data) => {
+        let msg;
+        try { msg = JSON.parse(data.toString()); } catch { return; }
+        if (msg.event === "start") {
+          streamSid = msg.start?.streamSid || msg.streamSid || streamSid;
+          apply(step({ type: "owner_answered", now: Date.now() }).commands);
+        } else if (msg.event === "dtmf") {
+          apply(step({ type: "dtmf", digit: msg.dtmf?.digit, now: Date.now() }).commands);
+        }
+      });
+      socket.on("close", () => {
+        if (ownerSocket === socket) ownerSocket = null;
+      });
+    },
+    statusRequestValid(signature, params) {
+      const url = `https://${publicDomain}${OWNER_STATUS_PATH}`;
+      return typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params || {});
+    },
+    async attach(fastify) {
+      if (!fastify.hasDecorator("websocketServer")) await fastify.register(websocket);
+      fastify.get("/handoff/owner-media/:attemptId", { websocket: true }, (socket, req) => {
+        this.onOwnerSocket(req.params.attemptId, socket);
+      });
+      fastify.post(OWNER_STATUS_PATH, async (req, reply) => {
+        const params = req.body && typeof req.body === "object" ? req.body : {};
+        if (!this.statusRequestValid(req.headers["x-twilio-signature"], params)) {
+          log("handoff.status_rejected", {});
+          return reply.code(403).type("text/plain").send("Forbidden");
+        }
+        this.onOwnerStatus(params);
+        return reply.code(204).send();
+      });
+    },
+  };
+}

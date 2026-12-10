@@ -12,12 +12,14 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import { readback, validate } from "./brief.mjs";
 import { checkDial, dialPolicy } from "./guard.mjs";
-import { listCalls, listSms, listCallbacksFor, listTextsFor, maskNumber, extractCode } from "./store.mjs";
+import { listCalls, listSms, listCallbacksFor, listTextsFor, maskNumber, extractCode, sameNumber, RESULTS_DIR } from "./store.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import { resolveCallerId } from "./caller-id.mjs";
 import { queuedKeypadTones } from "./phone-menu.mjs";
 import { formatStoredGoal, goalRequestFields } from "./goals.mjs";
 import { SMS_PROGRAM_NAME, SMS_REPLY_WINDOW_HOURS_DEFAULT, outboundSmsStatus, planCallNotify, sendOutboundSms } from "./outbound-sms.mjs";
+import path from "node:path";
+import { createHandoffRules } from "./handoff-rules.mjs";
 
 const PKG = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
 const TRANSCRIPT_UI = "ui://callwright/live-transcript.html";
@@ -119,6 +121,7 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     transcript: r.transcript,
     keypad_tones_queued: queuedKeypadTones(r.events),
     keypad_playback_marks: (r.events ?? []).filter(({ evt }) => evt === "phone_menu.playback_mark").map(({ afterMs }) => afterMs),
+    ...(r.handoff ? { handoff: r.handoff } : {}),
   };
 }
 
@@ -193,10 +196,88 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           same_number_cooldown_min: p.cooldownMin,
         },
         sms_read_enabled: config.smsReadEnabled,
+        callback_handoff: {
+          enabled: Boolean(config.handoffNumber),
+          screen_first: Boolean(config.handoffNumber),
+          agent_webhook: Boolean(config.handoffNumber && config.webhook?.enabled),
+        },
         call_in_progress: provider.isBusy(),
         note: p.mode === "allowlist" && !p.allowed.length ? "Outbound calls are disabled: CALLWRIGHT_ALLOWED_NUMBERS is empty." : undefined,
       });
     },
+  );
+
+  const handoffRules = createHandoffRules({
+    file: path.join(RESULTS_DIR, "handoff-rules.json"),
+    ownerNumber: config.handoffNumber,
+  });
+
+  server.registerTool(
+    "connect_inbound_call",
+    {
+      title: "Connect the caller to the owner",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      description: "Connect a live inbound call to the configured owner phone after matching the caller to the owner's instruction. Reuse the same idempotency key if retrying the request.",
+      inputSchema: {
+        call_id: z.string(),
+        target_number: z.string(),
+        idempotency_key: z.string().min(1).max(100).optional(),
+        label: z.string().max(100).optional(),
+      },
+    },
+    async ({ call_id, target_number, idempotency_key }) => {
+      if (!config.handoffNumber) return text({ status: "disabled" });
+      if (!sameNumber(target_number, config.handoffNumber)) return text({ status: "target_not_configured" });
+      if (!provider.requestHandoff) return text({ status: "not_in_progress" });
+      return text(provider.requestHandoff({ callId: call_id, idempotencyKey: idempotency_key }));
+    },
+  );
+
+  server.registerTool(
+    "arm_callback_handoff",
+    {
+      title: "Ring the owner when a number calls",
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      description: "On explicit user instruction, ring the configured owner phone when a call comes from any exact number in the rule. One accepted bridge consumes the entire rule.",
+      inputSchema: {
+        caller_number: z.string().optional(),
+        caller_numbers: z.array(z.string()).min(1).max(20).optional(),
+        target_number: z.string(),
+        label: z.string().max(100).optional(),
+        evidence: z.string().max(140).optional(),
+        expires_in_hours: z.number().int().min(1).max(168).optional(),
+      },
+    },
+    async ({ caller_number, caller_numbers, target_number, label, evidence, expires_in_hours }) => text(handoffRules.arm({
+      callerNumber: caller_number,
+      callerNumbers: caller_numbers,
+      targetNumber: target_number,
+      label,
+      evidence,
+      expiresInHours: expires_in_hours,
+    })),
+  );
+
+  server.registerTool(
+    "list_callback_handoffs",
+    {
+      title: "List callback handoff rules",
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      description: "List the saved callback handoff rules that have not expired.",
+      inputSchema: {},
+    },
+    async () => text({ rules: handoffRules.list() }),
+  );
+
+  server.registerTool(
+    "cancel_callback_handoff",
+    {
+      title: "Cancel a callback handoff rule",
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+      description: "Cancel a saved callback handoff using its rule ID.",
+      inputSchema: { rule_id: z.string().uuid() },
+    },
+    async ({ rule_id }) => text(handoffRules.cancel(rule_id)),
   );
 
   server.registerTool(

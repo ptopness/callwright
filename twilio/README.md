@@ -15,7 +15,7 @@ are in [`docs/gpt-live-spike-findings.md`](../docs/gpt-live-spike-findings.md).
 | | |
 |---|---|
 | **Outbound calls** | Same job format and prompt as Callwright (`composeCall()` + `generic-prompt.md`). Waits for "hello", asks first, then a short AI disclosure. Dry-run read-back before dialing. |
-| **Inbound calls** | Answers your number, greets first, works through a goals checklist (who, why, specifics, callback, best time; configurable in `config.json` `inbound.goals`). Offers the real caller ID as the callback; never invents a number. Answers the caller's questions honestly. |
+| **Inbound calls** | Answers your number, greets first, works through a goals checklist (who, why, specifics, callback, best time; configurable in `config.json` `inbound.goals`). Offers the real caller ID as the callback; never invents a number. Answers the caller's questions honestly. When `CALLWRIGHT_HANDOFF_NUMBER` is set, a caller who asks for that person is connected with the realtime voice (see [Warm handoff](#warm-handoff)). |
 | **Callbacks** | When a business you called calls back (same number, within 14 days), the agent knows what the call was about and asks for what was left open. The answers attach to the original call's `get_call_outcome`. Your own call records only; no LLM or calendar involved. |
 | **Inbound texts** | Stores texts sent to your number (signature-verified). Empty TwiML reply. A text from a number you called (within the callback window) is linked to that call and shown on its `get_call_outcome` as `texts`. Texts also appear in `list_inbound_messages` (`channel: "sms"`). A whole-message STOP or START is recorded for outbound opt-out. |
 | **After each call** | Transcript plus structured analysis. Outbound gets the same fields as Retell's post-call analysis; inbound gets a message with caller, organization, reason, dates resolved to ISO, and urgency. |
@@ -85,6 +85,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
    | `CALLWRIGHT_ALLOWED_NUMBERS` | numbers always allowed (e.g. your own phone). With the default `allowlist` policy, the **only** numbers it may dial. |
    | `CALLWRIGHT_DIAL_POLICY` | optional. `confirm` lets it call any number in `CALLWRIGHT_DIAL_COUNTRIES` (default `+1`) once you confirm. |
    | `CALLWRIGHT_PRINCIPAL_NAME` | optional. Whose messages the inbound agent takes. |
+   | `CALLWRIGHT_HANDOFF_NUMBER` | optional. Owner's mobile, E.164. Enables the warm handoff. |
 
 3. Start the tunnel and the server:
    ```bash
@@ -130,6 +131,7 @@ steps use Fly, as a **separate app** from any Retell Callwright server you run.
    - optionally `CALLWRIGHT_ENABLE_SMS_READ=1`
    - outbound SMS: `CALLWRIGHT_SMS_ALLOWLIST`, `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`, and either `TWILIO_SMS_FROM` (toll-free E.164) or `TWILIO_MESSAGING_SERVICE_SID`. See [Outbound SMS](#outbound-sms).
    - a second number, such as a toll-free line: `TWILIO_EXTRA_NUMBERS`. Point its voice and SMS webhooks at the same URLs as the primary number. Set `TWILIO_CALL_FROM` to make it the default outbound caller ID.
+   - warm handoff: `CALLWRIGHT_HANDOFF_NUMBER`, the owner's mobile in E.164. No other new secret. Leave it unset to keep taking a message instead of connecting. `CALLWRIGHT_OWNER_NUMBER` is accepted as an alias.
 
    On Windows PowerShell 5.1, pipe from Git Bash instead: PowerShell adds a byte-order mark that
    Fly rejects.
@@ -166,6 +168,35 @@ through a tunnel or proxy is refused.
 
 All connected assistants share one call history, the one-call-at-a-time limit and the hourly dial
 cap. Each must still show you `place_call`'s dry run and get your yes before `confirm: true`.
+
+## Warm handoff
+
+When `CALLWRIGHT_HANDOFF_NUMBER` is the owner's mobile, an inbound caller who asks for them stays
+on the GPT-Live media stream. The realtime voice says it is connecting them, keeps them company
+while that phone rings, asks the owner to press 1, and — once they do — says "I have you on the
+line." Both legs then join a silent conference and the assistant drops off, so the two people
+talk without it. The assistant does not stay on the bridged call.
+
+Twilio's built-in `<Say>` voice is not used on this path. The one exception is a fallback when
+the realtime session is already dead, or when it never produces the join line: that fallback
+speaks the same sentence with `<Say>` and is marked in code as `fallback: true`. A normal
+handoff, including the Dec 9, 2026 case where those lines came out in Twilio's voice, does not
+hit it.
+
+The owner's phone is a second call leg. The caller's media stream stays up until the
+introduction has played. That is safe now that the account is not capped at three concurrent
+legs. The owner hears the realtime voice through a media stream on their leg (press 1 is DTMF
+on that stream). No hold music and no beep play when the conference starts.
+
+`connect_inbound_call` starts the same flow for the live inbound call. `target_number` must be
+`CALLWRIGHT_HANDOFF_NUMBER`. `arm_callback_handoff` rings that phone when one of the saved
+numbers calls; one accepted bridge consumes the whole rule. `get_setup_status` reports
+`callback_handoff.enabled`, `screen_first` (press 1), and `agent_webhook` (true when handoff
+and `CALLWRIGHT_WEBHOOK_URL` are both set). The handoff block on `get_call_outcome` does not
+include the owner's number.
+
+Nothing else in the Fly app has to change. Set the one secret above, deploy from the repo root
+with the existing `twilio/fly.toml`, and leave the Twilio voice webhook on `POST /twiml`.
 
 ## Live transcript
 
@@ -242,6 +273,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_MAX_CALLS_PER_HOUR` | `10` | hourly cap |
 | `CALLWRIGHT_SAME_NUMBER_COOLDOWN_MIN` | `10` | minutes before redialing the same number |
 | `CALLWRIGHT_PRINCIPAL_NAME` | `config.json` `principal.name` | who the inbound agent takes messages for |
+| `CALLWRIGHT_HANDOFF_NUMBER` | off | owner's mobile, E.164. When set, a caller who asks for them is connected in the realtime voice. `CALLWRIGHT_OWNER_NUMBER` is an alias |
 | `CALLWRIGHT_TIMEZONE` | machine's zone | resolves "next Tuesday at 3" in messages; **set it on servers** (they usually run in UTC). Outbound calls use the business's own zone instead: `target.timezone` on `place_call`, inferred for +44, +353 and +64, so the agent knows their local time and (outside the US) says dates day-first |
 | `CALLWRIGHT_ENABLE_SMS_READ` | `0` | `1` exposes `get_recent_sms` and `wait_for_code` |
 | `CALLWRIGHT_ENABLE_OUTBOUND_SMS` | off | `1` exposes `send_sms` and sends "text me when done" through Twilio |

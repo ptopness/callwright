@@ -95,9 +95,41 @@ test("place_call records which assistant placed it", async () => {
 test("tools match Callwright names; SMS reading is off by default", async () => {
   const { client } = await connect();
   const names = (await client.listTools()).tools.map((t) => t.name).sort();
-  assert.deepEqual(names, ["get_call_outcome", "get_live_transcript", "get_setup_status", "list_inbound_messages", "list_recent_calls", "place_call", "watch_call"]);
+  assert.deepEqual(names, [
+    "arm_callback_handoff", "cancel_callback_handoff", "connect_inbound_call",
+    "get_call_outcome", "get_live_transcript", "get_setup_status", "list_callback_handoffs",
+    "list_inbound_messages", "list_recent_calls", "place_call", "watch_call",
+  ]);
   const withSms = await connect({ smsReadEnabled: true });
   assert.ok((await withSms.client.listTools()).tools.some((t) => t.name === "get_recent_sms"));
+});
+
+test("connect_inbound_call only dials the configured owner number", async () => {
+  const provider = fakeProvider();
+  provider.requestHandoff = (args) => ({ status: "in_progress", call_id: args.callId });
+  const twilio = callerIdConfig(numberEnv);
+  async function clientFor(handoffNumber) {
+    const server = buildMcpServer({
+      provider, config: { principalName: "Phil", handoffNumber, timezone: "America/New_York", smsReadEnabled: false, twilio },
+    });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "t", version: "0" });
+    await Promise.all([server.connect(a), client.connect(b)]);
+    return client;
+  }
+  const off = parse(await (await clientFor("")).callTool({
+    name: "connect_inbound_call", arguments: { call_id: "CA1", target_number: "+15550001111" },
+  }));
+  assert.equal(off.status, "disabled");
+  const wrong = parse(await (await clientFor("+15550001111")).callTool({
+    name: "connect_inbound_call", arguments: { call_id: "CA1", target_number: "+15555550100" },
+  }));
+  assert.equal(wrong.status, "target_not_configured");
+  const ok = parse(await (await clientFor("+15550001111")).callTool({
+    name: "connect_inbound_call", arguments: { call_id: "CA1", target_number: "+1 (555) 000-1111", idempotency_key: "retry-1" },
+  }));
+  assert.equal(ok.status, "in_progress");
+  assert.equal(ok.call_id, "CA1");
 });
 
 test("watch_call serves the inline card and speaker-labeled transcript without timestamps", async () => {

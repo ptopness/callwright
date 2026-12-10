@@ -140,6 +140,7 @@ export function inboundCallEvent(r) {
     message: r.inbound_message?.message || null,
     analysis_note: r.inbound_message?.note || r.analysis?.error || undefined,
     transcript: r.transcript || [],
+    ...(r.handoff ? { handoff: r.handoff } : {}),
   };
 }
 

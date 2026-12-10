@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
 import { REPO_ROOT } from "./brief.mjs";
-import { SMS_REPLY_WINDOW_HOURS_DEFAULT, parseSmsAllowlist } from "./sms-allowlist.mjs";
+import { SMS_REPLY_WINDOW_HOURS_DEFAULT, normalizeE164, parseSmsAllowlist } from "./sms-allowlist.mjs";
 import { callerIdConfig } from "./caller-id.mjs";
 import { parseMcpTokens } from "./tokens.mjs";
 import { parseWebhookConfig } from "./webhook.mjs";
@@ -84,6 +84,9 @@ export const config = {
   smsReplyWindowHours: smsReplyWindowHours(env.CALLWRIGHT_SMS_REPLY_WINDOW_HOURS),
   // Push inbound texts and finished calls to CALLWRIGHT_WEBHOOK_URL (signed with CALLWRIGHT_WEBHOOK_SECRET). Off when unset.
   webhook: parseWebhookConfig(env),
+  // Mobile that accepts a warm handoff (press 1). Empty disables the feature.
+  // CALLWRIGHT_OWNER_NUMBER is accepted as an alias for an older setting name.
+  handoffNumber: normalizeE164(env.CALLWRIGHT_HANDOFF_NUMBER || env.CALLWRIGHT_OWNER_NUMBER || "") || "",
 };
 
 export const REQUIRED_ENV = [

@@ -9,6 +9,7 @@
 // no-op here (GPT-Live has no server-side agent; config is sent per session).
 //
 // One active Callwright call at a time.
+import path from "node:path";
 import {
   TAC, TACConfig, TACServer, VoiceChannel, GPTLiveProviderConfig, GPTLiveProvider,
   TWILIO_AUDIO_FORMAT_FOR_GPT_LIVE, defineTool,
@@ -39,6 +40,8 @@ import {
 import { classifyAmd, voicemailInstruction, menuInstruction } from "./amd.mjs";
 import { KEYPAD_TEST_NUMBER, findMenuDigit, findPromptDigit, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
+import { createHandoffController } from "./handoff-controller.mjs";
+import { createHandoffRules } from "./handoff-rules.mjs";
 
 const HANGUP_DELAY_MS = Number(process.env.CALLWRIGHT_HANGUP_DELAY_MS || 2500);
 // 3 s: on test calls the callee hung up ~3 s after the last "bye"; 5 s was too slow.
@@ -73,6 +76,26 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   let active = null;
   let liveProvider = null;   // the GPTLiveProvider instance (captured from its dispatcher)
   const pendingBySid = new Map();
+  const handoffRules = createHandoffRules({
+    file: path.join(RESULTS_DIR, "handoff-rules.json"),
+    ownerNumber: config.handoffNumber,
+  });
+  const handoff = createHandoffController({
+    enabled: Boolean(config.handoffNumber),
+    principalName: config.principalName,
+    ownerNumber: config.handoffNumber,
+    fromNumber: config.twilio?.callFrom || config.twilio?.phoneNumber || "",
+    publicDomain: config.twilio?.publicDomain || "",
+    authToken: config.twilio?.authToken || "",
+    accountSid: config.twilio?.accountSid || "",
+    apiKey: config.twilio?.apiKey || "",
+    apiSecret: config.twilio?.apiSecret || "",
+    rules: handoffRules,
+    log: (evt, data) => note(evt, data),
+    modelSend: (callSid, content) => {
+      liveProvider?.modelSend(callSid, { type: "session.commentary.append", delegation_id: null, content });
+    },
+  });
   function note(evt, data = {}) {
     const e = { t: new Date().toISOString(), evt, ...data };
     if (active) active.events.push(e);
@@ -102,6 +125,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     } else if (type === "session.output_transcript.delta") {
       if (typeof event.delta === "string") {
         if (active) active.agentText = (active.agentText || "") + event.delta;
+        if (active?.direction === "inbound") handoff.onAgentText(active, active.agentText);
         if (active?.voicemailAt) active.voicemailAgentChars = (active.voicemailAgentChars || 0) + event.delta.length;
         if (active?.possibleMachineAt) {
           active.machineAgentChars = (active.machineAgentChars || 0) + event.delta.length;
@@ -119,6 +143,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         note("model.function_call", { name: inner.item.name, status: inner.item.status });
       }
     } else if (type === "session.output_audio.delta") {
+      if (active?.callSid === conversationId) handoff.onOutputAudio(event.delta, now, { speech: isSpeech(event.delta) });
       probe.audioDeltas += 1;
       if (active?.recorder && active.callSid === conversationId) active.recorder.add(event.delta, now);
       if (active?.audioTalk && active.callSid === conversationId) active.audioTalk.agentChunk(event.delta, now);
@@ -158,6 +183,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         this.modelSend(conversationId, { type: "session.instructions.append", delegation_id: null, content: callbackContextInstruction(active.callback, config.principalName) });
         note("inbound.callback_context_sent", { relatedCallId: active.callback.callId, openItems: active.callback.openItems.length });
       }
+      handoff.onInboundStarted(active);
       const greet = active.callback ? callbackGreetingInstruction(active.callback, config.principalName) : inboundGreetingInstruction(config.principalName);
       // Short pause first: on a red-team call the greeting reached Twilio ~2 s after answer
       // but the caller never heard it. If they speak during the pause, let the model answer them.
@@ -313,12 +339,16 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     tools: TOOLS,
     // Inbound default; outbound calls override per call with the composed brief.
     // No welcomeInstruction: it is channel-wide and outbound must wait for "hello".
-    defaultSessionConfig: sessionConfig(inboundInstructions(config.principalName, { goals: config.inboundGoals || undefined })),
+    defaultSessionConfig: sessionConfig(inboundInstructions(config.principalName, {
+      goals: config.inboundGoals || undefined,
+      handoff: Boolean(config.handoffNumber),
+    })),
   }));
 
   function endActive(reason, data = {}) {
     if (!active?.callSid || active.ended || active.ending) return;
     active.ending = true;
+    handoff.onCallerLeaving();
     note(reason, { callSid: active.callSid, ...data });
     voiceChannel.endCall(active.callSid).catch(() => {});
   }
@@ -330,8 +360,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     inboundCheckInMs: DEFAULT_LIMITS.inboundCheckInMs, inboundGoodbyeAfterMs: DEFAULT_LIMITS.inboundGoodbyeAfterMs,
   };
   setInterval(() => {
-    if (!active?.callSid || active.ended) return;
+    if (!active?.callSid || active.ended || active.handoffBridging) return;
     const now = Date.now();
+    handoff.tick(now, { lastAgentAudioAt: probe.lastAgentAudioAt, lastCallerAt: probe.lastUserAt });
+    if (active.handoffBridging) return;
     if (active.listenOnly) {
       if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
       if (active.keypadMarkAt && now - active.keypadMarkAt >= KEYPAD_TEST_READBACK_MS) return endActive("hangup.keypad_test_complete");
@@ -348,7 +380,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       possibleMachineAt: active.possibleMachineAt, machineAgentChars: active.machineAgentChars,
       agentSpokeAfterMachineAt: active.agentSpokeAfterMachineAt,
     }, LIMITS);
-    if (r) return endActive(r.reason, r.data);
+    // While Phil's phone rings, the realtime voice keeps the caller company.
+    // Don't apply the 20s idle hang-up or the generic check-in on top of that.
+    if (r && !(handoff.holding() && r.reason === "hangup.inbound_idle")) return endActive(r.reason, r.data);
+    if (handoff.holding()) return;
     // Inbound dead air: check in, then say goodbye (the goodbye-silence rule hangs up after).
     if (active.direction === "inbound" && liveProvider) {
       if (active.checkInAt && probe.lastUserAt && probe.lastUserAt > active.checkInAt) {
@@ -423,6 +458,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (call && /completed|busy|failed|no-answer|canceled/.test(status)) {
       call.ended = true;
       call.finalStatus = status;
+      if (call.handoffBridging) {
+        call.callerCompleted = true;
+        if (call.streamClosed) finishCall(call, call.finalTranscript || [], call.gptLiveSessionId || null);
+        return;
+      }
+      handoff.onCallerLeaving();
       // Calls that never connected (busy / no answer) never fire onCallEnded: record them here.
       if (/busy|failed|no-answer|canceled/.test(status) && !call.connected) finishCall(call, [], null);
     }
@@ -436,6 +477,15 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     call.ended = true;
     const transcript = Array.isArray(session.metadata?.transcript) ? session.metadata.transcript : [];
     note("call.ended", { callSid, turns: transcript.length });
+    // Bridging drops the media stream on purpose. The two people are still
+    // in the conference; save the transcript now and finish when the caller hangs up.
+    if (call.handoffBridging && !call.callerCompleted) {
+      call.finalTranscript = transcript;
+      call.streamClosed = true;
+      call.gptLiveSessionId = session.metadata?.gpt_live_session_id || null;
+      note("handoff.stream_closed", { callSid });
+      return;
+    }
     await finishCall(call, transcript, session.metadata?.gpt_live_session_id || null);
   });
 
@@ -473,6 +523,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       analysis: null,
       inbound_message: null,
       relatedCallId: call.callback?.callId || null,   // inbound callback -> the outbound call it answers
+      handoff: call.handoffSnapshot || undefined,
       notify: call.notify || null,   // opt-in "text me when done"; sent after this returns
     };
     try { record.agentAudio = saveAgentAudio(RESULTS_DIR, call.callSid, call.recorder) || undefined; }
@@ -505,6 +556,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (onCallFinished) { try { onCallFinished(record); } catch { /* never affect call handling */ } }
     if (active && active.callSid === call.callSid) active = null;
     pendingBySid.delete(call.callSid);
+    handoff.clear();
     resetCallState();
   }
 
@@ -584,8 +636,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   return {
     capabilities: CAPABILITIES,
     fastify: server.fastify,
-    start: () => server.start(),
+    start: async () => {
+      await handoff.attach(server.fastify);
+      return server.start();
+    },
     isBusy: () => Boolean(active && !active.finished),
+    requestHandoff: (args) => handoff.requestConnect({ ...args, call: active }),
 
     // README method 4. job = Callwright place_call job; dialTo must already be allow-listed.
     async placeCall({ job, lang = "en", speak = null, dialTo, fromNumber, ifTheyCallBack = [], placedBy = null }) {
