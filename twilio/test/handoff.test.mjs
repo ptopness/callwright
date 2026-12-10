@@ -409,7 +409,13 @@ test("a failed conference redirect is not recorded as bridged and does not consu
     rules: { consume(id) { consumed.push(id); } },
     telephony: {
       async dial() { return "CAowner"; },
-      async update(sid) { if (sid === "CAcaller") throw new Error("redirect failed"); },
+      async update(sid) {
+        if (sid === "CAcaller") {
+          const error = new Error("redirect rejected");
+          error.status = 400;
+          throw error;
+        }
+      },
       async hangup() {},
     },
     modelSend: () => {},
@@ -519,6 +525,43 @@ test("a lost caller redirect still returns the caller to message-taking", async 
   assert.equal(call.closingStreamSid, "MZcaller");
   assert.equal(call.handoffStreamIntent, "bridge");
   assert.ok(hungup.includes("CAowner"));
+  assert.equal(controller.snapshot().status, "resumed");
+});
+
+test("an ambiguous caller redirect is restored before the media close arrives", async () => {
+  const updates = [];
+  const call = { callSid: "CAcaller", direction: "inbound" };
+  const controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    publicDomain: "voice.example.test",
+    getStreamSid: () => "MZcaller",
+    telephony: {
+      async dial() { return "CAowner"; },
+      async update(sid, twiml) {
+        updates.push(twiml);
+        if (sid === "CAcaller" && /Conference/.test(twiml)) throw new Error("socket hang up");
+      },
+      async hangup() {},
+    },
+    modelSend: () => {},
+    sendPlaybackMark: () => true,
+    openBriefing: ({ onTranscript, onAudio }) => {
+      onTranscript?.(`John from Kia is holding. ${PRESS_ONE}`);
+      onAudio?.(Buffer.alloc(160, 0x00).toString("base64"));
+      return { close() {} };
+    },
+    timing: { ...timing, markQuietMs: 10, introGiveUpMs: 60000 },
+  });
+  controller.begin(call, { source: "screened_caller", alreadySpoken: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  await introduceBothSides(controller, call);
+  assert.equal(call.streamClosed, undefined);
+  assert.match(updates.at(-1), /handoff_return=1/);
+  assert.equal(call.closingStreamSid, "MZcaller");
+  assert.equal(call.handoffStreamIntent, "bridge");
   assert.equal(controller.snapshot().status, "resumed");
 });
 

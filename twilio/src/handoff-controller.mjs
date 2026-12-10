@@ -183,15 +183,23 @@ export function createHandoffController({
     try {
       await phone.update(sid, cmd.twiml, callerUpdate ? { statusCallback: callerStatusUrl(), statusCallbackMethod: "POST" } : undefined);
       return true;
-    } catch {
+    } catch (err) {
       log("handoff.update_failed", { attemptId: state?.attemptId || null });
-      if (callerUpdate && callRef === call && !call.streamClosed) {
+      if (callerUpdate && callRef === call) {
+        // A definite rejection did not move the caller. Anything else may have
+        // landed before the response was lost, even if the stream has not closed yet.
+        if (call.streamClosed || !callerRedirectRejected(err)) return "ambiguous";
         call.handoffBridging = false;
         call.handoffKeepAlive = false;
         call.handoffStreamIntent = null;
       }
       return false;
     }
+  }
+
+  function callerRedirectRejected(err) {
+    const http = Number(err?.status ?? err?.statusCode ?? 0);
+    return http >= 400 && http < 500 && http !== 408 && http !== 429;
   }
 
   function rememberDepartingStream(caller) {
@@ -218,12 +226,15 @@ export function createHandoffController({
     try { await phone.update(caller.callSid, twiml); } catch { /* the caller already hung up */ }
   }
 
-  async function abandonUnbridgedCaller(ownerLeg, caller, callerMoved) {
+  async function abandonUnbridgedCaller(ownerLeg, caller, callerMoved, attemptId) {
     if (ownerLeg && phone) {
       try { await phone.hangup(ownerLeg); } catch { /* already gone */ }
     }
-    // A lost HTTP response can still have moved the caller off the stream.
-    if (caller && (callerMoved || caller.streamClosed)) await restoreCallerStream(caller);
+    // Recovery belongs to the attempt that issued the redirect. A newer attempt
+    // already owns this caller.
+    if (!caller || !callerMoved) return;
+    if (attemptId && state?.attemptId && state.attemptId !== attemptId && state.callSid === caller.callSid) return;
+    await restoreCallerStream(caller);
   }
 
   async function commitBridge(commands) {
@@ -249,9 +260,10 @@ export function createHandoffController({
       failThisAttempt();
       return;
     }
-    const callerOk = await applyTelephony(callerCmd, caller.callSid);
+    const callerResult = await applyTelephony(callerCmd, caller.callSid);
+    const callerOk = callerResult === true;
     if (!callerOk || !still()) {
-      await abandonUnbridgedCaller(ownerLeg, caller, callerOk);
+      await abandonUnbridgedCaller(ownerLeg, caller, callerOk || callerResult === "ambiguous", attemptId);
       failThisAttempt();
       return;
     }
@@ -550,13 +562,15 @@ export function createHandoffController({
       pendingCallerBridge = null;
       const { ownerLeg, caller, callerCmd } = pending;
       void (async () => {
-        const callerOk = callerCmd && caller ? await applyTelephony(callerCmd, caller.callSid) : false;
+        const callerResult = callerCmd && caller ? await applyTelephony(callerCmd, caller.callSid) : false;
+        const callerOk = callerResult === true;
+        const callerMoved = callerOk || callerResult === "ambiguous";
         if (state?.attemptId !== attemptId || state?.phase !== "bridging") {
-          await abandonUnbridgedCaller(ownerLeg, caller, callerOk);
+          await abandonUnbridgedCaller(ownerLeg, caller, callerMoved, attemptId);
           return;
         }
         if (!callerOk) {
-          await abandonUnbridgedCaller(ownerLeg, caller, false);
+          await abandonUnbridgedCaller(ownerLeg, caller, callerMoved, attemptId);
           apply(step({ type: "bridge_failed", now: Date.now() }).commands);
           return;
         }

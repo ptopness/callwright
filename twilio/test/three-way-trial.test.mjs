@@ -132,3 +132,68 @@ test("the live trial announces a failed screening call once, including a status 
   assert.equal(socket.readyState, socket.OPEN, "the live message-taking stream stays open");
 });
 
+test("an unexpected audio close before Phil joins returns the caller to message-taking", async (t) => {
+  const api = Fastify();
+  let socket;
+  t.after(async () => { socket?.terminate(); await api.close(); });
+  await api.register(formbody);
+  const ownerSid = "CA" + "8".repeat(32);
+  const model = Promise.withResolvers();
+  const updates = [];
+  const idle = [];
+  t.mock.method(GPTLiveProvider.prototype, "connectModel", async function (id) { model.resolve({ provider: this, id }); });
+  t.mock.method(GPTLiveProvider.prototype, "modelSend", () => {});
+  const trial = await registerThreeWayTrial(api, {
+    settings: { app, caller, called, expiresAt: Date.now() + 60_000, routeKey },
+    config: {
+      handoffTarget: target,
+      openaiKey: "test-key",
+      models: { live: "gpt-live-1", delegate: "gpt-5.6-terra", voice: "marin" },
+      twilio: { publicDomain: domain, authToken: secret, callerIdOptions: [called] },
+    },
+    client: () => ({
+      conferences: () => ({ participants: { async create() {} } }),
+      calls: Object.assign((sid) => ({
+        async update(options) { updates.push({ sid, ...options }); },
+      }), {
+        async create() { return { sid: ownerSid, status: "queued" }; },
+      }),
+    }),
+    onIdle(callSid) { idle.push(callSid); },
+    log() {},
+  });
+  api.post("/twiml", async (request) => trial.inbound(request) || "normal path");
+  function post(url, params) {
+    return api.inject({
+      method: "POST", url, payload: new URLSearchParams(params).toString(),
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "x-twilio-signature": twilio.getExpectedTwilioSignature(secret, "https://" + domain + url, params),
+      },
+    });
+  }
+  const callerResponse = await post("/twiml", { CallSid: parent, From: caller, To: called });
+  const eventPath = new URL(callerResponse.body.match(/statusCallback="([^"]*)"/)[1]).pathname;
+  await post(eventPath, { CallSid: parent, ConferenceSid: conference, ParticipantLabel: "caller", StatusCallbackEvent: "participant-join" });
+  const agentResponse = await post("/three-way-trial/agent?trial=" + routeKey, { CallSid: agent });
+  const audioUrl = agentResponse.body.match(/<Stream url="([^"]*)"/)[1];
+  socket = await api.injectWS(new URL(audioUrl).pathname, {
+    headers: { "x-twilio-signature": twilio.getExpectedTwilioSignature(secret, audioUrl, {}) },
+  });
+  socket.send(JSON.stringify({ event: "start", streamSid: "test-audio-stream", start: { callSid: agent } }));
+  const { provider, id } = await model.promise;
+  const modelSession = provider.channel.getConversationSession(id);
+  await provider.dispatchModelEvent(id, modelSession, { type: "session.started" });
+  await provider.dispatchModelEvent(id, modelSession, { type: "session.input_transcript.delta", delta: "Sarah from Kia Service" });
+  await new Promise((resolve) => setImmediate(resolve));
+  socket.terminate();
+  for (let i = 0; i < 20 && (idle.length < 1 || updates.length < 2); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(idle, [parent]);
+  assert.deepEqual(updates, [
+    { sid: ownerSid, status: "completed" },
+    { sid: parent, url: "https://voice.example.test/twiml?handoff_fallback=1", method: "POST" },
+  ]);
+});
+

@@ -317,7 +317,32 @@ export async function registerThreeWayTrial(fastify, { settings, client, config,
       clearTimeout(trial.ownerDeadline);
       clearTimeout(trial.ownerJoinGrace);
       void provider.cleanupCall(id).catch(() => {});
+      // leave() and conference-end close this socket on purpose. An unexpected
+      // close after the model is up, before Phil joins, would otherwise leave
+      // the caller in a silent conference: this leg does not end the room.
+      const intentional = trial.departedAt || trial.ended || trial.ownerJoinedAt || !modelStarted;
+      if (intentional) {
+        note("audio_closed");
+        return;
+      }
+      trial.ended = true;
+      clearTimeout(trial.agentDeadline);
+      const owner = trial.ownerSid;
+      const parent = trial.parent;
       note("audio_closed");
+      onIdle(parent);
+      void (async () => {
+        if (owner) {
+          try { await client().calls(owner).update({ status: "completed" }); }
+          catch { note("owner_cancel_failed"); }
+        }
+        try {
+          await client().calls(parent).update({
+            url: "https://" + domain + "/twiml?handoff_fallback=1", method: "POST",
+          });
+          note("fallback_requested");
+        } catch { note("fallback_failed"); }
+      })();
     });
   });
 
