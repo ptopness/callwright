@@ -527,8 +527,8 @@ export function reduceHandoff(state, event) {
       return resume(state, now, "no_answer", "didn't pick up");
     }
     if (state.phase === "screening") {
-      const sinceAudio = state.lastAgentAudioAt == null ? Infinity : now - state.lastAgentAudioAt;
-      if (state.briefingAudioAt && !state.briefingMarkSent && sinceAudio >= timing.markQuietMs) {
+      const sinceBriefing = state.briefingAudioAt == null ? Infinity : now - state.briefingAudioAt;
+      if (state.briefingAudioAt && !state.briefingMarkSent && sinceBriefing >= timing.markQuietMs) {
         return {
           state: { ...state, briefingMarkSent: true, briefingMarkSentAt: now },
           commands: [{ type: "send_mark", name: BRIEFING_MARK, target: "owner" }],
@@ -544,9 +544,9 @@ export function reduceHandoff(state, event) {
     }
     if (state.phase === "introducing") {
       const sincePrompt = state.introPromptedAt == null ? 0 : now - state.introPromptedAt;
-      const sinceAudio = state.lastAgentAudioAt == null ? Infinity : now - state.lastAgentAudioAt;
+      const sinceJoin = state.joinAudioAt == null ? Infinity : now - state.joinAudioAt;
       if (state.joinPlayed) return bridge(state, now);
-      if (state.joinAudioAt && !state.markSent && sinceAudio >= timing.markQuietMs) {
+      if (state.joinAudioAt && !state.markSent && sinceJoin >= timing.markQuietMs) {
         return { state: { ...state, markSent: true, markSentAt: now }, commands: [{ type: "send_mark", name: JOIN_MARK }] };
       }
       if (state.markSent && state.markSentAt != null && now - state.markSentAt >= timing.markAckTimeoutMs) {

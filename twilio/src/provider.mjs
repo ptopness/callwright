@@ -89,7 +89,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   const timedOutSids = new Set();
   let realtime = {
     holding() { return false; }, tick() {}, snapshot() { return null; }, resumedAt() { return 0; },
-    onAgentText() {}, onOutputAudio() {}, onCallerLeaving() {}, begin() { return null; }, attach() {},
+    onAgentText() {}, onOutputAudio() {}, onCallerLeaving() {}, begin() { return null; }, attach() {}, clear() {},
   };
   function publishRealtime() {
     const view = realtime.snapshot();
@@ -490,8 +490,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return;
     }
     if (active.ended && !realtime.holding()) return;
-    const handedOff = active.handoffBridging || active.handoffKeepAlive || active.handoffStreamIntent
-      || realtime.snapshot()?.status === "bridged";
+    const liveView = realtime.snapshot();
+    const handedOff = Boolean(liveView && liveView.call_id === active.callSid && (
+      active.handoffBridging || active.handoffKeepAlive || active.handoffStreamIntent || liveView.status === "bridged"
+    ));
     realtime.tick(now, { lastAgentAudioAt: probe.lastAgentAudioAt, lastCallerAt: probe.lastUserAt });
     publishRealtime();
     // The two people are already together, or the caller is on a fallback hold.
@@ -719,6 +721,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const file = saveCall(record);
     log(`[callwright] result written: ${file}`);
     if (onCallFinished) { try { onCallFinished(record); } catch { /* never affect call handling */ } }
+    if (realtime.snapshot()?.call_id === call.callSid) realtime.clear();
     if (active && active.callSid === call.callSid) active = null;
     pendingBySid.delete(call.callSid);
     resetCallState();
@@ -780,6 +783,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   const phone = () => voiceChannel.getTwilioClientInternal();
   realtime = createHandoffController({
     enabled: handoffOn,
+    screenFirst,
     principalName: config.principalName,
     ownerNumber: config.handoffTarget,
     fromNumber: () => active?.called || config.twilio?.callFrom || config.twilio?.phoneNumber || "",
@@ -859,7 +863,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         ruleId: attempt.rule?.id || null,
         alreadySpoken: false,
       });
-      return view?.attempt_id ? "redirected" : "rejected";
+      return view?.status === "in_progress" && view.attempt_id ? "redirected" : "rejected";
     },
     async cancel(attempt) {
       const view = realtime.snapshot();

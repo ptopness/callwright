@@ -56,6 +56,7 @@ export function createHandoffController({
   voice = "marin",
   onCallerCompleted = null,
   onChange = null,
+  screenFirst = false,
   timing = {},
 } = {}) {
   const phone = telephony || (enabled && accountSid ? defaultTelephony({ accountSid, apiKey, apiSecret }) : null);
@@ -238,8 +239,9 @@ export function createHandoffController({
     for (const cmd of commands) {
       if (cmd.bridge) continue;
       if (cmd.type === "caller_twiml" && cmd.fallback && !cmd.bridge) {
+        const attemptId = state?.attemptId;
         void applyTelephony(cmd).then((ok) => {
-          if (ok && state) step({ type: "caller_off_stream", now: Date.now() });
+          if (ok && state?.attemptId === attemptId) step({ type: "caller_off_stream", now: Date.now() });
         });
         continue;
       }
@@ -266,8 +268,9 @@ export function createHandoffController({
             continue;
           }
           if (cmd.line && cmd.audience !== "owner") {
+            const attemptId = state?.attemptId;
             void applyTelephony({ type: "caller_twiml", fallback: true, twiml: fallbackSayTwiml(cmd.line, { holdUrl }) }).then((ok) => {
-              if (ok && state) step({ type: "caller_off_stream", now: Date.now() });
+              if (ok && state?.attemptId === attemptId) step({ type: "caller_off_stream", now: Date.now() });
             });
           }
         }
@@ -371,7 +374,8 @@ export function createHandoffController({
   function begin(call, { source, alreadySpoken = false, ruleId = null, idempotencyKey = null } = {}) {
     if (!enabled) return { status: "disabled" };
     if (!call?.callSid) return { status: "not_in_progress" };
-    if (state?.callSid === call.callSid && state.phase !== "idle") return snapshot() || { status: "in_progress" };
+    const retryable = state && (state.phase === "resumed" || state.phase === "failed");
+    if (state?.callSid === call.callSid && state.phase !== "idle" && !retryable) return snapshot() || { status: "in_progress" };
     const attemptId = randomUUID();
     callRef = call;
     resumedAtMs = 0;
@@ -440,6 +444,8 @@ export function createHandoffController({
         return;
       }
       if (state?.callSid === call.callSid && inProgress()) return;
+      // Screen-first rings only after the screened tool. A spoken connecting line must not dial.
+      if (screenFirst) return;
       if (!handoffLineSpoken(text, principalName)) return;
       begin(call, { source: "screened_caller", alreadySpoken: true });
     },
