@@ -90,6 +90,8 @@ export const config = {
   handoffTarget: (env.CALLWRIGHT_HANDOFF_TARGET || env.CALLWRIGHT_HANDOFF_NUMBER || env.CALLWRIGHT_OWNER_NUMBER || "").trim(),
   handoffNumber: normalizeE164(env.CALLWRIGHT_HANDOFF_TARGET || env.CALLWRIGHT_HANDOFF_NUMBER || env.CALLWRIGHT_OWNER_NUMBER || "") || "",
   handoffScreenFirst: env.CALLWRIGHT_HANDOFF_SCREEN_FIRST === "1",
+  handoffLiveAppSid: env.CALLWRIGHT_LIVE_HANDOFF_APP_SID?.trim(),
+  handoffLiveRouteKey: env.CALLWRIGHT_LIVE_HANDOFF_ROUTE_KEY?.trim(),
   handoffWebhook: parseWebhookConfig({
     CALLWRIGHT_WEBHOOK_URL: env.CALLWRIGHT_HANDOFF_WEBHOOK_URL,
     CALLWRIGHT_WEBHOOK_SECRET: env.CALLWRIGHT_WEBHOOK_SECRET,

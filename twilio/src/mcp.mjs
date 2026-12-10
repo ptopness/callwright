@@ -187,6 +187,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         callback_handoff: {
           enabled: Boolean(provider.handoff?.enabled || config.handoffNumber),
           screen_first: Boolean(provider.handoff?.screenFirst || config.handoffScreenFirst),
+          live_conference: Boolean(provider.liveHandoffEnabled),
           agent_webhook: Boolean(config.handoffWebhook?.enabled),
         },
         timezone: config.timezone,

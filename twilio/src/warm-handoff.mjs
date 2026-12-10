@@ -4,7 +4,10 @@ const SID = /^CA[0-9a-f]{32}$/i;
 const CONFERENCE_SID = /^CF[0-9a-f]{32}$/i;
 const TERMINAL = new Set(["completed", "busy", "failed", "no-answer", "canceled"]);
 
-export function createWarmHandoff({ client, domain, principalName, canRing, transfer, introduction, settle, resume }) {
+export function createWarmHandoff({
+  client, domain, principalName, canRing, transfer, introduction, settle, resume,
+  liveConferenceFor = () => null, liveOwnerTwiml,
+}) {
   const name = principalName?.trim() || "the person you asked for";
   const path = (attempt, step) => "/handoff/" + attempt.token + "/warm-" + step;
   const url = (attempt, step) => "https://" + domain + path(attempt, step);
@@ -23,6 +26,7 @@ export function createWarmHandoff({ client, domain, principalName, canRing, tran
     const warm = attempt.warm;
     if (!warm) return;
     clearTimeout(warm.timer);
+    clearTimeout(warm.joinTimer);
     if (!warm.targetSid || warm.startedAt || warm.targetEnded || warm.canceling) return;
     warm.canceling = true;
     try {
@@ -36,6 +40,11 @@ export function createWarmHandoff({ client, domain, principalName, canRing, tran
   async function start(attempt) {
     if (!canRing(attempt)) return "ended";
     const warm = attempt.warm = {};
+    const liveRoom = liveConferenceFor(attempt.call.callId);
+    if (liveRoom?.ready && !liveRoom.fallingBack && !liveRoom.finished) {
+      warm.liveRoom = liveRoom;
+      liveRoom.attempt = attempt;
+    }
     warm.timer = setTimeout(() => {
       if (!attempt.outcome && !warm.transferring) {
         settle(attempt, "target_unconfirmed");
@@ -133,6 +142,45 @@ export function createWarmHandoff({ client, domain, principalName, canRing, tran
     }
   }
 
+  function liveOwnerJoined(attempt, at) {
+    const { warm } = attempt;
+    clearTimeout(warm.timer);
+    clearTimeout(warm.joinTimer);
+    warm.startedAt = at;
+  }
+
+  function liveConferenceEnded(attempt, at) {
+    if (!attempt || attempt.outcome) return;
+    const { warm } = attempt;
+    clearTimeout(warm.timer);
+    clearTimeout(warm.joinTimer);
+    if (warm.startedAt) {
+      settle(attempt, "bridged", { duration: Math.max(0, Math.round((at - warm.startedAt) / 1000)) });
+    } else {
+      settle(attempt, "caller_hung_up");
+      void cancel(attempt);
+    }
+  }
+
+  function liveConferenceFailed(attempt) {
+    if (!attempt || attempt.outcome) return;
+    settle(attempt, "carrier_error");
+    void cancel(attempt);
+  }
+
+  function ownerRoom(attempt) {
+    const { warm } = attempt;
+    if (!warm.liveRoom) return room(attempt, "target");
+    if (warm.liveRoom.finished || warm.liveRoom.fallingBack) return hangup();
+    clearTimeout(warm.timer);
+    warm.joinTimer ??= setTimeout(() => {
+      if (warm.startedAt || attempt.outcome) return;
+      settle(attempt, "target_unconfirmed");
+      void cancel(attempt);
+    }, 10_000).unref();
+    return liveOwnerTwiml(warm.liveRoom);
+  }
+
   function handle(attempt, step, body) {
     const warm = attempt?.warm;
     if (!warm) return null;
@@ -140,7 +188,7 @@ export function createWarmHandoff({ client, domain, principalName, canRing, tran
     if (step === "status") {
       if (!attempt.outcome && isTarget(warm, leg) && TERMINAL.has(status)) {
         warm.targetEnded = true;
-        if (!warm.transferring) {
+        if (!warm.transferring && !warm.joinTimer && !warm.startedAt) {
           clearTimeout(warm.timer);
           settle(attempt, warm.declined ? "target_declined" : status === "busy" || status === "no-answer"
             ? "target_no_answer" : status === "failed" ? "carrier_error" : "target_unconfirmed");
@@ -178,7 +226,7 @@ export function createWarmHandoff({ client, domain, principalName, canRing, tran
     if (attempt.outcome) return hangup();
     warm.answered = true;
     if (step === "screen") {
-      if (warm.accepted) return room(attempt, "target");
+      if (warm.accepted) return ownerRoom(attempt);
       const xml = new twilio.twiml.VoiceResponse();
       const label = attempt.label?.trim() || "an incoming caller";
       const screening = attempt.screening;
@@ -192,13 +240,13 @@ export function createWarmHandoff({ client, domain, principalName, canRing, tran
     }
     if (digits === "1" && !warm.declined) {
       warm.accepted = true;
-      return room(attempt, "target");
+      return ownerRoom(attempt);
     }
     if (digits === "2" && !warm.accepted) warm.declined = true;
     return hangup();
   }
 
-  return { start, cancel, handle };
+  return { start, cancel, handle, liveOwnerJoined, liveConferenceEnded, liveConferenceFailed };
 }
 
 export async function summarizeWarmHandoff(transcript, { apiKey, model }) {

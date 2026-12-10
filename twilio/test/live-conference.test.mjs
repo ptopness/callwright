@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import twilio from "twilio";
+import WebSocket from "ws";
+import { GPTLiveProvider, TACConfig, VoiceChannel } from "twilio-agent-connect";
+
+test("screening rings the owner in parallel and the original AI session leaves both phones connected", { timeout: 8000 }, async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-live-conference-"));
+  process.env.CALLWRIGHT_RESULTS_DIR = dir;
+  process.env.OPENAI_API_KEY = "test-openai-placeholder";
+  const { createGptLiveProvider } = await import("../src/provider.mjs");
+  const secret = "test-auth-placeholder";
+  const domain = "voice.example.test";
+  const callerNumber = "+12025550112";
+  const calledNumber = "+12025550113";
+  const ownerNumber = "+12025550111";
+  const caller = "CA" + "1".repeat(32);
+  const agent = "CA" + "2".repeat(32);
+  const owner = "CA" + "3".repeat(32);
+  const conference = "CF" + "4".repeat(32);
+  const stream = "MZ" + "5".repeat(32);
+  const app = "AP" + "6".repeat(32);
+  const key = "7".repeat(32);
+  const dials = [];
+  const participants = [];
+  const updates = [];
+  const modelEvents = [];
+  const started = Promise.withResolvers();
+  const saved = Promise.withResolvers();
+
+  t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
+    accountSid: "AC" + "a".repeat(32), authToken: secret, apiKey: "SK" + "b".repeat(32),
+    apiSecret: "test-api-placeholder", phoneNumber: calledNumber, phoneNumbers: [calledNumber],
+    voicePublicDomain: domain,
+  }));
+  t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({
+    calls: Object.assign((sid) => ({ async update(options) { updates.push({ sid, ...options }); } }), {
+      async create(options) { dials.push(options); return { sid: owner }; },
+    }),
+    conferences(sid) {
+      assert.equal(sid, conference);
+      return { participants: { async create(options) { participants.push(options); } } };
+    },
+  }));
+  t.mock.method(GPTLiveProvider.prototype, "connectModel", async function (id) {
+    started.resolve({ provider: this, session: this.channel.getConversationSession(id), id });
+  });
+  t.mock.method(GPTLiveProvider.prototype, "modelSend", (_id, event) => modelEvents.push(event));
+  const appProvider = await createGptLiveProvider({
+    models: { live: "gpt-live-1", delegate: "gpt-5.6-terra", voice: "marin" },
+    port: 0, principalName: "Alex", handoffTarget: ownerNumber, handoffScreenFirst: true,
+    handoffLiveAppSid: app, handoffLiveRouteKey: key,
+    twilio: { authToken: secret, publicDomain: domain, callerIdOptions: [calledNumber] },
+  }, { log() {}, onCallFinished: saved.resolve });
+  let socket;
+  t.after(async () => { socket?.terminate(); await appProvider.fastify.close(); rmSync(dir, { recursive: true, force: true }); });
+  await appProvider.start();
+  assert.equal(appProvider.liveHandoffEnabled, true);
+
+  function post(url, form, signed = true) {
+    return appProvider.fastify.inject({
+      method: "POST", url, payload: new URLSearchParams(form).toString(),
+      headers: {
+        host: domain, "x-forwarded-proto": "https", "content-type": "application/x-www-form-urlencoded",
+        ...(signed && { "x-twilio-signature": twilio.getExpectedTwilioSignature(secret, "https://" + domain + url, form) }),
+      },
+    });
+  }
+  const inbound = await post("/twiml", { CallSid: caller, To: calledNumber, From: callerNumber });
+  assert.match(inbound.body, /participantLabel="caller"/);
+  const eventPath = new URL(inbound.body.match(/statusCallback="([^"]+)"/)[1]).pathname;
+  const event = (type, who, sid, at = new Date()) => post(eventPath, {
+    ConferenceSid: conference, StatusCallbackEvent: type, ParticipantLabel: who || "", CallSid: sid || "",
+    Timestamp: at.toISOString(),
+  });
+  await event("participant-join", "caller", caller);
+  assert.deepEqual(participants.map(({ to, endConferenceOnExit }) => ({ to, endConferenceOnExit })), [
+    { to: "app:" + app, endConferenceOnExit: false },
+  ]);
+  const agentPath = "/handoff/live/agent?key=" + key;
+  assert.equal((await post(agentPath, { CallSid: agent }, false)).statusCode, 403);
+  const agentResponse = await post(agentPath, { CallSid: agent });
+  const audioUrl = agentResponse.body.match(/<Stream url="([^"]+)"/)[1];
+  const { port } = appProvider.fastify.server.address();
+  socket = new WebSocket("ws://127.0.0.1:" + port + new URL(audioUrl).pathname, {
+    headers: { "x-twilio-signature": twilio.getExpectedTwilioSignature(secret, audioUrl, {}) },
+  });
+  await once(socket, "open");
+  socket.send(JSON.stringify({ event: "start", streamSid: stream, start: { callSid: agent, streamSid: stream } }));
+  const model = await started.promise;
+  assert.equal(model.id, caller);
+  assert.equal(model.session.callSid, caller);
+  await model.provider.dispatchModelEvent(caller, model.session, { type: "session.started", session: { id: "same-live-session" } });
+  await model.provider.dispatchModelEvent(caller, model.session, { type: "session.input_transcript.delta", delta: "This is Cathy about an appointment." });
+  assert.equal(dials.length, 0);
+  await model.provider.dispatchModelEvent(caller, model.session, { type: "session.input_transcript.delta", delta: " Can I speak with Alex?" });
+  await model.provider.handleFunctionCall(caller, {
+    name: "request_screened_handoff", call_id: "screening",
+    arguments: JSON.stringify({ request_quote: "Can I speak with Alex?", caller_name: "Cathy", reason: "an appointment" }),
+  });
+  assert.equal(dials.length, 1);
+  assert.equal(dials[0].to, ownerNumber);
+  assert.equal(updates.length, 0, "screening must keep the caller's live audio in place");
+  assert.equal(socket.readyState, socket.OPEN);
+  const screen = new URL(dials[0].url).pathname;
+  assert.match((await post(screen, { CallSid: owner })).body, /name is Cathy.*an appointment/);
+  await event("participant-join", "owner", owner);
+  const introCount = () => modelEvents.filter(({ content }) => content?.includes("the owner has joined")).length;
+  assert.equal(introCount(), 0, "joining must be confirmed after the owner presses 1");
+  const accept = await post(screen.replace(/screen$/, "accept"), { CallSid: owner, Digits: "1" });
+  assert.match(accept.body, /participantLabel="owner"/);
+  const joinedAt = new Date();
+  await event("participant-join", "owner", owner, joinedAt);
+  await event("participant-join", "owner", owner, joinedAt);
+  assert.equal(introCount(), 1);
+  assert.equal(updates.length, 0, "neither call leg should be redirected after joining");
+
+  const marked = Promise.withResolvers();
+  socket.on("message", (raw) => {
+    const frame = JSON.parse(raw.toString());
+    if (frame.event === "mark") marked.resolve(frame);
+  });
+  await model.provider.dispatchModelEvent(caller, model.session, { type: "session.output_audio.delta", delta: Buffer.alloc(160).toString("base64") });
+  await model.provider.dispatchModelEvent(caller, model.session, {
+    type: "session.output_transcript.delta", delta: "Alex, this is Cathy calling about an appointment. I'll let you two talk.",
+  });
+  const mark = await marked.promise;
+  assert.equal(socket.readyState, socket.OPEN);
+  const closed = once(socket, "close");
+  socket.send(JSON.stringify(mark));
+  await closed;
+  assert.equal(appProvider.isBusy(), true, "the original call remains active after the AI departs");
+  assert.equal(appProvider.getOutcome(caller).ready, false);
+
+  await event("conference-end", null, null, new Date(joinedAt.getTime() + 8000));
+  const record = await saved.promise;
+  assert.equal(record.callSid, caller);
+  assert.equal(record.gptLiveSessionId, "same-live-session");
+  assert.equal(record.handoff.outcome, "bridged");
+  assert.equal(record.handoff.duration_seconds, 8);
+  assert.match(record.transcript.map(({ text }) => text).join(" "), /Cathy.*appointment/i);
+  assert.match(record.transcript.at(-1)?.text, /I'll let you two talk/);
+  assert.equal(appProvider.isBusy(), false);
+});
