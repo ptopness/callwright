@@ -9,10 +9,10 @@ import path from "node:path";
 import { inboundInstructions } from "../src/inbound.mjs";
 import {
   BRIEFING_MARK, JOIN_MARK, callerMuted, conferenceTwiml, connectingLine, containsSay, fallbackSayTwiml,
-  handoffLineSpoken, handoffSnapshot, initialHandoffState, ownerStreamTwiml, reduceHandoff,
+  handoffIdleAnchor, handoffLineSpoken, handoffSnapshot, initialHandoffState, ownerStreamTwiml, reduceHandoff,
   screeningLine, suppressInboundIdle,
 } from "../src/handoff.mjs";
-import { PRESS_ONE, briefingInstruction, introductionInstruction } from "../src/handoff-brief.mjs";
+import { PRESS_ONE, briefingInstruction, introductionInstruction, privateBriefingInstruction } from "../src/handoff-brief.mjs";
 import { createHandoffRules } from "../src/handoff-rules.mjs";
 import { createHandoffController } from "../src/handoff-controller.mjs";
 
@@ -53,8 +53,11 @@ test("the live model writes the briefing and the introduction", () => {
   assert.match(briefing, new RegExp(PRESS_ONE.replace(/[.]/g, "\\.")));
   const intro = introductionInstruction("Phil");
   assert.match(intro, /Both people can hear you now/);
-  assert.match(intro, /Leave out anything you do not know/);
-  assert.doesNotMatch(intro, /John/);
+  assert.match(intro, /Do not mention a saved note/);
+  assert.doesNotMatch(intro, /John|PRIVATE-NOTE/);
+  const priv = privateBriefingInstruction("Phil", { label: "Kia", evidence: "PRIVATE-NOTE" }, [{ role: "user", text: "I'm John." }]);
+  assert.match(priv, /PRIVATE-NOTE/);
+  assert.doesNotMatch(intro, /PRIVATE-NOTE/);
   assert.equal(screeningLine("Phil").includes("Press 1"), true);
 });
 
@@ -422,9 +425,57 @@ test("a failed conference redirect is not recorded as bridged and does not consu
   controller.onPlaybackAck(JOIN_MARK);
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(call.handoffBridging, undefined);
+  assert.notEqual(call.handoffBridging, true);
   assert.equal(controller.snapshot().status, "resumed");
   assert.deepEqual(consumed, []);
+});
+
+test("a missing introduction still hits the fallback deadline", () => {
+  const { state } = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 100 },
+    { type: "briefing_line", now: 200 },
+    { type: "agent_audio", now: 300 },
+    { type: "tick", now: 800, quietForMs: 0 },
+    { type: "playback_ack", name: BRIEFING_MARK, now: 900 },
+    { type: "dtmf", digit: "1", now: 1000 },
+    { type: "join_line", now: 1100 },
+    { type: "tick", now: 9000, quietForMs: 0 },
+    { type: "tick", now: 17000, quietForMs: 0 },
+  ]);
+  assert.equal(state.phase, "bridging");
+});
+
+test("returning to the caller restarts the idle clock", () => {
+  assert.equal(handoffIdleAnchor(1000, 50000), 50000);
+  assert.equal(handoffIdleAnchor(60000, 50000), 60000);
+});
+
+test("a dead realtime session asks the owner to press 1", () => {
+  const { commands } = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 1000 },
+  ], { realtimeAlive: false });
+  assert.equal(commands.some((cmd) => cmd.type === "owner_screen_fallback"), true);
+  assert.equal(commands.some((cmd) => cmd.type === "caller_twiml"), false);
+});
+
+test("a status callback from another attempt does not end this handoff", async () => {
+  const controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    publicDomain: "voice.example.test",
+    telephony: { async dial() { return "CAnew"; }, async update() {}, async hangup() {} },
+    modelSend: () => {},
+    openBriefing: () => ({ close() {} }),
+    timing,
+  });
+  controller.begin({ callSid: "CAcaller", direction: "inbound" }, { source: "screened_caller", alreadySpoken: true });
+  controller.onOwnerStatus({ CallStatus: "completed", CallSid: "CAold" }, "some-other-attempt");
+  assert.equal(controller.snapshot().status, "in_progress");
+  assert.equal(controller.snapshot().phase, "ringing");
 });
 
 test("inbound prompt asks the realtime voice to connect, and stays a message-taker when handoff is off", () => {

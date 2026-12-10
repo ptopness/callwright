@@ -41,6 +41,7 @@ import { classifyAmd, voicemailInstruction, menuInstruction } from "./amd.mjs";
 import { KEYPAD_TEST_NUMBER, findMenuDigit, findPromptDigit, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
 import { createHandoffController } from "./handoff-controller.mjs";
+import { handoffIdleAnchor } from "./handoff.mjs";
 import { createHandoffRules } from "./handoff-rules.mjs";
 
 const HANGUP_DELAY_MS = Number(process.env.CALLWRIGHT_HANGUP_DELAY_MS || 2500);
@@ -99,6 +100,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       liveProvider?.modelSend(callSid, { type: "session.instructions.append", delegation_id: null, content });
     },
     openaiKey: config.openaiKey,
+    onCallerCompleted: (call) => {
+      if (!call || call.finished) return;
+      finishCall(call, call.finalTranscript || [], call.gptLiveSessionId || null);
+    },
     model: config.models?.live,
     voice: config.models?.voice,
     sendPlaybackMark: (name) => {
@@ -399,7 +404,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (!active?.callSid || active.ended || active.handoffBridging) return;
     const now = Date.now();
     handoff.tick(now, { lastAgentAudioAt: probe.lastAgentAudioAt, lastCallerAt: probe.lastUserAt });
-    if (active.handoffBridging) return;
+    if (handoff.resumedAt() && (!active.checkInAt || active.checkInAt < handoff.resumedAt())) {
+      active.checkInAt = null;
+      active.silentGoodbyeSent = false;
+    }
+    const lastAgentSpeechAt = handoffIdleAnchor(probe.lastAgentAudioAt, handoff.resumedAt());
+    if (active.handoffBridging || active.handoffKeepAlive) return;
     if (active.listenOnly) {
       if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
       if (active.keypadMarkAt && now - active.keypadMarkAt >= KEYPAD_TEST_READBACK_MS) return endActive("hangup.keypad_test_complete");
@@ -411,7 +421,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       goodbyeSilenceDue: hangup.shouldHangUp(now), voicemailAt: active.voicemailAt,
       voicemailAgentChars: active.voicemailAgentChars,
       voicemailMinChars: Math.min(60, Math.max(20, Math.floor((active.brief?.vars?.voicemail_message || "").length * 0.5))),
-      lastAgentSpeechAt: probe.lastAgentAudioAt, lastCallerSpeechAt: probe.lastUserAt,
+      lastAgentSpeechAt, lastCallerSpeechAt: probe.lastUserAt,
       connectedAt: active.connectedAt,
       possibleMachineAt: active.possibleMachineAt, machineAgentChars: active.machineAgentChars,
       agentSpokeAfterMachineAt: active.agentSpokeAfterMachineAt,
@@ -428,7 +438,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       }
       const step = inboundSilenceStep({
         direction: active.direction, now, startedMs: active.startedMs, lastCallerSpeechAt: probe.lastUserAt,
-        lastAgentSpeechAt: probe.lastAgentAudioAt, checkInAt: active.checkInAt, goodbyeSent: active.silentGoodbyeSent,
+        lastAgentSpeechAt, checkInAt: active.checkInAt, goodbyeSent: active.silentGoodbyeSent,
       }, LIMITS);
       if (step === "check_in") {
         active.checkInAt = now;
@@ -515,7 +525,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     note("call.ended", { callSid, turns: transcript.length });
     // Bridging drops the media stream on purpose. The two people are still
     // in the conference; save the transcript now and finish when the caller hangs up.
-    if (call.handoffBridging && !call.callerCompleted) {
+    if ((call.handoffBridging || call.handoffKeepAlive || call.handoffStreamIntent) && !call.callerCompleted) {
       call.finalTranscript = transcript;
       call.streamClosed = true;
       call.gptLiveSessionId = session.metadata?.gpt_live_session_id || null;
@@ -590,10 +600,13 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const file = saveCall(record);
     log(`[callwright] result written: ${file}`);
     if (onCallFinished) { try { onCallFinished(record); } catch { /* never affect call handling */ } }
+    const newerCall = active && active.callSid !== call.callSid;
     if (active && active.callSid === call.callSid) active = null;
     pendingBySid.delete(call.callSid);
-    handoff.clear();
-    resetCallState();
+    if (!newerCall) {
+      handoff.clear();
+      resetCallState();
+    }
   }
 
   function summarizeLatency() {

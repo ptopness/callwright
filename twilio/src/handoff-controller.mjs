@@ -22,8 +22,8 @@ function defaultTelephony({ accountSid, apiKey, apiSecret }) {
       const call = await client.calls.create(params);
       return call.sid;
     },
-    async update(sid, twiml) {
-      await client.calls(sid).update({ twiml });
+    async update(sid, twiml, extra) {
+      await client.calls(sid).update({ twiml, ...(extra || {}) });
     },
     async hangup(sid) {
       await client.calls(sid).update({ status: "completed" });
@@ -53,6 +53,7 @@ export function createHandoffController({
   openaiKey = "",
   model = "",
   voice = "marin",
+  onCallerCompleted = null,
   timing = {},
 } = {}) {
   const phone = telephony || (enabled && accountSid ? defaultTelephony({ accountSid, apiKey, apiSecret }) : null);
@@ -64,6 +65,7 @@ export function createHandoffController({
   let callRef = null;
   let bridgeToken = 0;
   let briefingSession = null;
+  let resumedAtMs = 0;
   const idempotency = new Map();
 
   function snapshot(now = Date.now()) {
@@ -143,13 +145,33 @@ export function createHandoffController({
     }
     const sid = cmd.type === "owner_twiml" ? ownerSid : callRef?.callSid;
     if (!sid) return;
+    const callerUpdate = cmd.type === "caller_twiml" && callRef;
+    if (callerUpdate) {
+      // Twilio can drop the media stream before this HTTP call returns.
+      callRef.handoffStreamIntent = cmd.bridge ? "bridge" : "hold";
+      if (cmd.bridge) callRef.handoffBridging = true;
+      else if (cmd.fallback) callRef.handoffKeepAlive = true;
+    }
     try {
-      await phone.update(sid, cmd.twiml);
+      await phone.update(sid, cmd.twiml, callerUpdate ? { statusCallback: callerStatusUrl(), statusCallbackMethod: "POST" } : undefined);
       return true;
     } catch {
       log("handoff.update_failed", { attemptId: state?.attemptId || null });
+      if (callerUpdate && !callRef.streamClosed) {
+        callRef.handoffBridging = false;
+        callRef.handoffKeepAlive = false;
+        callRef.handoffStreamIntent = null;
+      }
       return false;
     }
+  }
+
+  function callerStatusUrl() {
+    return `https://${publicDomain}/handoff/caller-status?attempt=${encodeURIComponent(state?.attemptId || "")}`;
+  }
+
+  function ownerStatusUrl(attemptId) {
+    return `https://${publicDomain}${OWNER_STATUS_PATH}?attempt=${encodeURIComponent(attemptId || "")}`;
   }
 
   async function commitBridge(commands) {
@@ -199,13 +221,16 @@ export function createHandoffController({
       }
       if (cmd.type === "commentary") {
         if (!callRef || state?.realtimeAlive === false || state?.callerOffStream) continue;
+        if (cmd.private) continue;
         try {
           modelSend(callRef.callSid, cmd.content);
         } catch {
           state = reduceHandoff(state, { type: "realtime_dead", now: Date.now() }).state;
-          state = reduceHandoff(state, { type: "caller_off_stream", now: Date.now() }).state;
           log("handoff.realtime_failed", { attemptId: state?.attemptId || null });
-          if (cmd.line) void applyTelephony({ type: "caller_twiml", fallback: true, twiml: fallbackSayTwiml(cmd.line, { holdUrl }) });
+          // A private line is never read to the caller. Owner screening uses its own fallback.
+          if (cmd.line && cmd.audience !== "owner") {
+            void applyTelephony({ type: "caller_twiml", fallback: true, twiml: fallbackSayTwiml(cmd.line, { holdUrl }) });
+          }
         }
         continue;
       }
@@ -235,6 +260,7 @@ export function createHandoffController({
     const result = reduceHandoff(state, event);
     state = result.state;
     if (before === "bridging" && state.phase !== "bridging") bridgeToken += 1;
+    if ((state.phase === "resumed" || state.phase === "failed") && before !== state.phase) resumedAtMs = Date.now();
     if (state.briefingHeard || state.phase !== "screening") closeBriefing();
     return result;
   }
@@ -254,7 +280,7 @@ export function createHandoffController({
         from: fromNumber,
         twiml: ownerStreamTwiml({ streamUrl: mediaUrl(attemptId), attemptId }),
         timeout: 40,
-        statusCallback: `https://${publicDomain}${OWNER_STATUS_PATH}`,
+        statusCallback: ownerStatusUrl(attemptId),
         statusCallbackMethod: "POST",
         statusCallbackEvent: ["answered", "completed"],
       });
@@ -297,6 +323,9 @@ export function createHandoffController({
     },
     mutesCaller() {
       return callerMuted(state);
+    },
+    resumedAt() {
+      return resumedAtMs;
     },
     snapshot,
     begin,
@@ -363,10 +392,12 @@ export function createHandoffController({
       ownerSocket = null;
       callRef = null;
     },
-    onOwnerStatus(params = {}) {
+    onOwnerStatus(params = {}, attemptId = "") {
       if (!state || !inProgress()) return;
+      if (attemptId && attemptId !== state.attemptId) return;
       const status = String(params.CallStatus || params.callStatus || "");
       if (params.CallSid && ownerSid && params.CallSid !== ownerSid) return;
+      if (!attemptId && !ownerSid) return;
       if (params.CallSid && !ownerSid) ownerSid = params.CallSid;
       const now = Date.now();
       // Answered is not screening. The press-1 line waits until the owner stream
@@ -428,11 +459,30 @@ export function createHandoffController({
       });
       fastify.post(OWNER_STATUS_PATH, async (req, reply) => {
         const params = req.body && typeof req.body === "object" ? req.body : {};
-        if (!this.statusRequestValid(req.headers["x-twilio-signature"], params)) {
+        const attemptId = String(req.query?.attempt || "");
+        const url = ownerStatusUrl(attemptId);
+        const signature = req.headers["x-twilio-signature"];
+        const valid = typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params);
+        if (!valid || !attemptId || attemptId !== state?.attemptId) {
           log("handoff.status_rejected", {});
           return reply.code(403).type("text/plain").send("Forbidden");
         }
-        this.onOwnerStatus(params);
+        this.onOwnerStatus(params, attemptId);
+        return reply.code(204).send();
+      });
+      fastify.post("/handoff/caller-status", async (req, reply) => {
+        const params = req.body && typeof req.body === "object" ? req.body : {};
+        const attemptId = String(req.query?.attempt || "");
+        const url = callerStatusUrl();
+        const signature = req.headers["x-twilio-signature"];
+        const valid = typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params);
+        if (!valid || attemptId !== state?.attemptId) return reply.code(403).type("text/plain").send("Forbidden");
+        const status = String(params.CallStatus || "");
+        if (/^(completed|busy|failed|no-answer|canceled)$/.test(status) && callRef) {
+          callRef.callerCompleted = true;
+          callRef.finalStatus = status;
+          onCallerCompleted?.(callRef);
+        }
         return reply.code(204).send();
       });
     },

@@ -131,6 +131,14 @@ export function fallbackEndTwiml(line) {
   return `<?xml version="1.0" encoding="UTF-8"?><Response><Say>${xmlEscape(line)}</Say><Hangup/></Response>`;
 }
 
+// After a handoff returns to message-taking, idle timing starts now, not from
+// the quiet stretch while the owner was being briefed.
+export function handoffIdleAnchor(lastAgentAt, resumedAt) {
+  const agent = Number(lastAgentAt) || 0;
+  const resumed = Number(resumedAt) || 0;
+  return Math.max(agent, resumed);
+}
+
 export function suppressInboundIdle(phase) {
   return phase === "ringing" || phase === "screening" || phase === "introducing" || phase === "bridging";
 }
@@ -429,7 +437,8 @@ export function reduceHandoff(state, event) {
       if (state.markSent && state.markSentAt != null && now - state.markSentAt >= timing.markAckTimeoutMs) {
         return bridge(state, now, { sayLine: fallbackIntroLine(state.principalName) });
       }
-      if (!state.joinAudioAt && sincePrompt >= timing.introGiveUpMs) {
+      // A transcript with no audio, or no audio at all, still hits this deadline.
+      if (!state.markSent && sincePrompt >= timing.introGiveUpMs) {
         if (!state.introRetried && state.realtimeAlive && !state.callerOffStream) {
           const next = { ...state, introRetried: true, introPromptedAt: now };
           return { state: next, commands: [{ type: "commentary", content: introductionInstruction(state.principalName) }] };
