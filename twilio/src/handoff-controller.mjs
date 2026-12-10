@@ -454,6 +454,9 @@ export function createHandoffController({
       if (state?.callSid === call.callSid && inProgress()) return;
       // Screen-first rings only after the screened tool. A spoken connecting line must not dial.
       if (screenFirst) return;
+      // The cumulative transcript still contains the first connecting line after a miss.
+      // Another try has to come through an explicit request, not that leftover sentence.
+      if (state?.callSid === call.callSid) return;
       if (!handoffLineSpoken(text, principalName)) return;
       begin(call, { source: "screened_caller", alreadySpoken: true });
     },

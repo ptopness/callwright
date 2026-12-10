@@ -484,6 +484,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       catch { /* the media session was never created */ }
       try { void Promise.resolve(voiceChannel.getTwilioClientInternal().calls(abandoned.callSid).update({ status: "completed" })).catch(() => {}); }
       catch { /* the call never reached Twilio's client */ }
+      abandoned.finalStatus = abandoned.finalStatus || "completed";
+      void finishCall(abandoned, [], null);
       active = null;
       resetCallState();
       log("[callwright] inbound.media_timeout", JSON.stringify({ callSid: abandoned.callSid }));
@@ -722,9 +724,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     log(`[callwright] result written: ${file}`);
     if (onCallFinished) { try { onCallFinished(record); } catch { /* never affect call handling */ } }
     if (realtime.snapshot()?.call_id === call.callSid) realtime.clear();
-    if (active && active.callSid === call.callSid) active = null;
+    const same = active && active.callSid === call.callSid;
+    if (same) active = null;
     pendingBySid.delete(call.callSid);
-    resetCallState();
+    if (same || !active) resetCallState();
   }
 
   function summarizeLatency() {

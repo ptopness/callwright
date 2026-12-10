@@ -803,6 +803,31 @@ test("an ambiguous dial failure keeps the attempt until a late owner leg can be 
   assert.deepEqual(hungup, ["CAlate"]);
 });
 
+test("a missed handoff does not dial again from the old connecting line", async () => {
+  const dials = [];
+  const controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    telephony: {
+      async dial() { dials.push(1); return "CAowner"; },
+      async update() {},
+      async hangup() {},
+    },
+    modelSend() {},
+    timing: { ...timing, ringTimeoutMs: 1000 },
+  });
+  const call = { callSid: "CAcaller", direction: "inbound", agentText: "Connecting you to Phil now." };
+  controller.begin(call, { source: "screened_caller", alreadySpoken: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.tick(Date.now() + 1000, {});
+  controller.onAgentText(call, `${call.agentText} I'll take a message.`);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(dials.length, 1);
+  assert.equal(controller.snapshot().phase, "message");
+});
+
 test("a definite dial rejection ends the handoff immediately", async () => {
   const controller = createHandoffController({
     enabled: true,
