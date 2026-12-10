@@ -615,8 +615,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       }
       call.ended = true;
       call.finalStatus = status;
-      // Calls that never connected (busy / no answer) never fire onCallEnded: record them here.
-      if (inboundWithoutMedia(call) || (/busy|failed|no-answer|canceled/.test(status) && !call.connected)) {
+      call.callerCompleted = true;
+      // A rejected bridge update never installs /handoff/caller-status. If the
+      // stream already closed, the transcript is sitting on the call; save it now.
+      if (call.streamClosed) {
+        await finishCall(call, call.finalTranscript || [], call.gptLiveSessionId || null);
+      } else if (inboundWithoutMedia(call) || (/busy|failed|no-answer|canceled/.test(status) && !call.connected)) {
         await finishCall(call, [], null);
       }
     }
@@ -830,6 +834,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     },
     sendPlaybackMark: (name) => {
       if (!active || !liveProvider) return false;
+      const attemptId = realtime.snapshot()?.attempt_id;
+      if (!attemptId) return false;
+      const wireName = `${name}:${attemptId}`;
       const session = voiceChannel.getConversationSession?.(active.callSid);
       const streamSid = session?.metadata?.streamSid;
       const ws = liveProvider.getWebSocket?.(active.callSid);
@@ -837,15 +844,15 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const onMessage = (data) => {
         let msg;
         try { msg = JSON.parse(data.toString()); } catch { return; }
-        if (msg?.event !== "mark" || msg.mark?.name !== name) return;
+        if (msg?.event !== "mark" || msg.mark?.name !== wireName) return;
         ws.off?.("message", onMessage);
-        realtime.onPlaybackAck(name);
+        if (realtime.snapshot()?.attempt_id === attemptId) realtime.onPlaybackAck(name);
       };
       ws.on?.("message", onMessage);
       ws.once?.("close", () => ws.off?.("message", onMessage));
       try {
-        if (typeof liveProvider.twilioSend === "function") liveProvider.twilioSend(active.callSid, { event: "mark", streamSid, mark: { name } });
-        else ws.send(JSON.stringify({ event: "mark", streamSid, mark: { name } }));
+        if (typeof liveProvider.twilioSend === "function") liveProvider.twilioSend(active.callSid, { event: "mark", streamSid, mark: { name: wireName } });
+        else ws.send(JSON.stringify({ event: "mark", streamSid, mark: { name: wireName } }));
       } catch { return false; }
       return true;
     },
