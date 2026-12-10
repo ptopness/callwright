@@ -387,8 +387,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       type: "object",
       properties: {
         request_quote: { type: "string", description: "The caller's exact words explicitly asking to speak to the owner now." },
-        caller_name: { type: "string", description: "The name the caller gave, as they said it." },
-        reason: { type: "string", description: "A short, caller-provided reason. Use 'a personal matter' if the caller prefers privacy." },
+        caller_name: { type: "string", description: "Copy the name exactly as it appears in the caller's words." },
+        reason: { type: "string", description: "Copy a short, consecutive phrase from the caller's own words explaining why they called. A summary or paraphrase will be rejected. Use 'a personal matter' if the caller explicitly prefers privacy." },
       },
       required: ["request_quote", "caller_name", "reason"],
       additionalProperties: false,
@@ -399,8 +399,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           !active.connectedAt || active.ended || active.finished || active.ending) return { status: "call_not_ready" };
       const transcript = voiceChannel.getConversationSession(callId)?.metadata?.transcript || [];
       const screening = screenedHandoffDetails(transcript, args);
-      if (!screening) return { status: "screening_incomplete" };
-      return handoff.connectScreened(callId, screening);
+      const result = screening ? await handoff.connectScreened(callId, screening) : { status: "screening_incomplete" };
+      if (active?.callSid === callId) note("handoff.screening_result", { callSid: callId, status: result.status });
+      return result;
     },
   );
 

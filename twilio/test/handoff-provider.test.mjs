@@ -212,6 +212,8 @@ test("screen-first mode rings only after the active inbound caller gives their n
   session.metadata.transcript.push({ role: "user", text: "Can I speak with Alex?" });
   assert.deepEqual(await askTool("CA" + "a".repeat(32), request), { status: "call_not_ready" });
   assert.equal(dials.length, 0);
+  assert.deepEqual(await askTool(callSid, { ...request, reason: "scheduling a visit" }), { status: "screening_incomplete" });
+  assert.equal(dials.length, 0);
   assert.equal((await askTool(callSid, request)).source, "screened_caller");
   assert.equal((await askTool(callSid, request)).status, "duplicate");
   assert.equal(dials.length, 1);
