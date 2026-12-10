@@ -1089,6 +1089,26 @@ test("a dropped caller media session during screening holds and leaves the owner
   assert.match(duringIntro.commands.filter((cmd) => cmd.bridge).map((cmd) => cmd.twiml).join("\n"), /the caller is on the line now/);
 });
 
+test("a dead caller session joins on press 1 without repeating the introduction", () => {
+  const accepted = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 100 },
+    { type: "caller_media_lost", keepBriefing: true, now: 200 },
+    { type: "dtmf", digit: "1", now: 300 },
+    { type: "briefing_line", now: 400 },
+    { type: "agent_audio", now: 500, source: "briefing" },
+    { type: "tick", now: 1000, quietForMs: 0 },
+    { type: "playback_ack", name: BRIEFING_MARK, now: 1100 },
+  ], { holdUrl: "https://voice.example.test/handoff/caller-hold" });
+  assert.equal(accepted.state.phase, "bridging");
+  const joined = accepted.commands.filter((cmd) => cmd.bridge);
+  assert.equal(joined.length, 2);
+  assert.match(joined[0].twiml, /Conference/);
+  assert.match(joined[0].twiml, /the caller is on the line now/);
+  assert.equal(joined.filter((cmd) => /the caller is on the line now/.test(cmd.twiml)).length, 2);
+  assert.doesNotMatch(joined.map((cmd) => cmd.twiml).join("\n"), /caller-hold/);
+});
+
 test("inbound prompt asks the realtime voice to connect, and stays a message-taker when handoff is off", () => {
   const on = inboundInstructions("Phil", { handoff: true });
   assert.match(on, /Connecting you to Phil now/);

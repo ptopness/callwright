@@ -296,17 +296,22 @@ export function handoffSnapshot(state, now = Date.now()) {
 }
 
 function beginIntroduction(state, now) {
-  const instruction = introductionInstruction(state.principalName);
-  let next = {
-    ...state, phase: "introducing", introPromptedAt: now, briefingHeard: true,
-    joinLineSeenAt: null, joinAudioAt: null, markSent: false, callerJoinAck: false, ownerJoinAck: false, joinPlayed: false,
-  };
   if (state.realtimeAlive && !state.callerOffStream) {
-    return { state: next, commands: [{ type: "commentary", content: instruction }] };
+    return {
+      state: {
+        ...state, phase: "introducing", introPromptedAt: now, briefingHeard: true,
+        joinLineSeenAt: null, joinAudioAt: null, markSent: false, callerJoinAck: false, ownerJoinAck: false, joinPlayed: false,
+      },
+      commands: [{ type: "commentary", content: introductionInstruction(state.principalName) }],
+    };
   }
-  const spoken = speak(next, fallbackIntroLine(state.principalName));
-  next = { ...spoken.state, phase: "introducing", introPromptedAt: now, briefingHeard: true };
-  return { state: next, commands: spoken.commands };
+  // The caller can no longer produce a realtime introduction or a playback mark.
+  // Say the one-line intro and join now, instead of holding and saying it again.
+  return bridge(
+    { ...state, briefingHeard: true, realtimeAlive: false, callerOffStream: true },
+    now,
+    { sayLine: fallbackIntroLine(state.principalName) },
+  );
 }
 
 function finishBriefing(state, now) {
