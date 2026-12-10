@@ -10,11 +10,13 @@ import { inboundInstructions } from "../src/inbound.mjs";
 import {
   BRIEFING_MARK, JOIN_MARK, callerMuted, conferenceTwiml, connectingLine, containsSay, fallbackSayTwiml,
   handoffIdleAnchor, handoffLineSpoken, handoffSnapshot, initialHandoffState, ownerStreamTwiml, reduceHandoff,
+  shouldAnchorActivity,
   screeningLine, suppressInboundIdle,
 } from "../src/handoff.mjs";
 import { PRESS_ONE, briefingInstruction, introductionInstruction, privateBriefingInstruction } from "../src/handoff-brief.mjs";
 import { createHandoffRules } from "../src/handoff-rules.mjs";
 import { createHandoffController } from "../src/handoff-controller.mjs";
+import twilio from "twilio";
 
 const timing = {
   ringTimeoutMs: 45000, acceptTimeoutMs: 20000, introSilenceMs: 1500, introGiveUpMs: 8000, comfortMs: 10000,
@@ -458,6 +460,48 @@ test("a missing introduction still hits the fallback deadline", () => {
 test("returning to the caller restarts the idle clock", () => {
   assert.equal(handoffIdleAnchor(1000, 50000), 50000);
   assert.equal(handoffIdleAnchor(60000, 50000), 60000);
+  assert.equal(shouldAnchorActivity(1000, 50000), true);
+  assert.equal(shouldAnchorActivity(60000, 50000), false);
+});
+
+test("an older owner socket cannot press 1 on a newer handoff", async () => {
+  const controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    publicDomain: "voice.example.test",
+    telephony: { async dial() { return "CAowner"; }, async update() {}, async hangup() {} },
+    modelSend: () => {},
+    openBriefing: () => ({ close() {} }),
+    timing,
+  });
+  const first = controller.begin({ callSid: "CAone", direction: "inbound" }, { source: "screened_caller", alreadySpoken: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  const old = new EventEmitter();
+  old.readyState = 1;
+  old.close = () => {};
+  old.send = () => {};
+  controller.onOwnerSocket(first.attempt_id, old);
+  old.emit("message", Buffer.from(JSON.stringify({ event: "start", start: { streamSid: "MZ1", callSid: "CAowner" } })));
+  controller.begin({ callSid: "CAtwo", direction: "inbound" }, { source: "screened_caller", alreadySpoken: true });
+  old.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
+  assert.equal(controller.snapshot().call_id, "CAtwo");
+  assert.equal(controller.snapshot().phase, "ringing");
+});
+
+test("the owner media socket requires Twilio's signature", () => {
+  const token = "test-auth-token";
+  const attemptId = "attempt-1";
+  const url = `wss://voice.example.test/handoff/owner-media/${attemptId}`;
+  const signature = twilio.getExpectedTwilioSignature(token, url, {});
+  const controller = createHandoffController({
+    enabled: true,
+    authToken: token,
+    publicDomain: "voice.example.test",
+  });
+  assert.equal(controller.ownerSocketRequestValid(signature, attemptId), true);
+  assert.equal(controller.ownerSocketRequestValid("not-a-signature", attemptId), false);
 });
 
 test("caller speech during the briefing does not arm the press-1 mark", () => {

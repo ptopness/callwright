@@ -139,6 +139,14 @@ export function handoffIdleAnchor(lastAgentAt, resumedAt) {
   return Math.max(agent, resumed);
 }
 
+// A resume may start the idle clock. It must not move a later goodbye or speech backward.
+export function shouldAnchorActivity(previous, resumedAt) {
+  const resumed = Number(resumedAt) || 0;
+  if (!resumed) return false;
+  const prior = Number(previous) || 0;
+  return !prior || prior < resumed;
+}
+
 export function suppressInboundIdle(phase) {
   return phase === "ringing" || phase === "screening" || phase === "introducing" || phase === "bridging";
 }

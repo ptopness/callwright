@@ -145,10 +145,11 @@ export function createHandoffController({
     } catch { /* the owner leg already hung up */ }
   }
 
-  async function applyTelephony(cmd) {
+  async function applyTelephony(cmd, forcedSid) {
     if (cmd.type === "hangup_owner") {
-      if (!ownerSid || !phone) return;
-      try { await phone.hangup(ownerSid); } catch { /* already gone */ }
+      const sid = forcedSid || ownerSid;
+      if (!sid || !phone) return;
+      try { await phone.hangup(sid); } catch { /* already gone */ }
       return;
     }
     if (!phone) return;
@@ -156,24 +157,25 @@ export function createHandoffController({
       log("handoff.say_blocked", { attemptId: state?.attemptId || null });
       return;
     }
-    const sid = cmd.type === "owner_twiml" ? ownerSid : callRef?.callSid;
+    const call = callRef;
+    const sid = forcedSid || (cmd.type === "owner_twiml" ? ownerSid : call?.callSid);
     if (!sid) return;
-    const callerUpdate = cmd.type === "caller_twiml" && callRef;
+    const callerUpdate = cmd.type === "caller_twiml" && call && call.callSid === sid;
     if (callerUpdate) {
       // Twilio can drop the media stream before this HTTP call returns.
-      callRef.handoffStreamIntent = cmd.bridge ? "bridge" : "hold";
-      if (cmd.bridge) callRef.handoffBridging = true;
-      else if (cmd.fallback) callRef.handoffKeepAlive = true;
+      call.handoffStreamIntent = cmd.bridge ? "bridge" : "hold";
+      if (cmd.bridge) call.handoffBridging = true;
+      else if (cmd.fallback) call.handoffKeepAlive = true;
     }
     try {
       await phone.update(sid, cmd.twiml, callerUpdate ? { statusCallback: callerStatusUrl(), statusCallbackMethod: "POST" } : undefined);
       return true;
     } catch {
       log("handoff.update_failed", { attemptId: state?.attemptId || null });
-      if (callerUpdate && !callRef.streamClosed) {
-        callRef.handoffBridging = false;
-        callRef.handoffKeepAlive = false;
-        callRef.handoffStreamIntent = null;
+      if (callerUpdate && callRef === call && !call.streamClosed) {
+        call.handoffBridging = false;
+        call.handoffKeepAlive = false;
+        call.handoffStreamIntent = null;
       }
       return false;
     }
@@ -189,29 +191,35 @@ export function createHandoffController({
 
   async function commitBridge(commands) {
     const token = ++bridgeToken;
+    const attemptId = state?.attemptId;
+    const ownerLeg = ownerSid;
+    const caller = callRef;
     const ownerCmd = commands.find((cmd) => cmd.type === "owner_twiml");
     const callerCmd = commands.find((cmd) => cmd.type === "caller_twiml");
-    const still = () => token === bridgeToken && state?.phase === "bridging";
-    if (!phone || !ownerSid || !callRef?.callSid || !ownerCmd || !callerCmd) {
-      if (still()) apply(step({ type: "bridge_failed", now: Date.now() }).commands);
+    const still = () => token === bridgeToken && state?.attemptId === attemptId && state?.phase === "bridging";
+    const failThisAttempt = () => {
+      if (state?.attemptId === attemptId && state?.phase === "bridging") {
+        apply(step({ type: "bridge_failed", now: Date.now() }).commands);
+      }
+    };
+    if (!phone || !ownerLeg || !caller?.callSid || !ownerCmd || !callerCmd) {
+      failThisAttempt();
       return;
     }
-    let ownerMoved = false;
-    const ownerOk = await applyTelephony(ownerCmd);
-    ownerMoved = ownerOk;
+    const ownerOk = await applyTelephony(ownerCmd, ownerLeg);
     if (!ownerOk || !still()) {
-      if (ownerMoved && ownerSid) { try { await phone.hangup(ownerSid); } catch { /* already gone */ } }
-      if (state?.phase === "bridging") apply(step({ type: "bridge_failed", now: Date.now() }).commands);
+      if (ownerOk) { try { await phone.hangup(ownerLeg); } catch { /* already gone */ } }
+      failThisAttempt();
       return;
     }
-    const callerOk = await applyTelephony(callerCmd);
+    const callerOk = await applyTelephony(callerCmd, caller.callSid);
     if (!callerOk || !still()) {
-      try { await phone.hangup(ownerSid); } catch { /* already gone */ }
-      if (state?.phase === "bridging") apply(step({ type: "bridge_failed", now: Date.now() }).commands);
+      try { await phone.hangup(ownerLeg); } catch { /* already gone */ }
+      failThisAttempt();
       return;
     }
-    callRef.handoffBridging = true;
-    apply(step({ type: "bridge_ok", now: Date.now() }).commands);
+    if (callRef === caller) caller.handoffBridging = true;
+    if (still()) apply(step({ type: "bridge_ok", now: Date.now() }).commands);
   }
 
   function apply(commands) {
@@ -410,7 +418,8 @@ export function createHandoffController({
     },
     onOutputAudio(delta, now, { speech = false } = {}) {
       if (!state) return;
-      if (speech) step({ type: "agent_audio", now, source: "caller" });
+      const duringPrivateBriefing = state.phase === "screening" && state.privateBriefing && !state.briefingHeard;
+      if (speech && !duringPrivateBriefing) step({ type: "agent_audio", now, source: "caller" });
       if (typeof delta === "string") sendAudio(delta);
     },
     tick(now, { lastAgentAudioAt = null, lastCallerAt = null } = {}) {
@@ -420,25 +429,39 @@ export function createHandoffController({
     },
     acceptFromGather() {
       if (!state || state.phase !== "screening") return null;
+      const attemptId = state.attemptId;
+      const ownerLeg = ownerSid;
+      const caller = callRef;
       const result = step({ type: "gather_accept", now: Date.now() });
       const owner = result.commands.find((cmd) => cmd.type === "owner_twiml");
-      const caller = result.commands.find((cmd) => cmd.type === "caller_twiml");
-      if (callRef?.callSid === state.callSid) {
-        callRef.handoffStreamIntent = "bridge";
-        callRef.handoffBridging = true;
+      const callerCmd = result.commands.find((cmd) => cmd.type === "caller_twiml");
+      if (caller && caller.callSid === state?.callSid) {
+        caller.handoffStreamIntent = "bridge";
+        caller.handoffBridging = true;
       }
-      if (caller) {
-        void applyTelephony(caller).then(async (ok) => {
-          if (!state || state.phase !== "bridging") return;
-          if (!ok) {
-            if (ownerSid && phone) { try { await phone.hangup(ownerSid); } catch { /* already gone */ } }
+      void (async () => {
+        const callerOk = callerCmd && caller ? await applyTelephony(callerCmd, caller.callSid) : false;
+        const sameAttempt = () => state?.attemptId === attemptId && state?.phase === "bridging";
+        if (!callerOk || !sameAttempt()) {
+          if (ownerLeg && phone) { try { await phone.hangup(ownerLeg); } catch { /* already gone */ } }
+          if (state?.attemptId === attemptId && state?.phase === "bridging") {
             apply(step({ type: "bridge_failed", now: Date.now() }).commands);
-            return;
           }
-          if (callRef) callRef.handoffBridging = true;
-          apply(step({ type: "bridge_ok", now: Date.now() }).commands);
-        });
-      }
+          return;
+        }
+        const ownerOk = owner && ownerLeg ? await applyTelephony(owner, ownerLeg) : false;
+        if (state?.attemptId !== attemptId) {
+          if (ownerLeg && phone) { try { await phone.hangup(ownerLeg); } catch { /* already gone */ } }
+          return;
+        }
+        if (!ownerOk || state?.phase !== "bridging") {
+          if (ownerLeg && phone) { try { await phone.hangup(ownerLeg); } catch { /* already gone */ } }
+          if (state?.phase === "bridging") apply(step({ type: "bridge_failed", now: Date.now() }).commands);
+          return;
+        }
+        if (callRef === caller) caller.handoffBridging = true;
+        apply(step({ type: "bridge_ok", now: Date.now() }).commands);
+      })();
       return owner?.twiml || null;
     },
     onCallerLeaving() {
@@ -479,9 +502,17 @@ export function createHandoffController({
       }
       ownerSocket = socket;
       socket.on("message", (data) => {
+        if (ownerSocket !== socket || state?.attemptId !== attemptId || !inProgress()) return;
         let msg;
         try { msg = JSON.parse(data.toString()); } catch { return; }
         if (msg.event === "start") {
+          const callSid = msg.start?.callSid;
+          if (callSid && ownerSid && callSid !== ownerSid) {
+            try { socket.close(); } catch { /* ignore */ }
+            if (ownerSocket === socket) ownerSocket = null;
+            return;
+          }
+          if (callSid && !ownerSid) ownerSid = callSid;
           streamSid = msg.start?.streamSid || msg.streamSid || streamSid;
           apply(step({ type: "owner_answered", now: Date.now() }).commands);
         } else if (msg.event === "mark" && msg.mark?.name) {
@@ -494,6 +525,12 @@ export function createHandoffController({
         if (ownerSocket === socket) ownerSocket = null;
       });
     },
+    ownerSocketRequestValid(signature, attemptId) {
+      if (!authToken || typeof signature !== "string" || !attemptId) return false;
+      const path = `/handoff/owner-media/${attemptId}`;
+      const urls = [`wss://${publicDomain}${path}`, `https://${publicDomain}${path}`];
+      return urls.some((url) => twilio.validateRequest(authToken, signature, url, {}));
+    },
     statusRequestValid(signature, params) {
       const url = `https://${publicDomain}${OWNER_STATUS_PATH}`;
       return typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params || {});
@@ -501,7 +538,14 @@ export function createHandoffController({
     async attach(fastify) {
       if (!fastify.hasDecorator("websocketServer")) await fastify.register(websocket);
       fastify.get("/handoff/owner-media/:attemptId", { websocket: true }, (socket, req) => {
-        this.onOwnerSocket(req.params.attemptId, socket);
+        const attemptId = String(req.params.attemptId || "");
+        const signature = req.headers["x-twilio-signature"];
+        if (!this.ownerSocketRequestValid(signature, attemptId)) {
+          log("handoff.stream_rejected", {});
+          try { socket.close(); } catch { /* ignore */ }
+          return;
+        }
+        this.onOwnerSocket(attemptId, socket);
       });
       const hold = async (_req, reply) => {
         if (!holdUrl) return reply.code(404).send();

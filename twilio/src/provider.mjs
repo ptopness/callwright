@@ -41,7 +41,7 @@ import { classifyAmd, voicemailInstruction, menuInstruction } from "./amd.mjs";
 import { KEYPAD_TEST_NUMBER, findMenuDigit, findPromptDigit, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
 import { createHandoffController } from "./handoff-controller.mjs";
-import { handoffIdleAnchor } from "./handoff.mjs";
+import { handoffIdleAnchor, shouldAnchorActivity } from "./handoff.mjs";
 import { createHandoffRules } from "./handoff-rules.mjs";
 
 const HANGUP_DELAY_MS = Number(process.env.CALLWRIGHT_HANGUP_DELAY_MS || 2500);
@@ -106,7 +106,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       call.callerCompleted = true;
       if (status) call.finalStatus = status;
       // A hang-up on hold or while ringing must stop the owner leg before the record is saved.
-      if (!call.handoffBridging) handoff.onCallerLeaving();
+      if (active?.callSid === callSid && !call.handoffBridging) handoff.onCallerLeaving();
       // The stream close saves the transcript. Finishing first would analyze an empty one.
       if (call.streamClosed) finishCall(call, call.finalTranscript || [], call.gptLiveSessionId || null);
     },
@@ -416,7 +416,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (resumedAt) {
       if (!probe.lastAgentAudioAt || probe.lastAgentAudioAt < resumedAt) probe.lastAgentAudioAt = resumedAt;
       if (!probe.lastUserAt || probe.lastUserAt < resumedAt) probe.lastUserAt = resumedAt;
-      hangup.onAgentAudio(resumedAt);
+      if (shouldAnchorActivity(hangup.state().lastActivity, resumedAt)) hangup.onAgentAudio(resumedAt);
       if (hangup.state().goodbyeAt && hangup.state().goodbyeAt < resumedAt) hangup.onUserText("still here with you", resumedAt);
       if (!active.checkInAt || active.checkInAt < resumedAt) {
         active.checkInAt = null;
