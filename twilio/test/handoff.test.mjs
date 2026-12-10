@@ -326,6 +326,7 @@ test("the controller dials and bridges without putting Say on the caller", async
   assert.equal(controller.mutesCaller(), false);
   socket.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
   assert.match(said.join("\n"), /Both people can hear you now/);
+  controller.tick(Date.now() + 80, {});
   call.agentText = "John, Phil is on the line now.";
   controller.onAgentText(call, call.agentText);
   const heardAt = Date.now();
@@ -428,6 +429,7 @@ test("a failed conference redirect is not recorded as bridged and does not consu
   controller.tick(briefAt + 50, {});
   socket.emit("message", Buffer.from(JSON.stringify({ event: "mark", mark: { name: BRIEFING_MARK } })));
   socket.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
+  controller.tick(Date.now() + 80, {});
   call.agentText = "John, Phil is on the line now.";
   controller.onAgentText(call, call.agentText);
   const at = Date.now();
@@ -620,10 +622,19 @@ test("a failed owner briefing offers press 1 and joins on that digit", async () 
   assert.equal(controller.mutesCaller(), false);
   const joined = controller.acceptFromGather();
   assert.match(joined, /<Conference /);
+  assert.match(joined, /statusCallback=/);
   assert.match(joined, /Phil, the caller is on the line now/);
   assert.doesNotMatch(joined, /PRIVATE-NOTE/);
+  assert.equal(updates.filter((update) => update.sid === "CAowner" && /Conference/.test(update.twiml)).length, 0);
+  assert.equal(controller.snapshot().phase, "bridging");
+  controller.onOwnerConferenceJoin({
+    StatusCallbackEvent: "participant-join",
+    CallSid: "CAowner",
+  }, controller.snapshot().attempt_id);
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(updates.some((update) => update.sid === "CAcaller" && /Conference/.test(update.twiml)), true);
+  assert.equal(updates.filter((update) => update.sid === "CAowner" && /Conference/.test(update.twiml)).length, 0);
   assert.equal(controller.snapshot().phase, "answered");
 });
 
@@ -652,6 +663,101 @@ test("a status callback from another attempt does not end this handoff", async (
   controller.onOwnerStatus({ CallStatus: "completed", CallSid: "CAold" }, "some-other-attempt");
   assert.equal(controller.snapshot().status, "in_progress");
   assert.equal(controller.snapshot().phase, "ringing");
+});
+
+test("speech that finishes before its transcript still arms the playback mark", () => {
+  const briefing = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 100 },
+    { type: "agent_audio", now: 200, source: "briefing" },
+    { type: "briefing_line", now: 500 },
+    { type: "tick", now: 1000, quietForMs: 0 },
+  ]);
+  assert.equal(briefing.commands.some((cmd) => cmd.name === BRIEFING_MARK), true);
+
+  const intro = drive([
+    { type: "start", now: 0, alreadySpoken: true },
+    { type: "owner_answered", now: 100 },
+    { type: "briefing_line", now: 200 },
+    { type: "agent_audio", now: 300, source: "briefing" },
+    { type: "tick", now: 800, quietForMs: 0 },
+    { type: "playback_ack", name: BRIEFING_MARK, now: 900 },
+    { type: "dtmf", digit: "1", now: 1000 },
+    { type: "intro_open", now: 1500 },
+    { type: "agent_audio", now: 1600 },
+    { type: "join_line", now: 1700 },
+    { type: "tick", now: 2200, quietForMs: 0 },
+  ]);
+  assert.equal(intro.commands.some((cmd) => cmd.name === JOIN_MARK), true);
+});
+
+test("an in-flight on the line phrase is not the introduction", () => {
+  const marks = [];
+  let briefing = null;
+  const speech = Buffer.alloc(160, 0x80).toString("base64");
+  const controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    publicDomain: "voice.example.test",
+    telephony: { async dial() { return "CAowner"; }, async update() {}, async hangup() {} },
+    modelSend: () => {},
+    modelInstruct: () => {},
+    sendPlaybackMark: (name) => { marks.push(name); return true; },
+    openBriefing: (handlers) => { briefing = handlers; return { close() {} }; },
+    timing: { ...timing, markQuietMs: 50, introGiveUpMs: 60000, markAckTimeoutMs: 60000 },
+  });
+  const call = { callSid: "CAcaller", direction: "inbound", agentText: "I'm still on the line with you" };
+  controller.begin(call, { source: "screened_caller", alreadySpoken: true });
+  const socket = new EventEmitter();
+  socket.readyState = 1;
+  socket.close = () => {};
+  socket.send = () => {};
+  controller.onOwnerSocket(controller.snapshot().attempt_id, socket);
+  socket.emit("message", Buffer.from(JSON.stringify({ event: "start", start: { streamSid: "MZ1" } })));
+  briefing.onTranscript(`A caller is holding. ${PRESS_ONE}`);
+  briefing.onAudio(speech);
+  const briefAt = Date.now();
+  controller.tick(briefAt + 80, {});
+  socket.emit("message", Buffer.from(JSON.stringify({ event: "mark", streamSid: "MZ1", mark: { name: BRIEFING_MARK } })));
+  socket.emit("message", Buffer.from(JSON.stringify({ event: "dtmf", dtmf: { digit: "1" } })));
+  controller.onAgentText(call, call.agentText);
+  controller.onOutputAudio(speech, Date.now(), { speech: true });
+  controller.tick(Date.now() + 80, {});
+  controller.onAgentText(call, call.agentText);
+  controller.tick(Date.now() + 200, {});
+  assert.deepEqual(marks, []);
+  call.agentText += " John, Phil is on the line now.";
+  controller.onAgentText(call, call.agentText);
+  const at = Date.now();
+  controller.onOutputAudio(speech, at, { speech: true });
+  controller.tick(at + 80, {});
+  assert.deepEqual(marks, [JOIN_MARK]);
+});
+
+test("a caller hangup during the hold cancels the owner leg", async () => {
+  const hungup = [];
+  const controller = createHandoffController({
+    enabled: true,
+    principalName: "Phil",
+    ownerNumber: "+15550001111",
+    fromNumber: "+15550009999",
+    publicDomain: "voice.example.test",
+    telephony: {
+      async dial() { return "CAowner"; },
+      async update() {},
+      async hangup(sid) { hungup.push(sid); },
+    },
+    modelSend: () => {},
+    timing,
+  });
+  controller.begin({ callSid: "CAcaller", direction: "inbound" }, { source: "screened_caller", alreadySpoken: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.onCallerStatus({ CallStatus: "completed", CallSid: "CAcaller" }, controller.snapshot().attempt_id);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(hungup, ["CAowner"]);
+  assert.equal(controller.snapshot().phase, "message");
 });
 
 test("inbound prompt asks the realtime voice to connect, and stays a message-taker when handoff is off", () => {

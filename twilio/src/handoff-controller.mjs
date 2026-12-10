@@ -67,7 +67,9 @@ export function createHandoffController({
   let bridgeToken = 0;
   let briefingSession = null;
   let resumedAtMs = 0;
-  let introBase = 0;
+  let introFloor = 0;
+  let introDraining = false;
+  let pendingCallerBridge = null;
   const idempotency = new Map();
 
   function snapshot(now = Date.now()) {
@@ -298,9 +300,18 @@ export function createHandoffController({
     const before = state.phase;
     const result = reduceHandoff(state, event);
     state = result.state;
-    if (before === "bridging" && state.phase !== "bridging") bridgeToken += 1;
+    if (before === "bridging" && state.phase !== "bridging") {
+      bridgeToken += 1;
+      pendingCallerBridge = null;
+    }
     if ((state.phase === "resumed" || state.phase === "failed") && before !== state.phase) resumedAtMs = Date.now();
-    if (state.phase === "introducing" && before !== "introducing") introBase = (callRef?.agentText || "").length;
+    if (state.phase === "introducing" && before !== "introducing") {
+      // The utterance already in progress is not the introduction. Drain it first.
+      introDraining = true;
+      introFloor = (callRef?.agentText || "").length;
+    } else if (state.phase !== "introducing") {
+      introDraining = false;
+    }
     if (state.briefingHeard || state.phase !== "screening") closeBriefing();
     return result;
   }
@@ -404,7 +415,8 @@ export function createHandoffController({
         return;
       }
       if (state?.callSid === call.callSid && state.phase === "introducing") {
-        const fresh = String(text || "").slice(introBase);
+        if (introDraining) return;
+        const fresh = String(text || "").slice(introFloor);
         if (/\bon the line\b/i.test(fresh)) apply(step({ type: "join_line", now: Date.now() }).commands);
         return;
       }
@@ -419,11 +431,24 @@ export function createHandoffController({
     onOutputAudio(delta, now, { speech = false } = {}) {
       if (!state) return;
       const duringPrivateBriefing = state.phase === "screening" && state.privateBriefing && !state.briefingHeard;
-      if (speech && !duringPrivateBriefing) step({ type: "agent_audio", now, source: "caller" });
+      if (speech && state.phase === "introducing" && introDraining) {
+        step({ type: "agent_audio", now, source: "carryover" });
+      } else if (speech && !duringPrivateBriefing) {
+        step({ type: "agent_audio", now, source: "caller" });
+      }
       if (typeof delta === "string") sendAudio(delta);
     },
     tick(now, { lastAgentAudioAt = null, lastCallerAt = null } = {}) {
       if (!state || !inProgress()) return;
+      if (state.phase === "introducing" && introDraining) {
+        const audioAt = state.lastAgentAudioAt;
+        const quiet = audioAt == null ? now - (state.introPromptedAt || now) : now - audioAt;
+        if (quiet >= (state.timing?.markQuietMs ?? 400)) {
+          introDraining = false;
+          introFloor = (callRef?.agentText || "").length;
+          step({ type: "intro_open", now });
+        }
+      }
       const since = Math.max(lastAgentAudioAt || 0, lastCallerAt || 0, state.startedAt || now);
       apply(step({ type: "tick", now, quietForMs: now - since }).commands);
     },
@@ -435,38 +460,46 @@ export function createHandoffController({
       const result = step({ type: "gather_accept", now: Date.now() });
       const owner = result.commands.find((cmd) => cmd.type === "owner_twiml");
       const callerCmd = result.commands.find((cmd) => cmd.type === "caller_twiml");
-      if (caller && caller.callSid === state?.callSid) {
-        caller.handoffStreamIntent = "bridge";
-        caller.handoffBridging = true;
-      }
+      // One owner transition: the Gather action response. The REST update would
+      // redirect that leg a second time and can pull them back out of the conference.
+      pendingCallerBridge = { attemptId, ownerLeg, caller, callerCmd };
+      return owner?.twiml || null;
+    },
+    onOwnerConferenceJoin(params = {}, attemptId = "") {
+      const pending = pendingCallerBridge;
+      if (!pending || pending.attemptId !== attemptId) return;
+      if (String(params.StatusCallbackEvent || "") !== "participant-join") return;
+      if (!pending.ownerLeg || String(params.CallSid || "") !== pending.ownerLeg) return;
+      if (state?.attemptId !== attemptId || state?.phase !== "bridging") return;
+      pendingCallerBridge = null;
+      const { ownerLeg, caller, callerCmd } = pending;
       void (async () => {
         const callerOk = callerCmd && caller ? await applyTelephony(callerCmd, caller.callSid) : false;
-        const sameAttempt = () => state?.attemptId === attemptId && state?.phase === "bridging";
-        if (!callerOk || !sameAttempt()) {
-          if (ownerLeg && phone) { try { await phone.hangup(ownerLeg); } catch { /* already gone */ } }
-          if (state?.attemptId === attemptId && state?.phase === "bridging") {
-            apply(step({ type: "bridge_failed", now: Date.now() }).commands);
-          }
-          return;
-        }
-        const ownerOk = owner && ownerLeg ? await applyTelephony(owner, ownerLeg) : false;
-        if (state?.attemptId !== attemptId) {
+        if (state?.attemptId !== attemptId || state?.phase !== "bridging") {
           if (ownerLeg && phone) { try { await phone.hangup(ownerLeg); } catch { /* already gone */ } }
           return;
         }
-        if (!ownerOk || state?.phase !== "bridging") {
+        if (!callerOk) {
           if (ownerLeg && phone) { try { await phone.hangup(ownerLeg); } catch { /* already gone */ } }
-          if (state?.phase === "bridging") apply(step({ type: "bridge_failed", now: Date.now() }).commands);
+          apply(step({ type: "bridge_failed", now: Date.now() }).commands);
           return;
         }
         if (callRef === caller) caller.handoffBridging = true;
         apply(step({ type: "bridge_ok", now: Date.now() }).commands);
       })();
-      return owner?.twiml || null;
     },
     onCallerLeaving() {
       if (!state || !inProgress()) return;
       apply(step({ type: "caller_left", now: Date.now() }).commands);
+    },
+    onCallerStatus(params = {}, attemptId = "") {
+      if (!state || attemptId !== state.attemptId) return;
+      const callSid = String(params.CallSid || "");
+      if (!callSid || callSid !== state.callSid) return;
+      const status = String(params.CallStatus || "");
+      if (!/^(completed|busy|failed|no-answer|canceled)$/.test(status)) return;
+      if (inProgress()) this.onCallerLeaving();
+      onCallerCompleted?.({ callSid, status });
     },
     clear() {
       closeBriefing();
@@ -567,6 +600,16 @@ export function createHandoffController({
         }
         return reply.type("text/xml").send(`<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="30"/></Response>`);
       });
+      fastify.post("/handoff/conference", async (req, reply) => {
+        const params = req.body && typeof req.body === "object" ? req.body : {};
+        const attemptId = String(req.query?.attempt || "");
+        const url = `https://${publicDomain}/handoff/conference?attempt=${encodeURIComponent(attemptId)}`;
+        const signature = req.headers["x-twilio-signature"];
+        const valid = typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params);
+        if (!valid || !attemptId || attemptId !== state?.attemptId) return reply.code(403).type("text/plain").send("Forbidden");
+        this.onOwnerConferenceJoin(params, attemptId);
+        return reply.code(204).send();
+      });
       fastify.post(OWNER_STATUS_PATH, async (req, reply) => {
         const params = req.body && typeof req.body === "object" ? req.body : {};
         const attemptId = String(req.query?.attempt || "");
@@ -590,10 +633,7 @@ export function createHandoffController({
         if (!valid || !state || attemptId !== state.attemptId || !callSid || callSid !== state.callSid) {
           return reply.code(403).type("text/plain").send("Forbidden");
         }
-        const status = String(params.CallStatus || "");
-        if (/^(completed|busy|failed|no-answer|canceled)$/.test(status)) {
-          onCallerCompleted?.({ callSid, status });
-        }
+        this.onCallerStatus(params, attemptId);
         return reply.code(204).send();
       });
     },

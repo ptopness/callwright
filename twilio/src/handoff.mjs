@@ -105,18 +105,33 @@ export function ownerStreamTwiml({ streamUrl, attemptId }) {
 
 // Both people, after the realtime voice has introduced them. No hold music,
 // no beep, no <Say>. Leaving the caller's stream is what drops the assistant.
-export function conferenceTwiml(name) {
-  return `<?xml version="1.0" encoding="UTF-8"?><Response><Dial><Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="true" waitUrl="">${xmlEscape(name)}</Conference></Dial></Response>`;
+function conferenceAttrs({ statusCallback } = {}) {
+  const attrs = [`beep="false"`, `startConferenceOnEnter="true"`, `endConferenceOnExit="true"`, `waitUrl=""`];
+  if (statusCallback) {
+    attrs.push(`statusCallback="${xmlEscape(statusCallback)}"`, `statusCallbackEvent="join"`, `statusCallbackMethod="POST"`);
+  }
+  return attrs.join(" ");
+}
+
+export function conferenceTwiml(name, { statusCallback } = {}) {
+  return `<?xml version="1.0" encoding="UTF-8"?><Response><Dial><Conference ${conferenceAttrs({ statusCallback })}>${xmlEscape(name)}</Conference></Dial></Response>`;
 }
 
 // Spoken only when the realtime session cannot. A line that is not the final
 // conference redirect must keep the call up: Twilio hangs up when the document ends.
-export function fallbackSayTwiml(line, { conferenceName: name, holdUrl } = {}) {
+export function fallbackSayTwiml(line, { conferenceName: name, holdUrl, statusCallback } = {}) {
   const say = `<Say>${xmlEscape(line)}</Say>`;
   const rest = name
-    ? `<Dial><Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="true" waitUrl="">${xmlEscape(name)}</Conference></Dial>`
+    ? `<Dial><Conference ${conferenceAttrs({ statusCallback })}>${xmlEscape(name)}</Conference></Dial>`
     : `<Redirect method="POST">${xmlEscape(holdUrl || "")}</Redirect>`;
   return `<?xml version="1.0" encoding="UTF-8"?><Response>${say}${rest}</Response>`;
+}
+
+function conferenceStatusUrl(state) {
+  const hold = String(state.holdUrl || "");
+  const origin = hold.replace(/\/handoff\/caller-hold$/, "");
+  if (!origin || origin === hold) return "";
+  return `${origin}/handoff/conference?attempt=${encodeURIComponent(state.attemptId || "")}`;
 }
 
 export function ownerScreenFallbackTwiml(actionUrl) {
@@ -188,14 +203,22 @@ function freeze(state, now) {
 }
 
 // Ask to move both legs. Bridged is committed only after both updates succeed.
-function bridge(state, _now, { sayLine } = {}) {
+function bridge(state, now, { sayLine, awaitOwnerJoin = false } = {}) {
   const name = conferenceName(state.attemptId);
-  const twiml = sayLine ? fallbackSayTwiml(sayLine, { conferenceName: name }) : conferenceTwiml(name);
+  // The Gather response is the owner's only redirect. Its join callback confirms
+  // that leg before the caller is moved and the rule is consumed.
+  const statusCallback = awaitOwnerJoin ? conferenceStatusUrl(state) : "";
+  const ownerTwiml = sayLine
+    ? fallbackSayTwiml(sayLine, { conferenceName: name, statusCallback })
+    : conferenceTwiml(name, { statusCallback });
+  const callerTwiml = sayLine
+    ? fallbackSayTwiml(sayLine, { conferenceName: name })
+    : conferenceTwiml(name);
   return {
-    state: { ...state, phase: "bridging" },
+    state: { ...state, phase: "bridging", awaitOwnerJoin, bridgeStartedAt: now, ownerJoined: false },
     commands: [
-      { type: "owner_twiml", twiml, bridge: true, fallback: Boolean(sayLine) },
-      { type: "caller_twiml", twiml, bridge: true, fallback: Boolean(sayLine), line: sayLine },
+      { type: "owner_twiml", twiml: ownerTwiml, bridge: true, fallback: Boolean(sayLine) },
+      { type: "caller_twiml", twiml: callerTwiml, bridge: true, fallback: Boolean(sayLine), line: sayLine },
     ],
   };
 }
@@ -227,11 +250,13 @@ export function initialHandoffState({
     briefingHeard: false,
     fallbackScreen: false,
     briefingLineSeenAt: null,
+    briefingAudioPendingAt: null,
     briefingAudioAt: null,
     briefingMarkSent: false,
     briefingMarkSentAt: null,
     acceptPending: false,
     joinLineSeenAt: null,
+    joinAudioPendingAt: null,
     joinAudioAt: null,
     markSent: false,
     markSentAt: null,
@@ -391,7 +416,10 @@ export function reduceHandoff(state, event) {
   if (event.type === "gather_accept") {
     // This digit arrived on the fallback Gather, which never plays a briefing mark.
     if (state.phase !== "screening") return { state, commands: [] };
-    return bridge({ ...state, fallbackScreen: true, briefingHeard: true }, now, { sayLine: fallbackIntroLine(state.principalName) });
+    return bridge({ ...state, fallbackScreen: true, briefingHeard: true }, now, {
+      sayLine: fallbackIntroLine(state.principalName),
+      awaitOwnerJoin: true,
+    });
   }
 
   if (event.type === "dtmf") {
@@ -408,12 +436,25 @@ export function reduceHandoff(state, event) {
 
   if (event.type === "briefing_line") {
     if (state.phase !== "screening" || state.briefingLineSeenAt) return { state, commands: [] };
-    return { state: { ...state, briefingLineSeenAt: now }, commands: [] };
+    const next = { ...state, briefingLineSeenAt: now };
+    // The last speech chunk can arrive before this transcript. That chunk still belongs to the line.
+    if (next.briefingAudioAt == null && state.briefingAudioPendingAt != null) next.briefingAudioAt = state.briefingAudioPendingAt;
+    return { state: next, commands: [] };
   }
 
   if (event.type === "join_line") {
     if (state.phase !== "introducing" || state.joinLineSeenAt) return { state, commands: [] };
-    return { state: { ...state, joinLineSeenAt: now }, commands: [] };
+    const next = { ...state, joinLineSeenAt: now };
+    if (next.joinAudioAt == null && state.joinAudioPendingAt != null) next.joinAudioAt = state.joinAudioPendingAt;
+    return { state: next, commands: [] };
+  }
+
+  if (event.type === "intro_open") {
+    if (state.phase !== "introducing") return { state, commands: [] };
+    return {
+      state: { ...state, joinLineSeenAt: null, joinAudioPendingAt: null, joinAudioAt: null, markSent: false },
+      commands: [],
+    };
   }
 
   if (event.type === "agent_audio") {
@@ -421,10 +462,18 @@ export function reduceHandoff(state, event) {
     if (event.source === "caller" && state.phase === "screening" && state.privateBriefing && !state.briefingHeard) {
       return { state, commands: [] };
     }
+    // Audio still playing from before the introduction is not the introduction.
+    if (event.source === "carryover") return { state: { ...state, lastAgentAudioAt: now }, commands: [] };
     const next = { ...state, lastAgentAudioAt: now };
-    if (state.phase === "screening" && state.briefingLineSeenAt != null && now >= state.briefingLineSeenAt) next.briefingAudioAt = now;
-    // Only audio after the introduction's own words. Earlier caller-session speech does not count.
-    if (state.phase === "introducing" && state.joinLineSeenAt != null && now >= state.joinLineSeenAt) next.joinAudioAt = now;
+    if (state.phase === "screening" && !state.briefingHeard) {
+      if (state.briefingLineSeenAt != null && now >= state.briefingLineSeenAt) next.briefingAudioAt = now;
+      else next.briefingAudioPendingAt = now;
+    }
+    // Only audio for the introduction's own words. Earlier caller-session speech does not count.
+    if (state.phase === "introducing") {
+      if (state.joinLineSeenAt != null && now >= state.joinLineSeenAt) next.joinAudioAt = now;
+      else next.joinAudioPendingAt = now;
+    }
     return { state: next, commands: [] };
   }
 
@@ -463,7 +512,13 @@ export function reduceHandoff(state, event) {
 
   if (event.type === "tick") {
     const timing = state.timing;
-    if (state.phase === "bridging") return { state, commands: [] };
+    if (state.phase === "bridging") {
+      if (state.awaitOwnerJoin && !state.ownerJoined && state.bridgeStartedAt != null &&
+        now - state.bridgeStartedAt >= timing.markAckTimeoutMs) {
+        return resume(state, now, "failed", "could not be connected");
+      }
+      return { state, commands: [] };
+    }
     if (state.phase === "ringing" && state.ownerPickedUpAt && now - state.ownerPickedUpAt >= timing.streamStartTimeoutMs) {
       return resume(state, now, "failed", "could not be connected");
     }
