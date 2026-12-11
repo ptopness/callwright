@@ -71,13 +71,16 @@ test("opening disclosure experiment matches prompt and dry run and keeps voicema
   const testJob = { ...job, scenario_details: { ...job.scenario_details, opening_disclosure: "on_request" } };
   const brief = buildBrief(testJob);
   assert.equal(brief.disclosureMode, "on_request");
-  assert.match(brief.instructions, /brief greeting: "Hi, this is Callwright\."/);
+  assert.match(brief.instructions, /brief greeting: "Hi, I'm calling for Alex\."/);
   assert.match(brief.instructions, /If asked whether you are AI, automated, or human, say clearly/);
-  assert.match(brief.instructions, /open with "Hi, this is Callwright\." and then ask only the first unresolved/);
+  assert.match(brief.instructions, /open with "Hi, I'm calling for Alex\." and then ask only the first unresolved/);
   assert.doesNotMatch(brief.instructions, /If you're interrupted before the AI disclosure|The AI disclosure is REQUIRED|Hi! I'm an AI assistant/);
   assert.match(brief.instructions, /Keep the full purpose, AI disclosure, and any callback details/);
-  assert.match(readback(testJob).join("\n"), /Opens with:\s+"Hi, this is Callwright\. I'm calling to check/);
+  assert.match(readback(testJob).join("\n"), /Opens with:\s+"Hi, I'm calling for Alex\. I'm calling to check/);
   assert.throws(() => buildBrief(testJob, { speak: "de" }), /only available for English conversational calls/);
+  const anonymous = { ...testJob, principal: { name: "Alex", anonymous: true } };
+  assert.throws(() => readback(anonymous), /requires a name/);
+  assert.throws(() => buildBrief(anonymous), /requires a name/);
 });
 
 test("the keypad test prompt and digit must be approved together", () => {

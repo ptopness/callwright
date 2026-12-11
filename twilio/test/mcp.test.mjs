@@ -190,7 +190,7 @@ test("place_call previews and carries through the opt-in opening disclosure", as
   const { client, provider } = await connect();
   const args = { ...job, test_to: "+15550001111", scenario_details: { opening_disclosure: "on_request" } };
   const dry = parse(await client.callTool({ name: "place_call", arguments: args }));
-  assert.match(dry.read_back, /Opens with:\s+"Hi, this is Callwright\./);
+  assert.match(dry.read_back, /Opens with:\s+"Hi, I'm calling for Alex\./);
   assert.equal(provider.placed.length, 0);
   const otherLanguage = await client.callTool({ name: "place_call", arguments: { ...args, speak: "de", confirm: true } });
   assert.equal(otherLanguage.isError, true);

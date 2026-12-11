@@ -66,15 +66,20 @@ Do it early in the call, before you wrap up, and only once; never repeat it.`;
 // New order: greeting + short disclosure, then the question LAST.
 // Applied to the template before {{vars}} are filled; English only (headings must match).
 const OPENING_SECTION = /## Mandatory opening \(only when the first interactive party is human\)[\s\S]*?(?=\n## )/;
-const CALLWRIGHT_GREETING = "Hi, this is Callwright.";
+const NAMED_GREETING = "Hi, I'm calling for {{principal_name}}.";
 
 function callwrightOpening(mode) {
   const onRequest = mode === "on_request";
-  const greeting = onRequest ? CALLWRIGHT_GREETING : "Hi! I'm an AI assistant…";
+  const greeting = onRequest ? NAMED_GREETING : "Hi! I'm an AI assistant…";
   const identityRule = onRequest
-    ? "Use the Callwright greeting without volunteering that you are AI. If asked whether you are AI, automated, or human, say clearly that you are an AI assistant. Never claim or imply that you are human."
+    ? "Identify who you are calling for in the greeting. If interrupted, identify them at the next natural pause. Do not volunteer that you are AI. If asked whether you are AI, automated, or human, say clearly that you are an AI assistant. Never claim or imply that you are human."
     : `The AI disclosure is REQUIRED, stated clearly as "I'm an AI assistant". Never shorten it to "an assistant", never claim or imply you're a person, and say it once.`;
-  return `## Mandatory opening (only when the first interactive party is human) — ONE short sentence, then STOP and listen
+  const nameRule = onRequest
+    ? "Use only the supplied name in the greeting. Share other personal details only when needed and permitted."
+    : `Do not name whose behalf beyond "someone" / "a guest" unless the business asks for a name.
+  The name only becomes relevant once you're engaged and the business needs it (e.g. "what
+  name is this under?"). Provide it THEN (see name handling below), not in the opening.`;
+  return `## Mandatory opening (only when the first interactive party is human) — ONE short turn, then STOP and listen
 Your opener is exactly ONE short breath, then you YIELD THE TURN and wait for them to respond.
 Say, in this order, in one short turn — **end on the question**:
   1. A brief greeting: "${greeting}"
@@ -85,10 +90,7 @@ Say, in this order, in one short turn — **end on the question**:
   or any supporting detail. This is a conversation, not a monologue — hand them the turn.
 - If {{opening_ask}} is long, bundles several things, or is detailed, ask only the FIRST, single
   most important sub-goal (see "one step at a time" below). Save everything else for later turns.
-- Do NOT open with "is now a good time?" Do not name whose behalf beyond "someone" / "a guest"
-  unless the business asks for a name.
-- The name only becomes relevant once you're engaged and the business needs it (e.g. "what
-  name is this under?"). Provide it THEN (see name handling below), not in the opening.
+- Do NOT open with "is now a good time?" ${nameRule}
 - If they say they're busy or it's a bad time, ask when would be better, thank them, and end the call.
 `;
 }
@@ -100,7 +102,7 @@ const CALLWRIGHT_TRANSFER_RULE = `open with "Hi! I'm an AI assistant —" and th
 export function applyOpening(template, mode = process.env.CALLWRIGHT_DISCLOSURE || "short") {
   if (mode === "original") return template;
   const transfer = mode === "on_request"
-    ? CALLWRIGHT_TRANSFER_RULE.replace("Hi! I'm an AI assistant —", CALLWRIGHT_GREETING)
+    ? CALLWRIGHT_TRANSFER_RULE.replace("Hi! I'm an AI assistant —", NAMED_GREETING)
     : CALLWRIGHT_TRANSFER_RULE;
   return template.replace(OPENING_SECTION, callwrightOpening(mode).trimEnd()).replace(TRANSFER_RULE, transfer);
 }
@@ -261,6 +263,9 @@ function outboundDisclosureMode(job, { lang, speak, mode = process.env.CALLWRIGH
   if (lang !== "en" || speak || phoneMenu === "inspect" || phoneMenu === "navigate" || phoneKeypadRoute(job)?.prompt) {
     throw new Error("opening_disclosure=on_request is only available for English conversational calls.");
   }
+  if (job.principal?.anonymous || !job.principal?.name?.trim()) {
+    throw new Error("opening_disclosure=on_request requires a name to identify in the greeting.");
+  }
   return requested;
 }
 
@@ -290,7 +295,7 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
           if (navigate) return "Opens with:  silent listening for recorded information; end on any live transfer.";
           if (inspect) return "Opens with:  silent listening. If a person answers, disclose AI, say sorry to bother you, and hang up.";
           if (spoken) return `Opens with:  "${spoken.disclosureGreeting}" followed by this ask in ${spoken.name}: ${composed.vars.opening_ask}`;
-          if (onRequest) return `Opens with:  "${CALLWRIGHT_GREETING} ${composed.vars.opening_ask}"`;
+          if (onRequest) return `Opens with:  "${fillTemplate(NAMED_GREETING, composed.vars)} ${composed.vars.opening_ask}"`;
           if (short) return `Opens with:  "Hi! I'm an AI assistant — ${composed.vars.opening_ask}"`;
         }
         return l;
@@ -300,7 +305,7 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
       .concat(spoken && !listenOnly ? [`Language:    ${spoken.name} (spoken) — experimental`] : [])
       .concat(businessNow(job.target) ? [`Their time:  ${businessNow(job.target).text} (${businessNow(job.target).tz})`] : [])
       .concat(listenOnly || inspect ? [] : [
-        onRequest ? "Disclosure:  identifies as Callwright, answers honestly if asked whether it's AI" : short
+        onRequest ? "Disclosure:  identifies who the call is for, answers honestly if asked whether it's AI" : short
           ? `Disclosure:  "I'm an AI assistant" up front, question last; enforced if someone talks over it`
           : "Disclosure:  original prompt wording; enforced if someone talks over it",
       ])
