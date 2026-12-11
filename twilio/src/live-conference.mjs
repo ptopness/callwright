@@ -132,7 +132,7 @@ export function createLiveConference({
     ownerJoined(room, at);
     room.departureTimeout = setTimeout(() => detach(room, false), 35_000).unref();
     if (room.socket?.readyState === room.socket?.OPEN && room.streamSid) {
-      instruct(room.parent, "Call control: the owner has joined. Introduce both people in one short sentence using facts the caller actually shared. Include one useful, non-sensitive detail if they gave one. Keep sensitive details private, and respect anything the caller asked to keep private. Allow a brief follow-up if asked; otherwise hand the conversation over. When you are finished, say exactly: I'll let you two talk. Then stay silent.");
+      instruct(room.parent, "Call control: the owner has joined and both people can hear you. Introduce the caller to the owner once, in one short sentence, using facts the caller actually shared. Include one useful, non-sensitive detail if they gave one. Keep sensitive details private, and respect anything the caller asked to keep private. A hello or greeting is not a request to repeat the introduction. Answer a brief direct follow-up if asked; otherwise finish the introduction and hand the conversation over in the same turn. Say exactly: I'll let you two talk. Then stay silent.");
     }
   }
 
@@ -182,7 +182,7 @@ export function createLiveConference({
           const line = first ? `I'll try ${who} now.` : handoffWaitLine(principalName, index);
           warm.lastUpdateAt = now;
           if (!first) warm.waitUpdateIndex = index + 1;
-          instruct(room.parent, `Briefly say this in the caller's language: "${line}" Then wait for the caller or a handoff update.`);
+          instruct(room.parent, `Briefly say this in the caller's language: "${line}" The owner has not joined yet. Do not introduce anyone. Then wait for the caller or a handoff update.`);
         }
       }
       return true;

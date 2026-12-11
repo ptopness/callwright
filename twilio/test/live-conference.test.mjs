@@ -32,6 +32,7 @@ test("screened wait updates follow quiet audio and stop when the ring resolves",
   live.tick(room, 28_900);
   live.tick(room, 34_900);
   assert.match(messages[1], /I'm still trying to reach Alex/);
+  assert.match(messages[1], /The owner has not joined yet\. Do not introduce anyone\./);
   assert.match(messages[2], /Thanks for your patience/);
   assert.match(messages[3], /One more moment, please/);
 
@@ -157,6 +158,9 @@ test("screening rings the owner in parallel and the original AI session leaves b
   await event("participant-join", "owner", owner, joinedAt);
   await event("participant-join", "owner", owner, joinedAt);
   assert.equal(introCount(), 1);
+  const intro = modelEvents.find(({ content }) => content?.includes("the owner has joined"));
+  assert.match(intro.content, /Introduce the caller to the owner once/);
+  assert.match(intro.content, /A hello or greeting is not a request to repeat the introduction/);
   assert.equal(updates.length, 0, "neither call leg should be redirected after joining");
 
   const marked = Promise.withResolvers();

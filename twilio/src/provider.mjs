@@ -466,7 +466,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   });
   const screenPrompt = screenFirst ? inboundScreenFirstInstruction(config.principalName) : "";
   const inboundTools = screenFirst ? [...TOOLS, requestScreenedHandoff] : TOOLS;
-  const inboundSession = liveSessionConfig(config.models, [inboundPrompt, screenPrompt].filter(Boolean).join("\n\n"), inboundTools);
+  const inboundSession = liveSessionConfig(config.models, [screenPrompt, inboundPrompt].filter(Boolean).join("\n\n"), inboundTools);
   if (screenFirst) inboundSession.delegation.responses.instructions = screenPrompt;
   voiceChannel = new VoiceChannel(tac, new GPTLiveProviderConfig({
     tools: [...inboundTools, pressKeys, apologize, finishMenu],
