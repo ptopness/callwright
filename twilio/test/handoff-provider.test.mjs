@@ -211,6 +211,13 @@ test("screen-first mode rings only after the active inbound caller gives their n
   assert.equal(dials.length, 0);
   session.metadata.transcript = [
     { role: "user", text: "Can I speak with Alex?" },
+    { role: "assistant", text: "Could I have your name?" },
+    { role: "user", text: "I won't give my name. It's about an appointment." },
+  ];
+  assert.deepEqual(await askTool(callSid, { ...request, caller_name: "" }), { status: "screening_incomplete" });
+  assert.equal(dials.length, 0);
+  session.metadata.transcript = [
+    { role: "user", text: "Can I speak with Alex?" },
     { role: "assistant", text: "May I have your name?" },
     { role: "user", text: "Cathy." },
     { role: "assistant", text: "What is the call about?" },

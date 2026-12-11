@@ -8,7 +8,7 @@ import { assertDialAllowed, checkDial } from "../src/guard.mjs";
 import { transcriptToText } from "../src/analyze.mjs";
 import { KEYPAD_TEST_NUMBER } from "../src/phone-menu.mjs";
 import {
-  callerIdInstruction, inboundInstructions, inboundGreetingInstruction,
+  callerIdInstruction, inboundInstructions, inboundGreetingInstruction, inboundScreenFirstInstruction,
   callbackContextInstruction, callbackGreetingInstruction,
 } from "../src/inbound.mjs";
 
@@ -225,6 +225,13 @@ test("inbound prompt: offer caller ID first, answer caller questions", () => {
   assert.match(p, /Thanks\. I'll pass that along to Alex\. Goodbye\./);
   assert.match(p, /Answer the caller's questions/);
   assert.match(p, /BEFORE asking your next question/);
+});
+
+test("screening carries the known message forward when a caller declines to give a name", () => {
+  const prompt = inboundScreenFirstInstruction("Alex");
+  assert.match(prompt, /declines to give their name, stop asking for it/);
+  assert.match(prompt, /Keep their reason and any details as the message/);
+  assert.match(prompt, /Do not ask what the message is or what the call is about again/);
 });
 
 test("inbound prompt forbids invented numbers and asks for specifics", () => {
