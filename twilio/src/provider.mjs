@@ -591,6 +591,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     // Code-enforced AI disclosure (outbound): one nudge if it hasn't been said yet.
     if (!active.voicemailAt && liveProvider && disclosureNudgeDue({
       direction: active.direction, connected: active.connected, nudged: active.disclosureNudged,
+      mode: active.brief?.disclosureMode,
       agentText: active.agentText, firstAgentSpeechAt: active.firstAgentSpeechAt, lastAgentSpeechAt: probe.lastAgentAudioAt,
       callerSpokeAt: active.callerSpokeAt, now,
     })) {
@@ -1239,6 +1240,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           objective: brief.vars.objective,
           must_confirm: brief.vars.must_confirm,
           if_they_call_back: ifTheyCallBack,
+          ...(brief.disclosureMode === "on_request" && { opening_disclosure: brief.disclosureMode }),
         },
         dialTo, from, brief, placedBy, speak, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
         phoneKeypadRoute: keypadRoute, listenOnly,

@@ -67,6 +67,19 @@ test("read-back previews the disclosure the agent actually says", async () => {
   assert.match(original, /Disclosure:\s+original prompt wording/);
 });
 
+test("opening disclosure experiment matches prompt and dry run and keeps voicemail disclosure", () => {
+  const testJob = { ...job, scenario_details: { ...job.scenario_details, opening_disclosure: "on_request" } };
+  const brief = buildBrief(testJob);
+  assert.equal(brief.disclosureMode, "on_request");
+  assert.match(brief.instructions, /brief greeting: "Hi, this is Callwright\."/);
+  assert.match(brief.instructions, /If asked whether you are AI, automated, or human, say clearly/);
+  assert.match(brief.instructions, /open with "Hi, this is Callwright\." and then ask only the first unresolved/);
+  assert.doesNotMatch(brief.instructions, /If you're interrupted before the AI disclosure|The AI disclosure is REQUIRED|Hi! I'm an AI assistant/);
+  assert.match(brief.instructions, /Keep the full purpose, AI disclosure, and any callback details/);
+  assert.match(readback(testJob).join("\n"), /Opens with:\s+"Hi, this is Callwright\. I'm calling to check/);
+  assert.throws(() => buildBrief(testJob, { speak: "de" }), /only available for English conversational calls/);
+});
+
 test("the keypad test prompt and digit must be approved together", () => {
   const prompt = "Press any key on your keypad and you will hear it played back";
   const keypad = { ...job, scenario_details: { phone_keypad_prompt: prompt, phone_keypad_digit: "1" } };

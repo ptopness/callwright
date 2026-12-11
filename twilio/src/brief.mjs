@@ -66,14 +66,21 @@ Do it early in the call, before you wrap up, and only once; never repeat it.`;
 // New order: greeting + short disclosure, then the question LAST.
 // Applied to the template before {{vars}} are filled; English only (headings must match).
 const OPENING_SECTION = /## Mandatory opening \(only when the first interactive party is human\)[\s\S]*?(?=\n## )/;
-const CALLWRIGHT_OPENING = `## Mandatory opening (only when the first interactive party is human) — ONE short sentence, then STOP and listen
+const CALLWRIGHT_GREETING = "Hi, this is Callwright.";
+
+function callwrightOpening(mode) {
+  const onRequest = mode === "on_request";
+  const greeting = onRequest ? CALLWRIGHT_GREETING : "Hi! I'm an AI assistant…";
+  const identityRule = onRequest
+    ? "Use the Callwright greeting without volunteering that you are AI. If asked whether you are AI, automated, or human, say clearly that you are an AI assistant. Never claim or imply that you are human."
+    : `The AI disclosure is REQUIRED, stated clearly as "I'm an AI assistant". Never shorten it to "an assistant", never claim or imply you're a person, and say it once.`;
+  return `## Mandatory opening (only when the first interactive party is human) — ONE short sentence, then STOP and listen
 Your opener is exactly ONE short breath, then you YIELD THE TURN and wait for them to respond.
-Say, in this order, in a single short sentence — **end on the question**:
-  1. A brief greeting with the AI disclosure: "Hi! I'm an AI assistant…"
+Say, in this order, in one short turn — **end on the question**:
+  1. A brief greeting: "${greeting}"
   2. LAST, your one short, specific question or request, based on: {{opening_ask}}
 - End your turn on that ask, so their natural reply is the answer. Say nothing after it.
-- The AI disclosure is REQUIRED, stated clearly as "I'm an AI assistant". Never shorten it to "an
-  assistant", never claim or imply you're a person, and say it once.
+- ${identityRule}
 - Then **STOP TALKING and wait for their response.** Do NOT continue into the background, dates,
   or any supporting detail. This is a conversation, not a monologue — hand them the turn.
 - If {{opening_ask}} is long, bundles several things, or is detailed, ask only the FIRST, single
@@ -84,6 +91,7 @@ Say, in this order, in a single short sentence — **end on the question**:
   name is this under?"). Provide it THEN (see name handling below), not in the opening.
 - If they say they're busy or it's a bad time, ask when would be better, thank them, and end the call.
 `;
+}
 const TRANSFER_RULE = /ask only the first unresolved substantive question, then immediately add the brief\s+AI disclosure: "And just so you know, I'm an AI assistant calling on someone's behalf\." Then\s+STOP and wait for the new person to respond\. Never lead with the disclosure, and never replay the\s+routing request or the full original opener\./;
 const CALLWRIGHT_TRANSFER_RULE = `open with "Hi! I'm an AI assistant —" and then ask only the first unresolved
   substantive question, ending your turn on that question. Then STOP and wait for the new person to
@@ -91,11 +99,14 @@ const CALLWRIGHT_TRANSFER_RULE = `open with "Hi! I'm an AI assistant —" and th
 
 export function applyOpening(template, mode = process.env.CALLWRIGHT_DISCLOSURE || "short") {
   if (mode === "original") return template;
-  return template.replace(OPENING_SECTION, CALLWRIGHT_OPENING.trimEnd()).replace(TRANSFER_RULE, CALLWRIGHT_TRANSFER_RULE);
+  const transfer = mode === "on_request"
+    ? CALLWRIGHT_TRANSFER_RULE.replace("Hi! I'm an AI assistant —", CALLWRIGHT_GREETING)
+    : CALLWRIGHT_TRANSFER_RULE;
+  return template.replace(OPENING_SECTION, callwrightOpening(mode).trimEnd()).replace(TRANSFER_RULE, transfer);
 }
 
 export function applyDisclosure(text, mode = process.env.CALLWRIGHT_DISCLOSURE || "short") {
-  if (mode === "original") return text;
+  if (mode === "original" || mode === "on_request") return text;
   return text.replace(LONG_DISCLOSURE, SHORT_DISCLOSURE) + "\n" + DISCLOSURE_RECOVERY;
 }
 
@@ -242,16 +253,29 @@ export function localAccentLine(target = {}, env = process.env) {
     `(e.g. "lovely", "brilliant", "cheers"; "fortnight"; "ring back"). Keep it subtle and consistent; never exaggerate it.`;
 }
 
+function outboundDisclosureMode(job, { lang, speak, mode = process.env.CALLWRIGHT_DISCLOSURE } = {}) {
+  const requested = job.scenario_details?.opening_disclosure;
+  if (requested === undefined) return mode === "original" ? "original" : "short";
+  if (requested !== "on_request") throw new Error("opening_disclosure must be on_request when supplied.");
+  const phoneMenu = job.scenario_details?.phone_menu_mode;
+  if (lang !== "en" || speak || phoneMenu === "inspect" || phoneMenu === "navigate" || phoneKeypadRoute(job)?.prompt) {
+    throw new Error("opening_disclosure=on_request is only available for English conversational calls.");
+  }
+  return requested;
+}
+
 // Dry-run read-back: Callwright's own buildReadback, adjusted for what this
 // provider actually does (no retries, short disclosure, outbound keypad tones).
-export function readback(job, { lang = "en", testTo = null, mode = process.env.CALLWRIGHT_DISCLOSURE || "short", speak = null } = {}) {
+export function readback(job, { lang = "en", testTo = null, mode, speak = null } = {}) {
   return withRepoCwd(() => {
+    const disclosureMode = outboundDisclosureMode(job, { lang, speak, mode });
     const plan = callGoalPlan(job, lang);
     const composed = core.composeCall(JSON.parse(JSON.stringify(job)), { lang, scheduling: plan.scheduling });
     const lines = core.buildReadback(job, composed, { testTo, agentId: "GPT-Live (instructions sent per call)" });
     const navigate = job.scenario_details?.phone_menu_mode === "navigate";
     const inspect = navigate || job.scenario_details?.phone_menu_mode === "inspect";
-    const short = mode !== "original";
+    const onRequest = disclosureMode === "on_request";
+    const short = disclosureMode === "short";
     const spoken = CALL_LANGUAGES[speak];
     const listenOnly = (testTo || job.target.phone_number) === KEYPAD_TEST_NUMBER && Boolean(phoneKeypadRoute(job)?.prompt);
     return lines
@@ -266,6 +290,7 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.C
           if (navigate) return "Opens with:  silent listening for recorded information; end on any live transfer.";
           if (inspect) return "Opens with:  silent listening. If a person answers, disclose AI, say sorry to bother you, and hang up.";
           if (spoken) return `Opens with:  "${spoken.disclosureGreeting}" followed by this ask in ${spoken.name}: ${composed.vars.opening_ask}`;
+          if (onRequest) return `Opens with:  "${CALLWRIGHT_GREETING} ${composed.vars.opening_ask}"`;
           if (short) return `Opens with:  "Hi! I'm an AI assistant — ${composed.vars.opening_ask}"`;
         }
         return l;
@@ -275,7 +300,7 @@ export function readback(job, { lang = "en", testTo = null, mode = process.env.C
       .concat(spoken && !listenOnly ? [`Language:    ${spoken.name} (spoken) — experimental`] : [])
       .concat(businessNow(job.target) ? [`Their time:  ${businessNow(job.target).text} (${businessNow(job.target).tz})`] : [])
       .concat(listenOnly || inspect ? [] : [
-        short
+        onRequest ? "Disclosure:  identifies as Callwright, answers honestly if asked whether it's AI" : short
           ? `Disclosure:  "I'm an AI assistant" up front, question last; enforced if someone talks over it`
           : "Disclosure:  original prompt wording; enforced if someone talks over it",
       ])
@@ -332,8 +357,8 @@ export function validate(job, { lang = "en" } = {}) {
   return { ok: errors.length === 0, errors };
 }
 
-function callTemplate(lang, plan) {
-  const template = applyOpening(loadPromptTemplate(lang))
+function callTemplate(lang, plan, disclosureMode) {
+  const template = applyOpening(loadPromptTemplate(lang), disclosureMode)
     .replace(/you have exactly TWO valid\nactions and nothing else:\n  1\. \*\*Press a digit\*\*.*\n  2\. \*\*Wait silently\.\*\*/, "**wait silently**. Callwright handles any approved keypad option.")
     .replace(/- If the system explicitly offers a digit[\s\S]*?(?=\n## Being on hold)/, "- If the loop continues, end the call.\n")
     .replace(/## IVR \/ phone menu navigation \(automated systems\)[\s\S]*?(?=\n## Voicemail)/,
@@ -378,10 +403,12 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
       ? "\n\n## Required goals\nWork through these one at a time. Skip conditional goals only when the condition is ruled out. If a prerequisite is unknown, try to establish it first.\n" +
         plan.goals.map((goal) => `- ${describeGoal(goal)}`).join("\n")
       : "";
-    const instructions = applyDisclosure(fillTemplate(callTemplate(lang, plan), composed.vars)) + goals + partyInstruction + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
+    const disclosureMode = outboundDisclosureMode(job, { lang, speak });
+    const instructions = applyDisclosure(fillTemplate(callTemplate(lang, plan, disclosureMode), composed.vars), disclosureMode) + goals + partyInstruction + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
     const unfilled = instructions.match(/\{\{\s*\w+\s*\}\}/g) || [];
     return {
       instructions,
+      disclosureMode,
       vars: composed.vars,
       plan,
       booking,
