@@ -257,16 +257,20 @@ export function localAccentLine(target = {}, env = process.env) {
 
 function outboundDisclosureMode(job, { lang, speak, mode = process.env.CALLWRIGHT_DISCLOSURE } = {}) {
   const requested = job.scenario_details?.opening_disclosure;
-  if (requested === undefined) return mode === "original" ? "original" : "short";
-  if (requested !== "on_request") throw new Error("opening_disclosure must be on_request when supplied.");
+  if (requested === undefined && mode !== "on_request") return mode === "original" ? "original" : "short";
+  if (requested !== undefined && requested !== "on_request") {
+    throw new Error("opening_disclosure must be on_request when supplied.");
+  }
   const phoneMenu = job.scenario_details?.phone_menu_mode;
   if (lang !== "en" || speak || phoneMenu === "inspect" || phoneMenu === "navigate" || phoneKeypadRoute(job)?.prompt) {
+    if (requested === undefined) return "short";
     throw new Error("opening_disclosure=on_request is only available for English conversational calls.");
   }
   if (job.principal?.anonymous || !job.principal?.name?.trim()) {
+    if (requested === undefined) return "short";
     throw new Error("opening_disclosure=on_request requires a name to identify in the greeting.");
   }
-  return requested;
+  return "on_request";
 }
 
 // Dry-run read-back: Callwright's own buildReadback, adjusted for what this

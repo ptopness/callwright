@@ -83,6 +83,25 @@ test("opening disclosure experiment matches prompt and dry run and keeps voicema
   assert.throws(() => buildBrief(anonymous), /requires a name/);
 });
 
+test("a deployment can default named English conversational calls to on-request disclosure", (t) => {
+  const previous = process.env.CALLWRIGHT_DISCLOSURE;
+  process.env.CALLWRIGHT_DISCLOSURE = "on_request";
+  t.after(() => {
+    if (previous === undefined) delete process.env.CALLWRIGHT_DISCLOSURE;
+    else process.env.CALLWRIGHT_DISCLOSURE = previous;
+  });
+
+  assert.equal(buildBrief(job).disclosureMode, "on_request");
+  assert.match(readback(job).join("\n"), /Opens with:\s+"Hi, I'm calling for Alex/);
+  const anonymous = { ...job, principal: { name: "Alex", anonymous: true } };
+  assert.equal(buildBrief(anonymous).disclosureMode, "short");
+  assert.doesNotMatch(readback(anonymous).join("\n"), /calling for Alex/);
+  assert.equal(buildBrief({ ...job, principal: {} }).disclosureMode, "short");
+  assert.match(readback(job, { speak: "de" }).join("\n"), /Hallo! Ich bin ein KI-Assistent/);
+  const menu = { ...job, scenario_details: { phone_menu_mode: "inspect" } };
+  assert.match(readback(menu).join("\n"), /silent listening/);
+});
+
 test("the keypad test prompt and digit must be approved together", () => {
   const prompt = "Press any key on your keypad and you will hear it played back";
   const keypad = { ...job, scenario_details: { phone_keypad_prompt: prompt, phone_keypad_digit: "1" } };

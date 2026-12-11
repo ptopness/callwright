@@ -327,7 +327,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_VOICE` | `marin` | GPT-Live voice |
 | (`place_call` `speak: "de"`) | — | Experimental: the agent holds the call in German (prompt stays English; fixed German AI disclosure "Ich bin ein KI-Assistent"; German goodbyes and disclosure are detected) |
 | `CALLWRIGHT_LOCAL_ACCENT` | off | `1` asks for a light British English accent on +44 calls (prompt only; GPT-Live has no locale voices). Experimental |
-| `CALLWRIGHT_DISCLOSURE` | `short` | `short` ("I'm an AI assistant.") or `original` prompt wording. For a single English conversational call, `scenario_details.opening_disclosure: "on_request"` previews an opening that names who is calling and discloses AI if asked. Requires a non-anonymous principal name. |
+| `CALLWRIGHT_DISCLOSURE` | `short`, `on_request` on `callwright-gptlive` | `short` discloses AI up front, `original` uses the original prompt wording, and `on_request` opens with the principal's name and discloses AI if asked. The default falls back to `short` when the call is anonymous, lacks a name, uses another language, or uses a dedicated menu mode. For an eligible call, `scenario_details.opening_disclosure: "on_request"` opts in per call. |
 | `CALLWRIGHT_HANGUP_SILENCE_MS` | `3000` | quiet after a goodbye before hanging up |
 | `CALLWRIGHT_INBOUND_IDLE_MS` | `20000` | inbound dead air before hanging up |
 | `CALLWRIGHT_INBOUND_GREET_DELAY_MS` | `1000` | inbound: pause after the line connects before greeting (skipped if the caller speaks first) |
