@@ -466,7 +466,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   });
   const screenPrompt = screenFirst ? inboundScreenFirstInstruction(config.principalName) : "";
   const inboundTools = screenFirst ? [...TOOLS, requestScreenedHandoff] : TOOLS;
-  const inboundSession = liveSessionConfig(config.models, [inboundPrompt, screenPrompt].filter(Boolean).join("\n\n"), inboundTools);
+  const inboundSession = liveSessionConfig(config.models, [screenPrompt, inboundPrompt].filter(Boolean).join("\n\n"), inboundTools);
   if (screenFirst) inboundSession.delegation.responses.instructions = screenPrompt;
   voiceChannel = new VoiceChannel(tac, new GPTLiveProviderConfig({
     tools: [...inboundTools, pressKeys, apologize, finishMenu],
@@ -497,7 +497,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   setInterval(() => {
     if (!active?.callSid || active.finished) return;
     const now = Date.now();
-    liveConference?.tick(active.liveRoom, now);
+    const lastCallerAt = Math.max(probe.lastUserAt ?? 0, active.lastCallerAudioAt ?? 0);
+    const waitingForHandoff = liveConference?.tick(active.liveRoom, now, { lastCallerAt, lastAgentAt: probe.lastAgentAudioAt });
     if (active.handoffTransfer) return;
     if (!active.threeWay && now - active.startedMs >= INBOUND_MEDIA_TIMEOUT_MS && inboundWithoutMedia(active)) {
 
@@ -523,11 +524,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const handedOff = Boolean(liveView && liveView.call_id === active.callSid && (
       active.handoffBridging || active.handoffKeepAlive || active.handoffStreamIntent || liveView.status === "bridged"
     ));
-    realtime.tick(now, { lastAgentAudioAt: probe.lastAgentAudioAt, lastCallerAt: probe.lastUserAt });
+    realtime.tick(now, { lastAgentAudioAt: probe.lastAgentAudioAt, lastCallerAt });
     publishRealtime();
-    // The two people are already together, or the caller is on a fallback hold.
-    // Keep the handoff timer, and do not treat that quiet as the assistant going idle.
-    if (handedOff) return;
+    // Handoff timing takes precedence over ordinary dead-air prompts.
+    if (handedOff || (waitingForHandoff && now - active.startedMs < MAX_CALL_MS)) return;
     const resumedAt = realtime.resumedAt();
     if (resumedAt && resumedAt !== anchoredResume) {
       anchoredResume = resumedAt;
@@ -591,6 +591,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     // Code-enforced AI disclosure (outbound): one nudge if it hasn't been said yet.
     if (!active.voicemailAt && liveProvider && disclosureNudgeDue({
       direction: active.direction, connected: active.connected, nudged: active.disclosureNudged,
+      mode: active.brief?.disclosureMode,
       agentText: active.agentText, firstAgentSpeechAt: active.firstAgentSpeechAt, lastAgentSpeechAt: probe.lastAgentAudioAt,
       callerSpokeAt: active.callerSpokeAt, now,
     })) {
@@ -608,7 +609,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const kind = classifyAmd(event.answeredBy);
     if (active.listenOnly || active.menuInspection) return;  // These calls must never leave a message.
     const msg = active.brief?.vars?.voicemail_message || "";
-    const messageOptions = { deliver: active.brief?.plan?.type === "message" };
+    const messageOptions = {
+      deliver: active.brief?.plan?.type === "message",
+      callerName: active.brief?.vars?.principal_first_name,
+      callbackNumber: active.brief?.vars?.callback_number,
+    };
     if (kind === "voicemail") {
       // A real beep/silence after the greeting: leave the message; the timer above hangs up after.
       active.voicemailAt = Date.now();
@@ -838,7 +843,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   const liveSettings = liveConferenceSettings(config.handoffLiveAppSid, config.handoffLiveRouteKey);
   if (liveSettings && isCanonicalE164(config.handoffTarget) && !config.twilio.callerIdOptions.includes(config.handoffTarget)) {
     liveConference = createLiveConference({
-      settings: liveSettings, domain: config.twilio.publicDomain, authToken: config.twilio.authToken, log,
+      settings: liveSettings, domain: config.twilio.publicDomain, authToken: config.twilio.authToken, principalName: config.principalName, log,
       client: () => voiceChannel.getTwilioClientInternal(),
       connectMedia: (socket) => voiceChannel.handleWebSocketConnection(socket),
       instruct(callId, content) {
@@ -1239,6 +1244,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           objective: brief.vars.objective,
           must_confirm: brief.vars.must_confirm,
           if_they_call_back: ifTheyCallBack,
+          ...(brief.disclosureMode === "on_request" && { opening_disclosure: brief.disclosureMode }),
         },
         dialTo, from, brief, placedBy, speak, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
         phoneKeypadRoute: keypadRoute, listenOnly,

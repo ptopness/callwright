@@ -8,7 +8,7 @@ import { assertDialAllowed, checkDial } from "../src/guard.mjs";
 import { transcriptToText } from "../src/analyze.mjs";
 import { KEYPAD_TEST_NUMBER } from "../src/phone-menu.mjs";
 import {
-  callerIdInstruction, inboundInstructions, inboundGreetingInstruction,
+  callerIdInstruction, inboundInstructions, inboundGreetingInstruction, inboundScreenFirstInstruction,
   callbackContextInstruction, callbackGreetingInstruction,
 } from "../src/inbound.mjs";
 
@@ -67,6 +67,41 @@ test("read-back previews the disclosure the agent actually says", async () => {
   assert.match(original, /Disclosure:\s+original prompt wording/);
 });
 
+test("opening disclosure experiment matches prompt and dry run and keeps voicemail disclosure", () => {
+  const testJob = { ...job, scenario_details: { ...job.scenario_details, opening_disclosure: "on_request" } };
+  const brief = buildBrief(testJob);
+  assert.equal(brief.disclosureMode, "on_request");
+  assert.match(brief.instructions, /brief greeting: "Hi, I'm calling for Alex\."/);
+  assert.match(brief.instructions, /If asked whether you are AI, automated, or human, say clearly/);
+  assert.match(brief.instructions, /open with "Hi, I'm calling for Alex\." and then ask only the first unresolved/);
+  assert.doesNotMatch(brief.instructions, /If you're interrupted before the AI disclosure|The AI disclosure is REQUIRED|Hi! I'm an AI assistant/);
+  assert.match(brief.instructions, /Briefly disclose that you're an AI assistant calling for Alex/);
+  assert.match(readback(testJob).join("\n"), /Opens with:\s+"Hi, I'm calling for Alex\. I'm calling to check/);
+  assert.throws(() => buildBrief(testJob, { speak: "de" }), /only available for English conversational calls/);
+  const anonymous = { ...testJob, principal: { name: "Alex", anonymous: true } };
+  assert.throws(() => readback(anonymous), /requires a name/);
+  assert.throws(() => buildBrief(anonymous), /requires a name/);
+});
+
+test("a deployment can default named English conversational calls to on-request disclosure", (t) => {
+  const previous = process.env.CALLWRIGHT_DISCLOSURE;
+  process.env.CALLWRIGHT_DISCLOSURE = "on_request";
+  t.after(() => {
+    if (previous === undefined) delete process.env.CALLWRIGHT_DISCLOSURE;
+    else process.env.CALLWRIGHT_DISCLOSURE = previous;
+  });
+
+  assert.equal(buildBrief(job).disclosureMode, "on_request");
+  assert.match(readback(job).join("\n"), /Opens with:\s+"Hi, I'm calling for Alex/);
+  const anonymous = { ...job, principal: { name: "Alex", anonymous: true } };
+  assert.equal(buildBrief(anonymous).disclosureMode, "short");
+  assert.doesNotMatch(readback(anonymous).join("\n"), /calling for Alex/);
+  assert.equal(buildBrief({ ...job, principal: {} }).disclosureMode, "short");
+  assert.match(readback(job, { speak: "de" }).join("\n"), /Hallo! Ich bin ein KI-Assistent/);
+  const menu = { ...job, scenario_details: { phone_menu_mode: "inspect" } };
+  assert.match(readback(menu).join("\n"), /silent listening/);
+});
+
 test("the keypad test prompt and digit must be approved together", () => {
   const prompt = "Press any key on your keypad and you will hear it played back";
   const keypad = { ...job, scenario_details: { phone_keypad_prompt: prompt, phone_keypad_digit: "1" } };
@@ -80,11 +115,22 @@ test("the keypad test prompt and digit must be approved together", () => {
   assert.equal(validate({ ...keypad, scenario_details: { ...keypad.scenario_details, phone_menu_option: "hours" } }).ok, false);
 });
 
-test("the outbound brief addresses the voicemail recipient directly", () => {
-  const brief = buildBrief(job);
+test("outbound inquiry voicemail uses the short ask and never exposes the surname or internal objective", () => {
+  const inquiry = {
+    ...job, principal: { name: "Alex Example", callback_number: "+12025550199" },
+    scenario_details: { opening_disclosure: "on_request" },
+    request: { ...job.request, summary: "Ask about their waitlist. Information only. Never book.", opening_ask: "Do you have a waitlist for New Year's Eve?" },
+  };
+  const brief = buildBrief(inquiry);
   const voicemail = brief.instructions.split("## Voicemail\n")[1].split("\n## ")[0];
   assert.match(voicemail, /Use "you" and "your" for the recipient or their business/);
-  assert.ok(voicemail.includes(brief.vars.voicemail_message));
+  assert.match(voicemail, /stay silent until it finishes/);
+  assert.match(voicemail, /AI assistant calling for Alex\./);
+  assert.match(voicemail, /Give this callback number once: \+12025550199/);
+  assert.match(voicemail, /Do you have a waitlist for New Year's Eve\?/);
+  assert.doesNotMatch(voicemail, /Example|Information only|Never book/);
+  assert.match(readback(inquiry).join("\n"), /Opens with:\s+"Hi, I'm calling for Alex\. Do you have a waitlist/);
+  assert.equal(brief.vars.voicemail_message, inquiry.request.opening_ask);
 });
 
 test("spike opener ends on the question with the disclosure first (Hotel Theodore)", () => {
@@ -225,6 +271,13 @@ test("inbound prompt: offer caller ID first, answer caller questions", () => {
   assert.match(p, /Thanks\. I'll pass that along to Alex\. Goodbye\./);
   assert.match(p, /Answer the caller's questions/);
   assert.match(p, /BEFORE asking your next question/);
+});
+
+test("screening carries the known message forward when a caller declines to give a name", () => {
+  const prompt = inboundScreenFirstInstruction("Alex");
+  assert.match(prompt, /declines to give their name, stop asking for it/);
+  assert.match(prompt, /Keep their reason and any details as the message/);
+  assert.match(prompt, /Do not ask what the message is or what the call is about again/);
 });
 
 test("inbound prompt forbids invented numbers and asks for specifics", () => {

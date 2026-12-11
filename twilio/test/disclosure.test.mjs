@@ -15,6 +15,7 @@ const base = { direction: "outbound", connected: true, nudged: false, firstAgent
 test("nudges once, only when missing, after the conversation has started", () => {
   assert.equal(disclosureNudgeDue({ ...base, agentText: "Hi there! I'm calling to check", now: 3000 }), false);  // too early
   assert.equal(disclosureNudgeDue({ ...base, agentText: "Hi there! I'm calling to check", now: 6000 }), true);
+  assert.equal(disclosureNudgeDue({ ...base, agentText: "Hi, I'm calling for Alex. Are you open today?", now: 6000, mode: "on_request" }), false);
   assert.equal(disclosureNudgeDue({ ...base, agentText: "...I'm an AI assistant.", now: 6000 }), false);           // already said
   assert.equal(disclosureNudgeDue({ ...base, nudged: true, agentText: "Hi", now: 9000 }), false);                  // once only
   assert.equal(disclosureNudgeDue({ ...base, callerSpokeAt: null, agentText: "Hi", now: 9000 }), false);           // nobody answered yet

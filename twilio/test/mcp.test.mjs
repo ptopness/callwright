@@ -186,6 +186,21 @@ test("place_call is a dry run by default and never dials", async () => {
   assert.equal(provider.placed.length, 0);
 });
 
+test("place_call previews and carries through the opt-in opening disclosure", async () => {
+  const { client, provider } = await connect();
+  const args = { ...job, test_to: "+15550001111", scenario_details: { opening_disclosure: "on_request" } };
+  const dry = parse(await client.callTool({ name: "place_call", arguments: args }));
+  assert.match(dry.read_back, /Opens with:\s+"Hi, I'm calling for Alex\./);
+  assert.equal(provider.placed.length, 0);
+  const otherLanguage = await client.callTool({ name: "place_call", arguments: { ...args, speak: "de", confirm: true } });
+  assert.equal(otherLanguage.isError, true);
+  assert.equal(provider.placed.length, 0);
+  const confirmed = parse(await client.callTool({ name: "place_call", arguments: { ...args, confirm: true } }));
+  assert.equal(confirmed.placed, true);
+  assert.equal(provider.placed[0].job.scenario_details.opening_disclosure, "on_request");
+  assert.equal(confirmed.read_back, dry.read_back);
+});
+
 test("place_call accepts structured inquiry goals without a preferred date or time", async () => {
   const { client, provider } = await connect();
   const request = {

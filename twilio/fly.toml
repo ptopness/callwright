@@ -10,6 +10,7 @@ primary_region = 'iad'   # pick a region near you / your callers
 [env]
   PORT = '8080'
   CALLWRIGHT_RESULTS_DIR = '/data/results'
+  CALLWRIGHT_DISCLOSURE = 'on_request'
   # Agent's own voice only (never the other party), to /data/results/audio/<call_id>.wav.
   CALLWRIGHT_RECORD_AGENT_AUDIO = '1'
   # Both sides, but only on calls with a number in CALLWRIGHT_ALLOWED_NUMBERS (the owner's test phone).
