@@ -66,7 +66,11 @@ Do it early in the call, before you wrap up, and only once; never repeat it.`;
 // New order: greeting + short disclosure, then the question LAST.
 // Applied to the template before {{vars}} are filled; English only (headings must match).
 const OPENING_SECTION = /## Mandatory opening \(only when the first interactive party is human\)[\s\S]*?(?=\n## )/;
-const NAMED_GREETING = "Hi, I'm calling for {{principal_name}}.";
+const NAMED_GREETING = "Hi, I'm calling for {{principal_first_name}}.";
+
+function principalFirstName(principal) {
+  return principal?.anonymous ? "" : principal?.name?.trim().split(/\s+/, 1)[0] || "";
+}
 
 function callwrightOpening(mode) {
   const onRequest = mode === "on_request";
@@ -280,6 +284,7 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
     const disclosureMode = outboundDisclosureMode(job, { lang, speak, mode });
     const plan = callGoalPlan(job, lang);
     const composed = core.composeCall(JSON.parse(JSON.stringify(job)), { lang, scheduling: plan.scheduling });
+    composed.vars.principal_first_name = principalFirstName(job.principal);
     const lines = core.buildReadback(job, composed, { testTo, agentId: "GPT-Live (instructions sent per call)" });
     const navigate = job.scenario_details?.phone_menu_mode === "navigate";
     const inspect = navigate || job.scenario_details?.phone_menu_mode === "inspect";
@@ -366,7 +371,7 @@ export function validate(job, { lang = "en" } = {}) {
   return { ok: errors.length === 0, errors };
 }
 
-function callTemplate(lang, plan, disclosureMode) {
+function callTemplate(lang, plan, disclosureMode, vars) {
   const template = applyOpening(loadPromptTemplate(lang), disclosureMode)
     .replace(/you have exactly TWO valid\nactions and nothing else:\n  1\. \*\*Press a digit\*\*.*\n  2\. \*\*Wait silently\.\*\*/, "**wait silently**. Callwright handles any approved keypad option.")
     .replace(/- If the system explicitly offers a digit[\s\S]*?(?=\n## Being on hold)/, "- If the loop continues, end the call.\n")
@@ -378,9 +383,13 @@ function callTemplate(lang, plan, disclosureMode) {
     .replace(/## Flexibility — your negotiation ladder[\s\S]*?(?=\n## )/, "## Scope\nGather the requested answers or deliver the requested message. Do not book, change, or cancel an appointment or make any commitment.\n")
     .replace(/## Before ending — confirm ONCE[\s\S]*?(?=\n## )/, "## Before ending\nOnce the applicable goals are answered, thank them and wrap up. If the business gives you a reference number, say it back only once.\n")
     .replace("NEVER accept terms beyond the goal and acceptable windows above.", "NEVER accept terms on this call.");
-  const voicemail = voicemailInstruction("{{voicemail_message}}", { deliver: plan.type === "message" });
+  const voicemail = voicemailInstruction("{{voicemail_message}}", {
+    deliver: plan.type === "message",
+    callerName: vars.principal_first_name ? "{{principal_first_name}}" : "",
+    callbackNumber: vars.callback_number ? "{{callback_number}}" : "",
+  });
   return prompt.replace(/## Voicemail\n[\s\S]*?(?=\n## )/,
-    `## Voicemail\nWhen you are sure the recording has started, follow this instruction.\n${voicemail}\n`);
+    `## Voicemail\nIf you hear a recorded greeting asking you to leave a message, stay silent until it finishes and you are sure recording has started. Then follow this instruction.\n${voicemail}\n`);
 }
 
 export function buildBrief(job, { lang = "en", now = new Date(), speak = null } = {}) {
@@ -394,7 +403,8 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
     const plan = callGoalPlan(job, lang);
     const composed = core.composeCall(job, { lang, scheduling: plan.scheduling });
     if (plan.type === "booking") composed.vars.must_confirm = plan.confirmations.join(", ");
-    if (plan.type === "message") composed.vars.voicemail_message = composed.vars.objective;
+    composed.vars.principal_first_name = principalFirstName(job.principal);
+    composed.vars.voicemail_message = plan.type === "message" ? composed.vars.objective : composed.vars.opening_ask;
     const partyLimit = plan.type === "booking" ? Number(composed.vars.max_party_size) : 0;
     const booking = plan.type === "booking" ? {
       windows: composed.windows,
@@ -413,7 +423,7 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
         plan.goals.map((goal) => `- ${describeGoal(goal)}`).join("\n")
       : "";
     const disclosureMode = outboundDisclosureMode(job, { lang, speak });
-    const instructions = applyDisclosure(fillTemplate(callTemplate(lang, plan, disclosureMode), composed.vars), disclosureMode) + goals + partyInstruction + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
+    const instructions = applyDisclosure(fillTemplate(callTemplate(lang, plan, disclosureMode, composed.vars), composed.vars), disclosureMode) + goals + partyInstruction + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
     const unfilled = instructions.match(/\{\{\s*\w+\s*\}\}/g) || [];
     return {
       instructions,

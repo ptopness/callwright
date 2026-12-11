@@ -609,7 +609,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const kind = classifyAmd(event.answeredBy);
     if (active.listenOnly || active.menuInspection) return;  // These calls must never leave a message.
     const msg = active.brief?.vars?.voicemail_message || "";
-    const messageOptions = { deliver: active.brief?.plan?.type === "message" };
+    const messageOptions = {
+      deliver: active.brief?.plan?.type === "message",
+      callerName: active.brief?.vars?.principal_first_name,
+      callbackNumber: active.brief?.vars?.callback_number,
+    };
     if (kind === "voicemail") {
       // A real beep/silence after the greeting: leave the message; the timer above hangs up after.
       active.voicemailAt = Date.now();

@@ -75,7 +75,7 @@ test("opening disclosure experiment matches prompt and dry run and keeps voicema
   assert.match(brief.instructions, /If asked whether you are AI, automated, or human, say clearly/);
   assert.match(brief.instructions, /open with "Hi, I'm calling for Alex\." and then ask only the first unresolved/);
   assert.doesNotMatch(brief.instructions, /If you're interrupted before the AI disclosure|The AI disclosure is REQUIRED|Hi! I'm an AI assistant/);
-  assert.match(brief.instructions, /Keep the full purpose, AI disclosure, and any callback details/);
+  assert.match(brief.instructions, /Briefly disclose that you're an AI assistant calling for Alex/);
   assert.match(readback(testJob).join("\n"), /Opens with:\s+"Hi, I'm calling for Alex\. I'm calling to check/);
   assert.throws(() => buildBrief(testJob, { speak: "de" }), /only available for English conversational calls/);
   const anonymous = { ...testJob, principal: { name: "Alex", anonymous: true } };
@@ -115,11 +115,22 @@ test("the keypad test prompt and digit must be approved together", () => {
   assert.equal(validate({ ...keypad, scenario_details: { ...keypad.scenario_details, phone_menu_option: "hours" } }).ok, false);
 });
 
-test("the outbound brief addresses the voicemail recipient directly", () => {
-  const brief = buildBrief(job);
+test("outbound inquiry voicemail uses the short ask and never exposes the surname or internal objective", () => {
+  const inquiry = {
+    ...job, principal: { name: "Alex Example", callback_number: "+12025550199" },
+    scenario_details: { opening_disclosure: "on_request" },
+    request: { ...job.request, summary: "Ask about their waitlist. Information only. Never book.", opening_ask: "Do you have a waitlist for New Year's Eve?" },
+  };
+  const brief = buildBrief(inquiry);
   const voicemail = brief.instructions.split("## Voicemail\n")[1].split("\n## ")[0];
   assert.match(voicemail, /Use "you" and "your" for the recipient or their business/);
-  assert.ok(voicemail.includes(brief.vars.voicemail_message));
+  assert.match(voicemail, /stay silent until it finishes/);
+  assert.match(voicemail, /AI assistant calling for Alex\./);
+  assert.match(voicemail, /Give this callback number once: \+12025550199/);
+  assert.match(voicemail, /Do you have a waitlist for New Year's Eve\?/);
+  assert.doesNotMatch(voicemail, /Example|Information only|Never book/);
+  assert.match(readback(inquiry).join("\n"), /Opens with:\s+"Hi, I'm calling for Alex\. Do you have a waitlist/);
+  assert.equal(brief.vars.voicemail_message, inquiry.request.opening_ask);
 });
 
 test("spike opener ends on the question with the disclosure first (Hotel Theodore)", () => {
