@@ -7,6 +7,46 @@ import test from "node:test";
 import twilio from "twilio";
 import WebSocket from "ws";
 import { GPTLiveProvider, TACConfig, VoiceChannel } from "twilio-agent-connect";
+import { createLiveConference } from "../src/live-conference.mjs";
+
+test("screened wait updates follow quiet audio and stop when the ring resolves", () => {
+  const messages = [];
+  const live = createLiveConference({ principalName: "Alex", instruct: (_id, text) => messages.push(text) });
+  const createRoom = () => ({
+    parent: "test-call",
+    streamSid: "test-stream",
+    socket: { readyState: 1, OPEN: 1 },
+    attempt: { warm: {} },
+  });
+  const room = createRoom();
+  live.tick(room, 10_000);
+  assert.equal(messages.length, 0, "wait for the carrier to acknowledge the dial");
+
+  room.attempt.warm.ringingAt = 10_000;
+  live.tick(room, 10_350);
+  assert.match(messages[0], /I'll try Alex now/);
+  live.tick(room, 16_350, { lastCallerAt: 16_300 });
+  live.tick(room, 17_000, { lastAgentAt: 16_900 });
+  assert.equal(messages.length, 1, "neither side should be interrupted");
+  live.tick(room, 22_900, { lastAgentAt: 16_900 });
+  live.tick(room, 28_900);
+  live.tick(room, 34_900);
+  assert.match(messages[1], /I'm still trying to reach Alex/);
+  assert.match(messages[1], /The owner has not joined yet\. Do not introduce anyone\./);
+  assert.match(messages[2], /Thanks for your patience/);
+  assert.match(messages[3], /One more moment, please/);
+
+  for (const flag of ["accepted", "declined", "targetEnded"]) {
+    const stopped = createRoom();
+    stopped.attempt.warm.ringingAt = 10_000;
+    stopped.attempt.warm[flag] = true;
+    live.tick(stopped, 40_000);
+    assert.equal(messages.length, 4, flag);
+  }
+  room.attempt.outcome = "target_no_answer";
+  live.tick(room, 40_900);
+  assert.equal(messages.length, 4, "no further updates after a timeout");
+});
 
 test("screening rings the owner in parallel and the original AI session leaves both phones connected", { timeout: 8000 }, async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-live-conference-"));
@@ -95,12 +135,13 @@ test("screening rings the owner in parallel and the original AI session leaves b
   assert.equal(model.id, caller);
   assert.equal(model.session.callSid, caller);
   await model.provider.dispatchModelEvent(caller, model.session, { type: "session.started", session: { id: "same-live-session" } });
-  await model.provider.dispatchModelEvent(caller, model.session, { type: "session.input_transcript.delta", delta: "This is Cathy about an appointment." });
+  await model.provider.dispatchModelEvent(caller, model.session, {
+    type: "session.input_transcript.delta", delta: "This is Cathy. I need to speak with Alex about an appointment.",
+  });
   assert.equal(dials.length, 0);
-  await model.provider.dispatchModelEvent(caller, model.session, { type: "session.input_transcript.delta", delta: " Can I speak with Alex?" });
   await model.provider.handleFunctionCall(caller, {
     name: "request_screened_handoff", call_id: "screening",
-    arguments: JSON.stringify({ request_quote: "Can I speak with Alex?", caller_name: "Cathy", reason: "an appointment" }),
+    arguments: JSON.stringify({ request_quote: "I need to speak with Alex", caller_name: "Cathy", reason: "about an appointment" }),
   });
   assert.equal(dials.length, 1);
   assert.equal(dials[0].to, ownerNumber);
@@ -117,6 +158,9 @@ test("screening rings the owner in parallel and the original AI session leaves b
   await event("participant-join", "owner", owner, joinedAt);
   await event("participant-join", "owner", owner, joinedAt);
   assert.equal(introCount(), 1);
+  const intro = modelEvents.find(({ content }) => content?.includes("the owner has joined"));
+  assert.match(intro.content, /Introduce the caller to the owner once/);
+  assert.match(intro.content, /A hello or greeting is not a request to repeat the introduction/);
   assert.equal(updates.length, 0, "neither call leg should be redirected after joining");
 
   const marked = Promise.withResolvers();

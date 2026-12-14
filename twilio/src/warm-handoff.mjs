@@ -58,6 +58,7 @@ export function createWarmHandoff({
         statusCallback: url(attempt, "status"), statusCallbackMethod: "POST", statusCallbackEvent: ["completed"],
       });
       warm.targetSid ??= leg.sid;
+      warm.ringingAt = Date.now();
       if (attempt.outcome) void cancel(attempt);
       return "redirected";
     } catch (error) {

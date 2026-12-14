@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import websocket from "@fastify/websocket";
 import twilio from "twilio";
 import { isSpeech } from "./audio.mjs";
+import { HANDOFF_WAIT_MS, handoffWaitLine } from "./handoff.mjs";
 
 const CALL_SID = /^CA[0-9a-f]{32}$/i;
 const CONF_SID = /^CF[0-9a-f]{32}$/i;
@@ -46,7 +47,7 @@ function mediaAsCaller(socket, room, onClose, onMark) {
 }
 
 export function createLiveConference({
-  settings, domain, authToken, client, connectMedia, instruct, ownerJoined, ended, onFallback, onAgentDeparture, log,
+  settings, domain, authToken, principalName, client, connectMedia, instruct, ownerJoined, ended, onFallback, onAgentDeparture, log,
 }) {
   let current;
   const path = "/handoff/live";
@@ -131,7 +132,7 @@ export function createLiveConference({
     ownerJoined(room, at);
     room.departureTimeout = setTimeout(() => detach(room, false), 35_000).unref();
     if (room.socket?.readyState === room.socket?.OPEN && room.streamSid) {
-      instruct(room.parent, "Call control: the owner has joined. Introduce both people in one short sentence using facts the caller actually shared. Keep sensitive details private. Allow a brief follow-up if asked; otherwise hand the conversation over. When you are finished, say exactly: I'll let you two talk. Then stay silent.");
+      instruct(room.parent, "Call control: the owner has joined and both people can hear you. Introduce the caller to the owner once, in one short sentence, using facts the caller actually shared. Include one useful, non-sensitive detail if they gave one. Keep sensitive details private, and respect anything the caller asked to keep private. A hello or greeting is not a request to repeat the introduction. Answer a brief direct follow-up if asked; otherwise finish the introduction and hand the conversation over in the same turn. Say exactly: I'll let you two talk. Then stay silent.");
     }
   }
 
@@ -166,8 +167,27 @@ export function createLiveConference({
     return false;
   }
 
-  function tick(room, now) {
-    if (!room?.ownerJoinedAt || room.finished || room.agentDetached || room.departureMark ||
+  function tick(room, now, { lastCallerAt = 0, lastAgentAt = 0 } = {}) {
+    if (!room || room.finished || room.fallingBack) return;
+    const attempt = room.attempt;
+    const warm = attempt?.warm;
+    if (!room.ownerJoinedAt && warm && !attempt.outcome) {
+      if (!warm.accepted && !warm.declined && !warm.targetEnded && warm.ringingAt != null &&
+          room.socket?.readyState === room.socket?.OPEN && room.streamSid) {
+        const lastActivity = Math.max(warm.ringingAt, warm.lastUpdateAt ?? 0, lastCallerAt, lastAgentAt);
+        const first = warm.lastUpdateAt == null;
+        if (now - lastActivity >= (first ? 350 : HANDOFF_WAIT_MS)) {
+          const who = principalName?.trim() || "the person you asked for";
+          const index = warm.waitUpdateIndex ?? 0;
+          const line = first ? `I'll try ${who} now.` : handoffWaitLine(principalName, index);
+          warm.lastUpdateAt = now;
+          if (!first) warm.waitUpdateIndex = index + 1;
+          instruct(room.parent, `Briefly say this in the caller's language: "${line}" The owner has not joined yet. Do not introduce anyone. Then wait for the caller or a handoff update.`);
+        }
+      }
+      return true;
+    }
+    if (!room.ownerJoinedAt || room.agentDetached || room.departureMark ||
         !room.streamSid || room.socket?.readyState !== room.socket?.OPEN ||
         now - room.lastSpeech < TERMINAL_QUIET_MS ||
         !/\b(?:i['’]ll|i will) let you two talk[.!]?\s*$/i.test(room.finalSpeech)) return;

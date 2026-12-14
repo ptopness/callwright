@@ -26,9 +26,15 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
 
 ## Limits (read these)
 
-- **Outbound phone menus.** Set `scenario_details.phone_menu_option` to the exact menu label you
-  approve, such as `office hours`. The dry run shows the label. Callwright listens for the recorded
-  prompt and sends the key once after an explicit selection cue or when the same choice repeats.
+- **Outbound phone menus.** Ordinary calls follow relevant recorded menu options toward
+  the goal in `request.summary`. Optionally supply an approved destination such as
+  `scenario_details.phone_menu_option: parts`, or set `scenario_details.phone_menu_mode: off`
+  to disable automatic navigation for a call. The same model evaluates
+  menus for inspections and real calls. Callwright waits for the announcement to finish,
+  checks the model's quote against the current transcript, and listens again after each
+  keypress. A conversational call continues when a person answers. Voicemail requires both
+  a recorded invitation to leave a message and the carrier's end-of-greeting signal. Menu recognition
+  uses the transcript in the recording's language.
   The key is sent via [Twilio Media Streams](https://www.twilio.com/docs/voice/media-streams/websocket-messages#send-a-dtmf-message).
   For a controlled keypad test, approve an exact `scenario_details.phone_keypad_prompt` beginning
   with `press any key` and set `scenario_details.phone_keypad_digit` to one key. Use either the
@@ -39,7 +45,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   listen silently. Ordinary calls retain the voice agent and its AI disclosure. Use the next menu
   prompt to check whether the phone system accepted the key.
 - **One call at a time.**
-- **English only** so far (German is experimental). Japanese is untested; the Retell server handles it.
+- **Spoken conversations** are supported in English, with experimental German. Menu recognition has separate multilingual transcript replays.
 - **Outbound texts are off** until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`, a Messaging Service SID, and a recipient allowlist are all set. The A2P 10DLC campaign also has to be approved by the carrier before a real send succeeds.
 - **No automatic retry** on no-answer.
 - Call endings are enforced by the server, not the model:
@@ -327,7 +333,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_VOICE` | `marin` | GPT-Live voice |
 | (`place_call` `speak: "de"`) | — | Experimental: the agent holds the call in German (prompt stays English; fixed German AI disclosure "Ich bin ein KI-Assistent"; German goodbyes and disclosure are detected) |
 | `CALLWRIGHT_LOCAL_ACCENT` | off | `1` asks for a light British English accent on +44 calls (prompt only; GPT-Live has no locale voices). Experimental |
-| `CALLWRIGHT_DISCLOSURE` | `short` | `short` ("I'm an AI assistant.") or `original` prompt wording |
+| `CALLWRIGHT_DISCLOSURE` | `short`, `on_request` on `callwright-gptlive` | `short` discloses AI up front, `original` uses the original prompt wording, and `on_request` opens with the principal's name and discloses AI if asked. The default falls back to `short` when the call is anonymous, lacks a name, uses another language, or uses a dedicated menu mode. For an eligible call, `scenario_details.opening_disclosure: "on_request"` opts in per call. |
 | `CALLWRIGHT_HANGUP_SILENCE_MS` | `3000` | quiet after a goodbye before hanging up |
 | `CALLWRIGHT_INBOUND_IDLE_MS` | `20000` | inbound dead air before hanging up |
 | `CALLWRIGHT_INBOUND_GREET_DELAY_MS` | `1000` | inbound: pause after the line connects before greeting (skipped if the caller speaks first) |
@@ -493,7 +499,7 @@ Run the keypad evaluation locally with an OpenAI API key in the environment. It 
 
 The invocation cases expect exactly one tool request and one frame after an explicit keypad prompt, and zero requests or frames for a closed-office recording. The inference cases cover two levels of navigation, menu options in a different order, ambiguous eligibility, German, and an approved digit sequence. Each submenu is played only after the expected frame from the previous prompt. The unit tests cover replayed action IDs and exact sequence authorization.
 
-The evaluator can request a structured response after each scripted audio segment. A passing run verifies the model-to-handler path and frame construction in the simulator. To opt in to a live one-key inspection, set `scenario_details.phone_menu_mode` to `inspect` and give the caller’s goal in `request.summary`. The call listens for an applicable menu option, presses at most one key, captures the next announcement, and hangs up. If a person answers, the agent discloses that it is AI, apologizes briefly, and ends the call. Testing tone playback on the phone network is a separate step.
+The evaluator can request a structured response after each scripted audio segment. A passing run verifies the model-to-handler path and frame construction in the simulator. To opt in to a live one-key inspection, set `scenario_details.phone_menu_mode` to `inspect` and give the caller’s goal in `request.summary`. The call listens for an applicable menu option, presses at most one key, captures the next announcement, and hangs up. If a person answers, the agent discloses that it is AI, apologizes briefly, and ends the call. Testing tone playback on the phone network is a separate step. Run `node --env-file=.env twilio/eval/menu-decisions.mjs` to replay the anonymized Kia prompts and Spanish menu against the deployed decision model without making phone calls.
 
 For a controlled multi-step test of a recorded information line, use `phone_menu_mode: navigate`. If the menu may ask for an approved public ID such as a transit stop ID, supply it as `phone_menu_sequence`. Callwright stays silent, waits for a fresh prompt before each choice, blocks standalone operator shortcuts, and ends the call after it captures the recorded answer. Run `node --env-file=.env twilio/eval/keypad-live.mjs navigation` to exercise the same controller with six simulated steps before dialing.
 

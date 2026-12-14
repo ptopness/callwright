@@ -30,7 +30,7 @@ export function realWordCount(text) {
 }
 
 export function disclosureNudgeDue(s, { afterMs = 4000, quietMs = 2000, minWords = 3 } = {}) {
-  if (s.direction !== "outbound" || !s.connected || s.nudged) return false;
+  if (s.mode === "on_request" || s.direction !== "outbound" || !s.connected || s.nudged) return false;
   if (hasDisclosed(s.agentText)) return false;
   if (!s.firstAgentSpeechAt || !s.callerSpokeAt) return false;       // conversation hasn't started
   if (realWordCount(s.agentText) < minWords) return false;           // only sounds/labels so far (menus)

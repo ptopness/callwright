@@ -114,8 +114,10 @@ test("the Dec 9 lines are commentary while the realtime session is alive", () =>
   ], { ruleId: "rule-1" });
   const said = spoken(commands);
   assert.match(said, new RegExp(connectingLine("Phil").replace(/[.]/g, "\\.")));
-  assert.match(said, /Are you still there\?/);
-  assert.match(said, /Thanks for hanging on\. Just a moment more\./);
+  assert.match(said, /I'm still trying to reach Phil\./);
+  assert.match(said, /Thanks for your patience\./);
+  assert.match(said, /One more moment, please\./);
+  assert.doesNotMatch(said, /Are you still there/);
   assert.match(commands.map((cmd) => cmd.content || "").join("\n"), /Stay in conversation with the caller/);
   assert.match(said, /Both people can hear you now/);
   assert.equal(commands.some((cmd) => cmd.type === "private_briefing"), true);
