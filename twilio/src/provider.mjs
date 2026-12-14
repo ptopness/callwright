@@ -14,8 +14,9 @@ import {
   defineTool,
 } from "twilio-agent-connect";
 import { liveSessionConfig } from "./live-session.mjs";
-import { defineKeypadTool, sendKeypadFrame } from "./keypad-action.mjs";
-import { createMenuInspection, defineApologyTool, defineMenuResultTool, inspectionAwareAnalysis, keypadToolContext, menuInspectionConfig, menuInspectionOutcome, MENU_INSPECT_INSTRUCTIONS, MENU_NAVIGATE_INSTRUCTIONS } from "./menu-inspection.mjs";
+import { sendKeypadFrame } from "./keypad-action.mjs";
+import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome, MENU_INSPECT_INSTRUCTIONS, MENU_INQUIRY_INSTRUCTIONS, MENU_NAVIGATE_INSTRUCTIONS } from "./menu-inspection.mjs";
+import { decideMenu } from "./menu-decision.mjs";
 import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createCallbackHandoff, createHandoffRuleStore, registerHandoffRoutes } from "./handoff-callback.mjs";
@@ -49,7 +50,7 @@ import {
   DEFAULT_LIMITS,
 } from "./endrules.mjs";
 import { classifyAmd, voicemailInstruction, menuInstruction } from "./amd.mjs";
-import { KEYPAD_TEST_NUMBER, findMenuDigit, findPromptDigit, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
+import { KEYPAD_TEST_NUMBER, findPromptDigit, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
 
 const HANGUP_DELAY_MS = Number(process.env.CALLWRIGHT_HANGUP_DELAY_MS || 2500);
@@ -127,8 +128,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (item.name === "request_screened_handoff") {
       return screeningContext.run(conversationId, () => originalFunctionCall.call(this, conversationId, item));
     }
-    if (!["press_keys", "apologize_to_human", "finish_menu"].includes(item.name)) return originalFunctionCall.call(this, conversationId, item);
-    return keypadToolContext.run({ conversationId, actionId: item.call_id }, () => originalFunctionCall.call(this, conversationId, item));
+    return originalFunctionCall.call(this, conversationId, item);
   };
 
   const origDispatch = GPTLiveProvider.prototype.dispatchModelEvent;
@@ -206,7 +206,6 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (inspection && type === "session.input_transcript.delta" && event.delta?.trim()) {
       inspection.transcript(now, this, session.metadata?.streamSid, event.delta);
     }
-    if (inspection && type === "response.event") inspection.response(event.event?.type);
     liveProvider = this;   // so out-of-band events (AMD) can talk to the model
     if (type === "session.input_transcript.delta" && active?.callSid === conversationId && active.phoneKeypadRoute) {
       checkPhoneMenu(this, session, active);
@@ -366,6 +365,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     { type: "object", properties: { reason: { type: "string", description: "Why the call is ending." } }, required: [] },
     async ({ reason } = {}) => {
       const sid = active?.callSid;
+      if (active?.menuInspection && !active.menuInspection.speechAllowed) return { ok: false, error: "Menu decision in progress." };
       if (active?.liveRoom?.ownerJoinedAt) return { ok: false, error: "The human participants are connected." };
       note("tool.end_call", { reason: reason || "", callSid: sid || null });
       if (!sid) return { ok: false, error: "No active call." };
@@ -376,9 +376,6 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return { ok: true };
     },
   );
-  const pressKeys = defineKeypadTool((args) => active?.menuInspection?.press(args) ?? { status: "keypad_not_enabled" });
-  const apologize = defineApologyTool(() => active?.menuInspection?.apologize() ?? { status: "keypad_not_enabled" });
-  const finishMenu = defineMenuResultTool((args) => active?.menuInspection?.finish(args) ?? { status: "keypad_not_enabled" });
   const TOOLS = [endCall];
   const requestScreenedHandoff = defineTool(
     "request_screened_handoff",
@@ -410,8 +407,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const turn = session.metadata.transcript?.at(-1);
     if (turn?.role !== "user") return;
     const route = call.phoneKeypadRoute;
-    const digit = route.option ? findMenuDigit(turn.text, route.option) :
-      findPromptDigit(turn.text, route.prompt, route.digit, { waitForEchoLineEnd: call.listenOnly });
+    const digit = findPromptDigit(turn.text, route.prompt, route.digit, { waitForEchoLineEnd: call.listenOnly });
     if (!digit) return;
     const { streamSid } = session.metadata;
     const socket = provider.getWebSocket(call.callSid);
@@ -419,7 +415,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     call.keypadAttempted = true;
     // A keypad-test introduction can continue after the approved sentence. Let
     // that recording finish before delivering the single authorized key.
-    const digits = route.prompt ? `WWWW${digit}` : digit;
+    const digits = `WWWW${digit}`;
     const report = (error) => {
       if (call !== active || call.finished) return;
       note(error ? "phone_menu.tone_failed" : "phone_menu.tone_queued", { callSid: call.callSid });
@@ -469,7 +465,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   const inboundSession = liveSessionConfig(config.models, [screenPrompt, inboundPrompt].filter(Boolean).join("\n\n"), inboundTools);
   if (screenFirst) inboundSession.delegation.responses.instructions = screenPrompt;
   voiceChannel = new VoiceChannel(tac, new GPTLiveProviderConfig({
-    tools: [...inboundTools, pressKeys, apologize, finishMenu],
+    tools: inboundTools,
     // Inbound default; outbound calls override per call with the composed brief.
     // No welcomeInstruction: it is channel-wide and outbound must wait for "hello".
     defaultSessionConfig: inboundSession,
@@ -542,7 +538,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (active.connectedAt && now - active.connectedAt >= KEYPAD_TEST_MAX_MS) return endActive("hangup.keypad_test_timeout");
       return;
     }
-    if (active.menuInspection && active.connectedAt) {
+    if (active.menuInspection && active.connectedAt && (!active.menuInspection.inquiry || !active.menuInspection.speechAllowed)) {
       const reason = active.menuInspection.tick(now, probe.lastAgentAudioAt);
       if (reason) endActive(reason);
       return;
@@ -771,7 +767,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         if (call.handoff?.outcome !== "bridged") {
           record.inbound_message = await analyzeInbound({ transcript, callerId: call.callerId, timezone: config.timezone, callback: call.callback || null });
         }
-      } else if (call.menuInspection) {
+      } else if (call.menuInspection && !call.menuInspection.inquiry) {
         record.analysis = menuInspectionOutcome(record.events);
       } else {
         record.analysis = await analyzeCall({
@@ -1217,16 +1213,14 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (brief.unfilled.length) throw new Error(`Unfilled prompt variables: ${brief.unfilled.join(", ")}`);
       const keypadRoute = phoneKeypadRoute(job);
       const listenOnly = dialTo === KEYPAD_TEST_NUMBER && Boolean(keypadRoute?.prompt);
-      const mode = job.scenario_details?.phone_menu_mode;
+      const mode = job.scenario_details?.phone_menu_mode ?? (keypadRoute?.option ? "inquiry" : undefined);
       const inspect = mode === "inspect";
       const navigate = mode === "navigate";
       const sequence = navigate ? job.scenario_details.phone_menu_sequence : undefined;
       const phoneNumber = navigate && job.scenario_details.phone_menu_sequence_type === "phone_number";
-      const voiceConfig = navigate
-        ? menuInspectionConfig(liveSessionConfig(config.models, MENU_NAVIGATE_INSTRUCTIONS, []), job.request.summary, [pressKeys, finishMenu], sequence, { navigate, phoneNumber })
-        : inspect
-          ? menuInspectionConfig(sessionConfig(MENU_INSPECT_INSTRUCTIONS), job.request.summary, [pressKeys, apologize])
-          : sessionConfig(brief.instructions, { listenOnly });
+      const voiceConfig = navigate ? liveSessionConfig(config.models, MENU_NAVIGATE_INSTRUCTIONS, [])
+        : inspect ? sessionConfig(MENU_INSPECT_INSTRUCTIONS)
+          : sessionConfig(mode === "inquiry" ? `${MENU_INQUIRY_INSTRUCTIONS}\n\n${brief.instructions}` : brief.instructions, { listenOnly });
       const { callSid } = await voiceChannel.initiateOutboundConversation({
         to: dialTo,
         from,
@@ -1247,16 +1241,17 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           ...(brief.disclosureMode === "on_request" && { opening_disclosure: brief.disclosureMode }),
         },
         dialTo, from, brief, placedBy, speak, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
-        phoneKeypadRoute: keypadRoute, listenOnly,
+        phoneKeypadRoute: keypadRoute?.prompt ? keypadRoute : null, listenOnly,
         notify: notifyIntentFromJob(job),
         // Dialed somewhere other than the business (test_to / --to): never a callback source.
         testCall: !sameNumber(dialTo, job.target?.phone_number),
       };
-      if (inspect || navigate) {
+      if (mode) {
         const call = active;
         call.menuInspection = createMenuInspection({
           call,
-          sequence, navigate, phoneNumber,
+          mode, sequence, phoneNumber, option: keypadRoute?.option, objective: job.request.summary,
+          decide: (input) => decideMenu(input, { apiKey: config.openaiKey, model: config.models.delegate }),
           isActive: () => call === active && !call.ended && !call.ending && !call.finished,
           onDecision: (event, details) => note(event, { callSid, ...details }),
           onTone: (socket, streamSid, key) => {

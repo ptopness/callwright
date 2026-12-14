@@ -123,7 +123,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
   }
 
-  await t.test("outbound menu sends one tone for the approved option without model delegation", async (st) => {
+  await t.test("outbound menu sends one tone only after the shared menu model grounds the approved destination", async (st) => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
       const menuJob = { ...job, scenario_details: { ...job.scenario_details, phone_menu_option: "office hours" } };
@@ -144,27 +144,26 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
         });
       };
 
+      const decide = st.mock.method(globalThis, "fetch", async (_url, options) => {
+        const request = JSON.parse(options.body);
+        if (request.text.format.name !== "phone_menu_decision") {
+          return { ok: true, json: async () => ({ output_text: '{"status":"completed","call_successful":true}' }) };
+        }
+        const { current_incoming_transcript: text, approved_destination: destination } = JSON.parse(request.input[1].content);
+        assert.equal(destination, "office hours");
+        assert.equal(text, "Para consultar el horario, pulse dos.");
+        return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "press", keys: "2", quote: text }) }) };
+      });
+
       assert.equal(provider.capabilities.dtmf, true);
-      await hear("For existing customers, press one. For new customers, press two.");
-      assert.equal(sent.mock.callCount(), 0);
-      await hear(" Press 2 for office hours. Please select an option.", "CAstale");
-      assert.equal(sent.mock.callCount(), 0);
-      session.metadata.transcript = [];
-      await hear("Press 2 for office hours");
-      assert.equal(sent.mock.callCount(), 0);
-      await hear(" and emergency dispatch.");
-      assert.equal(sent.mock.callCount(), 0);
-      await hear(" Press 2 for office hours.");
-      t.mock.timers.tick(5000);
-      assert.equal(sent.mock.callCount(), 0);
-      await hear(" Press 3 for office hours. Please select an option.");
-      assert.equal(sent.mock.callCount(), 0);
-      session.metadata.transcript = [];
-      await hear(" Press 2 for office");
-      assert.equal(sent.mock.callCount(), 0);
-      await hear(" hours.");
-      assert.equal(sent.mock.callCount(), 0);
-      await hear(" Please make your selection.");
+      await hear("Press 2 for office hours.", "CAstale");
+      await hear("Para consultar el horario,");
+      t.mock.timers.tick(500);
+      assert.equal(decide.mock.callCount(), 0);
+      await hear(" pulse dos.");
+      t.mock.timers.tick(2000);
+      await new Promise(setImmediate);
+      assert.equal(decide.mock.callCount(), 1);
       assert.deepEqual(frames[0], {
         event: "dtmf", streamSid: "MZfixture", dtmf: { digits: "2" },
       });
@@ -176,7 +175,6 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.equal(socket.listenerCount("message"), 0);
       t.mock.timers.tick(12000);
       assert.equal(endCall.mock.callCount(), 0);
-      await hear(" Press 2 for office hours.");
       assert.equal(sent.mock.callCount(), 2);
       await finishCall({ callSid: call_id });
       await hear(" Press 2 for office hours.");

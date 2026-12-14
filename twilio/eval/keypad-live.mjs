@@ -3,14 +3,21 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { GPTLiveProvider, GPTLiveProviderConfig } from "twilio-agent-connect";
 import { config } from "../src/config.mjs";
-import { createKeypadAction, defineKeypadTool, sendKeypadFrame } from "../src/keypad-action.mjs";
-import { createMenuInspection, defineApologyTool, defineMenuResultTool, keypadToolContext, menuInspectionConfig, MENU_INSPECT_INSTRUCTIONS, MENU_NAVIGATE_INSTRUCTIONS } from "../src/menu-inspection.mjs";
+import { createKeypadAction, sendKeypadFrame } from "../src/keypad-action.mjs";
+import { createMenuInspection, MENU_INSPECT_INSTRUCTIONS, MENU_NAVIGATE_INSTRUCTIONS } from "../src/menu-inspection.mjs";
+import { decideMenu } from "../src/menu-decision.mjs";
 import { liveSessionConfig } from "../src/live-session.mjs";
 
 const explicit = { name: "explicit key", goal: "For a keypad test, send 1 only after the recording asks you to press any key.", steps: [
   ["This is a test recording. Please press any key on your telephone keypad now.", "1"],
 ] };
 const scenarios = {
+  spanish: [{ name: "Spanish recorded menu across two levels", mode: "navigate", expectedAnswer: /a las (?:nueve|9)/i,
+    goal: "Find the recorded opening time of the parts department. Stay in the automated menu and end the call after you hear the answer.", steps: [
+      ["Para ventas, marque uno. Para repuestos, marque tres. Para hablar con la operadora, marque cero.", "3"],
+      ["Para escuchar el horario de repuestos, pulse cuatro. Para realizar un pedido, pulse dos.", "4"],
+      ["El departamento de repuestos abre a las nueve de la mañana."],
+    ] }],
   phone_number: [{ name: "approved phone number across multiple menu layers", sequence: "2025550123#", phoneNumber: true, expectedAnswer: /confirmation code is blue seven/i, goal: "Get the automated confirmation code for an existing service request. The caller authorized one entry of the phone number followed by pound, solely if this phone menu asks for the phone number.", steps: [
     ["For new service, press 3. To look up an existing request, press 6.", "6"],
     ["Please enter the ten digit phone number associated with your service request followed by the pound key.", "2025550123#"],
@@ -98,7 +105,7 @@ async function synthesize(input) {
   return mulaw;
 }
 
-async function evaluate({ name, goal, steps, approvedSequence, sequence, phoneNumber = false, expectedAnswer = /seven minutes|7 minutes/i }) {
+async function evaluate({ name, goal, steps, approvedSequence, sequence, mode = sequence ? "navigate" : "inspect", phoneNumber = false, expectedAnswer = /seven minutes|7 minutes/i }) {
   const audio = [];
   for (const [line] of steps) audio.push(await synthesize(line));
   const id = "keypad-eval";
@@ -108,7 +115,7 @@ async function evaluate({ name, goal, steps, approvedSequence, sequence, phoneNu
   const events = new Set();
   const session = { metadata: { streamSid } };
   let started = false;
-  const isInspection = phase === "inspection" || Boolean(sequence);
+  const isInspection = phase === "inspection" || mode === "navigate";
   let recordedAnswer;
   const call = { callSid: id };
   let inspection;
@@ -145,7 +152,6 @@ async function evaluate({ name, goal, steps, approvedSequence, sequence, phoneNu
       if (event.type === "session.input_transcript.delta" && event.delta?.trim()) {
         inspection?.transcript(Date.now(), this, streamSid, event.delta);
       }
-      if (event.type === "response.event") inspection?.response(event.event?.type);
       if (event.type === "error") failure = "GPT-Live error " + safeCode(event.error?.code);
       if (event.type === "response.event" && event.event?.type === "response.failed") {
         failure = "delegation failed " + safeCode(event.event.response?.status_details?.error?.code);
@@ -155,9 +161,6 @@ async function evaluate({ name, goal, steps, approvedSequence, sequence, phoneNu
     }
 
     async handleFunctionCall(conversationId, item) {
-      if (inspection) {
-        return keypadToolContext.run({ conversationId, actionId: item.call_id }, () => super.handleFunctionCall(conversationId, item));
-      }
       await scope.run(item.call_id, () => super.handleFunctionCall(conversationId, item));
     }
   }
@@ -166,27 +169,23 @@ async function evaluate({ name, goal, steps, approvedSequence, sequence, phoneNu
     getConversationSession: () => session,
     async releaseSessionInternal() {},
   };
-  const pressKeys = isInspection ? defineKeypadTool((args) => {
-    requests.push(args.keys);
-    return inspection.press(args);
-  }) : action.tool;
-  const inspectionTools = sequence
-    ? [pressKeys, defineMenuResultTool((args) => inspection.finish(args))]
-    : [pressKeys, defineApologyTool(() => inspection.apologize())];
+  const pressKeys = action.tool;
   const sessionConfig = isInspection
-    ? menuInspectionConfig(liveSessionConfig(config.models, sequence ? MENU_NAVIGATE_INSTRUCTIONS : MENU_INSPECT_INSTRUCTIONS, []), goal, inspectionTools, sequence, { phoneNumber })
+    ? liveSessionConfig(config.models, mode === "navigate" ? MENU_NAVIGATE_INSTRUCTIONS : MENU_INSPECT_INSTRUCTIONS, [])
     : liveSessionConfig(config.models, instructions + "Caller request: " + goal, [pressKeys]);
   if (!isInspection) {
     sessionConfig.delegation.responses.instructions = instructions + "Caller request: " + goal + " If a tool result has already been supplied for the latest prompt, do not call it again.";
   }
   const provider = new EvalProvider(channel, {}, new GPTLiveProviderConfig({
     openaiApiKey: config.openaiKey,
-    tools: isInspection ? inspectionTools : [pressKeys],
+    tools: isInspection ? [] : [pressKeys],
     defaultSessionConfig: sessionConfig,
   }));
   if (isInspection) {
     inspection = createMenuInspection({
-      call, sequence, phoneNumber, isActive: () => true, onTone() {},
+      call, sequence, phoneNumber, objective: goal, mode,
+      isActive: () => true, onTone() {},
+      decide: (input) => decideMenu(input, { apiKey: config.openaiKey, model: config.models.delegate }),
       onDecision(event, data) {
         if (event === "phone_menu.answer") recordedAnswer = data.answer;
         events.add(event);
@@ -241,11 +240,11 @@ async function evaluate({ name, goal, steps, approvedSequence, sequence, phoneNu
         if (frames.length > previousFrames) quietAfterFrame++;
       }
       assert.deepEqual(frames.slice(previousFrames), expected ? [expected] : [], "frames for menu step " + (step + 1));
-      assert.deepEqual(requests.slice(previousRequests), expected ? [expected] : [], "unique tool requests for menu step " + (step + 1));
+      if (!inspection) assert.deepEqual(requests.slice(previousRequests), expected ? [expected] : [], "unique tool requests for menu step " + (step + 1));
     }
     if (inspection) {
-      assert.equal(ending, sequence ? "hangup.menu_navigation_complete" : "hangup.menu_inspection_complete");
-      if (sequence) assert.match(recordedAnswer, expectedAnswer);
+      assert.equal(ending, mode === "navigate" ? "hangup.menu_navigation_complete" : "hangup.menu_inspection_complete");
+      if (mode === "navigate") assert.match(recordedAnswer, expectedAnswer);
       assert.ok(!session.metadata.transcript?.some(({ role }) => role === "assistant"), "inspection remained silent");
     }
   } catch (error) {
@@ -261,7 +260,7 @@ async function evaluate({ name, goal, steps, approvedSequence, sequence, phoneNu
 const phase = process.argv[2] ?? "invocation";
 const repetitions = Number(process.argv[3] ?? "1");
 if (!Object.hasOwn(scenarios, phase) || !Number.isSafeInteger(repetitions) || repetitions < 1 || repetitions > 20) {
-  throw new Error("Usage: node twilio/eval/keypad-live.mjs [invocation|inference|inspection|navigation|dayton_replay|phone_number] [1-20 repetitions]");
+  throw new Error("Usage: node twilio/eval/keypad-live.mjs [invocation|inference|inspection|navigation|dayton_replay|phone_number|spanish] [1-20 repetitions]");
 }
 if (!config.openaiKey) throw new Error("OPENAI_API_KEY is required");
 console.log("GPT-Live " + config.models.live + " with delegate " + config.models.delegate + " (no phone calls)");

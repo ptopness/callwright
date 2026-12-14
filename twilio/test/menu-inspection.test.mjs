@@ -1,149 +1,141 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createMenuInspection, inspectionAwareAnalysis, keypadToolContext, menuInspectionOutcome } from "../src/menu-inspection.mjs";
+import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } from "../src/menu-inspection.mjs";
 
-test("menu inspection waits for quiet, invalidates stale actions and sends one frame", async (t) => {
+function replay(t, { decide, mode = "inspect", sequence, phoneNumber } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
-  const requests = [];
   const frames = [];
-  const socket = { readyState: 1, OPEN: 1, send(frame, cb) { frames.push(JSON.parse(frame)); cb(); } };
-  const provider = {
-    getWebSocket: () => socket,
-    modelSend: (_sid, event) => requests.push(event.type),
-  };
-  const call = { connectedAt: 1, callSid: "this-call" };
-  const inspection = createMenuInspection({ call, isActive: () => true, onDecision() {}, onTone() {} });
-  const press = (id, keys = "2", sid = call.callSid) =>
-    keypadToolContext.run({ conversationId: sid, actionId: id }, () => inspection.press({ keys }));
-  inspection.transcript(1, provider, "stream");
-  inspection.audio(1500);
-  assert.equal(inspection.tick(2000), null);
-  assert.deepEqual(requests, []);
-  inspection.tick(3200);
-  assert.deepEqual(requests, ["response.create"]);
-  assert.equal((await press("a", "2", "different-call")).status, "duplicate_or_missing_action");
-  inspection.audio(3210);
-  assert.equal((await press("a")).status, "wait_for_next_prompt");
-  inspection.response("response.completed");
-  inspection.transcript(3220, provider, "stream");
-  t.mock.timers.setTime(5000);
-  inspection.tick(Date.now());
-  assert.equal((await press("b", "12")).status, "key_sequence_not_authorized");
-  assert.equal((await press("c")).status, "queued");
-  assert.equal((await press("d")).status, "wait_for_next_prompt");
-  assert.deepEqual(frames, [{ event: "dtmf", streamSid: "stream", dtmf: { digits: "2" } }]);
-  assert.equal(inspection.tick(7000), null);
-  inspection.transcript(7100, provider, "stream");
-  assert.equal(inspection.tick(7200), null);
-  assert.equal(inspection.tick(8900), "hangup.menu_inspection_complete");
-});
-
-test("a courtesy response stays muted until an in-scope live-person decision", (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: 2000 });
+  const requests = [];
+  const speech = [];
   const events = [];
-  const provider = { modelSend: (_id, event) => events.push(event.type) };
-  const call = { connectedAt: 1, callSid: "this-call" };
-  const inspection = createMenuInspection({ call, isActive: () => true, onTone() {}, onDecision() {} });
-  inspection.transcript(1, provider, "stream");
-  assert.equal(inspection.speechAllowed, false);
-  assert.equal(inspection.apologize().status, "wait_for_live_person");
-  inspection.tick(Date.now());
-  assert.equal(inspection.speechAllowed, false);
-  const result = keypadToolContext.run({ conversationId: "this-call", actionId: "greeting" }, () => inspection.apologize());
-  assert.equal(result.status, "apology_authorized");
-  assert.equal(inspection.speechAllowed, true);
-  assert.deepEqual(events, ["response.create", "session.commentary.append"]);
-  assert.equal(inspection.tick(5000, 2300), "hangup.menu_inspection_human");
+  const socket = { OPEN: 1, readyState: 1, send(frame, cb) { frames.push(JSON.parse(frame).dtmf.digits); cb(); } };
+  const provider = { getWebSocket: () => socket, modelSend: (_id, event) => speech.push(event.content) };
+  let active = true;
+  const menu = createMenuInspection({
+    call: { connectedAt: 1, callSid: "this-call" }, isActive: () => active, mode, phoneNumber, sequence,
+    decide(input) { requests.push(input); return decide(input); },
+    onTone() {}, onDecision: (evt, details) => events.push({ evt, ...details }),
+  });
+  return {
+    menu, frames, requests, speech, events,
+    deactivate() { active = false; },
+    hear(text, now = Date.now()) { t.mock.timers.setTime(now); menu.transcript(now, provider, "stream", text); },
+    async tick(now) {
+      t.mock.timers.setTime(now);
+      const reason = menu.tick(now);
+      await new Promise(setImmediate);
+      return reason;
+    },
+  };
+}
+
+test("inspection assembles transcript fragments and waits for the recording before a single grounded key", async (t) => {
+  const quote = "press 3 for parts";
+  const r = replay(t, { decide: () => ({ action: "press", keys: "3", quote }) });
+  r.hear("Please press 1 for service, or press 3 for", 1);
+  r.menu.audio(1300);
+  r.hear(" parts. If you need further assistance, press zero.", 1500);
+  await r.tick(2000);
+  assert.equal(r.requests.length, 0);
+  await r.tick(3300);
+  assert.equal(r.requests[0].transcript, "Please press 1 for service, or press 3 for parts. If you need further assistance, press zero.");
+  assert.deepEqual(r.frames, ["3"]);
+  assert.equal(await r.tick(5500), null);
+  r.hear("Welcome to the parts menu.", 5600);
+  assert.equal(await r.tick(7500), "hangup.menu_inspection_complete");
+  assert.equal(r.requests.length, 1);
 });
 
-test("menu inspection outcome uses playback and submenu capture rather than appointment details", () => {
+test("new incoming audio or an ended call invalidates an in-flight decision", async (t) => {
+  const quote = "Press 3 for parts.";
+  let complete;
+  const r = replay(t, { mode: "inquiry", decide: () => new Promise((resolve) => { complete = resolve; }) });
+  r.hear(quote);
+  await r.tick(2000);
+  r.menu.audio(2300);
+  complete({ action: "press", keys: "3", quote });
+  await r.tick(2400);
+  assert.deepEqual(r.frames, []);
+  await r.tick(4200);
+  assert.equal(r.requests.length, 1);
+  r.hear(" Please make your selection.", 4300);
+  await r.tick(6200);
+  r.deactivate();
+  complete({ action: "press", keys: "3", quote });
+  await r.tick(6250);
+  assert.deepEqual(r.frames, []);
+});
+
+test("inquiry waits for a grounded greeting, then releases speech under the usual brief", async (t) => {
+  const r = replay(t, { mode: "inquiry", decide: ({ transcript }) => ({
+    action: "human", quote: transcript.endsWith("¿Hola?") ? "¿Hola?" : "Invented greeting",
+  }) });
+  r.hear("Gracias por llamar.");
+  await r.tick(2000);
+  assert.equal(r.menu.speechAllowed, false);
+  r.hear(" ¿Hola?");
+  await r.tick(4000);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.match(r.speech[0], /original call objective/);
+  assert.equal(await r.tick(50000), null);
+});
+
+test("inspection authorizes only a courtesy reply on a grounded live greeting", async (t) => {
+  const r = replay(t, { decide: () => ({ action: "human", quote: "Hello?" }) });
+  r.hear("Hello?");
+  await r.tick(2000);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.match(r.speech[0], /Sorry to bother you/);
+  assert.equal(await r.tick(11000), "hangup.menu_inspection_human");
+});
+
+test("navigation checks the current quote, blocks repeats and allows a different submenu decision", async (t) => {
+  const r = replay(t, { mode: "navigate", decide: ({ transcript }) => {
+    const quote = transcript.includes("cuatro") ? "Para el horario, pulse cuatro." : transcript.trim();
+    if (transcript.includes("minutos")) return { action: "found", quote };
+    return { action: "press", keys: transcript.includes("cuatro") ? "4" : "3", quote };
+  } });
+  r.hear("Para repuestos, pulse tres.");
+  await r.tick(1900);
+  r.hear("Para repuestos, pulse tres.");
+  await r.tick(3900);
+  assert.deepEqual(r.frames, ["3"]);
+  r.hear("Para el horario, pulse cuatro.", 4000);
+  await r.tick(6000);
+  r.hear("El próximo autobús llega en siete minutos.", 6100);
+  await r.tick(8100);
+  assert.deepEqual(r.frames, ["3", "4"]);
+  assert.equal(await r.tick(8200), "hangup.menu_navigation_complete");
+  assert.equal(r.events.find(({ evt }) => evt === "phone_menu.answer").answer, "El próximo autobús llega en siete minutos.");
+});
+
+test("navigation enforces the approved telephone sequence and quote", async (t) => {
+  const sequence = "2025550123#";
+  const first = "Introduzca su teléfono seguido de la tecla numeral.";
+  const r = replay(t, { mode: "navigate", sequence, phoneNumber: true, decide: ({ transcript }) => {
+    if (transcript.endsWith("bienvenida.")) return { action: "press", keys: sequence, quote: "Invented prompt" };
+    if (transcript.endsWith("Reintente.")) return { action: "press", keys: "2025550124#", quote: first };
+    return { action: "press", keys: sequence, quote: first };
+  } });
+  r.hear("Mensaje de bienvenida.");
+  await r.tick(2000);
+  r.hear(first + " Reintente.", 2100);
+  await r.tick(4000);
+  assert.deepEqual(r.frames, []);
+  r.hear(" " + first, 4100);
+  await r.tick(6000);
+  r.hear(first, 6100);
+  await r.tick(8000);
+  assert.deepEqual(r.frames, [sequence]);
+});
+
+test("menu inspection outcomes require playback confirmation and a subsequent announcement", () => {
   const complete = { evt: "hangup.menu_inspection_complete" };
   const playback = { evt: "phone_menu.playback_mark" };
   assert.equal(menuInspectionOutcome([complete, playback]).outcome.successful, true);
   assert.equal(menuInspectionOutcome([complete]).outcome.status, "partial");
   assert.equal(menuInspectionOutcome([playback]).outcome.successful, false);
-});
-
-test("saved inspections with old analysis are corrected when read", () => {
   const stale = { outcome: { source: "custom_status", status: "failed" } };
-  const events = [{ evt: "hangup.menu_inspection_complete" }, { evt: "phone_menu.playback_mark" }];
-  assert.equal(inspectionAwareAnalysis({ analysis: stale, events }).outcome.status, "completed");
+  assert.equal(inspectionAwareAnalysis({ analysis: stale, events: [complete, playback] }).outcome.status, "completed");
   assert.equal(inspectionAwareAnalysis({ analysis: stale, events: [] }), stale);
-});
-
-test("navigation accepts the approved public ID, waits for a new prompt, and verifies an answer quote", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: 2000 });
-  const sent = [];
-  const recorded = [];
-  const socket = { readyState: 1, OPEN: 1, send(frame, cb) { sent.push(JSON.parse(frame).dtmf.digits); cb(); } };
-  const provider = { getWebSocket: () => socket, modelSend() {} };
-  const call = { connectedAt: 1, callSid: "this-call" };
-  const menu = createMenuInspection({
-    call, sequence: "7136", isActive: () => true, onTone() {},
-    onDecision: (event, data) => { if (event === "phone_menu.answer") recorded.push(data.answer); },
-  });
-  const tool = (actionId, callback) => keypadToolContext.run({ conversationId: call.callSid, actionId }, callback);
-  menu.transcript(1, provider, "stream", "Enter your stop ID.");
-  menu.tick(Date.now());
-  assert.equal((await tool("wrong-id", () => menu.press({ keys: "7137" }))).status, "key_sequence_not_authorized");
-  assert.equal((await tool("right-id", () => menu.press({ keys: "7136" }))).status, "queued");
-  assert.equal((await tool("early", () => menu.press({ keys: "2" }))).status, "wait_for_next_prompt");
-  menu.response("response.completed");
-  menu.transcript(3000, provider, "stream", " The next bus is due in seven minutes.");
-  t.mock.timers.setTime(5000);
-  menu.tick(Date.now());
-  assert.equal(tool("wrong-quote", () => menu.finish({ status: "found", quote: "The next bus is due in six minutes." })).status, "quote_not_found");
-  assert.equal(tool("right-quote", () => menu.finish({ status: "found", quote: "The next bus is due in seven minutes." })).status, "ending");
-  assert.equal(menu.tick(Date.now()), "hangup.menu_navigation_complete");
-  assert.deepEqual(sent, ["7136"]);
-  assert.deepEqual(recorded, ["The next bus is due in seven minutes."]);
-});
-
-test("navigation can record an answer given before any keypress", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: 2000 });
-  const call = { connectedAt: 1, callSid: "this-call" };
-  const provider = { modelSend() {} };
-  const menu = createMenuInspection({ call, sequence: "7136", isActive: () => true, onTone() {}, onDecision() {} });
-  menu.transcript(1, provider, "stream", "The office is open until 6.");
-  menu.tick(Date.now());
-  const result = keypadToolContext.run({ conversationId: call.callSid, actionId: "answer" }, () => (
-    menu.finish({ status: "found", quote: "The office is open until 6." })
-  ));
-  assert.equal(result.status, "ending");
-});
-
-test("navigation blocks operator and help shortcuts before sending any tone", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: 2000 });
-  for (const keys of ["0", "*", "#"]) {
-    const call = { connectedAt: 1, callSid: "this-call" };
-    const provider = { modelSend() {} };
-    const menu = createMenuInspection({ call, sequence: "7136", isActive: () => true, onTone: () => assert.fail("tone sent"), onDecision() {} });
-    menu.transcript(1, provider, "stream", "Press 0 for an operator.");
-    menu.tick(Date.now());
-    const result = await keypadToolContext.run({ conversationId: call.callSid, actionId: "shortcut" }, () => menu.press({ keys }));
-    assert.equal(result.status, "shortcut_blocked");
-    assert.equal(menu.tick(Date.now()), "hangup.menu_inspection_stopped");
-  }
-});
-
-test("phone-number entry requires one exact sequence and a current prompt quote", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: 2000 });
-  const frames = [];
-  const socket = { OPEN: 1, readyState: 1, send(frame, cb) { frames.push(JSON.parse(frame)); cb(); } };
-  const provider = { getWebSocket: () => socket, modelSend() {} };
-  const call = { connectedAt: 1, callSid: "this-call" };
-  const menu = createMenuInspection({
-    call, sequence: "2025550123#", phoneNumber: true, isActive: () => true, onTone() {}, onDecision() {},
-  });
-  const prompt = "Enter the phone number on your account followed by pound.";
-  menu.transcript(1, provider, "stream", prompt);
-  menu.tick(Date.now());
-  const press = (id, keys, prompt_quote) => keypadToolContext.run(
-    { conversationId: call.callSid, actionId: id }, () => menu.press({ keys, prompt_quote }),
-  );
-  assert.equal((await press("missing", "2025550123#")).status, "phone_number_prompt_required");
-  assert.equal((await press("made-up", "2025550123#", "Enter your telephone number now")).status, "phone_number_prompt_required");
-  assert.equal((await press("wrong", "2025550123", prompt)).status, "key_sequence_not_authorized");
-  assert.equal((await press("right", "2025550123#", prompt)).status, "queued");
-  assert.deepEqual(frames, [{ event: "dtmf", streamSid: "stream", dtmf: { digits: "2025550123#" } }]);
 });

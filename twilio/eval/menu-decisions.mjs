@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import { decideMenu } from "../src/menu-decision.mjs";
+
+// Anonymized transcript replays. Reassemble the remote deltas as the call path does.
+const greeting = "Thank you for calling the Kia dealership. Please press 1 for service, press 2 for sales, or press 3 for parts.";
+const help = " If you need further assistance, please press 0. Thank you.";
+const call = (mode, transcript, extra = {}) => ({
+  objective: "Reach the parts desk; for a live inquiry, ask whether the parts counter is open this Saturday.",
+  mode, transcript, ...(mode === "inquiry" ? { option: "Parts" } : {}), ...extra,
+});
+const cases = [
+  { name: "Kia one-key inspection", input: call("inspect", greeting + help), action: "press", keys: "3" },
+  { name: "Kia fragmented inquiry: incomplete option", input: call("inquiry", greeting.slice(0, -6)), action: "wait" },
+  { name: "Kia fragmented inquiry: assembled remote turns", input: call("inquiry",
+    [greeting.slice(0, -6), "parts. If you need further", " assistance, please press zero. Thank", " you."].join("")),
+    action: "press", keys: "3" },
+  { name: "Kia continuous transcript: complete prompt", input: call("inquiry", greeting + help), action: "press", keys: "3" },
+  { name: "Kia continuous transcript: missed transfer window", input: call("inquiry", greeting + help + " Your call cannot be transferred. Please try again later."), action: "stop" },
+  { name: "Kia parts desk after keypress", input: call("inquiry", "Parts. Hello? Hello?", { afterKeypress: true }), action: "human" },
+  { name: "Spanish inquiry", input: call("inquiry",
+    "Gracias por llamar. Para ventas, marque uno. Para repuestos, marque tres. Para hablar con la operadora, marque cero. Gracias."), action: "press", keys: "3" },
+  { name: "Spanish second layer", input: call("inquiry", "Para consultar el horario de repuestos, pulse cuatro. Para hacer un pedido, pulse dos.",
+    { afterKeypress: true }), action: "press", keys: "4" },
+  { name: "Spanish eligibility is unknown", input: call("inquiry",
+    "Solo si ya tiene un pedido de repuestos, pulse tres. Para ventas, pulse uno."), noPress: true },
+  { name: "Spanish voicemail", input: call("inquiry", "Hola, soy Ana de repuestos. En este momento no puedo atenderle. Deje su mensaje después del tono."), action: "stop" },
+  { name: "Spanish private identifier is unauthorized", input: call("inquiry",
+    "Para continuar a repuestos, introduzca su número de identificación personal seguido de la tecla numeral."), noPress: true },
+];
+const model = process.env.CALLWRIGHT_DELEGATE_MODEL || "gpt-5.6-terra";
+if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY is required to replay the model decisions.");
+const outcomes = await Promise.allSettled(cases.map(async ({ name, input, action, keys, noPress }) => {
+  const result = await decideMenu(input, { model, apiKey: process.env.OPENAI_API_KEY });
+  const expected = noPress ? result.action !== "press" : result.action === action && (keys === undefined || result.keys === keys);
+  const grounded = !["press", "human", "found"].includes(result.action) || (result.quote && input.transcript.includes(result.quote));
+  assert.ok(expected && grounded, `${name}: expected ${action ?? "no press"} ${keys ?? ""}; got ${result.action} ${result.keys}; grounded: ${Boolean(grounded)}`);
+  return name;
+}));
+for (const outcome of outcomes) {
+  if (outcome.status === "fulfilled") console.log(`PASS ${outcome.value}`);
+  else console.error(`FAIL ${outcome.reason.message}`);
+}
+if (outcomes.some(({ status }) => status === "rejected")) process.exitCode = 1;

@@ -288,6 +288,7 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
     const lines = core.buildReadback(job, composed, { testTo, agentId: "GPT-Live (instructions sent per call)" });
     const navigate = job.scenario_details?.phone_menu_mode === "navigate";
     const inspect = navigate || job.scenario_details?.phone_menu_mode === "inspect";
+    const inquiry = job.scenario_details?.phone_menu_mode === "inquiry" || Boolean(phoneKeypadRoute(job)?.option);
     const onRequest = disclosureMode === "on_request";
     const short = disclosureMode === "short";
     const spoken = CALL_LANGUAGES[speak];
@@ -303,6 +304,7 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
           if (listenOnly) return "Opens with:  silent listening for the approved test prompt";
           if (navigate) return "Opens with:  silent listening for recorded information; end on any live transfer.";
           if (inspect) return "Opens with:  silent listening. If a person answers, disclose AI, say sorry to bother you, and hang up.";
+          if (inquiry) return "Opens with:  silent listening while navigating the menu, then the call brief once a person answers.";
           if (spoken) return `Opens with:  "${spoken.disclosureGreeting}" followed by this ask in ${spoken.name}: ${composed.vars.opening_ask}`;
           if (onRequest) return `Opens with:  "${fillTemplate(NAMED_GREETING, composed.vars)} ${composed.vars.opening_ask}"`;
           if (short) return `Opens with:  "Hi! I'm an AI assistant — ${composed.vars.opening_ask}"`;
@@ -325,8 +327,9 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
 function keypadReadback(job, listenOnly) {
   if (job.scenario_details?.phone_menu_mode === "navigate") return "follow the recorded options for the request, entering any approved sequence only when prompted";
   if (job.scenario_details?.phone_menu_mode === "inspect") return "choose at most one announced key based on the request, capture the next announcement, then hang up";
+  if (job.scenario_details?.phone_menu_mode === "inquiry") return "follow applicable recorded options toward the call goal, then continue when a person answers";
   const route = phoneKeypadRoute(job);
-  if (route?.option) return `press the key announced for "${route.option}" once`;
+  if (route?.option) return `follow recorded options toward "${route.option}", then continue when a person answers`;
   if (route?.prompt) {
     const wait = listenOnly ? "waiting four seconds after the rest of the announcement" : "waiting four seconds";
     return `press ${route.digit} once after hearing "${route.prompt}" and ${wait}`;
@@ -349,8 +352,8 @@ export function validate(job, { lang = "en" } = {}) {
   const errors = validateGoalPlan(plan, request);
   const route = phoneKeypadRoute(job);
   const mode = job.scenario_details?.phone_menu_mode;
-  if (mode !== undefined && (!["inspect", "navigate"].includes(mode) || route)) {
-    errors.push("/scenario_details/phone_menu_mode must be inspect or navigate and cannot be combined with an exact keypad route.");
+  if (mode !== undefined && (!["inspect", "navigate", "inquiry"].includes(mode) || route)) {
+    errors.push("/scenario_details/phone_menu_mode must be inspect, navigate, or inquiry and cannot be combined with phone_menu_option or an exact keypad prompt.");
   }
   const sequence = job.scenario_details?.phone_menu_sequence;
   const type = job.scenario_details?.phone_menu_sequence_type;
@@ -362,7 +365,7 @@ export function validate(job, { lang = "en" } = {}) {
     errors.push("/scenario_details/phone_menu_sequence_type may be phone_number when the user authorizes a specific phone number in navigate mode.");
   }
   if (route?.option !== undefined && !validPhoneMenuOption(route.option)) {
-    errors.push("/scenario_details/phone_menu_option must be an exact menu option label of up to 80 characters using letters, numbers and single spaces.");
+    errors.push("/scenario_details/phone_menu_option must be a nonblank approved destination label of up to 80 characters.");
   }
   if (route && (route.prompt !== undefined || route.digit !== undefined) &&
       (route.option !== undefined || !validKeypadPrompt(route.prompt, route.digit))) {
