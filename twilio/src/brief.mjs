@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeGoal, parseGoalRequest, planCallGoals, validateGoalPlan } from "./goals.mjs";
 import { voicemailInstruction } from "./amd.mjs";
-import { KEYPAD_TEST_NUMBER, phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
+import { KEYPAD_TEST_NUMBER, outboundMenuMode, phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
 
 const require = createRequire(import.meta.url);
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -288,7 +288,6 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
     const lines = core.buildReadback(job, composed, { testTo, agentId: "GPT-Live (instructions sent per call)" });
     const navigate = job.scenario_details?.phone_menu_mode === "navigate";
     const inspect = navigate || job.scenario_details?.phone_menu_mode === "inspect";
-    const inquiry = job.scenario_details?.phone_menu_mode === "inquiry" || Boolean(phoneKeypadRoute(job)?.option);
     const wrongNumber = job.scenario_details?.phone_menu_exit === "wrong_number";
     const onRequest = disclosureMode === "on_request";
     const short = disclosureMode === "short";
@@ -306,7 +305,6 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
           if (navigate) return "Opens with:  silent listening for recorded information; end on any live transfer.";
           if (inspect) return "Opens with:  silent listening. If a person answers, disclose AI, say sorry to bother you, and hang up.";
           if (wrongNumber) return 'Opens with:  silent listening. If a person answers, say only "Sorry, wrong number" and hang up.';
-          if (inquiry) return "Opens with:  silent listening while navigating the menu, then the call brief once a person answers.";
           if (spoken) return `Opens with:  "${spoken.disclosureGreeting}" followed by this ask in ${spoken.name}: ${composed.vars.opening_ask}`;
           if (onRequest) return `Opens with:  "${fillTemplate(NAMED_GREETING, composed.vars)} ${composed.vars.opening_ask}"`;
           if (short) return `Opens with:  "Hi! I'm an AI assistant — ${composed.vars.opening_ask}"`;
@@ -336,7 +334,9 @@ function keypadReadback(job, listenOnly) {
     const wait = listenOnly ? "waiting four seconds after the rest of the announcement" : "waiting four seconds";
     return `press ${route.digit} once after hearing "${route.prompt}" and ${wait}`;
   }
-  return "no keypad option approved";
+  return outboundMenuMode(job) === "inquiry"
+    ? "follow applicable recorded choices toward the call goal, then continue when a person answers"
+    : "automatic menu navigation is off";
 }
 
 export function validate(job, { lang = "en" } = {}) {
@@ -358,8 +358,8 @@ export function validate(job, { lang = "en" } = {}) {
   if (menuExit !== undefined && (menuExit !== "wrong_number" || !(mode === "inquiry" || route?.option) || plan.type === "booking")) {
     errors.push("/scenario_details/phone_menu_exit=wrong_number requires an outbound conversational menu test without a booking goal.");
   }
-  if (mode !== undefined && (!["inspect", "navigate", "inquiry"].includes(mode) || route)) {
-    errors.push("/scenario_details/phone_menu_mode must be inspect, navigate, or inquiry and cannot be combined with phone_menu_option or an exact keypad prompt.");
+  if (mode !== undefined && (!["inspect", "navigate", "inquiry", "off"].includes(mode) || route)) {
+    errors.push("/scenario_details/phone_menu_mode must be inspect, navigate, inquiry, or off and cannot be combined with phone_menu_option or an exact keypad prompt.");
   }
   const sequence = job.scenario_details?.phone_menu_sequence;
   const type = job.scenario_details?.phone_menu_sequence_type;

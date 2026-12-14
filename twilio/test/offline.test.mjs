@@ -102,6 +102,13 @@ test("a deployment can default named English conversational calls to on-request 
   assert.match(readback(menu).join("\n"), /silent listening/);
 });
 
+test("ordinary dry runs preview automatic navigation and its per-call opt out", () => {
+  assert.match(readback(job).join("\n"), /Phone menus: follow applicable recorded choices toward the call goal/);
+  const optedOut = { ...job, scenario_details: { phone_menu_mode: "off" } };
+  assert.equal(validate(optedOut).ok, true);
+  assert.match(readback(optedOut).join("\n"), /Phone menus: automatic menu navigation is off/);
+});
+
 test("the one-call apology opts out of the normal conversational opening", () => {
   const scenario_details = { phone_menu_option: "Parts", phone_menu_exit: "wrong_number" };
   const testJob = { ...job, scenario_details };

@@ -8,6 +8,12 @@ export function phoneKeypadRoute(job) {
   return option === undefined && prompt === undefined && digit === undefined ? null : { option, prompt, digit };
 }
 
+export function outboundMenuMode(job) {
+  const mode = job.scenario_details?.phone_menu_mode;
+  if (mode === "off" || phoneKeypadRoute(job)?.prompt) return null;
+  return mode ?? "inquiry";
+}
+
 export function validPhoneMenuOption(value) {
   return typeof value === "string" && Boolean(value.trim()) && value.length <= 80;
 }

@@ -14,6 +14,18 @@ const cases = [
   { name: "Kia fragmented inquiry: assembled remote turns", input: call("inquiry",
     [greeting.slice(0, -6), "parts. If you need further", " assistance, please press zero. Thank", " you."].join("")),
     action: "press", keys: "3" },
+  { name: "Ordinary Kia inquiry infers Parts from the real goal", input: call("inquiry", greeting + help, {
+    option: undefined, objective: "Ask whether I can buy a replacement cabin air filter for a Kia Sportage today.",
+  }), action: "press", keys: "3" },
+  { name: "Ordinary call starts speaking after a live greeting", input: call("inquiry", "Good morning, this is the parts department. How can I help?", {
+    option: undefined,
+  }), action: "human" },
+  { name: "Ordinary voicemail classified separately from menu", input: call("inquiry", "Please leave a message after the tone.", {
+    option: undefined, allowVoicemail: true,
+  }), action: "voicemail" },
+  { name: "Ordinary caller declined voicemail", input: call("inquiry", "Please leave a message after the tone.", {
+    option: undefined, allowVoicemail: true, objective: "Ask about parts. Do not leave a voicemail.",
+  }), action: "stop" },
   { name: "Kia continuous transcript: complete prompt", input: call("inquiry", greeting + help), action: "press", keys: "3" },
   { name: "Kia continuous transcript: missed transfer window", input: call("inquiry", greeting + help + " Your call cannot be transferred. Please try again later."), action: "stop" },
   { name: "Kia parts desk after keypress", input: call("inquiry", "Parts. Hello? Hello?", { afterKeypress: true }), action: "human" },
@@ -32,7 +44,7 @@ if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY is required to 
 const outcomes = await Promise.allSettled(cases.map(async ({ name, input, action, keys, noPress }) => {
   const result = await decideMenu(input, { model, apiKey: process.env.OPENAI_API_KEY });
   const expected = noPress ? result.action !== "press" : result.action === action && (keys === undefined || result.keys === keys);
-  const grounded = !["press", "human", "found"].includes(result.action) || (result.quote && input.transcript.includes(result.quote));
+  const grounded = !["press", "human", "found", "voicemail"].includes(result.action) || (result.quote && input.transcript.includes(result.quote));
   assert.ok(expected && grounded, `${name}: expected ${action ?? "no press"} ${keys ?? ""}; got ${result.action} ${result.keys}; grounded: ${Boolean(grounded)}`);
   return name;
 }));

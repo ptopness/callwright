@@ -50,7 +50,7 @@ import {
   DEFAULT_LIMITS,
 } from "./endrules.mjs";
 import { classifyAmd, voicemailInstruction, menuInstruction } from "./amd.mjs";
-import { KEYPAD_TEST_NUMBER, findPromptDigit, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
+import { KEYPAD_TEST_NUMBER, findPromptDigit, outboundMenuMode, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
 
 const HANGUP_DELAY_MS = Number(process.env.CALLWRIGHT_HANGUP_DELAY_MS || 2500);
@@ -539,9 +539,14 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return;
     }
     if (active.menuInspection && active.connectedAt && !active.menuInspection.continueConversation) {
-      const reason = active.menuInspection.tick(now, probe.lastAgentAudioAt);
-      if (reason) endActive(reason);
-      return;
+      if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
+      if (active.menuInspection.inquiry && !probe.lastUserAt && now - active.connectedAt >= LIMITS.outboundSilentMs) return endActive("hangup.outbound_silent");
+      // Only a carrier-identified human on a silent line can open the usual Hello prompt.
+      if (!(classifyAmd(active.answeredBy) === "human" && now - active.connectedAt >= LIMITS.outboundHelloMs && active.menuInspection.authorizeSilentHuman())) {
+        const reason = active.menuInspection.tick(now, probe.lastAgentAudioAt);
+        if (reason) endActive(reason);
+        return;
+      }
     }
     const r = endReason({
       now, direction: active.direction, connected: active.connected, startedMs: active.startedMs,
@@ -597,13 +602,29 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
   }, 500).unref();
 
+  function leaveOutboundVoicemail(call, provider) {
+    call.voicemailAt = Date.now();
+    const brief = call.brief;
+    const instruction = voicemailInstruction(brief?.vars?.voicemail_message || "", {
+      deliver: brief?.plan?.type === "message",
+      callerName: brief?.vars?.principal_first_name,
+      callbackNumber: brief?.vars?.callback_number,
+    });
+    provider.modelSend(call.callSid, { type: "session.commentary.append", delegation_id: null, content: instruction + speakReminder(call.speak) });
+    note("voicemail.instructed");
+  }
+
   voiceChannel.onAmd(async (event) => {
     note("amd", { answeredBy: event.answeredBy, isMachine: event.isMachine });
     if (!active || event.callSid !== active.callSid) return;
     active.answeredBy = event.answeredBy;
-    if (active.direction !== "outbound" || !liveProvider || active.ended) return;
+    if (active.direction !== "outbound" || active.ended || active.ending || active.finished || active.listenOnly) return;
     const kind = classifyAmd(event.answeredBy);
-    if (active.listenOnly || active.menuInspection) return;  // These calls must never leave a message.
+    if (active.menuInspection) {
+      if (kind === "voicemail") active.menuInspection.markRecordingReady();
+      return;
+    }
+    if (!liveProvider) return;
     const msg = active.brief?.vars?.voicemail_message || "";
     const messageOptions = {
       deliver: active.brief?.plan?.type === "message",
@@ -611,10 +632,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       callbackNumber: active.brief?.vars?.callback_number,
     };
     if (kind === "voicemail") {
-      // A real beep/silence after the greeting: leave the message; the timer above hangs up after.
-      active.voicemailAt = Date.now();
-      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: voicemailInstruction(msg, messageOptions) + speakReminder(active.speak) });
-      note("voicemail.instructed");
+      leaveOutboundVoicemail(active, liveProvider);
     } else if (kind === "maybe_menu") {
       // Probably a phone menu. Ignore it once a conversation is under way (a late result).
       if (active.callerSpokeAt && active.firstAgentSpeechAt && active.firstAgentSpeechAt > active.callerSpokeAt) {
@@ -1213,7 +1231,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (brief.unfilled.length) throw new Error(`Unfilled prompt variables: ${brief.unfilled.join(", ")}`);
       const keypadRoute = phoneKeypadRoute(job);
       const listenOnly = dialTo === KEYPAD_TEST_NUMBER && Boolean(keypadRoute?.prompt);
-      const mode = job.scenario_details?.phone_menu_mode ?? (keypadRoute?.option ? "inquiry" : undefined);
+      const mode = outboundMenuMode(job);
       const inspect = mode === "inspect";
       const navigate = mode === "navigate";
       const sequence = navigate ? job.scenario_details.phone_menu_sequence : undefined;
@@ -1252,7 +1270,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         const call = active;
         call.menuInspection = createMenuInspection({
           call,
-          mode, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option, objective: job.request.summary,
+          mode, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
+          objective: [job.request.summary, job.request.opening_ask, ...(job.constraints ?? [])].filter(Boolean).join("\n"),
+          onVoicemail: mode === "inquiry" && !wrongNumber ? (provider) => leaveOutboundVoicemail(call, provider) : undefined,
           decide: (input) => decideMenu(input, { apiKey: config.openaiKey, model: config.models.delegate }),
           isActive: () => call === active && !call.ended && !call.ending && !call.finished,
           onDecision: (event, details) => note(event, { callSid, ...details }),

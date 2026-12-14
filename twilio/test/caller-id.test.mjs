@@ -123,11 +123,10 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
   }
 
-  await t.test("outbound menu sends one tone only after the shared menu model grounds the approved destination", async (st) => {
+  await t.test("ordinary calls use the shared menu model and resume the call brief after a live greeting", async (st) => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
-      const menuJob = { ...job, scenario_details: { ...job.scenario_details, phone_menu_option: "office hours" } };
-      const { call_id } = await provider.placeCall({ job: menuJob, dialTo: job.target.phone_number });
+      const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
       const voice = channel.provider;
       const frames = [];
       const sent = st.mock.fn((payload, callback) => {
@@ -136,6 +135,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       });
       const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: sent });
       st.mock.method(voice, "getWebSocket", () => socket);
+      const voiceInstruction = st.mock.method(voice, "modelSend", () => {});
       const session = { metadata: { streamSid: "MZfixture" } };
       await voice.dispatchModelEvent(call_id, session, { type: "session.started" });
       const hear = async (delta, id = call_id) => {
@@ -150,7 +150,11 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
           return { ok: true, json: async () => ({ output_text: '{"status":"completed","call_successful":true}' }) };
         }
         const { current_incoming_transcript: text, approved_destination: destination } = JSON.parse(request.input[1].content);
-        assert.equal(destination, "office hours");
+        assert.equal(destination, undefined);
+        assert.match(JSON.parse(request.input[1].content).authorized_objective, /open this Sunday/);
+        if (text === "Hours desk, hello?") {
+          return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "human", keys: "", quote: text }) }) };
+        }
         assert.equal(text, "Para consultar el horario, pulse dos.");
         return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "press", keys: "2", quote: text }) }) };
       });
@@ -173,7 +177,13 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.equal(socket.listenerCount("message"), 1);
       socket.emit("message", JSON.stringify(marker));
       assert.equal(socket.listenerCount("message"), 0);
-      t.mock.timers.tick(12000);
+      // A carrier mistake on the menu cannot authorize voicemail.
+      await reportAmd({ callSid: call_id, answeredBy: "machine_end_silence", isMachine: true });
+      assert.equal(voiceInstruction.mock.callCount(), 0);
+      await hear("Hours desk, hello?");
+      t.mock.timers.tick(2000);
+      await new Promise(setImmediate);
+      assert.match(voiceInstruction.mock.calls.at(-1).arguments[1].content, /continue the original call objective/);
       assert.equal(endCall.mock.callCount(), 0);
       assert.equal(sent.mock.callCount(), 2);
       await finishCall({ callSid: call_id });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } from "../src/menu-inspection.mjs";
 
-function replay(t, { decide, mode = "inspect", sequence, phoneNumber, wrongNumber } = {}) {
+function replay(t, { decide, mode = "inspect", sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
   const frames = [];
   const requests = [];
@@ -14,6 +14,7 @@ function replay(t, { decide, mode = "inspect", sequence, phoneNumber, wrongNumbe
   const menu = createMenuInspection({
     call: { connectedAt: 1, callSid: "this-call" }, isActive: () => active, mode, phoneNumber, sequence, wrongNumber,
     decide(input) { requests.push(input); return decide(input); },
+    onVoicemail: allowVoicemail ? () => speech.push("confirmed voicemail") : undefined,
     onTone() {}, onDecision: (evt, details) => events.push({ evt, ...details }),
   });
   return {
@@ -97,6 +98,29 @@ test("a one-call menu test says only the requested apology and then ends", async
   assert.equal(r.menu.continueConversation, false);
   assert.deepEqual(r.speech, ["A person answered. Say exactly: Sorry, wrong number. Then call end_call."]);
   assert.equal(await r.tick(11000), "hangup.phone_menu_inquiry_human");
+});
+
+test("ordinary calls require both a grounded greeting and a carrier recording signal before voicemail", async (t) => {
+  const text = "Leave a message after the tone.";
+  const r = replay(t, { mode: "inquiry", allowVoicemail: true, decide: () => ({ action: "voicemail", quote: text }) });
+  r.hear(text);
+  await r.tick(2000);
+  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.requests[0].allowVoicemail, true);
+  r.menu.markRecordingReady();
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.continueConversation, true);
+  r.menu.markRecordingReady();
+  assert.deepEqual(r.speech, ["confirmed voicemail"]);
+});
+
+test("the carrier recording signal on its own cannot permit speech", async (t) => {
+  const r = replay(t, { mode: "inquiry", allowVoicemail: true, decide: () => ({ action: "wait" }) });
+  r.menu.markRecordingReady();
+  r.hear("For repairs, press four.");
+  await r.tick(2000);
+  assert.equal(r.menu.speechAllowed, false);
+  assert.deepEqual(r.speech, []);
 });
 
 test("navigation checks the current quote, blocks repeats and allows a different submenu decision", async (t) => {

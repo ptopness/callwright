@@ -26,12 +26,14 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
 
 ## Limits (read these)
 
-- **Outbound phone menus.** Set `scenario_details.phone_menu_option` to an approved
-  destination such as `parts`, or use `scenario_details.phone_menu_mode: inquiry` to
-  navigate toward the conversational goal in `request.summary`. The same model evaluates
+- **Outbound phone menus.** Ordinary calls follow relevant recorded menu options toward
+  the goal in `request.summary`. Optionally supply an approved destination such as
+  `scenario_details.phone_menu_option: parts`, or set `scenario_details.phone_menu_mode: off`
+  to disable automatic navigation for a call. The same model evaluates
   menus for inspections and real calls. Callwright waits for the announcement to finish,
   checks the model's quote against the current transcript, and listens again after each
-  keypress. A conversational call continues when a person answers. Menu recognition
+  keypress. A conversational call continues when a person answers. Voicemail requires both
+  a recorded invitation to leave a message and the carrier's end-of-greeting signal. Menu recognition
   uses the transcript in the recording's language.
   The key is sent via [Twilio Media Streams](https://www.twilio.com/docs/voice/media-streams/websocket-messages#send-a-dtmf-message).
   For a controlled keypad test, approve an exact `scenario_details.phone_keypad_prompt` beginning
