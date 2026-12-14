@@ -102,6 +102,15 @@ test("a deployment can default named English conversational calls to on-request 
   assert.match(readback(menu).join("\n"), /silent listening/);
 });
 
+test("the one-call apology opts out of the normal conversational opening", () => {
+  const scenario_details = { phone_menu_option: "Parts", phone_menu_exit: "wrong_number" };
+  const testJob = { ...job, scenario_details };
+  assert.equal(validate(testJob).ok, true);
+  assert.match(readback(testJob).join("\n"), /say only "Sorry, wrong number" and hang up/);
+  assert.doesNotMatch(readback(testJob).join("\n"), /Disclosure:/);
+  assert.equal(validate({ ...job, scenario_details: { phone_menu_exit: "wrong_number" } }).ok, false);
+});
+
 test("the keypad test prompt and digit must be approved together", () => {
   const prompt = "Press any key on your keypad and you will hear it played back";
   const keypad = { ...job, scenario_details: { phone_keypad_prompt: prompt, phone_keypad_digit: "1" } };

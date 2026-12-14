@@ -289,12 +289,13 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
     const navigate = job.scenario_details?.phone_menu_mode === "navigate";
     const inspect = navigate || job.scenario_details?.phone_menu_mode === "inspect";
     const inquiry = job.scenario_details?.phone_menu_mode === "inquiry" || Boolean(phoneKeypadRoute(job)?.option);
+    const wrongNumber = job.scenario_details?.phone_menu_exit === "wrong_number";
     const onRequest = disclosureMode === "on_request";
     const short = disclosureMode === "short";
     const spoken = CALL_LANGUAGES[speak];
     const listenOnly = (testTo || job.target.phone_number) === KEYPAD_TEST_NUMBER && Boolean(phoneKeypadRoute(job)?.prompt);
     return lines
-      .filter((line) => !inspect || !/^(Preferred:|Windows:|Personal data sent)/.test(line))
+      .filter((line) => !(inspect || wrongNumber) || !/^(Preferred:|Windows:|Personal data sent)/.test(line))
       .map((line) => navigate && job.scenario_details.phone_menu_sequence
         ? line.split(job.scenario_details.phone_menu_sequence).join("the approved sequence") : line)
       .map((l) => {
@@ -304,6 +305,7 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
           if (listenOnly) return "Opens with:  silent listening for the approved test prompt";
           if (navigate) return "Opens with:  silent listening for recorded information; end on any live transfer.";
           if (inspect) return "Opens with:  silent listening. If a person answers, disclose AI, say sorry to bother you, and hang up.";
+          if (wrongNumber) return 'Opens with:  silent listening. If a person answers, say only "Sorry, wrong number" and hang up.';
           if (inquiry) return "Opens with:  silent listening while navigating the menu, then the call brief once a person answers.";
           if (spoken) return `Opens with:  "${spoken.disclosureGreeting}" followed by this ask in ${spoken.name}: ${composed.vars.opening_ask}`;
           if (onRequest) return `Opens with:  "${fillTemplate(NAMED_GREETING, composed.vars)} ${composed.vars.opening_ask}"`;
@@ -315,7 +317,7 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
       .concat(plan.legacy && job.must_confirm?.length ? [`Must confirm: ${job.must_confirm.join("; ")}`] : [])
       .concat(spoken && !listenOnly ? [`Language:    ${spoken.name} (spoken) — experimental`] : [])
       .concat(businessNow(job.target) ? [`Their time:  ${businessNow(job.target).text} (${businessNow(job.target).tz})`] : [])
-      .concat(listenOnly || inspect ? [] : [
+      .concat(listenOnly || inspect || wrongNumber ? [] : [
         onRequest ? "Disclosure:  identifies who the call is for, answers honestly if asked whether it's AI" : short
           ? `Disclosure:  "I'm an AI assistant" up front, question last; enforced if someone talks over it`
           : "Disclosure:  original prompt wording; enforced if someone talks over it",
@@ -352,6 +354,10 @@ export function validate(job, { lang = "en" } = {}) {
   const errors = validateGoalPlan(plan, request);
   const route = phoneKeypadRoute(job);
   const mode = job.scenario_details?.phone_menu_mode;
+  const menuExit = job.scenario_details?.phone_menu_exit;
+  if (menuExit !== undefined && (menuExit !== "wrong_number" || !(mode === "inquiry" || route?.option) || plan.type === "booking")) {
+    errors.push("/scenario_details/phone_menu_exit=wrong_number requires an outbound conversational menu test without a booking goal.");
+  }
   if (mode !== undefined && (!["inspect", "navigate", "inquiry"].includes(mode) || route)) {
     errors.push("/scenario_details/phone_menu_mode must be inspect, navigate, or inquiry and cannot be combined with phone_menu_option or an exact keypad prompt.");
   }

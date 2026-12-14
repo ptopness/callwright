@@ -3,6 +3,7 @@ import { sendKeypadFrame } from "./keypad-action.mjs";
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
 export const MENU_NAVIGATE_INSTRUCTIONS = "Listen silently. Callwright handles keypad choices and ends the call.";
+export const MENU_WRONG_NUMBER_INSTRUCTIONS = "Listen silently. When Callwright confirms a person has answered, say only: Sorry, wrong number. Then call end_call. Do not ask questions, introduce yourself, or leave a message.";
 export const MENU_INQUIRY_INSTRUCTIONS =
   "Listen silently until Callwright says a live person answered. Then continue the original objective and follow the call brief, including its disclosure rules.";
 
@@ -11,7 +12,7 @@ const INSPECT_TIMEOUT_MS = 60000;
 const NAVIGATION_TIMEOUT_MS = 210000;
 const MAX_NAVIGATION_ACTIONS = 8;
 
-export function createMenuInspection({ call, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect" }) {
+export function createMenuInspection({ call, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect", wrongNumber = false }) {
   const inquiry = mode === "inquiry";
   const navigate = mode === "navigate";
   const endReason = (suffix) => `hangup.${inquiry ? "phone_menu_inquiry" : "menu_inspection"}_${suffix}`;
@@ -61,7 +62,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         humanAt = Date.now();
         transport.provider.modelSend(call.callSid, {
           type: "session.commentary.append", delegation_id: null,
-          content: inquiry
+          content: wrongNumber ? "A person answered. Say exactly: Sorry, wrong number. Then call end_call." : inquiry
             ? "A live person appears to have answered. Respond now and continue the original call objective using the call brief."
             : "A live person answered. Say only: Hi, I’m an AI assistant. Sorry to bother you. Then call end_call.",
         });
@@ -80,6 +81,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
 
   return {
     inquiry,
+    get continueConversation() { return inquiry && !wrongNumber && humanAt !== 0; },
     get speechAllowed() { return humanAt !== 0; },
     audio(now) {
       if (humanAt) return;
@@ -97,7 +99,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
     tick(now, lastAgentAudioAt = 0) {
       if (ended) return ended;
       if (humanAt) {
-        if (!inquiry && (now - humanAt >= 8000 || (lastAgentAudioAt > humanAt && now - lastAgentAudioAt >= 2500))) {
+        if ((!inquiry || wrongNumber) && (now - humanAt >= 8000 || (lastAgentAudioAt > humanAt && now - lastAgentAudioAt >= 2500))) {
           return endReason("human");
         }
         return null;

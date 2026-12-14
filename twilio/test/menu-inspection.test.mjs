@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } from "../src/menu-inspection.mjs";
 
-function replay(t, { decide, mode = "inspect", sequence, phoneNumber } = {}) {
+function replay(t, { decide, mode = "inspect", sequence, phoneNumber, wrongNumber } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
   const frames = [];
   const requests = [];
@@ -12,7 +12,7 @@ function replay(t, { decide, mode = "inspect", sequence, phoneNumber } = {}) {
   const provider = { getWebSocket: () => socket, modelSend: (_id, event) => speech.push(event.content) };
   let active = true;
   const menu = createMenuInspection({
-    call: { connectedAt: 1, callSid: "this-call" }, isActive: () => active, mode, phoneNumber, sequence,
+    call: { connectedAt: 1, callSid: "this-call" }, isActive: () => active, mode, phoneNumber, sequence, wrongNumber,
     decide(input) { requests.push(input); return decide(input); },
     onTone() {}, onDecision: (evt, details) => events.push({ evt, ...details }),
   });
@@ -87,6 +87,16 @@ test("inspection authorizes only a courtesy reply on a grounded live greeting", 
   assert.equal(r.menu.speechAllowed, true);
   assert.match(r.speech[0], /Sorry to bother you/);
   assert.equal(await r.tick(11000), "hangup.menu_inspection_human");
+});
+
+test("a one-call menu test says only the requested apology and then ends", async (t) => {
+  const r = replay(t, { mode: "inquiry", wrongNumber: true, decide: () => ({ action: "human", quote: "Parts, hello?" }) });
+  r.hear("Parts, hello?");
+  await r.tick(2000);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.continueConversation, false);
+  assert.deepEqual(r.speech, ["A person answered. Say exactly: Sorry, wrong number. Then call end_call."]);
+  assert.equal(await r.tick(11000), "hangup.phone_menu_inquiry_human");
 });
 
 test("navigation checks the current quote, blocks repeats and allows a different submenu decision", async (t) => {

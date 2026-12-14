@@ -15,7 +15,7 @@ import {
 } from "twilio-agent-connect";
 import { liveSessionConfig } from "./live-session.mjs";
 import { sendKeypadFrame } from "./keypad-action.mjs";
-import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome, MENU_INSPECT_INSTRUCTIONS, MENU_INQUIRY_INSTRUCTIONS, MENU_NAVIGATE_INSTRUCTIONS } from "./menu-inspection.mjs";
+import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome, MENU_INSPECT_INSTRUCTIONS, MENU_INQUIRY_INSTRUCTIONS, MENU_NAVIGATE_INSTRUCTIONS, MENU_WRONG_NUMBER_INSTRUCTIONS } from "./menu-inspection.mjs";
 import { decideMenu } from "./menu-decision.mjs";
 import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -538,7 +538,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (active.connectedAt && now - active.connectedAt >= KEYPAD_TEST_MAX_MS) return endActive("hangup.keypad_test_timeout");
       return;
     }
-    if (active.menuInspection && active.connectedAt && (!active.menuInspection.inquiry || !active.menuInspection.speechAllowed)) {
+    if (active.menuInspection && active.connectedAt && !active.menuInspection.continueConversation) {
       const reason = active.menuInspection.tick(now, probe.lastAgentAudioAt);
       if (reason) endActive(reason);
       return;
@@ -1218,9 +1218,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const navigate = mode === "navigate";
       const sequence = navigate ? job.scenario_details.phone_menu_sequence : undefined;
       const phoneNumber = navigate && job.scenario_details.phone_menu_sequence_type === "phone_number";
+      const wrongNumber = job.scenario_details?.phone_menu_exit === "wrong_number";
       const voiceConfig = navigate ? liveSessionConfig(config.models, MENU_NAVIGATE_INSTRUCTIONS, [])
-        : inspect ? sessionConfig(MENU_INSPECT_INSTRUCTIONS)
-          : sessionConfig(mode === "inquiry" ? `${MENU_INQUIRY_INSTRUCTIONS}\n\n${brief.instructions}` : brief.instructions, { listenOnly });
+        : wrongNumber ? sessionConfig(MENU_WRONG_NUMBER_INSTRUCTIONS)
+          : inspect ? sessionConfig(MENU_INSPECT_INSTRUCTIONS)
+            : sessionConfig(mode === "inquiry" ? `${MENU_INQUIRY_INSTRUCTIONS}\n\n${brief.instructions}` : brief.instructions, { listenOnly });
       const { callSid } = await voiceChannel.initiateOutboundConversation({
         to: dialTo,
         from,
@@ -1250,7 +1252,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         const call = active;
         call.menuInspection = createMenuInspection({
           call,
-          mode, sequence, phoneNumber, option: keypadRoute?.option, objective: job.request.summary,
+          mode, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option, objective: job.request.summary,
           decide: (input) => decideMenu(input, { apiKey: config.openaiKey, model: config.models.delegate }),
           isActive: () => call === active && !call.ended && !call.ending && !call.finished,
           onDecision: (event, details) => note(event, { callSid, ...details }),
