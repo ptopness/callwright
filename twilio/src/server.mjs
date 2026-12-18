@@ -37,6 +37,8 @@ const provider = await createGptLiveProvider(config, {
       smsFrom: config.smsFrom,
       allowlist: config.smsAllowlist,
       replyWindowHours: config.smsReplyWindowHours,
+      policy: config.smsPolicy,
+      countries: config.smsCountries,
       log: logEvt,
     });
   },

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Fastify from "fastify";
@@ -19,6 +19,7 @@ const {
   classifySmsKeyword, applySmsConsent, sendOutboundSms, createSmsRateLimiter,
   outboundSmsStatus, notifyCallFinished, buildCallNotifyBody, countSegments,
   planCallNotify, recordInboundForReply, resolveSmsTransport,
+  addSmsAllowlist, removeSmsAllowlist, listSmsAllowlist, smsAllowlistPath,
 } = await import("../src/outbound-sms.mjs");
 const { registerSmsRoute, SMS_PATH } = await import("../src/sms.mjs");
 const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
@@ -106,7 +107,7 @@ test("format adds the program name and STOP line once", () => {
 });
 
 test("allowlist parsing keeps canonical E.164 only", async () => {
-  const { invalidE164Entries } = await import("../src/sms-allowlist.mjs");
+  const { invalidE164Entries, parseSmsPolicy, parseSmsCountries } = await import("../src/sms-allowlist.mjs");
   assert.equal(normalizeE164("+1 (555) 000-1111"), "+15550001111");
   assert.equal(normalizeE164("5550001111"), null);
   assert.equal(normalizeE164("+12"), null);
@@ -118,6 +119,11 @@ test("allowlist parsing keeps canonical E.164 only", async () => {
   assert.deepEqual(parseSmsAllowlist(undefined), []);
   assert.deepEqual(invalidE164Entries("+18005550199,+18005550199"), []);
   assert.deepEqual(invalidE164Entries("+18005550199,+18005550199oops"), ["+18005550199oops"]);
+  assert.equal(parseSmsPolicy(""), "allowlist");
+  assert.equal(parseSmsPolicy("CONFIRM"), "confirm");
+  assert.equal(parseSmsPolicy("nope"), "allowlist");
+  assert.deepEqual(parseSmsCountries(undefined), ["+1"]);
+  assert.deepEqual(parseSmsCountries(" +44, 1, +44 "), ["+44", "+1"]);
 });
 
 test("STOP keywords are the whole message; START re-enables", () => {
@@ -296,11 +302,19 @@ test("a carrier rejection is returned without a second send and the daily count 
 });
 
 test("get_setup_status reports outbound SMS readiness and send_sms stays behind the flag", async () => {
-  const off = await connect({});
+  const offBox = tempFile();
+  const off = await connect({ smsConsentFile: offBox.file });
   const offNames = (await off.client.listTools()).tools.map((t) => t.name);
   assert.equal(offNames.includes("send_sms"), false);
+  assert.equal(offNames.includes("list_sms_allowlist"), false);
+  assert.equal(offNames.includes("add_sms_allowlist"), false);
+  assert.equal(offNames.includes("remove_sms_allowlist"), false);
   const offStatus = parse(await off.client.callTool({ name: "get_setup_status", arguments: {} }));
-  assert.deepEqual(offStatus.outbound_sms, { enabled: false, messaging_service_set: false, sms_from_set: false, sender: "none", allowlist_count: 0, reply_window_hours: 720, ready: false });
+  assert.deepEqual(offStatus.outbound_sms, {
+    enabled: false, messaging_service_set: false, sms_from_set: false, sender: "none",
+    allowlist_count: 0, static_allowlist_count: 0, dynamic_allowlist_count: 0, dynamic_allowlist_unreadable: false,
+    reply_window_hours: 720, policy: "allowlist", countries: ["+1"], ready: false,
+  });
   assert.equal(offStatus.capabilities.outbound_sms, false);
 
   const box = tempFile();
@@ -315,7 +329,11 @@ test("get_setup_status reports outbound SMS readiness and send_sms stays behind 
   });
   assert.ok((await on.client.listTools()).tools.some((t) => t.name === "send_sms"));
   const onStatus = parse(await on.client.callTool({ name: "get_setup_status", arguments: {} }));
-  assert.deepEqual(onStatus.outbound_sms, { enabled: true, messaging_service_set: true, sms_from_set: false, sender: "messaging_service", allowlist_count: 1, reply_window_hours: 720, ready: true });
+  assert.deepEqual(onStatus.outbound_sms, {
+    enabled: true, messaging_service_set: true, sms_from_set: false, sender: "messaging_service",
+    allowlist_count: 1, static_allowlist_count: 1, dynamic_allowlist_count: 0, dynamic_allowlist_unreadable: false,
+    reply_window_hours: 720, policy: "allowlist", countries: ["+1"], ready: true,
+  });
   assert.equal(onStatus.outbound_sms.messagingServiceSid, undefined);
 
   const bad = await on.client.callTool({ name: "send_sms", arguments: { to: TO, body: "visit example.com" } });
@@ -328,6 +346,7 @@ test("get_setup_status reports outbound SMS readiness and send_sms stays behind 
   assert.equal(good.body, `${PREFIX}Dinner is at 7. ${SMS_STOP_LINE}`);
   assert.equal(sent[0].messagingServiceSid, MG);
   assert.equal(sent[0].from, undefined);
+  rmSync(offBox.dir, { recursive: true });
   rmSync(box.dir, { recursive: true });
 });
 
@@ -665,10 +684,14 @@ test("a business name with a link still produces a text-when-done message", asyn
 
 test("outbound SMS status treats a missing or malformed Messaging Service SID as unset", () => {
   assert.deepEqual(outboundSmsStatus({ enabled: true, messagingServiceSid: "", allowlist: [TO] }), {
-    enabled: true, messaging_service_set: false, sms_from_set: false, sender: "none", allowlist_count: 1, reply_window_hours: 720, ready: false,
+    enabled: true, messaging_service_set: false, sms_from_set: false, sender: "none",
+    allowlist_count: 1, static_allowlist_count: 1, dynamic_allowlist_count: 0, dynamic_allowlist_unreadable: false,
+    reply_window_hours: 720, policy: "allowlist", countries: ["+1"], ready: false,
   });
   assert.equal(outboundSmsStatus({ enabled: true, messagingServiceSid: "not-a-sid", allowlist: [TO] }).messaging_service_set, false);
-  assert.equal(outboundSmsStatus({ enabled: true, messagingServiceSid: MG, allowlist: [] }).ready, false);
+  // A sender with no allowlist is still ready: the reply window can text someone who wrote in.
+  assert.equal(outboundSmsStatus({ enabled: true, messagingServiceSid: MG, allowlist: [] }).ready, true);
+  assert.equal(outboundSmsStatus({ enabled: true, messagingServiceSid: MG, allowlist: [], replyWindowHours: 0 }).ready, false);
 });
 
 test("TWILIO_SMS_FROM sends with From and is ready without a Messaging Service", async () => {
@@ -750,7 +773,7 @@ test("a text to the toll-free number is stored like the calling number, and the 
   assert.equal(toCalling.statusCode, 200);
   assert.equal(toTollFree.body, toCalling.body);
   const stored = readdirSync(box.dir)
-    .filter((name) => name !== "sms-consent.json")
+    .filter((name) => name !== "sms-consent.json" && name !== "sms-allowlist.json" && !name.startsWith("."))
     .map((name) => JSON.parse(readFileSync(path.join(box.dir, name), "utf8")));
   assert.deepEqual(stored.map((s) => s.to).sort(), [calling, tollFree].sort());
   const consent = JSON.parse(readFileSync(box.file, "utf8"));
@@ -813,5 +836,330 @@ test("text-when-done uses TWILIO_SMS_FROM and does not require the Messaging Ser
   );
   assert.match(missing.warning, /TWILIO_SMS_FROM/);
   rmSync(ctx.box.dir, { recursive: true });
+  rmSync(box.dir, { recursive: true });
+});
+
+test("a stored allowlist survives a reread and merges with the env list", () => {
+  const box = tempFile();
+  const added = addSmsAllowlist("+1 (555) 000-2222", {
+    consentFile: box.file, label: "Sam", note: "neighbor", now: new Date("2026-12-18T18:00:00.000Z"),
+  });
+  assert.equal(added.ok, true);
+  assert.equal(added.to, "+15550002222");
+  assert.equal(added.updated, false);
+  const where = smsAllowlistPath({ consentFile: box.file });
+  const raw = JSON.parse(readFileSync(where, "utf8"));
+  assert.equal(raw.entries["+15550002222"].label, "Sam");
+  assert.equal(raw.entries["+15550002222"].addedAt, "2026-12-18T18:00:00.000Z");
+
+  const again = addSmsAllowlist("+15550002222", {
+    consentFile: box.file, label: "Samuel", now: new Date("2026-12-19T00:00:00.000Z"),
+  });
+  assert.equal(again.updated, true);
+  assert.equal(again.added_at, "2026-12-18T18:00:00.000Z");
+  assert.equal(again.label, "Samuel");
+  assert.equal(again.note, "neighbor");
+  const cleared = addSmsAllowlist("+15550002222", { consentFile: box.file, note: "" });
+  assert.equal(cleared.note, "");
+  assert.equal(JSON.parse(readFileSync(where, "utf8")).entries["+15550002222"].note, undefined);
+
+  const listed = listSmsAllowlist({ consentFile: box.file, allowlist: [TO, "+15550002222"] });
+  assert.deepEqual(listed.static, [TO, "+15550002222"]);
+  assert.equal(listed.dynamic.length, 1);
+  assert.equal(listed.dynamic[0].label, "Samuel");
+  assert.equal(listed.allowlist_count, 2);
+
+  const bad = addSmsAllowlist("5550002222", { consentFile: box.file });
+  assert.equal(bad.reason, "invalid_e164");
+  assert.equal(addSmsAllowlist("+15550004444", { consentFile: box.file, label: "a".repeat(81) }).reason, "label_too_long");
+  assert.equal(addSmsAllowlist("+15550004444", { consentFile: box.file, note: "n".repeat(501) }).reason, "note_too_long");
+  assert.equal(listed.dynamic.length, listSmsAllowlist({ consentFile: box.file }).dynamic.length);
+
+  writeFileSync(where, JSON.stringify({ entries: { nope: { label: "x" }, [TO]: { label: "Ok", addedAt: "2026-12-18T00:00:00.000Z" } } }));
+  const kept = listSmsAllowlist({ consentFile: box.file, allowlist: ["+15550003333"] });
+  assert.deepEqual(kept.dynamic.map((entry) => entry.to), [TO]);
+  assert.equal(kept.allowlist_count, 2);
+
+  const removed = removeSmsAllowlist(TO, { consentFile: box.file, allowlist: [TO] });
+  assert.equal(removed.removed, true);
+  assert.equal(removed.static, true);
+  const staticOnly = removeSmsAllowlist("+15550003333", { consentFile: box.file, allowlist: ["+15550003333"] });
+  assert.equal(staticOnly.removed, false);
+  assert.equal(staticOnly.reason, "static_only");
+  const missing = removeSmsAllowlist("+15550007777", { consentFile: box.file, allowlist: [] });
+  assert.equal(missing.reason, "not_found");
+  const empty = tempFile();
+  assert.equal(removeSmsAllowlist("nope", { consentFile: empty.file }).reason, "invalid_e164");
+  assert.equal(existsSync(smsAllowlistPath({ consentFile: empty.file })), false);
+  rmSync(box.dir, { recursive: true });
+  rmSync(empty.dir, { recursive: true });
+});
+
+test("outbound SMS ready follows the reply window and confirm policy, and counts both allowlists", () => {
+  assert.equal(outboundSmsStatus({ enabled: true, messagingServiceSid: MG, allowlist: [], replyWindowHours: 720 }).ready, true);
+  assert.equal(outboundSmsStatus({ enabled: true, messagingServiceSid: MG, allowlist: [], replyWindowHours: 0 }).ready, false);
+  assert.equal(outboundSmsStatus({ enabled: true, messagingServiceSid: MG, allowlist: [], replyWindowHours: 0, policy: "confirm" }).ready, true);
+  assert.equal(outboundSmsStatus({ enabled: false, messagingServiceSid: MG, allowlist: [TO], policy: "confirm" }).ready, false);
+  assert.equal(outboundSmsStatus({ enabled: true, messagingServiceSid: "", allowlist: [TO], policy: "confirm" }).ready, false);
+
+  const box = tempFile();
+  addSmsAllowlist("+15550003333", { consentFile: box.file, label: "Pat" });
+  const file = smsAllowlistPath({ consentFile: box.file });
+  const status = outboundSmsStatus({ enabled: true, messagingServiceSid: MG, allowlist: [TO], allowlistFile: file });
+  assert.equal(status.static_allowlist_count, 1);
+  assert.equal(status.dynamic_allowlist_count, 1);
+  assert.equal(status.allowlist_count, 2);
+  assert.equal(status.ready, true);
+  addSmsAllowlist(TO, { consentFile: box.file, label: "Same" });
+  const dup = outboundSmsStatus({ enabled: true, messagingServiceSid: MG, allowlist: [TO], allowlistFile: file });
+  assert.equal(dup.static_allowlist_count, 1);
+  assert.equal(dup.dynamic_allowlist_count, 2);
+  assert.equal(dup.allowlist_count, 2);
+  writeFileSync(file, "{");
+  const broken = outboundSmsStatus({ enabled: true, messagingServiceSid: MG, allowlist: [TO], allowlistFile: file });
+  assert.equal(broken.dynamic_allowlist_unreadable, true);
+  assert.equal(broken.dynamic_allowlist_count, null);
+  assert.equal(broken.allowlist_count, 1);
+  assert.equal(broken.ready, true);
+  rmSync(box.dir, { recursive: true });
+});
+
+test("a stored number can be texted and notified without the env allowlist", async () => {
+  const ctx = baseSend({ allowlist: [] });
+  addSmsAllowlist("+1 (555) 000-2222", { consentFile: ctx.opts.consentFile, label: "Sam" });
+  const sent = await ctx.send({ to: "+15550002222" });
+  assert.equal(sent.ok, true);
+  assert.equal(ctx.sent[0].to, "+15550002222");
+
+  const planned = planCallNotify(
+    { sms: true },
+    { allowlist: [], enabled: true, messagingServiceSid: MG, consentFile: ctx.opts.consentFile },
+  );
+  assert.equal(planned.warning, undefined);
+  assert.equal(planned.notify.to, "+15550002222");
+
+  const notified = await notifyCallFinished(
+    { notify: { sms: true, to: "+15550002222" }, job: { business_name: "Test Shop" }, finalStatus: "completed", to: "+15550001111" },
+    { ...ctx.opts, allowlist: [], limiter: createSmsRateLimiter() },
+  );
+  assert.equal(notified.sent, true);
+
+  writeFileSync(smsAllowlistPath({ consentFile: ctx.opts.consentFile }), "{");
+  const blocked = await ctx.send({ limiter: createSmsRateLimiter() });
+  assert.equal(blocked.reason, "allowlist_unreadable");
+  assert.equal(ctx.sent.length, 2);
+  rmSync(ctx.box.dir, { recursive: true });
+});
+
+test("confirm policy previews an unlisted number and sends it only with confirm:true", async () => {
+  const stranger = "+15550007777";
+  const ctx = baseSend({ allowlist: [], policy: "confirm", countries: ["+1"] });
+  const long = "a".repeat(200);
+  const dry = await ctx.send({ to: stranger, body: long, confirm: false });
+  assert.equal(dry.dry_run, true);
+  assert.equal(dry.to, stranger);
+  assert.equal(dry.via, "confirm");
+  assert.equal(dry.policy, "confirm");
+  assert.ok(dry.body.startsWith(PREFIX));
+  assert.ok(dry.body.endsWith(SMS_STOP_LINE));
+  assert.equal(dry.segments, countSegments(dry.body));
+  assert.ok(dry.segments > 1);
+  assert.equal(ctx.sent.length, 0);
+  assert.equal(existsSync(ctx.opts.consentFile), false);
+
+  const omitted = await ctx.send({ to: stranger, body: "Dinner is at 7", previewUnconfirmed: true });
+  assert.equal(omitted.dry_run, true);
+  assert.equal(omitted.body, `${PREFIX}Dinner is at 7. ${SMS_STOP_LINE}`);
+  assert.equal(omitted.segments, 1);
+  assert.equal(ctx.sent.length, 0);
+
+  const go = await ctx.send({ to: stranger, body: long, confirm: true });
+  assert.equal(go.ok, true);
+  assert.equal(go.dry_run, undefined);
+  assert.equal(go.body, dry.body);
+  assert.equal(ctx.sent[0].body, dry.body);
+  assert.equal(ctx.sent[0].to, stranger);
+
+  const uk = await ctx.send({ to: "+447911123456", confirm: true, limiter: createSmsRateLimiter() });
+  assert.equal(uk.reason, "country_not_allowed");
+  assert.deepEqual(uk.countries, ["+1"]);
+  const ukPreview = await ctx.send({ to: "+447911123456", confirm: false, limiter: createSmsRateLimiter() });
+  assert.equal(ukPreview.reason, "country_not_allowed");
+  assert.equal(ctx.sent.length, 1);
+
+  const ukOk = baseSend({ allowlist: [], policy: "confirm", countries: ["+44"] });
+  assert.equal((await ukOk.send({ to: "+447911123456", confirm: true })).ok, true);
+  assert.equal(ukOk.sent[0].to, "+447911123456");
+
+  const locked = baseSend({ allowlist: [] });
+  assert.equal((await locked.send({ to: stranger, confirm: true, policy: "allowlist" })).reason, "not_allowlisted");
+  assert.equal(locked.sent.length, 0);
+
+  // A closed reply window does not send on its own. Confirm policy can still text that country.
+  const expired = baseSend({ allowlist: [], policy: "confirm", countries: ["+1"] });
+  const then = new Date("2026-12-05T15:00:00Z");
+  recordInboundForReply(stranger, { file: expired.opts.consentFile, now: then, body: "Hello" });
+  const later = new Date("2026-12-20T15:00:00Z");
+  const stale = await expired.send({ to: stranger, now: later, replyWindowHours: 24, previewUnconfirmed: true });
+  assert.equal(stale.dry_run, true);
+  assert.equal(stale.via, "confirm");
+  const sentLater = await expired.send({ to: stranger, now: later, replyWindowHours: 24, confirm: true, limiter: createSmsRateLimiter() });
+  assert.equal(sentLater.ok, true);
+  assert.equal(expired.sent.length, 1);
+
+  rmSync(ctx.box.dir, { recursive: true });
+  rmSync(ukOk.box.dir, { recursive: true });
+  rmSync(locked.box.dir, { recursive: true });
+  rmSync(expired.box.dir, { recursive: true });
+});
+
+test("confirm:false previews an allowlisted number and does not spend the rate limit", async () => {
+  const ctx = baseSend();
+  const dry = await ctx.send({ confirm: false });
+  assert.equal(dry.dry_run, true);
+  assert.equal(dry.via, "allowlist");
+  assert.equal(dry.body, `${PREFIX}Dinner is at 7. ${SMS_STOP_LINE}`);
+  assert.equal(ctx.sent.length, 0);
+  const sent = await ctx.send();
+  assert.equal(sent.ok, true);
+  assert.equal(sent.body, dry.body);
+  assert.equal(ctx.sent.length, 1);
+  rmSync(ctx.box.dir, { recursive: true });
+});
+
+test("confirm:true still enforces STOP, content filters, and segment caps", async () => {
+  const stranger = "+15550007777";
+  const stopped = baseSend({ allowlist: [], policy: "confirm", countries: ["+1"] });
+  applySmsConsent(stranger, classifySmsKeyword("STOP"), { file: stopped.opts.consentFile, messageSid: "SMconfirmstop" });
+  assert.equal((await stopped.send({ to: stranger, confirm: false, previewUnconfirmed: true })).reason, "opted_out");
+  assert.equal((await stopped.send({ to: stranger, confirm: true })).reason, "opted_out");
+  assert.equal(stopped.sent.length, 0);
+
+  const allowStopped = baseSend();
+  applySmsConsent(TO, classifySmsKeyword("STOP"), { file: allowStopped.opts.consentFile, messageSid: "SMallowstop" });
+  assert.equal((await allowStopped.send({ confirm: true })).reason, "opted_out");
+  assert.equal(allowStopped.sent.length, 0);
+
+  for (const body of ["see https://example.com/hours", "write ada@example.com", "call (555) 010-0199"]) {
+    const ctx = baseSend({ allowlist: [], policy: "confirm", countries: ["+1"] });
+    const result = await ctx.send({ to: stranger, body, confirm: true });
+    assert.equal(result.reason, "rejected_content", body);
+    assert.equal(ctx.sent.length, 0, body);
+    rmSync(ctx.box.dir, { recursive: true });
+  }
+
+  const paced = baseSend({ allowlist: [], policy: "confirm", countries: ["+1"] });
+  const now = new Date("2026-12-05T15:00:00Z").getTime();
+  assert.equal((await paced.send({ to: stranger, confirm: true, now })).ok, true);
+  assert.equal((await paced.send({ to: stranger, confirm: true, now: now + 100 })).reason, "rate_limited");
+  assert.equal(paced.sent.length, 1);
+
+  const capped = baseSend({ allowlist: [], policy: "confirm", countries: ["+1"] });
+  writeFileSync(capped.opts.consentFile, JSON.stringify({ optedOut: {}, daily: { date: "2026-12-05", segments: SMS_DAILY_SEGMENT_CAP } }));
+  assert.equal((await capped.send({ to: stranger, confirm: true })).reason, "daily_cap");
+  assert.equal(capped.sent.length, 0);
+
+  const replied = baseSend({ allowlist: [], policy: "confirm", countries: ["+1"] });
+  const at = new Date("2026-12-05T15:00:00Z");
+  recordInboundForReply(stranger, { file: replied.opts.consentFile, now: at, body: "Hello" });
+  const smooth = await replied.send({ to: stranger, previewUnconfirmed: true, now: at });
+  assert.equal(smooth.ok, true);
+  assert.equal(smooth.dry_run, undefined);
+
+  rmSync(stopped.box.dir, { recursive: true });
+  rmSync(allowStopped.box.dir, { recursive: true });
+  rmSync(paced.box.dir, { recursive: true });
+  rmSync(capped.box.dir, { recursive: true });
+  rmSync(replied.box.dir, { recursive: true });
+});
+
+test("call notifications do not use the confirm-policy bypass", async () => {
+  const ctx = baseSend({ allowlist: [], policy: "confirm", countries: ["+1"] });
+  const stranger = "+15550008888";
+  const planned = planCallNotify(
+    { sms: true, to: stranger },
+    { allowlist: [], enabled: true, messagingServiceSid: MG, consentFile: ctx.opts.consentFile, policy: "confirm", countries: ["+1"] },
+  );
+  assert.match(planned.warning, /not on CALLWRIGHT_SMS_ALLOWLIST/);
+  const result = await notifyCallFinished(
+    { notify: { sms: true, to: stranger }, job: { business_name: "Test Shop" }, finalStatus: "completed", to: "+15550002222" },
+    ctx.opts,
+  );
+  assert.equal(result.sent, false);
+  assert.equal(result.reason, "confirmation_required");
+  assert.equal(ctx.sent.length, 0);
+  rmSync(ctx.box.dir, { recursive: true });
+});
+
+test("MCP allowlist tools and confirm sends share one stored list", async () => {
+  const box = tempFile();
+  const sent = [];
+  const { client } = await connect({
+    outboundSms: true,
+    messagingServiceSid: MG,
+    smsAllowlist: [TO],
+    smsPolicy: "confirm",
+    smsCountries: ["+1", "+44"],
+    smsClient: fakeClient(sent),
+    smsConsentFile: box.file,
+    smsLimiter: createSmsRateLimiter({ intervalMs: 0 }),
+  });
+  const names = (await client.listTools()).tools.map((tool) => tool.name);
+  assert.ok(names.includes("list_sms_allowlist"));
+  assert.ok(names.includes("add_sms_allowlist"));
+  assert.ok(names.includes("remove_sms_allowlist"));
+
+  const bad = await client.callTool({ name: "add_sms_allowlist", arguments: { to: "not-a-number" } });
+  assert.equal(bad.isError, true);
+  assert.match(bad.content[0].text, /invalid_e164/);
+
+  const added = parse(await client.callTool({ name: "add_sms_allowlist", arguments: { to: "+1 (555) 000-3333", label: "Pat", note: "school" } }));
+  assert.equal(added.ok, true);
+  assert.equal(added.to, "+15550003333");
+  const listed = parse(await client.callTool({ name: "list_sms_allowlist", arguments: {} }));
+  assert.equal(listed.dynamic[0].label, "Pat");
+  assert.equal(listed.dynamic[0].note, "school");
+  assert.deepEqual(listed.static, [TO]);
+  assert.equal(listed.allowlist_count, 2);
+  const raw = JSON.parse(readFileSync(smsAllowlistPath({ consentFile: box.file }), "utf8"));
+  assert.equal(raw.entries["+15550003333"].label, "Pat");
+
+  const status = parse(await client.callTool({ name: "get_setup_status", arguments: {} }));
+  assert.equal(status.outbound_sms.static_allowlist_count, 1);
+  assert.equal(status.outbound_sms.dynamic_allowlist_count, 1);
+  assert.equal(status.outbound_sms.allowlist_count, 2);
+  assert.equal(status.outbound_sms.policy, "confirm");
+  assert.deepEqual(status.outbound_sms.countries, ["+1", "+44"]);
+  assert.equal(status.outbound_sms.ready, true);
+
+  const other = "+15550004444";
+  const dry = parse(await client.callTool({ name: "send_sms", arguments: { to: other, body: "Dinner is at 7" } }));
+  assert.equal(dry.dry_run, true);
+  assert.equal(dry.to, other);
+  assert.equal(dry.body, `${PREFIX}Dinner is at 7. ${SMS_STOP_LINE}`);
+  assert.equal(dry.segments, 1);
+  assert.equal(sent.length, 0);
+  const go = parse(await client.callTool({ name: "send_sms", arguments: { to: other, body: "Dinner is at 7", confirm: true } }));
+  assert.equal(go.sent, true);
+  assert.equal(sent[0].body, dry.body);
+
+  const quick = parse(await client.callTool({ name: "send_sms", arguments: { to: "+15550003333", body: "On my way" } }));
+  assert.equal(quick.sent, true);
+  const hold = parse(await client.callTool({ name: "send_sms", arguments: { to: TO, body: "Hold", confirm: false } }));
+  assert.equal(hold.dry_run, true);
+  assert.equal(hold.via, "allowlist");
+  assert.equal(sent.length, 2);
+
+  const outside = await client.callTool({ name: "send_sms", arguments: { to: "+33142685300", body: "Hello", confirm: true } });
+  assert.equal(outside.isError, true);
+  assert.match(outside.content[0].text, /country_not_allowed/);
+
+  const gone = parse(await client.callTool({ name: "remove_sms_allowlist", arguments: { to: "+15550003333" } }));
+  assert.equal(gone.removed, true);
+  const stay = parse(await client.callTool({ name: "remove_sms_allowlist", arguments: { to: TO } }));
+  assert.equal(stay.removed, false);
+  assert.equal(stay.reason, "static_only");
+  const still = parse(await client.callTool({ name: "send_sms", arguments: { to: TO, body: "Still allowed" } }));
+  assert.equal(still.sent, true);
   rmSync(box.dir, { recursive: true });
 });

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
 import { REPO_ROOT } from "./brief.mjs";
-import { SMS_REPLY_WINDOW_HOURS_DEFAULT, parseSmsAllowlist } from "./sms-allowlist.mjs";
+import { SMS_REPLY_WINDOW_HOURS_DEFAULT, parseSmsAllowlist, parseSmsCountries, parseSmsPolicy } from "./sms-allowlist.mjs";
 import { callerIdConfig } from "./caller-id.mjs";
 import { parseMcpTokens } from "./tokens.mjs";
 import { parseWebhookConfig } from "./webhook.mjs";
@@ -72,7 +72,7 @@ export const config = {
   smsReadEnabled: env.CALLWRIGHT_ENABLE_SMS_READ === "1",
   // Sending texts is off until this is "1". A send also needs either
   // TWILIO_SMS_FROM or a Messaging Service SID, and a recipient on the
-  // allowlist or inside the reply window.
+  // allowlist, inside the reply window, or (confirm policy) in an allowed country.
   outboundSms: env.CALLWRIGHT_ENABLE_OUTBOUND_SMS === "1",
   messagingServiceSid: (env.TWILIO_MESSAGING_SERVICE_SID || "").trim(),
   // When set to an E.164 number, outbound texts use From=this instead of the
@@ -82,6 +82,10 @@ export const config = {
   extraNumbers: parseSmsAllowlist(env.TWILIO_EXTRA_NUMBERS),
   smsAllowlist: parseSmsAllowlist(env.CALLWRIGHT_SMS_ALLOWLIST),
   smsReplyWindowHours: smsReplyWindowHours(env.CALLWRIGHT_SMS_REPLY_WINDOW_HOURS),
+  // allowlist: static env list + dynamic file + reply window.
+  // confirm: send_sms may also text CALLWRIGHT_SMS_COUNTRIES after confirm:true.
+  smsPolicy: parseSmsPolicy(env.CALLWRIGHT_SMS_POLICY),
+  smsCountries: parseSmsCountries(env.CALLWRIGHT_SMS_COUNTRIES),
   // Push inbound texts and finished calls to CALLWRIGHT_WEBHOOK_URL (signed with CALLWRIGHT_WEBHOOK_SECRET). Off when unset.
   webhook: parseWebhookConfig(env),
 };

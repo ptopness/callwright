@@ -37,6 +37,26 @@ export function parseSmsAllowlist(value) {
   return out;
 }
 
+// allowlist (default) texts only the allowlist and the reply window.
+// confirm also texts numbers in CALLWRIGHT_SMS_COUNTRIES after a dry run.
+export function parseSmsPolicy(value) {
+  return String(value ?? "").trim().toLowerCase() === "confirm" ? "confirm" : "allowlist";
+}
+
+// Calling-code prefixes, the same shape as CALLWRIGHT_DIAL_COUNTRIES.
+// Blank means +1. A typo is kept so status can show it; it matches no number.
+export function parseSmsCountries(value) {
+  if (value == null || String(value).trim() === "") return ["+1"];
+  const out = [];
+  for (const part of String(value).split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const c = trimmed.startsWith("+") ? trimmed : `+${trimmed}`;
+    if (!out.includes(c)) out.push(c);
+  }
+  return out.length ? out : ["+1"];
+}
+
 // Numbers this server answers and can use as outbound caller IDs.
 export function servedPhoneNumbers(env = process.env) {
   const primary = normalizeE164(env.TWILIO_PHONE_NUMBER);

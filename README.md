@@ -102,7 +102,8 @@ From a clone instead: `npm ci`, then `npm start` and `npm run verify`.
 | `list_recent_calls` | Recent calls, inbound and outbound |
 | `list_inbound_messages` | Messages taken on inbound calls, and inbound texts |
 | `get_recent_sms` / `wait_for_code` | Opt-in (`CALLWRIGHT_ENABLE_SMS_READ=1`): read texts, or wait for a one-time code |
-| `send_sms` | Opt-in (`CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`): text an allowlisted number, or reply within the reply window. Sends from `TWILIO_SMS_FROM` when that is set. See [`twilio/README.md`](twilio/README.md#outbound-sms) |
+| `send_sms` | Opt-in (`CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`): text an allowlisted number, or reply within the reply window. `CALLWRIGHT_SMS_POLICY=confirm` previews other numbers in `CALLWRIGHT_SMS_COUNTRIES` and sends them with `confirm:true`. Sends from `TWILIO_SMS_FROM` when that is set. See [`twilio/README.md`](twilio/README.md#outbound-sms) |
+| `list_sms_allowlist`, `add_sms_allowlist`, `remove_sms_allowlist` | Opt-in with outbound SMS: view and edit numbers stored on the server. Merged with `CALLWRIGHT_SMS_ALLOWLIST`. |
 
 **Retell server**
 
