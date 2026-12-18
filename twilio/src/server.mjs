@@ -25,9 +25,12 @@ if (missing.length) {
 
 const logEvt = (evt, data) => console.log(`[callwright] ${evt}`, JSON.stringify(data));
 const webhook = createWebhookSender(config.webhook, { log: logEvt });
+const handoffWebhook = createWebhookSender(config.handoffWebhook, { log: logEvt });
 if (config.webhook.problem) console.log(`[callwright] webhooks OFF: ${config.webhook.problem}`);
 
 const provider = await createGptLiveProvider(config, {
+  onInboundMessage: handoffWebhook.enabled ? (event) => handoffWebhook.emit("call.inbound.message_taking", event) : null,
+  onHandoffResult: handoffWebhook.enabled ? (event) => { void handoffWebhook.emit("call.handoff.completed", event); } : null,
   onCallFinished: (record) => {
     const ev = callEvent(record, { outcome: (r) => toOutcome(r, { smsReadEnabled: config.smsReadEnabled }) });
     if (ev) void webhook.emit(...ev);
@@ -53,8 +56,8 @@ const smsUrl = registerSmsRoute(provider.fastify, {
   onStored: (s) => void webhook.emit("sms.received", smsEvent(s, { includeBody: config.smsReadEnabled })),
 });
 registerMcpRoute(provider.fastify, { provider, config });
-// Liveness for Fly's health check. Reveals nothing beyond "up".
-provider.fastify.get("/health", async () => ({ ok: true }));
+// Liveness for Fly's health check. The git SHA is the only extra field.
+provider.fastify.get("/health", async () => ({ ok: true, sha: process.env.GIT_SHA || null }));
 
 await provider.start();
 const d = config.twilio.publicDomain;

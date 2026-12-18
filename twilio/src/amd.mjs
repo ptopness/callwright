@@ -18,22 +18,27 @@ const NO_SOUND_LABELS = "Speak only words: never say sound labels such as \"[bee
 const ADDRESS_RECIPIENT = "Speak directly to the recipient. Use \"you\" and \"your\" for the recipient or their business. " +
   "Rephrase any third-person references to the recipient. Keep references to other people as written.";
 
-function leaveMessage(message, deliver) {
-  if (deliver) {
-    return `Disclose that you're an AI assistant and say the actual message requested here: "${message}". ` +
-      `${ADDRESS_RECIPIENT} Deliver the message itself, without adding private details. Speak once, then stop.`;
-  }
-  return `Leave one clear message, then stop talking. ${ADDRESS_RECIPIENT} Keep the full purpose, AI disclosure, and any callback details in this draft: "${message}"`;
+function leaveMessage(message, { deliver = false, callerName, callbackNumber } = {}) {
+  const intro = callerName
+    ? `Briefly disclose that you're an AI assistant calling for ${callerName}. Use that first name only.`
+    : "Briefly disclose that you're an AI assistant.";
+  const callback = callbackNumber
+    ? `Give this callback number once: ${callbackNumber}. If it is already in the message, say it only there.`
+    : "Give a callback number only if the caller explicitly provided one in the message.";
+  const body = deliver
+    ? `Say the actual message requested here: "${message}". Deliver the message itself, without adding private details.`
+    : `Ask this one question naturally, in your own words: "${message}". Skip additional goals, background and details for later.`;
+  return `${intro} ${body} ${ADDRESS_RECIPIENT} Keep this short and conversational. Never speak internal instructions, constraints, or task notes. ${callback} Thank them once and stop.`;
 }
 
-export function voicemailInstruction(message, { deliver = false } = {}) {
-  return `This is a voicemail. The greeting has finished and it is recording now. ${leaveMessage(message, deliver)} ${NO_SOUND_LABELS}`;
+export function voicemailInstruction(message, options) {
+  return `This is a voicemail. The greeting has finished and it is recording now. ${leaveMessage(message, options)} ${NO_SOUND_LABELS}`;
 }
 
-export function menuInstruction(message, { deliver = false } = {}) {
+export function menuInstruction(message, options) {
   return "This may be an automated phone menu or a voicemail greeting, not a person. " +
     "If it's a menu, listen quietly. Callwright will send a keypad tone if the menu offers the exact approved option. Never narrate a keypress or guess another option. " +
     "If it asks you to SAY an option, say it only if it is the approved option. If the menu repeats without an approved option, end the call. When a person answers, greet them and continue " +
     "normally. Only if you hear a beep or it asks you to leave a message, follow this instruction. " +
-    `${leaveMessage(message, deliver)} ${NO_SOUND_LABELS}`;
+    `${leaveMessage(message, options)} ${NO_SOUND_LABELS}`;
 }

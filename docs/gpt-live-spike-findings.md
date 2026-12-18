@@ -254,17 +254,13 @@ safety net. Relevant to the later mid-call tools spike.
   AU, BR, IN, PH, IL, JP); high-risk/special numbers are off. Other countries need a Geo Permissions
   change. The spike also limits dialing to `SPIKE_ALLOWED_NUMBERS`.
 
-## Future phase: rule-based call forwarding (not built)
+## Warm handoff
 
-Maintainer idea: forward an inbound call to Phil when it's urgent or something the AI can't handle.
-Proposed concrete triggers: (1) the caller asks for Phil or a human; (2) the caller says it's urgent
-or time-critical; (3) the caller needs a decision only Phil can make (confirm, pay, agree, share
-private info) and won't settle for a message; (4) repeated misunderstanding after two tries.
-Mechanism: not a tool (GPT-Live never delegates); the prompt has the agent say a fixed handoff line
-("Let me try to connect you with Phil now"), and the spike detects it in the transcript, as with the
-goodbye hang-up. It then redirects the call to `<Dial>` Phil's number, falling back to the agent to
-take a message if there's no answer. Costs a second call leg; Phil's call screening may catch it
-unless the forwarded caller ID is a saved contact.
+An inbound caller who asks for the principal stays on the GPT-Live media stream. The realtime
+voice conducts the ring, the press-1 screen, and the join line, then both legs move into a
+silent conference and the assistant drops off. Twilio `<Say>` is only the fallback for a dead
+realtime session. See `twilio/src/handoff.mjs`. Leaving the media stream for `<Dial>` / `<Say>`
+is what put Twilio's built-in voice on the Dec 9, 2026 test; that redirect is not the implementation.
 
 ## A/B against Retell: not run (decision)
 

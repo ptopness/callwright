@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
 import { REPO_ROOT } from "./brief.mjs";
-import { SMS_REPLY_WINDOW_HOURS_DEFAULT, parseSmsAllowlist, parseSmsCountries, parseSmsPolicy } from "./sms-allowlist.mjs";
+import { SMS_REPLY_WINDOW_HOURS_DEFAULT, normalizeE164, parseSmsAllowlist, parseSmsCountries, parseSmsPolicy } from "./sms-allowlist.mjs";
 import { callerIdConfig } from "./caller-id.mjs";
 import { parseMcpTokens } from "./tokens.mjs";
 import { parseWebhookConfig } from "./webhook.mjs";
@@ -88,6 +88,18 @@ export const config = {
   smsCountries: parseSmsCountries(env.CALLWRIGHT_SMS_COUNTRIES),
   // Push inbound texts and finished calls to CALLWRIGHT_WEBHOOK_URL (signed with CALLWRIGHT_WEBHOOK_SECRET). Off when unset.
   webhook: parseWebhookConfig(env),
+  // Owner mobile for a warm handoff. The live app's secret is
+  // CALLWRIGHT_HANDOFF_TARGET. CALLWRIGHT_HANDOFF_NUMBER and
+  // CALLWRIGHT_OWNER_NUMBER are aliases. Empty disables the feature.
+  handoffTarget: (env.CALLWRIGHT_HANDOFF_TARGET || env.CALLWRIGHT_HANDOFF_NUMBER || env.CALLWRIGHT_OWNER_NUMBER || "").trim(),
+  handoffNumber: normalizeE164(env.CALLWRIGHT_HANDOFF_TARGET || env.CALLWRIGHT_HANDOFF_NUMBER || env.CALLWRIGHT_OWNER_NUMBER || "") || "",
+  handoffScreenFirst: env.CALLWRIGHT_HANDOFF_SCREEN_FIRST === "1",
+  handoffLiveAppSid: env.CALLWRIGHT_LIVE_HANDOFF_APP_SID?.trim(),
+  handoffLiveRouteKey: env.CALLWRIGHT_LIVE_HANDOFF_ROUTE_KEY?.trim(),
+  handoffWebhook: parseWebhookConfig({
+    CALLWRIGHT_WEBHOOK_URL: env.CALLWRIGHT_HANDOFF_WEBHOOK_URL,
+    CALLWRIGHT_WEBHOOK_SECRET: env.CALLWRIGHT_WEBHOOK_SECRET,
+  }),
 };
 
 export const REQUIRED_ENV = [
