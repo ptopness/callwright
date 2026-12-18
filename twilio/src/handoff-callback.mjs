@@ -1,0 +1,419 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import twilio from "twilio";
+import { isCanonicalE164 } from "./sms-allowlist.mjs";
+
+const HOUR_MS = 3600000;
+const STATE_TTL_MS = 5 * HOUR_MS;
+const SID = /^CA[0-9a-f]{32}$/i;
+
+export function createHandoffRuleStore(file) {
+  return {
+    read() {
+      try { return JSON.parse(readFileSync(file, "utf8")); }
+      catch (error) {
+        if (error.code === "ENOENT") return [];
+        throw error;
+      }
+    },
+    write(rules) {
+      mkdirSync(path.dirname(file), { recursive: true });
+      const temp = file + ".tmp";
+      writeFileSync(temp, JSON.stringify(rules), { mode: 0o600 });
+      renameSync(temp, file);
+    },
+  };
+}
+
+export function createCallbackHandoff({
+  target, served = [], principalName, rules, redirect, warm, screenFirst = false,
+  onResult, onFinished, onCallerEnded, now = Date.now,
+}) {
+  const enabled = isCanonicalE164(target) && !served.includes(target);
+  const name = principalName?.trim();
+  const calls = new Map();
+  const tokens = new Map();
+  const claims = new Set();
+  const liveRules = () => rules.read().filter((r) => r.expiresAt > now())
+    .map(({ caller, callers, ...r }) => ({ ...r, callers: callers ?? [caller] }));
+
+  function list() {
+    return { rules: enabled ? liveRules().map((r) => ({
+      rule_id: r.id, caller_numbers: r.callers, label: r.label, evidence: r.evidence,
+      expires_at: new Date(r.expiresAt).toISOString(), once: true,
+    })) : [] };
+  }
+
+  function arm({ caller, callers = [caller], destination, label, evidence, ttlHours = 24 }) {
+    if (!enabled || destination !== target) return { status: "target_not_configured" };
+    const numbers = [...new Set(callers)].sort();
+    if (!numbers.length || numbers.length > 20 || numbers.some((n) =>
+      !isCanonicalE164(n) || n === target || served.includes(n))) return { status: "invalid_caller" };
+    if (!Number.isInteger(ttlHours) || ttlHours < 1 || ttlHours > 168) return { status: "invalid_expiry" };
+    const stored = liveRules();
+    const overlapping = stored.find((r) => r.callers.some((n) => numbers.includes(n)));
+    if (overlapping) {
+      if (claims.has(overlapping.id) || overlapping.callers.length !== numbers.length ||
+          !numbers.every((n) => overlapping.callers.includes(n))) {
+        return { status: "caller_already_armed", rule_id: overlapping.id };
+      }
+    } else if (stored.length >= 100) return { status: "rule_limit" };
+    const rule = { id: randomUUID(), callers: numbers, label, evidence, expiresAt: now() + ttlHours * HOUR_MS };
+    rules.write([...stored.filter((r) => r !== overlapping), rule]);
+    return { status: "armed", rule_id: rule.id, expires_at: new Date(rule.expiresAt).toISOString() };
+  }
+
+  function cancel(id) {
+    if (!enabled) return { status: "handoff_disabled" };
+    rules.write(liveRules().filter((r) => r.id !== id));
+    return { status: "canceled" };
+  }
+
+  function describe(attempt, duplicate = false) {
+    return {
+      status: duplicate ? "duplicate" : attempt.outcome ?? "connecting",
+      ...(duplicate && { attempt_status: attempt.outcome ?? "connecting" }),
+      call_id: attempt.call.callId,
+      attempt_id: attempt.token,
+      phase: attempt.phase,
+      source: attempt.source,
+      outcome: attempt.outcome,
+      duration_seconds: attempt.duration,
+      resumed_message_taking: attempt.resumed ?? false,
+      retryable: attempt.retryable ?? false,
+    };
+  }
+
+  function report(attempt) {
+    if (attempt.reported) return;
+    attempt.reported = true;
+    onResult?.(describe(attempt), attempt);
+  }
+
+  function start(call, phase, source, key, { rule, label, screening } = {}) {
+    const attempt = { call, phase, source, key, rule, label, screening, token: randomUUID() };
+    call.current = attempt;
+    call.attempts.set(key, attempt);
+    call.phase = "dialing";
+    tokens.set(attempt.token, attempt);
+    if (rule) claims.add(rule.id);
+    return attempt;
+  }
+
+  function matchingRule({ caller, called }) {
+    if (!enabled || !caller || caller === target || served.includes(caller)) return null;
+    if (called && !served.includes(called)) return null;
+    const rule = liveRules().find((r) => r.callers.includes(caller) && !claims.has(r.id));
+    if (!rule) return null;
+    return { id: rule.id, label: rule.label || "", evidence: rule.evidence || "" };
+  }
+
+  function claim(id) {
+    if (id) claims.add(id);
+  }
+
+  function release(id) {
+    if (id) claims.delete(id);
+  }
+
+  function noteRealtime(callId, outcome) {
+    const call = calls.get(callId);
+    const attempt = call?.current;
+    if (!call || !attempt || attempt.outcome || call.phase === "complete") return;
+    const missed = outcome === "no_answer" || outcome === "busy" ? "target_no_answer"
+      : outcome === "declined" ? "target_declined"
+        : outcome === "failed" ? "carrier_error"
+          : outcome === "bridged" ? "bridged"
+            : "target_unconfirmed";
+    attempt.outcome = missed;
+    attempt.reported = true;
+    attempt.retryable = attempt.source === "saved_rule" ? false : missed !== "bridged";
+    call.phase = missed === "bridged" ? "complete" : "answered";
+  }
+
+  function track({ callId, caller, called }) {
+    if (!enabled || !SID.test(callId || "") || calls.has(callId)) return;
+    calls.set(callId, { callId, caller, called, startedAt: now(), phase: "answering", attempts: new Map() });
+  }
+
+  function begin({ callId, caller, called }) {
+    if (!enabled || !SID.test(callId || "") || caller === target ||
+        served.includes(caller) || !served.includes(called)) return null;
+    for (const [id, call] of calls) {
+      if (now() - call.startedAt < STATE_TTL_MS) continue;
+      for (const attempt of call.attempts.values()) {
+        tokens.delete(attempt.token);
+        if (attempt.rule) claims.delete(attempt.rule.id);
+      }
+      calls.delete(id);
+    }
+    const prior = calls.get(callId);
+    if (prior) return prior.phase === "dialing" && prior.current.phase === "ringing" ? prior.current : null;
+    const rule = liveRules().find((r) => r.callers.includes(caller) && !claims.has(r.id));
+    const call = { callId, caller, called, startedAt: now(), phase: "answering", attempts: new Map() };
+    calls.set(callId, call);
+    return rule ? start(call, "ringing", "saved_rule", "saved", { rule, label: rule.label }) : null;
+  }
+
+  function adoptSavedRule(callId, rule) {
+    const call = calls.get(callId);
+    if (!call || call.current) return;
+    const attempt = {
+      call, phase: "ringing", source: "saved_rule", key: "saved", token: randomUUID(),
+      rule: rule?.id ? { id: rule.id } : null,
+    };
+    call.current = attempt;
+    call.attempts.set("saved", attempt);
+    call.phase = "dialing";
+  }
+
+  function ready(callId) {
+    const call = calls.get(callId);
+    if (!call || !["answering", "resuming"].includes(call.phase)) return false;
+    const resumed = call.phase === "resuming";
+    call.phase = "answered";
+    if (resumed) {
+      call.current.resumed = true;
+      report(call.current);
+    }
+    return resumed;
+  }
+
+  function canConnect(callId) {
+    const call = calls.get(callId);
+    return Boolean((warm || redirect) && call?.phase === "answered" && !call.parentEnded && (!call.current || call.current.retryable));
+  }
+
+  function connect(request) {
+    if (screenFirst && enabled && request.destination === target) {
+      const current = calls.get(request.callId)?.current;
+      return current ? describe(current, true) : { status: "caller_request_required" };
+    }
+    return connectAnswered(request);
+  }
+
+  function connectScreened(callId, screening) {
+    if (!screenFirst || !screening) return { status: "caller_request_required" };
+    return connectAnswered({ callId, destination: target, key: "screened-caller", screening });
+  }
+
+  function connectAnswered({ callId, destination, key = "default", label, screening }) {
+    if (!enabled || destination !== target) return { status: "target_not_configured" };
+    const call = calls.get(callId);
+    const prior = call?.attempts.get(key);
+    if (prior) return describe(prior, true);
+    if (!call || call.phase === "complete" || call.parentEnded) return { status: "call_ended_before_request" };
+    if (call.current && !call.current.retryable) return describe(call.current, true);
+    if (!canConnect(callId)) return { status: "call_not_ready" };
+    const attempt = start(call, "answered", screening ? "screened_caller" : "agent", key, { label, screening });
+    attempt.destination = destination;
+    return Promise.resolve().then(() => warm ? warm.start(attempt) : redirect(attempt)).then((result) => {
+      if (attempt.outcome) return describe(attempt);
+      if (result === "redirected") return describe(attempt);
+      if (result === "ended") {
+        end(callId);
+        onCallerEnded?.(call, describe(attempt));
+      } else if (result === "rejected" || result === "retryable") {
+        call.phase = "answered";
+        attempt.outcome = "carrier_error";
+        attempt.retryable = result === "retryable";
+        report(attempt);
+      } else {
+        // The update might have reached Twilio. Keep the reservation and wait
+        // for its callbacks rather than allowing a second ring.
+        return { ...describe(attempt), status: "redirect_unconfirmed" };
+      }
+      return describe(attempt);
+    }).catch(() => ({ ...describe(attempt), status: "redirect_unconfirmed" }));
+  }
+
+  function voiceResponse(attempt) {
+    const response = new twilio.twiml.VoiceResponse();
+    const base = "/handoff/" + attempt.token;
+    if (attempt.phase === "answered") {
+      response.say(name ? `I'm trying ${name} now. One moment, please.` : "One moment while I try to connect you.");
+    }
+    response.dial({ answerOnBridge: true, timeout: 17, action: base + "/done" })
+      .number({ url: base + "/screen", statusCallback: base + "/leg-status", statusCallbackEvent: ["completed"] }, target);
+    return response.toString();
+  }
+
+  function screen(token) {
+    const response = new twilio.twiml.VoiceResponse();
+    const attempt = tokens.get(token);
+    if (attempt?.call.phase === "dialing" && !attempt.outcome && !attempt.accepted) {
+      const name = attempt.label?.trim() || "an incoming caller";
+      const evidence = attempt.rule?.evidence?.trim();
+      const intro = "Callwright is connecting " + name + (evidence ? ". " + evidence : "");
+      response.gather({ input: "dtmf", numDigits: 1, timeout: 4, action: "/handoff/" + token + "/accept" })
+        .say(intro + ". Press one to accept, or two to decline.");
+    }
+    response.hangup();
+    return response.toString();
+  }
+
+  function accept(token, digits) {
+    const response = new twilio.twiml.VoiceResponse();
+    const attempt = tokens.get(token);
+    if (attempt?.call.phase === "dialing" && !attempt.outcome && digits === "1" && !attempt.declined) {
+      attempt.accepted = true;
+    } else {
+      if (attempt?.call.phase === "dialing" && !attempt.outcome && digits === "2" && !attempt.accepted) attempt.declined = true;
+      response.hangup();
+    }
+    return response.toString();
+  }
+
+  function done(token, callId, status, bridged, duration) {
+    const attempt = tokens.get(token);
+    if (!attempt || attempt.call.callId !== callId) return null;
+    const { call } = attempt;
+    const response = new twilio.twiml.VoiceResponse();
+    if (call.phase === "complete" || attempt.outcome === "bridged") {
+      response.hangup();
+      return response.toString();
+    }
+    if (call.current !== attempt || (attempt.outcome && call.phase !== "resuming")) return response.toString();
+    if (!attempt.outcome) {
+      if (attempt.rule) claims.delete(attempt.rule.id);
+      if (attempt.accepted && bridged === true) {
+        if (attempt.rule) cancel(attempt.rule.id);
+        call.phase = "complete";
+        attempt.outcome = "bridged";
+        if (Number.isInteger(duration) && duration >= 0) attempt.duration = duration;
+        report(attempt);
+        onFinished?.(call, describe(attempt));
+        response.hangup();
+        return response.toString();
+      }
+      if (call.parentEnded || status === "canceled") {
+        end(callId);
+        onCallerEnded?.(call, describe(attempt));
+        response.hangup();
+        return response.toString();
+      }
+      attempt.outcome = attempt.declined ? "target_declined"
+        : status === "no-answer" || status === "busy" ? "target_no_answer"
+          : status === "failed" ? "carrier_error" : "target_unconfirmed";
+      call.phase = "resuming";
+    }
+    response.redirect("/twiml?handoff_fallback=1");
+    return response.toString();
+  }
+
+  function settleWarm(attempt, outcome, { duration, resuming = false, retryable = false } = {}) {
+    const { call } = attempt;
+    if (call.current !== attempt || call.phase === "complete" || attempt.outcome) return false;
+    attempt.outcome = outcome;
+    attempt.duration = duration;
+    attempt.retryable = retryable;
+    call.phase = resuming ? "resuming" : outcome === "bridged" || outcome === "caller_hung_up" ? "complete" : "answered";
+    if (!resuming) report(attempt);
+    if (outcome === "bridged") onFinished?.(call, describe(attempt));
+    if (outcome === "caller_hung_up") onCallerEnded?.(call, describe(attempt));
+    return true;
+  }
+
+  function end(callId) {
+    const call = calls.get(callId);
+    if (!call || call.phase === "complete") return;
+    const attempt = call.current;
+    if (attempt?.warm?.startedAt && !attempt.outcome) return;
+    clearTimeout(call.parentTimer);
+    clearTimeout(attempt?.legTimer);
+    call.phase = "complete";
+    if (!attempt) return;
+    if (attempt.rule) claims.delete(attempt.rule.id);
+    attempt.outcome ??= "caller_hung_up";
+    void warm?.cancel(attempt);
+    report(attempt);
+  }
+
+  function parentEnded(token, callId) {
+    const attempt = tokens.get(token);
+    const call = attempt?.call;
+    if (!call || call.callId !== callId || call.parentEnded || call.phase === "complete") return;
+    call.parentEnded = true;
+    // Twilio can deliver the parent and Dial callbacks in either order. Give
+    // DialBridged precedence if the two legs actually joined.
+    call.parentTimer = setTimeout(() => {
+      if (call.phase === "complete") return;
+      if (attempt.warm?.startedAt) {
+        settleWarm(attempt, "bridged", { duration: Math.max(0, Math.round((Date.now() - attempt.warm.startedAt) / 1000)) });
+        return;
+      }
+      end(callId);
+      onCallerEnded?.(call, describe(attempt));
+    }, 2500).unref();
+  }
+
+  function legEnded(token, parentCallId, status) {
+    const attempt = tokens.get(token);
+    const call = attempt?.call;
+    if (!call || call.callId !== parentCallId || call.current !== attempt || attempt.outcome || attempt.legTimer) return;
+    // A child status is weaker than the parent Dial result. Release a stranded
+    // attempt if Twilio closes the leg without sending the Dial callback.
+    attempt.legTimer = setTimeout(() => {
+      if (call.phase !== "dialing" || attempt.outcome) return;
+      attempt.outcome = status === "no-answer" || status === "busy" ? "target_no_answer"
+        : status === "canceled" ? "caller_hung_up"
+          : status === "failed" ? "carrier_error" : "target_unconfirmed";
+      end(call.callId);
+      onCallerEnded?.(call, describe(attempt));
+    }, 5000).unref();
+  }
+
+  function bridge(token, callId) {
+    const attempt = tokens.get(token);
+    return attempt?.call.callId === callId && attempt.call.current === attempt &&
+      attempt.call.phase === "dialing" ? voiceResponse(attempt) : null;
+  }
+
+  return {
+    enabled, arm, list, cancel, begin, ready, connect, voiceResponse, screen, accept, done, end, bridge, parentEnded, legEnded,
+    matchingRule, claim, release, track, adoptSavedRule, noteRealtime,
+    screenFirst: enabled && screenFirst, canConnect, connectScreened, settleWarm,
+    warmRoute(token, step, body) {
+      return warm ? warm.handle(tokens.get(token), step, body) : null;
+    },
+    missed(callId) {
+      const call = calls.get(callId);
+      return call?.phase === "resuming" ? describe(call.current) : undefined;
+    },
+  };
+}
+
+export function registerHandoffRoutes(fastify, handoff, { authToken, publicDomain }) {
+  const authenticated = (req) => {
+    const sig = req.headers["x-twilio-signature"];
+    return typeof sig === "string" && twilio.validateRequest(authToken, sig, "https://" + publicDomain + req.url, req.body ?? {});
+  };
+  fastify.post("/handoff/:token/:step", async (req, reply) => {
+    if (!authenticated(req)) return reply.code(403).send("Invalid Twilio signature");
+    const { token, step } = req.params;
+    const body = req.body ?? {};
+    if (step.startsWith("warm-")) {
+      const xml = handoff.warmRoute(token, step.slice(5), body);
+      if (xml === undefined) return reply.code(204).send();
+      if (xml === null) return reply.code(404).send("Unknown handoff");
+      return reply.type("text/xml").send(xml);
+    }
+    const { CallSid, ParentCallSid, CallStatus, DialCallStatus, DialBridged, DialCallDuration, Digits } = body;
+    if (step === "leg-status") {
+      if (["completed", "failed", "canceled", "no-answer", "busy"].includes(CallStatus)) handoff.legEnded(token, ParentCallSid, CallStatus);
+      return reply.code(204).send();
+    }
+    if (step === "status") {
+      if (["completed", "failed", "canceled", "no-answer", "busy"].includes(CallStatus)) handoff.parentEnded(token, CallSid);
+      return reply.code(204).send();
+    }
+    const xml = step === "screen" ? handoff.screen(token)
+      : step === "accept" ? handoff.accept(token, Digits)
+        : step === "bridge" ? handoff.bridge(token, CallSid)
+          : step === "done" ? handoff.done(token, CallSid, DialCallStatus, DialBridged === "true", Number.parseInt(DialCallDuration, 10)) : null;
+    if (!xml) return reply.code(404).send("Unknown handoff");
+    return reply.type("text/xml").send(xml);
+  });
+  return authenticated;
+}

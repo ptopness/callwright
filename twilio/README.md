@@ -15,7 +15,7 @@ are in [`docs/gpt-live-spike-findings.md`](../docs/gpt-live-spike-findings.md).
 | | |
 |---|---|
 | **Outbound calls** | Same job format and prompt as Callwright (`composeCall()` + `generic-prompt.md`). Waits for "hello", asks first, then a short AI disclosure. Dry-run read-back before dialing. |
-| **Inbound calls** | Answers your number, greets first, works through a goals checklist (who, why, specifics, callback, best time; configurable in `config.json` `inbound.goals`). Offers the real caller ID as the callback; never invents a number. Answers the caller's questions honestly. |
+| **Inbound calls** | Answers your number, greets first, works through a goals checklist (who, why, specifics, callback, best time; configurable in `config.json` `inbound.goals`). Offers the real caller ID as the callback; never invents a number. Answers the caller's questions honestly. Screened requests can ring the owner and use a live introduction when configured (see [Warm handoff](#warm-handoff)). |
 | **Callbacks** | When a business you called calls back (same number, within 14 days), the agent knows what the call was about and asks for what was left open. The answers attach to the original call's `get_call_outcome`. Your own call records only; no LLM or calendar involved. |
 | **Inbound texts** | Stores texts sent to your number (signature-verified). Empty TwiML reply. A text from a number you called (within the callback window) is linked to that call and shown on its `get_call_outcome` as `texts`. Texts also appear in `list_inbound_messages` (`channel: "sms"`). A whole-message STOP or START is recorded for outbound opt-out. |
 | **After each call** | Transcript plus structured analysis. Outbound gets the same fields as Retell's post-call analysis; inbound gets a message with caller, organization, reason, dates resolved to ISO, and urgency. |
@@ -26,9 +26,15 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
 
 ## Limits (read these)
 
-- **Outbound phone menus.** Set `scenario_details.phone_menu_option` to the exact menu label you
-  approve, such as `office hours`. The dry run shows the label. Callwright listens for the recorded
-  prompt and sends the key once after an explicit selection cue or when the same choice repeats.
+- **Outbound phone menus.** Ordinary calls follow relevant recorded menu options toward
+  the goal in `request.summary`. Optionally supply an approved destination such as
+  `scenario_details.phone_menu_option: parts`, or set `scenario_details.phone_menu_mode: off`
+  to disable automatic navigation for a call. The same model evaluates
+  menus for inspections and real calls. Callwright waits for the announcement to finish,
+  checks the model's quote against the current transcript, and listens again after each
+  keypress. A conversational call continues when a person answers. Voicemail requires both
+  a recorded invitation to leave a message and the carrier's end-of-greeting signal. Menu recognition
+  uses the transcript in the recording's language.
   The key is sent via [Twilio Media Streams](https://www.twilio.com/docs/voice/media-streams/websocket-messages#send-a-dtmf-message).
   For a controlled keypad test, approve an exact `scenario_details.phone_keypad_prompt` beginning
   with `press any key` and set `scenario_details.phone_keypad_digit` to one key. Use either the
@@ -39,7 +45,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   listen silently. Ordinary calls retain the voice agent and its AI disclosure. Use the next menu
   prompt to check whether the phone system accepted the key.
 - **One call at a time.**
-- **English only** so far (German is experimental). Japanese is untested; the Retell server handles it.
+- **Spoken conversations** are supported in English, with experimental German. Menu recognition has separate multilingual transcript replays. Japanese is untested; the Retell server handles it.
 - **Outbound texts are off** until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1` and either `TWILIO_SMS_FROM` or a Messaging Service SID is set. Recipients are on the allowlist (the env list or `add_sms_allowlist`) or inside the reply window. `CALLWRIGHT_SMS_POLICY=confirm` can text other numbers in `CALLWRIGHT_SMS_COUNTRIES` after a dry run. The carrier still has to approve the campaign before a real send succeeds.
 - **No automatic retry** on no-answer.
 - Call endings are enforced by the server, not the model:
@@ -85,6 +91,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
    | `CALLWRIGHT_ALLOWED_NUMBERS` | numbers always allowed (e.g. your own phone). With the default `allowlist` policy, the **only** numbers it may dial. |
    | `CALLWRIGHT_DIAL_POLICY` | optional. `confirm` lets it call any number in `CALLWRIGHT_DIAL_COUNTRIES` (default `+1`) once you confirm. |
    | `CALLWRIGHT_PRINCIPAL_NAME` | optional. Whose messages the inbound agent takes. |
+   | `CALLWRIGHT_HANDOFF_NUMBER` | optional. Owner's mobile, E.164. Enables the warm handoff. |
 
 3. Start the tunnel and the server:
    ```bash
@@ -130,18 +137,60 @@ steps use Fly, as a **separate app** from any Retell Callwright server you run.
    - optionally `CALLWRIGHT_ENABLE_SMS_READ=1`
    - outbound SMS: `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`, either `TWILIO_SMS_FROM` (toll-free E.164) or `TWILIO_MESSAGING_SERVICE_SID`, and optionally `CALLWRIGHT_SMS_ALLOWLIST`. `add_sms_allowlist` stores more numbers on the volume without a secret update. See [Outbound SMS](#outbound-sms).
    - a second number, such as a toll-free line: `TWILIO_EXTRA_NUMBERS`. Point its voice and SMS webhooks at the same URLs as the primary number. Set `TWILIO_CALL_FROM` to make it the default outbound caller ID.
+   - warm handoff: `CALLWRIGHT_HANDOFF_NUMBER`, the owner's mobile in E.164. Leave it unset to keep taking a message. The live three-way option needs its own TwiML application. `CALLWRIGHT_OWNER_NUMBER` is accepted as an alias.
 
    On Windows PowerShell 5.1, pipe from Git Bash instead: PowerShell adds a byte-order mark that
    Fly rejects.
-5. Deploy from the **repo root**, because the image reuses Callwright's prompts and core files:
+5. For an app other than the live `callwright-gptlive` server, deploy from the **repo root**,
+   because the image reuses Callwright's prompts and core files:
    ```bash
    flyctl deploy --config twilio/fly.toml --dockerfile twilio/Dockerfile --ha=false .
    ```
+   Do not use that command for `callwright-gptlive`. See [Deploying callwright-gptlive](#deploying-callwright-gptlive).
 6. Point each Twilio number at it (the calling number, and any number in `TWILIO_EXTRA_NUMBERS`):
    - "A call comes in" → `https://<your-app>.fly.dev/twiml`
    - "A message comes in" → `https://<your-app>.fly.dev/sms`
-7. Check it: `https://<your-app>.fly.dev/health` returns `{"ok":true}`, and `/mcp` without a token
-   returns 401.
+7. Check it: `https://<your-app>.fly.dev/health` returns `{"ok":true,"sha":"..."}`, and `/mcp`
+   without a token returns 401.
+
+## Deploying callwright-gptlive
+
+The live app is deployed only from GitHub. Do not run `flyctl deploy` from a laptop. A local
+deploy is how the running image drifted from `main`.
+
+Merging to `main` or pushing an explicit `callwright-gptlive-v*` release tag runs `.github/workflows/deploy.yml`. That workflow runs `npm test`, then,
+only if the tests pass, deploys from the repo root:
+
+```bash
+flyctl deploy --remote-only --ha=false \
+  --config twilio/fly.toml \
+  --dockerfile twilio/Dockerfile \
+  -a callwright-gptlive .
+```
+
+That config is the live app: volume `gptlive_data`, port 8080. The repo-root `fly.toml` is a
+different app (`virtuphil`, volume `virtuphil_data`, port 8787). Do not deploy it for
+`callwright-gptlive`. Deploys share one concurrency group so they do not overlap.
+
+To try a branch before it is on `main`, run the **Deploy** workflow with **Run workflow** and
+set `ref` to that branch. Merge the branch to `main` afterward. The next push to `main`
+deploys `main`, which replaces whatever the branch deploy put on the app.
+
+The image is labeled with the git SHA. `https://callwright-gptlive.fly.dev/health` returns
+`{"ok":true,"sha":"<commit>"}` and no other fields.
+
+The workflow reads the Actions secret `FLY_API_TOKEN`. Create a deploy token and store it there
+(the token value is not written in the repo):
+
+```bash
+fly tokens create deploy -a callwright-gptlive
+```
+
+GitHub → the repository → Settings → Secrets and variables → Actions → New repository secret,
+name `FLY_API_TOKEN`.
+
+Optional, not configured here: branch protection on `main` that requires the Tests check before
+merge.
 
 Expect a few dollars a month for one small always-on machine plus a 1 GB volume. Twilio and OpenAI
 bill per call.
@@ -166,6 +215,29 @@ through a tunnel or proxy is refused.
 
 All connected assistants share one call history, the one-call-at-a-time limit and the hourly dial
 cap. Each must still show you `place_call`'s dry run and get your yes before `confirm: true`.
+
+## Warm handoff
+
+For an answered call, Callwright keeps talking to the caller while the owner's phone rings.
+The owner privately hears the screening details and can press **1** to accept or **2** to decline.
+The [incoming callback handoff](#incoming-callback-handoff) section covers caller screening and saved rules.
+
+To enable a live three-way introduction, set up a dedicated TwiML application with this Voice Request URL and the POST method:
+
+    https://<public-domain>/handoff/live/agent?key=<32 hexadecimal characters>
+
+Set the application's SID as `CALLWRIGHT_LIVE_HANDOFF_APP_SID` and the URL's key as
+`CALLWRIGHT_LIVE_HANDOFF_ROUTE_KEY`. Keep both values unset to use the standard warm handoff.
+The Twilio account needs capacity for four concurrent Voice call legs. The caller and owner
+each use one leg, and the TwiML application uses two. The AI joins the conference before the
+caller speaks, so after the owner joins it can introduce both people in the same live OpenAI
+session, answer a short question, and exit after confirming its goodbye played. The two
+phones stay connected. Saved exact-number rules still ring before answer and use their
+immediate bridge. If the AI conference cannot start, the caller falls back to ordinary
+message-taking.
+
+Check `callback_handoff.live_conference` in `get_setup_status` to verify the configuration.
+A live two-phone test verifies both people can hear the introduction and keep speaking after the AI leaves.
 
 ## Live transcript
 
@@ -242,6 +314,9 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_MAX_CALLS_PER_HOUR` | `10` | hourly cap |
 | `CALLWRIGHT_SAME_NUMBER_COOLDOWN_MIN` | `10` | minutes before redialing the same number |
 | `CALLWRIGHT_PRINCIPAL_NAME` | `config.json` `principal.name` | who the inbound agent takes messages for |
+| `CALLWRIGHT_HANDOFF_TARGET` | off | Owner's mobile, E.164. `CALLWRIGHT_HANDOFF_NUMBER` and `CALLWRIGHT_OWNER_NUMBER` are aliases. |
+| `CALLWRIGHT_HANDOFF_SCREEN_FIRST` | `0` | Let callers who explicitly ask to speak to the owner request a screened transfer. |
+| `CALLWRIGHT_LIVE_HANDOFF_APP_SID`, `CALLWRIGHT_LIVE_HANDOFF_ROUTE_KEY` | off | Dedicated TwiML app and callback key for the live three-way introduction. |
 | `CALLWRIGHT_TIMEZONE` | machine's zone | resolves "next Tuesday at 3" in messages; **set it on servers** (they usually run in UTC). Outbound calls use the business's own zone instead: `target.timezone` on `place_call`, inferred for +44, +353 and +64, so the agent knows their local time and (outside the US) says dates day-first |
 | `CALLWRIGHT_ENABLE_SMS_READ` | `0` | `1` exposes `get_recent_sms` and `wait_for_code` |
 | `CALLWRIGHT_ENABLE_OUTBOUND_SMS` | off | `1` exposes `send_sms` and sends "text me when done" through Twilio |
@@ -260,7 +335,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_VOICE` | `marin` | GPT-Live voice |
 | (`place_call` `speak: "de"`) | — | Experimental: the agent holds the call in German (prompt stays English; fixed German AI disclosure "Ich bin ein KI-Assistent"; German goodbyes and disclosure are detected) |
 | `CALLWRIGHT_LOCAL_ACCENT` | off | `1` asks for a light British English accent on +44 calls (prompt only; GPT-Live has no locale voices). Experimental |
-| `CALLWRIGHT_DISCLOSURE` | `short` | `short` ("I'm an AI assistant.") or `original` prompt wording |
+| `CALLWRIGHT_DISCLOSURE` | `short`, `on_request` on `callwright-gptlive` | `short` discloses AI up front, `original` uses the original prompt wording, and `on_request` opens with the principal's name and discloses AI if asked. The default falls back to `short` when the call is anonymous, lacks a name, uses another language, or uses a dedicated menu mode. For an eligible call, `scenario_details.opening_disclosure: "on_request"` opts in per call. |
 | `CALLWRIGHT_HANGUP_SILENCE_MS` | `3000` | quiet after a goodbye before hanging up |
 | `CALLWRIGHT_INBOUND_IDLE_MS` | `20000` | inbound dead air before hanging up |
 | `CALLWRIGHT_INBOUND_GREET_DELAY_MS` | `1000` | inbound: pause after the line connects before greeting (skipped if the caller speaks first) |
@@ -419,3 +494,35 @@ Run the offline tests (no network, no calls) from the repo root; this runs the R
 ```bash
 npm test
 ```
+
+## GPT-Live keypad evaluation
+
+Run the keypad evaluation locally with an OpenAI API key in the environment. It synthesizes test menus, streams them into the same GPT-Live SDK used by the provider, and captures keypad frames on an in-memory socket. It needs no Twilio credentials or phone call. OpenAI API usage applies.
+
+    node --env-file=.env twilio/eval/keypad-live.mjs invocation 5
+    node --env-file=.env twilio/eval/keypad-live.mjs inference
+    node --env-file=.env twilio/eval/keypad-live.mjs inspection
+
+The invocation cases expect exactly one tool request and one frame after an explicit keypad prompt, and zero requests or frames for a closed-office recording. The inference cases cover two levels of navigation, menu options in a different order, ambiguous eligibility, German, and an approved digit sequence. Each submenu is played only after the expected frame from the previous prompt. The unit tests cover replayed action IDs and exact sequence authorization.
+
+The evaluator can request a structured response after each scripted audio segment. A passing run verifies the model-to-handler path and frame construction in the simulator. To opt in to a live one-key inspection, set `scenario_details.phone_menu_mode` to `inspect` and give the caller’s goal in `request.summary`. The call listens for an applicable menu option, presses at most one key, captures the next announcement, and hangs up. If a person answers, the agent discloses that it is AI, apologizes briefly, and ends the call. Testing tone playback on the phone network is a separate step. Run `node --env-file=.env twilio/eval/menu-decisions.mjs` to replay the anonymized Kia prompts and Spanish menu against the deployed decision model without making phone calls.
+
+For a controlled multi-step test of a recorded information line, use `phone_menu_mode: navigate`. If the menu may ask for an approved public ID such as a transit stop ID, supply it as `phone_menu_sequence`. Callwright stays silent, waits for a fresh prompt before each choice, blocks standalone operator shortcuts, and ends the call after it captures the recorded answer. Run `node --env-file=.env twilio/eval/keypad-live.mjs navigation` to exercise the same controller with six simulated steps before dialing.
+
+For a phone-number entry, set `phone_menu_sequence_type` to `phone_number` and supply the exact digits in `phone_menu_sequence`. Include a trailing # only when the caller approved it and the menu requires it. The model quotes the current prompt asking for the number before Callwright submits the entire sequence in one action. The read-back redacts the sequence. For menu navigation that needs no ID, omit `phone_menu_sequence`. Run `node --env-file=.env twilio/eval/keypad-live.mjs phone_number` to test the flow with synthetic audio.
+
+## Incoming callback handoff
+
+Set `CALLWRIGHT_HANDOFF_SCREEN_FIRST=1` and configure `CALLWRIGHT_HANDOFF_TARGET` to let inbound callers without a matching saved rule request a screened transfer. Callwright answers first, collects the caller's name and a brief reason, and rings the owner only after an explicit request to speak. It makes one attempt per call and privately shares the screening details before the owner presses 1 to accept or 2 to decline. A missed or declined attempt returns to message-taking. Saved rules still ring the owner before answer. For other calls in this mode, the voice agent must complete screening before a handoff can begin.
+
+Set `CALLWRIGHT_HANDOFF_TARGET` to the owner's mobile in E.164, separate from Callwright's served numbers. An agent can assemble a group of exact caller numbers and pass them in `caller_numbers` to `arm_callback_handoff`. Use label and evidence for the private announcement, such as "Kia service. Matched from your December 3 voicemail." The original singular `caller_number` field still works.
+
+Callwright checks the saved rules before answering. With a match, it rings the owner immediately and requires key 1 before bridging. Key 2 explicitly declines. A miss leaves the rule armed. Acceptance consumes the entire one-time rule, including all alternate numbers. Rules expire after 24 hours by default. `list_callback_handoffs` returns active rules, and `cancel_callback_handoff` removes a rule by ID.
+
+For unmatched calls, Callwright answers and starts taking a message. Set `CALLWRIGHT_HANDOFF_WEBHOOK_URL` to receive signed `call.inbound.message_taking` events after the caller starts speaking. The event includes `call_id`, from, to and phase. Use `get_live_transcript` or `watch_call` with that call ID to determine whether the caller matches the owner's instructions. Webhooks use `CALLWRIGHT_WEBHOOK_SECRET` and the existing t=…,v1=… signature format.
+
+To transfer, call `connect_inbound_call` with `call_id`, `target_number` and a stable `idempotency_key`. The target must match the configured owner number. A duplicate returns the existing attempt ID and state. An ambiguous carrier response keeps the attempt reserved because Twilio may already be ringing the owner.
+
+On an answered call, Callwright keeps talking to the caller while Twilio rings the owner on a separate call. The owner hears the private screening message and presses 1 to accept. Callwright then waits briefly for a pause and moves the original call into a private conference. Both people hear a short introduction based on what the caller said. If the owner declines, misses the ring, or voicemail answers, the caller stays on the original message-taking stream.
+
+The `call.handoff.completed` event includes the attempted phase, outcome, duration when available, and whether message-taking restarted after a failed transfer. Callwright reports `target_unconfirmed` when the mobile leg answers without acceptance and there is no explicit decline.

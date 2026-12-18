@@ -14,7 +14,10 @@ RUN npm ci --omit=dev
 COPY . .
 
 # Call/text records live on the Fly volume, not in the image.
+# GIT_SHA is the commit that produced this image. /health reports it and nothing else.
+ARG GIT_SHA=unknown
 ENV CALLWRIGHT_RESULTS_DIR=/data/results \
-    PORT=8080
+    PORT=8080 \
+    GIT_SHA=${GIT_SHA}
 EXPOSE 8080
 CMD ["node", "twilio/src/server.mjs"]
