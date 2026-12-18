@@ -37,6 +37,34 @@ export function parseSmsAllowlist(value) {
   return out;
 }
 
+// allowlist (default) texts only the allowlist and the reply window.
+// confirm also texts numbers in CALLWRIGHT_SMS_COUNTRIES after a dry run.
+export function parseSmsPolicy(value) {
+  return String(value ?? "").trim().toLowerCase() === "confirm" ? "confirm" : "allowlist";
+}
+
+// A calling-code prefix is "+" plus at least one digit. A bare "+" would match
+// every E.164 number, so it is dropped instead.
+const SMS_COUNTRY_PREFIX = /^\+\d+$/;
+
+export function smsCountryPrefix(raw) {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return null;
+  const c = trimmed.startsWith("+") ? trimmed : `+${trimmed}`;
+  return SMS_COUNTRY_PREFIX.test(c) ? c : null;
+}
+
+// Blank means +1. Anything else keeps only real prefixes, and may be empty.
+export function parseSmsCountries(value) {
+  if (value == null || String(value).trim() === "") return ["+1"];
+  const out = [];
+  for (const part of String(value).split(",")) {
+    const c = smsCountryPrefix(part);
+    if (c && !out.includes(c)) out.push(c);
+  }
+  return out;
+}
+
 // Numbers this server answers and can use as outbound caller IDs.
 export function servedPhoneNumbers(env = process.env) {
   const primary = normalizeE164(env.TWILIO_PHONE_NUMBER);

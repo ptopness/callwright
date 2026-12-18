@@ -19,7 +19,7 @@ are in [`docs/gpt-live-spike-findings.md`](../docs/gpt-live-spike-findings.md).
 | **Callbacks** | When a business you called calls back (same number, within 14 days), the agent knows what the call was about and asks for what was left open. The answers attach to the original call's `get_call_outcome`. Your own call records only; no LLM or calendar involved. |
 | **Inbound texts** | Stores texts sent to your number (signature-verified). Empty TwiML reply. A text from a number you called (within the callback window) is linked to that call and shown on its `get_call_outcome` as `texts`. Texts also appear in `list_inbound_messages` (`channel: "sms"`). A whole-message STOP or START is recorded for outbound opt-out. |
 | **After each call** | Transcript plus structured analysis. Outbound gets the same fields as Retell's post-call analysis; inbound gets a message with caller, organization, reason, dates resolved to ISO, and urgency. |
-| **MCP tools** | `get_setup_status`, `place_call`, `get_call_outcome`, `list_recent_calls`, `list_inbound_messages`, plus opt-in `send_sms` (`CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`), `get_recent_sms` and `wait_for_code`. Names and `place_call` shape match the Retell server. |
+| **MCP tools** | `get_setup_status`, `place_call`, `get_call_outcome`, `list_recent_calls`, `list_inbound_messages`, plus opt-in `send_sms`, `list_sms_allowlist`, `add_sms_allowlist`, and `remove_sms_allowlist` (`CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`), `get_recent_sms` and `wait_for_code`. Names and `place_call` shape match the Retell server. |
 
 Pair `list_inbound_messages` with your MCP client's calendar to catch conflicts, e.g. "the clinic
 confirmed Tuesday 3 PM; your calendar says 2 PM."
@@ -40,7 +40,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   prompt to check whether the phone system accepted the key.
 - **One call at a time.**
 - **English only** so far (German is experimental). Japanese is untested; the Retell server handles it.
-- **Outbound texts are off** until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`, a Messaging Service SID, and a recipient allowlist are all set. The A2P 10DLC campaign also has to be approved by the carrier before a real send succeeds.
+- **Outbound texts are off** until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1` and either `TWILIO_SMS_FROM` or a Messaging Service SID is set. Recipients are on the allowlist (the env list or `add_sms_allowlist`) or inside the reply window. `CALLWRIGHT_SMS_POLICY=confirm` can text other numbers in `CALLWRIGHT_SMS_COUNTRIES` after a dry run. The carrier still has to approve the campaign before a real send succeeds.
 - **No automatic retry** on no-answer.
 - Call endings are enforced by the server, not the model:
   - after a goodbye, 3 s of quiet
@@ -128,7 +128,7 @@ steps use Fly, as a **separate app** from any Retell Callwright server you run.
    - `TWILIO_VOICE_PUBLIC_DOMAIN=<your-app>.fly.dev`
    - `CALLWRIGHT_MCP_TOKENS=claude:<random>,grok:<random>`, which is required because the endpoint is public
    - optionally `CALLWRIGHT_ENABLE_SMS_READ=1`
-   - outbound SMS: `CALLWRIGHT_SMS_ALLOWLIST`, `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`, and either `TWILIO_SMS_FROM` (toll-free E.164) or `TWILIO_MESSAGING_SERVICE_SID`. See [Outbound SMS](#outbound-sms).
+   - outbound SMS: `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`, either `TWILIO_SMS_FROM` (toll-free E.164) or `TWILIO_MESSAGING_SERVICE_SID`, and optionally `CALLWRIGHT_SMS_ALLOWLIST`. `add_sms_allowlist` stores more numbers on the volume without a secret update. See [Outbound SMS](#outbound-sms).
    - a second number, such as a toll-free line: `TWILIO_EXTRA_NUMBERS`. Point its voice and SMS webhooks at the same URLs as the primary number. Set `TWILIO_CALL_FROM` to make it the default outbound caller ID.
 
    On Windows PowerShell 5.1, pipe from Git Bash instead: PowerShell adds a byte-order mark that
@@ -247,7 +247,9 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_ENABLE_OUTBOUND_SMS` | off | `1` exposes `send_sms` and sends "text me when done" through Twilio |
 | `TWILIO_SMS_FROM` | none | E.164 number outbound texts are sent from. When set, this is used instead of the Messaging Service. Set it to the toll-free number |
 | `TWILIO_MESSAGING_SERVICE_SID` | none | Messaging Service SID (`MG` + 32 hex). Used for outbound texts only when `TWILIO_SMS_FROM` is unset |
-| `CALLWRIGHT_SMS_ALLOWLIST` | empty | Comma-separated E.164 numbers that can be texted any time. Empty does not block a reply to someone who texted in |
+| `CALLWRIGHT_SMS_ALLOWLIST` | empty | Comma-separated E.164 numbers that can be texted any time. Merged with numbers stored by `add_sms_allowlist`. Empty does not block a reply to someone who texted in |
+| `CALLWRIGHT_SMS_POLICY` | `allowlist` | `allowlist` or `confirm`. `confirm` lets `send_sms` text numbers in `CALLWRIGHT_SMS_COUNTRIES` after a dry run and `confirm:true`. Allowlisted numbers and reply-window replies still send without that extra confirm |
+| `CALLWRIGHT_SMS_COUNTRIES` | `+1` | Calling codes allowed under `confirm`, comma-separated (e.g. `+1,+44`). Each prefix is `+` and digits. A bare `+` is ignored |
 | `CALLWRIGHT_SMS_REPLY_WINDOW_HOURS` | `720` | Hours after an inbound text that sender can be texted back, even if they are not on the allowlist (720 is 30 days). A STOP does not open this window |
 | `CALLWRIGHT_WEBHOOK_URL`, `CALLWRIGHT_WEBHOOK_SECRET` | off | push events to your endpoint (see [Webhooks](#webhooks)); secret 16+ chars |
 | `CALLWRIGHT_DEFAULT_CALLBACK` | `1` | give businesses this number as the callback number |
@@ -279,14 +281,14 @@ Advanced tuning, rarely needed:
 
 ## Outbound SMS
 
-Outbound texts stay off until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`. A recipient must be on `CALLWRIGHT_SMS_ALLOWLIST` or have texted this server within `CALLWRIGHT_SMS_REPLY_WINDOW_HOURS` (default 720, which is 30 days).
+Outbound texts stay off until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`. A recipient must be on the allowlist or have texted this server within `CALLWRIGHT_SMS_REPLY_WINDOW_HOURS` (default 720, which is 30 days). The allowlist is `CALLWRIGHT_SMS_ALLOWLIST` plus numbers stored with `add_sms_allowlist`. With `CALLWRIGHT_SMS_POLICY=confirm`, `send_sms` can also text a number in `CALLWRIGHT_SMS_COUNTRIES` (default `+1`) after a dry run and `confirm:true`.
 
 The sender is one of two options:
 
 1. `TWILIO_SMS_FROM`, an E.164 number. When it is set, `send_sms` and "text me when done" send with `From` set to that number and do not use the Messaging Service. A reply to someone who texted the toll-free number goes out from this number. Set it to the toll-free number.
 2. `TWILIO_MESSAGING_SERVICE_SID` (the service named "Phil Topness Personal Assistant"), used only when `TWILIO_SMS_FROM` is unset.
 
-`get_setup_status` reports `outbound_sms.enabled`, `outbound_sms.messaging_service_set`, `outbound_sms.sms_from_set`, `outbound_sms.sender` (`from`, `messaging_service`, or `none`), `outbound_sms.allowlist_count`, `outbound_sms.reply_window_hours`, and `outbound_sms.ready`. `ready` is true when the flag is on, at least one allowlisted number is set, and either the From number or the Messaging Service is configured.
+`get_setup_status` reports `outbound_sms.enabled`, `outbound_sms.messaging_service_set`, `outbound_sms.sms_from_set`, `outbound_sms.sender` (`from`, `messaging_service`, or `none`), `outbound_sms.allowlist_count` (the env list and the stored list, deduped), `outbound_sms.static_allowlist_count`, `outbound_sms.dynamic_allowlist_count`, `outbound_sms.reply_window_hours`, `outbound_sms.policy`, `outbound_sms.countries`, and `outbound_sms.ready`. `ready` is true when the flag is on, a From number or Messaging Service is configured, and at least one of these is true: the merged allowlist is not empty, the reply window is longer than 0 hours, or the policy is `confirm`. An unreadable stored allowlist sets `dynamic_allowlist_unreadable` and does not count those numbers.
 
 The Sole Proprietor A2P 10DLC campaign was rejected, so texts through the Messaging Service on the local number fail at the carrier. Send from the toll-free number with `TWILIO_SMS_FROM` instead. The carrier limits this server enforces are 1 segment per second and 3,000 segments per UTC day.
 
@@ -320,7 +322,11 @@ flyctl secrets set TWILIO_CALL_FROM=+18666447445 --app callwright-gptlive
 
 Keep the Messaging Service's inbound setting on "defer to sender's webhook" so STOP and START still arrive at `https://<your-app>.fly.dev/sms`. The server records a whole-message STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, or QUIT and refuses later sends to that number. START or UNSTOP clears it. Twilio also enforces STOP at the carrier. Opt-outs are stored in `<CALLWRIGHT_RESULTS_DIR>/sms-consent.json` (`/data/results/sms-consent.json` on Fly), next to the call records. A missing file starts empty. If that file exists but cannot be read, sends stop and a STOP webhook answers 500 so Twilio retries it. The opt-out line is added unless the text already contains a reply-STOP opt-out instruction.
 
-`send_sms` takes `to` and `body`. The recipient must be E.164 and either on `CALLWRIGHT_SMS_ALLOWLIST` or a number that sent an inbound text within the reply window. Each inbound text except STOP records that sender's last-inbound time, and which of our numbers they texted, in `sms-consent.json`. STOP still blocks every send. When `TWILIO_SMS_FROM` is set, the reply is sent from that number. `place_call` accepts the existing `notify: { sms: true, to }` ("text me when it's done"). The text is sent after the call is saved, and only when outbound SMS is on, the number is allowed by that gate, and it is not the business that was just called. A dry run shows the notify line and does not send.
+`send_sms` takes `to`, `body`, and an optional `confirm`. The recipient must be E.164. Allowlisted numbers and numbers that sent an inbound text within the reply window are sent immediately. `confirm:false` returns a preview (normalized `to`, the exact body with the program prefix and STOP line, and the segment count) and does not send. Under `CALLWRIGHT_SMS_POLICY=confirm`, a number that is outside the allowlist and the reply window gets that same preview until `confirm:true`. `confirm:true` sends only when the number is in `CALLWRIGHT_SMS_COUNTRIES`. STOP still refuses the send, including a preview and including `confirm:true`. Links, email addresses, phone numbers, the per-second limit, and the daily segment cap still apply. A number outside the allowed countries is refused rather than previewed.
+
+`list_sms_allowlist`, `add_sms_allowlist`, and `remove_sms_allowlist` are registered with `send_sms`. `add_sms_allowlist` stores an E.164 number with an optional label and note in `<CALLWRIGHT_RESULTS_DIR>/sms-allowlist.json` (`/data/results/sms-allowlist.json` on Fly), next to `sms-consent.json`. The file survives a restart, so a new recipient does not need a Fly secret update. The stored numbers are merged with `CALLWRIGHT_SMS_ALLOWLIST`. `remove_sms_allowlist` deletes only the stored entry. A missing file starts empty. If that file exists but cannot be read, sends stop.
+
+Each inbound text except STOP records that sender's last-inbound time, and which of our numbers they texted, in `sms-consent.json`. When `TWILIO_SMS_FROM` is set, the reply is sent from that number. `place_call` accepts the existing `notify: { sms: true, to }` ("text me when it's done"). The text is sent after the call is saved, and only when outbound SMS is on, the number is on the allowlist or inside the reply window, and it is not the business that was just called. Confirm policy does not apply to that notification. A dry run shows the notify line and does not send.
 
 The same Twilio API key already used for voice (`TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, `TWILIO_ACCOUNT_SID`) sends the message. No extra credential is required.
 
@@ -385,7 +391,7 @@ Delivery: 5 s timeout; on a network error, timeout, 429 or 5xx it retries 3 time
 - **Disclosure:** every call says it's an AI assistant.
 - **Untrusted content:** caller and text content is labelled untrusted in MCP results; clients must not follow instructions in it.
 - **SMS reading:** `get_recent_sms` and `wait_for_code` are off unless `CALLWRIGHT_ENABLE_SMS_READ=1`, because texts can hold one-time codes. Without it, texts in `list_inbound_messages` and `get_call_outcome` show only the masked sender, time, length and `callback_for_call_id`, never the body. `wait_for_code` returns only the 4-8 digit code from a text that arrives after the call (or after `since`), waits at most 120 s, and is labelled sensitive.
-- **Outbound texts:** off unless `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1` and either `TWILIO_SMS_FROM` or `TWILIO_MESSAGING_SERVICE_SID` is set. Recipients are allowlisted numbers, or numbers that texted in within `CALLWRIGHT_SMS_REPLY_WINDOW_HOURS` (default 720, 30 days). STOP is honored and does not open that window. Links and phone numbers in the body are rejected. Inbound texts to the calling number and to `TWILIO_EXTRA_NUMBERS` get the same empty TwiML reply. See [Outbound SMS](#outbound-sms).
+- **Outbound texts:** off unless `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1` and either `TWILIO_SMS_FROM` or `TWILIO_MESSAGING_SERVICE_SID` is set. Recipients are allowlisted numbers (env or `add_sms_allowlist`), or numbers that texted in within `CALLWRIGHT_SMS_REPLY_WINDOW_HOURS` (default 720, 30 days). `CALLWRIGHT_SMS_POLICY=confirm` also texts numbers in `CALLWRIGHT_SMS_COUNTRIES` after `send_sms` previews the text and `confirm:true` is set. STOP is honored and does not open that window. Links, email addresses, and phone numbers in the body are rejected. Inbound texts to the calling number and to `TWILIO_EXTRA_NUMBERS` get the same empty TwiML reply. See [Outbound SMS](#outbound-sms).
 - **Incoming Twilio webhooks:** every request from Twilio (calls, texts) is Twilio-signature-verified. Outgoing events to your endpoint are HMAC-signed (see [Webhooks](#webhooks)). Results are stored in `results/` locally (gitignored, and excluded from Docker images) or on the Fly volume.
 - **MCP:** per-assistant tokens, required for anything not on the same machine.
 

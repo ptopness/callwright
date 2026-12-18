@@ -124,7 +124,21 @@
         },
         {
           "name": "CALLWRIGHT_SMS_ALLOWLIST",
-          "description": "Comma-separated E.164 numbers that can be texted at any time. Empty does not block replies inside the reply window.",
+          "description": "Comma-separated E.164 numbers that can be texted at any time. Merged with numbers stored by add_sms_allowlist. Empty does not block replies inside the reply window.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "CALLWRIGHT_SMS_POLICY",
+          "description": "allowlist (default) or confirm. confirm lets send_sms text CALLWRIGHT_SMS_COUNTRIES after a dry run and confirm:true.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "CALLWRIGHT_SMS_COUNTRIES",
+          "description": "Calling codes allowed when CALLWRIGHT_SMS_POLICY=confirm. Default +1. Each prefix is + and digits; a bare + is ignored.",
           "isRequired": false,
           "isSecret": false,
           "format": "string"

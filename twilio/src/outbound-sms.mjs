@@ -2,8 +2,10 @@
 //
 // When TWILIO_SMS_FROM is an E.164 number, texts are sent with From set to it
 // (the toll-free path). Otherwise they go through the Messaging Service.
-// Recipients must be on CALLWRIGHT_SMS_ALLOWLIST (comma-separated E.164,
-// default empty) or inside the reply window, and must not have texted STOP.
+// Recipients must be on the allowlist (CALLWRIGHT_SMS_ALLOWLIST merged with
+// the stored sms-allowlist.json) or inside the reply window, and must not
+// have texted STOP. CALLWRIGHT_SMS_POLICY=confirm also lets send_sms text a
+// number in CALLWRIGHT_SMS_COUNTRIES after a dry run and confirm:true.
 // Links and phone numbers are rejected. Throughput is capped at 1 segment
 // per second and 3,000 segments/UTC-day. Nothing here places a call.
 //
@@ -12,10 +14,10 @@
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import twilio from "twilio";
-import { SMS_REPLY_WINDOW_HOURS_DEFAULT, isCanonicalE164, normalizeE164, parseSmsAllowlist } from "./sms-allowlist.mjs";
+import { SMS_REPLY_WINDOW_HOURS_DEFAULT, isCanonicalE164, normalizeE164, parseSmsAllowlist, parseSmsPolicy, smsCountryPrefix } from "./sms-allowlist.mjs";
 import { RESULTS_DIR, maskNumber, sameNumber } from "./store.mjs";
 
-export { SMS_REPLY_WINDOW_HOURS_DEFAULT, isCanonicalE164, normalizeE164, parseSmsAllowlist };
+export { SMS_REPLY_WINDOW_HOURS_DEFAULT, isCanonicalE164, normalizeE164, parseSmsAllowlist, parseSmsPolicy };
 
 export const SMS_PROGRAM_NAME = "Phil Topness Personal Assistant";
 export const SMS_STOP_LINE = "Reply STOP to opt out.";
@@ -32,6 +34,17 @@ export class SmsConsentError extends Error {
     this.code = "consent_unreadable";
   }
 }
+
+export class SmsAllowlistError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "SmsAllowlistError";
+    this.code = "allowlist_unreadable";
+  }
+}
+
+export const SMS_ALLOWLIST_LABEL_MAX = 80;
+export const SMS_ALLOWLIST_NOTE_MAX = 500;
 
 // Whole-message keywords only, matching carrier STOP/START handling.
 const OPT_OUT_WORDS = new Set(["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT"]);
@@ -59,6 +72,13 @@ const GSM7 = new Set(GSM7_CHARS);
 
 export function smsConsentPath(file) {
   return file || path.join(RESULTS_DIR, "sms-consent.json");
+}
+
+// Stored next to sms-consent.json, not inside it. Consent saves rewrite that
+// file from a fixed set of keys, which would drop an allowlist kept there.
+export function smsAllowlistPath({ file, consentFile } = {}) {
+  if (file) return file;
+  return path.join(path.dirname(smsConsentPath(consentFile)), "sms-allowlist.json");
 }
 
 function canonicalAllowlist(allowlist) {
@@ -135,6 +155,140 @@ function saveState(file, data) {
   }
 }
 
+function emptyAllowlist() {
+  return { entries: {} };
+}
+
+function loadAllowlist(file) {
+  let raw;
+  try {
+    raw = readFileSync(file, "utf8");
+  } catch (err) {
+    if (err?.code === "ENOENT") return emptyAllowlist();
+    throw new SmsAllowlistError("SMS allowlist could not be read.");
+  }
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch { throw new SmsAllowlistError("SMS allowlist is not valid JSON."); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new SmsAllowlistError("SMS allowlist is not valid JSON.");
+  const entries = parsed.entries ?? {};
+  if (typeof entries !== "object" || Array.isArray(entries)) throw new SmsAllowlistError("SMS allowlist is not valid JSON.");
+  const clean = {};
+  for (const [key, rec] of Object.entries(entries)) {
+    const n = normalizeE164(key);
+    // Keep only canonical keys. A hand-edited typo is skipped, not sent to.
+    if (!n || n !== key) continue;
+    if (!rec || typeof rec !== "object" || Array.isArray(rec)) continue;
+    const entry = {};
+    if (typeof rec.addedAt === "string" && rec.addedAt) entry.addedAt = rec.addedAt;
+    if (typeof rec.label === "string" && rec.label.trim()) entry.label = rec.label.trim();
+    if (typeof rec.note === "string" && rec.note.trim()) entry.note = rec.note.trim();
+    clean[n] = entry;
+  }
+  return { entries: clean };
+}
+
+function saveAllowlist(file, data) {
+  const dir = path.dirname(file);
+  const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.tmp`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(tmp, JSON.stringify(data, null, 2));
+    renameSync(tmp, file);
+  } catch {
+    try { unlinkSync(tmp); } catch { /* the original file is untouched */ }
+    throw new SmsAllowlistError("SMS allowlist could not be written.");
+  }
+}
+
+function dynamicNumbers(file) {
+  return Object.keys(loadAllowlist(file).entries).sort();
+}
+
+// Static env numbers first, then stored numbers. One entry per E.164 value.
+function mergedAllowlist(allowlist, file) {
+  const out = canonicalAllowlist(allowlist);
+  if (!file) return out;
+  for (const n of dynamicNumbers(file)) {
+    if (!out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+function countryPrefixes(countries) {
+  if (countries == null) return ["+1"];
+  const parts = Array.isArray(countries) ? countries : String(countries).split(",");
+  const out = [];
+  for (const part of parts) {
+    const c = smsCountryPrefix(part);
+    if (c && !out.includes(c)) out.push(c);
+  }
+  return out;
+}
+
+// `file` and `allowlistFile` are the same path. Callers use either name.
+function allowlistTarget({ file, allowlistFile, consentFile } = {}) {
+  return smsAllowlistPath({ file: file || allowlistFile, consentFile });
+}
+
+// undefined keeps the stored value. A string replaces it. Too-long is an error.
+function storedText(value, max) {
+  if (value === undefined) return undefined;
+  const text = String(value).replace(/\r\n/g, "\n").trim();
+  if (text.length > max) return { tooLong: true };
+  return text;
+}
+
+export function addSmsAllowlist(to, { file, allowlistFile, consentFile, label, note, now = new Date() } = {}) {
+  const dest = normalizeE164(to);
+  if (!dest) return { ok: false, reason: "invalid_e164" };
+  const nextLabel = storedText(label, SMS_ALLOWLIST_LABEL_MAX);
+  const nextNote = storedText(note, SMS_ALLOWLIST_NOTE_MAX);
+  if (nextLabel?.tooLong) return { ok: false, reason: "label_too_long" };
+  if (nextNote?.tooLong) return { ok: false, reason: "note_too_long" };
+  const where = allowlistTarget({ file, allowlistFile, consentFile });
+  const data = loadAllowlist(where);
+  const prev = data.entries[dest];
+  const labelText = nextLabel === undefined ? (prev?.label || "") : nextLabel;
+  const noteText = nextNote === undefined ? (prev?.note || "") : nextNote;
+  const entry = { addedAt: prev?.addedAt || now.toISOString() };
+  if (labelText) entry.label = labelText;
+  if (noteText) entry.note = noteText;
+  data.entries[dest] = entry;
+  saveAllowlist(where, data);
+  return { ok: true, to: dest, label: labelText, note: noteText, added_at: entry.addedAt, updated: Boolean(prev) };
+}
+
+export function removeSmsAllowlist(to, { file, allowlistFile, consentFile, allowlist = [] } = {}) {
+  const dest = normalizeE164(to);
+  if (!dest) return { ok: false, reason: "invalid_e164" };
+  const where = allowlistTarget({ file, allowlistFile, consentFile });
+  const data = loadAllowlist(where);
+  const had = Object.prototype.hasOwnProperty.call(data.entries, dest);
+  if (had) {
+    delete data.entries[dest];
+    saveAllowlist(where, data);
+  }
+  const stillStatic = canonicalAllowlist(allowlist).includes(dest);
+  if (!had) return { ok: true, removed: false, to: dest, reason: stillStatic ? "static_only" : "not_found", static: stillStatic };
+  return { ok: true, removed: true, to: dest, static: stillStatic };
+}
+
+export function listSmsAllowlist({ file, allowlistFile, consentFile, allowlist = [] } = {}) {
+  const data = loadAllowlist(allowlistTarget({ file, allowlistFile, consentFile }));
+  const dynamic = Object.keys(data.entries).sort().map((to) => ({
+    to,
+    label: data.entries[to].label || "",
+    note: data.entries[to].note || "",
+    added_at: data.entries[to].addedAt || null,
+  }));
+  const staticNumbers = canonicalAllowlist(allowlist);
+  const merged = [];
+  for (const n of [...staticNumbers, ...dynamic.map((entry) => entry.to)]) {
+    if (!merged.includes(n)) merged.push(n);
+  }
+  return { dynamic, static: staticNumbers, allowlist_count: merged.length };
+}
+
 const SEEN_SID_CAP = 500;
 
 export function applySmsConsent(from, classified, { file, now = new Date(), messageSid = "" } = {}) {
@@ -190,16 +344,31 @@ export function replyWindowMs(hours) {
   return h * 3600000;
 }
 
-// Allowlist, or a non-STOP inbound inside the reply window. STOP blocks either way.
-export function recipientGate(to, { allowlist = [], file, now = new Date(), replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT } = {}) {
+// Allowlist (env + stored), or a non-STOP inbound inside the reply window.
+// STOP blocks either way, including CALLWRIGHT_SMS_POLICY=confirm.
+// A permitted-country number outside those gates is ok only as a confirm dry-run.
+export function recipientGate(to, {
+  allowlist = [],
+  allowlistFile,
+  file,
+  now = new Date(),
+  replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT,
+  policy = "allowlist",
+  countries,
+} = {}) {
   const dest = normalizeE164(to);
   if (!dest) return { ok: false, reason: "invalid_e164" };
   if (isOptedOut(dest, { file })) return { ok: false, reason: "opted_out" };
-  if (canonicalAllowlist(allowlist).includes(dest)) return { ok: true, via: "allowlist" };
+  if (mergedAllowlist(allowlist, allowlistFile).includes(dest)) return { ok: true, via: "allowlist" };
   const at = loadState(file).lastInbound?.[dest];
-  if (!at) return { ok: false, reason: "not_allowlisted" };
-  if (now.getTime() - Date.parse(at) <= replyWindowMs(replyWindowHours)) return { ok: true, via: "reply_window" };
-  return { ok: false, reason: "reply_window_closed" };
+  if (at && now.getTime() - Date.parse(at) <= replyWindowMs(replyWindowHours)) return { ok: true, via: "reply_window" };
+  if (parseSmsPolicy(policy) === "confirm") {
+    const prefixes = countryPrefixes(countries);
+    if (!prefixes.some((c) => dest.startsWith(c))) return { ok: false, reason: "country_not_allowed", countries: prefixes };
+    return { ok: true, via: "confirm", needsConfirm: true };
+  }
+  if (at) return { ok: false, reason: "reply_window_closed" };
+  return { ok: false, reason: "not_allowlisted" };
 }
 
 export function isOptedOut(to, { file } = {}) {
@@ -286,6 +455,14 @@ function consentBlock(err) {
   return err?.code === "consent_unreadable" ? { ok: false, reason: "consent_unreadable" } : null;
 }
 
+function allowlistBlock(err) {
+  return err?.code === "allowlist_unreadable" ? { ok: false, reason: "allowlist_unreadable" } : null;
+}
+
+function gateBlock(err) {
+  return consentBlock(err) || allowlistBlock(err);
+}
+
 function safeError(err, secrets) {
   let msg = String(err?.message || "send failed").slice(0, 300);
   for (const secret of secrets) {
@@ -345,18 +522,29 @@ export async function sendOutboundSms({
   waitForRateLimit = false,
   clock = () => new Date(),
   replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT,
+  policy = "allowlist",
+  countries,
+  allowlistFile,
+  // undefined sends to the allowlist and the reply window. false previews.
+  // true is required for a confirm-policy number outside those gates.
+  confirm,
+  // MCP previews an unconfirmed confirm-policy number. notify.sms refuses it.
+  previewUnconfirmed = false,
 } = {}) {
   if (!enabled) return { ok: false, reason: "outbound_sms_disabled" };
 
   const dest = normalizeE164(to);
   if (!dest) return { ok: false, reason: "invalid_e164" };
+  const listFile = allowlistFile || smsAllowlistPath({ consentFile });
+  const mode = parseSmsPolicy(policy);
 
   const gateNow = asDate(now);
+  let gate;
   try {
-    const gate = recipientGate(dest, { allowlist, file: consentFile, now: gateNow, replyWindowHours });
+    gate = recipientGate(dest, { allowlist, allowlistFile: listFile, file: consentFile, now: gateNow, replyWindowHours, policy: mode, countries });
     if (!gate.ok) return gate;
   } catch (err) {
-    const blocked = consentBlock(err);
+    const blocked = gateBlock(err);
     if (blocked) return blocked;
     throw err;
   }
@@ -372,6 +560,22 @@ export async function sendOutboundSms({
   if (!transport.ok) return { ok: false, reason: transport.reason };
 
   const segments = countSegments(formatted);
+  // Preview before the rate limit so a dry run does not spend a segment slot.
+  const wantsPreview = confirm === false || (gate.needsConfirm && confirm !== true && previewUnconfirmed);
+  if (gate.needsConfirm && confirm !== true && !wantsPreview) return { ok: false, reason: "confirmation_required" };
+  if (wantsPreview) {
+    return {
+      ok: true,
+      dry_run: true,
+      to: dest,
+      body: formatted,
+      segments,
+      via: gate.via,
+      policy: mode,
+      next: "Show this preview to the user and get their explicit yes. Only then call send_sms again with the same args plus confirm:true.",
+    };
+  }
+
   let sentAt = asDate(now);
   let waited = false;
   const deadline = Date.now() + 10000;
@@ -385,12 +589,15 @@ export async function sendOutboundSms({
   }
   if (waited) sentAt = asDate(clock());
 
-  // A STOP can arrive while this send was waiting for the rate limit.
+  // A STOP, a removed allowlist entry, or a reply window that closed during
+  // the wait must not go out. confirm:true already approved a confirm-policy
+  // send. Anything else that now needs confirmation is refused, including notify.sms.
   try {
-    const gate = recipientGate(dest, { allowlist, file: consentFile, now: sentAt, replyWindowHours });
-    if (!gate.ok) return gate;
+    const again = recipientGate(dest, { allowlist, allowlistFile: listFile, file: consentFile, now: sentAt, replyWindowHours, policy: mode, countries });
+    if (!again.ok) return again;
+    if (again.needsConfirm && confirm !== true) return { ok: false, reason: "confirmation_required" };
   } catch (err) {
-    const blocked = consentBlock(err);
+    const blocked = gateBlock(err);
     if (blocked) return blocked;
     throw err;
   }
@@ -440,28 +647,61 @@ export async function sendOutboundSms({
   }
 }
 
-export function outboundSmsStatus({ enabled = false, messagingServiceSid = "", smsFrom = "", allowlist = [], replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT } = {}) {
-  const count = canonicalAllowlist(allowlist).length;
+export function outboundSmsStatus({
+  enabled = false,
+  messagingServiceSid = "",
+  smsFrom = "",
+  allowlist = [],
+  allowlistFile,
+  replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT,
+  policy = "allowlist",
+  countries,
+} = {}) {
+  const staticList = canonicalAllowlist(allowlist);
+  let dynamicList = [];
+  let dynamic_allowlist_unreadable = false;
+  // Only touch the disk when a path is passed. A missing file is an empty list.
+  if (allowlistFile) {
+    try {
+      dynamicList = dynamicNumbers(allowlistFile);
+    } catch (err) {
+      if (err?.code !== "allowlist_unreadable") throw err;
+      dynamic_allowlist_unreadable = true;
+    }
+  }
+  const merged = [];
+  for (const n of [...staticList, ...dynamicList]) {
+    if (!merged.includes(n)) merged.push(n);
+  }
   const transport = resolveSmsTransport({ smsFrom, messagingServiceSid });
   const messaging_service_set = MG_SID.test(String(messagingServiceSid || "").trim());
   const sms_from_set = transport.ok && transport.mode === "from";
   const sender = sms_from_set ? "from" : (transport.ok ? "messaging_service" : "none");
   const on = Boolean(enabled);
   const hours = Number.isFinite(Number(replyWindowHours)) && Number(replyWindowHours) >= 0 ? Number(replyWindowHours) : SMS_REPLY_WINDOW_HOURS_DEFAULT;
+  const mode = parseSmsPolicy(policy);
+  // An empty allowlist can still text: a reply inside the window, or confirm mode.
+  const canAddress = merged.length > 0 || hours > 0 || mode === "confirm";
   return {
     enabled: on,
     messaging_service_set,
     sms_from_set,
     sender,
-    allowlist_count: count,
+    allowlist_count: merged.length,
+    static_allowlist_count: staticList.length,
+    dynamic_allowlist_count: dynamic_allowlist_unreadable ? null : dynamicList.length,
+    dynamic_allowlist_unreadable,
     reply_window_hours: hours,
-    ready: on && sender !== "none" && count > 0,
+    policy: mode,
+    countries: countryPrefixes(countries),
+    ready: on && sender !== "none" && canAddress,
   };
 }
 
 // Per-call "text me when it's done". The call still completes when this cannot send.
 export function planCallNotify(notify, {
   allowlist = [],
+  allowlistFile,
   enabled = false,
   messagingServiceSid = "",
   smsFrom = "",
@@ -469,10 +709,20 @@ export function planCallNotify(notify, {
   businessNumber = "",
   dialTo = "",
   replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT,
+  policy = "allowlist",
+  countries,
   now = new Date(),
 } = {}) {
   if (!notify?.sms) return { notify: null, warning: undefined };
-  const allowed = canonicalAllowlist(allowlist);
+  const listFile = allowlistFile || smsAllowlistPath({ consentFile });
+  let allowed;
+  try {
+    allowed = mergedAllowlist(allowlist, listFile);
+  } catch (err) {
+    if (err?.code !== "allowlist_unreadable") throw err;
+    const explicit = String(notify.to || "").trim();
+    return { notify: { sms: true, to: explicit }, warning: "SMS allowlist could not be read, so no text will be sent." };
+  }
   const explicit = String(notify.to || "").trim();
   const normalized = explicit ? normalizeE164(explicit) : (allowed.length === 1 ? allowed[0] : null);
   let warning;
@@ -485,16 +735,18 @@ export function planCallNotify(notify, {
   } else {
     let eligible = false;
     try {
-      const gate = recipientGate(normalized, { allowlist, file: consentFile, replyWindowHours, now });
-      eligible = gate.ok;
-      if (!gate.ok) {
+      const gate = recipientGate(normalized, { allowlist, allowlistFile: listFile, file: consentFile, replyWindowHours, policy, countries, now });
+      // Confirm-policy numbers still need send_sms's confirm:true. A call notification does not send them.
+      eligible = gate.ok && !gate.needsConfirm;
+      if (!eligible) {
         if (gate.reason === "opted_out") warning = "That number opted out (STOP). They can text START to re-enable. No text will be sent.";
         else if (gate.reason === "consent_unreadable") warning = "SMS consent state could not be read, so no text will be sent.";
         else warning = "That number is not on CALLWRIGHT_SMS_ALLOWLIST and has not texted within the reply window, so no text will be sent.";
       }
     } catch (err) {
-      if (err?.code !== "consent_unreadable") throw err;
-      warning = "SMS consent state could not be read, so no text will be sent.";
+      if (err?.code === "allowlist_unreadable") warning = "SMS allowlist could not be read, so no text will be sent.";
+      else if (err?.code !== "consent_unreadable") throw err;
+      else warning = "SMS consent state could not be read, so no text will be sent.";
     }
     // Same checks whether the number is allowlisted or inside the reply window.
     if (eligible) {
@@ -549,16 +801,26 @@ export async function notifyCallFinished(record, {
   allowlist = [],
   client = null,
   consentFile,
+  allowlistFile,
   limiter,
   now,
   log = () => {},
   replyWindowHours = SMS_REPLY_WINDOW_HOURS_DEFAULT,
+  policy = "allowlist",
+  countries,
 } = {}) {
   try {
     const want = record?.notify;
     if (!want?.sms) return { sent: false, reason: "not_requested" };
     if (!enabled) return { sent: false, reason: "outbound_sms_disabled" };
-    const allowed = canonicalAllowlist(allowlist);
+    const listFile = allowlistFile || smsAllowlistPath({ consentFile });
+    let allowed;
+    try {
+      allowed = mergedAllowlist(allowlist, listFile);
+    } catch (err) {
+      if (err?.code !== "allowlist_unreadable") throw err;
+      return { sent: false, reason: "allowlist_unreadable" };
+    }
     const to = String(want.to || "").trim() || (allowed.length === 1 ? allowed[0] : "");
     if (!to) return { sent: false, reason: "no_number" };
     if (!record.testCall && record.to && sameNumber(record.to, to)) return { sent: false, reason: "self_call" };
@@ -569,20 +831,24 @@ export async function notifyCallFinished(record, {
       messagingServiceSid,
       smsFrom,
       allowlist,
+      allowlistFile: listFile,
       client,
       consentFile,
       limiter,
       now,
       waitForRateLimit: true,
       replyWindowHours,
+      policy,
+      countries,
     });
+    const sentOk = Boolean(result.ok && !result.dry_run);
     log("sms.notify", {
-      sent: Boolean(result.ok),
-      reason: result.ok ? undefined : result.reason,
+      sent: sentOk,
+      reason: sentOk ? undefined : (result.reason || "confirmation_required"),
       to: maskNumber(result.to || to),
       message_sid: result.message_sid,
     });
-    if (!result.ok) return { sent: false, reason: result.reason, blocked: result.blocked };
+    if (!sentOk) return { sent: false, reason: result.reason || "confirmation_required", blocked: result.blocked };
     return { sent: true, to: result.to, message_sid: result.message_sid, segments: result.segments };
   } catch {
     log("sms.notify", { sent: false, reason: "send_failed" });
