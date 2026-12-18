@@ -249,7 +249,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `TWILIO_MESSAGING_SERVICE_SID` | none | Messaging Service SID (`MG` + 32 hex). Used for outbound texts only when `TWILIO_SMS_FROM` is unset |
 | `CALLWRIGHT_SMS_ALLOWLIST` | empty | Comma-separated E.164 numbers that can be texted any time. Merged with numbers stored by `add_sms_allowlist`. Empty does not block a reply to someone who texted in |
 | `CALLWRIGHT_SMS_POLICY` | `allowlist` | `allowlist` or `confirm`. `confirm` lets `send_sms` text numbers in `CALLWRIGHT_SMS_COUNTRIES` after a dry run and `confirm:true`. Allowlisted numbers and reply-window replies still send without that extra confirm |
-| `CALLWRIGHT_SMS_COUNTRIES` | `+1` | Calling codes allowed under `confirm`, comma-separated (e.g. `+1,+44`) |
+| `CALLWRIGHT_SMS_COUNTRIES` | `+1` | Calling codes allowed under `confirm`, comma-separated (e.g. `+1,+44`). Each prefix is `+` and digits. A bare `+` is ignored |
 | `CALLWRIGHT_SMS_REPLY_WINDOW_HOURS` | `720` | Hours after an inbound text that sender can be texted back, even if they are not on the allowlist (720 is 30 days). A STOP does not open this window |
 | `CALLWRIGHT_WEBHOOK_URL`, `CALLWRIGHT_WEBHOOK_SECRET` | off | push events to your endpoint (see [Webhooks](#webhooks)); secret 16+ chars |
 | `CALLWRIGHT_DEFAULT_CALLBACK` | `1` | give businesses this number as the callback number |

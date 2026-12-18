@@ -14,10 +14,10 @@
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import twilio from "twilio";
-import { SMS_REPLY_WINDOW_HOURS_DEFAULT, isCanonicalE164, normalizeE164, parseSmsAllowlist, parseSmsCountries, parseSmsPolicy } from "./sms-allowlist.mjs";
+import { SMS_REPLY_WINDOW_HOURS_DEFAULT, isCanonicalE164, normalizeE164, parseSmsAllowlist, parseSmsPolicy, smsCountryPrefix } from "./sms-allowlist.mjs";
 import { RESULTS_DIR, maskNumber, sameNumber } from "./store.mjs";
 
-export { SMS_REPLY_WINDOW_HOURS_DEFAULT, isCanonicalE164, normalizeE164, parseSmsAllowlist, parseSmsCountries, parseSmsPolicy };
+export { SMS_REPLY_WINDOW_HOURS_DEFAULT, isCanonicalE164, normalizeE164, parseSmsAllowlist, parseSmsPolicy };
 
 export const SMS_PROGRAM_NAME = "Phil Topness Personal Assistant";
 export const SMS_STOP_LINE = "Reply STOP to opt out.";
@@ -216,17 +216,18 @@ function mergedAllowlist(allowlist, file) {
 
 function countryPrefixes(countries) {
   if (countries == null) return ["+1"];
-  if (Array.isArray(countries)) {
-    const out = [];
-    for (const item of countries) {
-      const trimmed = String(item ?? "").trim();
-      if (!trimmed) continue;
-      const c = trimmed.startsWith("+") ? trimmed : `+${trimmed}`;
-      if (!out.includes(c)) out.push(c);
-    }
-    return out;
+  const parts = Array.isArray(countries) ? countries : String(countries).split(",");
+  const out = [];
+  for (const part of parts) {
+    const c = smsCountryPrefix(part);
+    if (c && !out.includes(c)) out.push(c);
   }
-  return parseSmsCountries(countries);
+  return out;
+}
+
+// `file` and `allowlistFile` are the same path. Callers use either name.
+function allowlistTarget({ file, allowlistFile, consentFile } = {}) {
+  return smsAllowlistPath({ file: file || allowlistFile, consentFile });
 }
 
 // undefined keeps the stored value. A string replaces it. Too-long is an error.
@@ -237,14 +238,14 @@ function storedText(value, max) {
   return text;
 }
 
-export function addSmsAllowlist(to, { file, consentFile, label, note, now = new Date() } = {}) {
+export function addSmsAllowlist(to, { file, allowlistFile, consentFile, label, note, now = new Date() } = {}) {
   const dest = normalizeE164(to);
   if (!dest) return { ok: false, reason: "invalid_e164" };
   const nextLabel = storedText(label, SMS_ALLOWLIST_LABEL_MAX);
   const nextNote = storedText(note, SMS_ALLOWLIST_NOTE_MAX);
   if (nextLabel?.tooLong) return { ok: false, reason: "label_too_long" };
   if (nextNote?.tooLong) return { ok: false, reason: "note_too_long" };
-  const where = smsAllowlistPath({ file, consentFile });
+  const where = allowlistTarget({ file, allowlistFile, consentFile });
   const data = loadAllowlist(where);
   const prev = data.entries[dest];
   const labelText = nextLabel === undefined ? (prev?.label || "") : nextLabel;
@@ -257,10 +258,10 @@ export function addSmsAllowlist(to, { file, consentFile, label, note, now = new 
   return { ok: true, to: dest, label: labelText, note: noteText, added_at: entry.addedAt, updated: Boolean(prev) };
 }
 
-export function removeSmsAllowlist(to, { file, consentFile, allowlist = [] } = {}) {
+export function removeSmsAllowlist(to, { file, allowlistFile, consentFile, allowlist = [] } = {}) {
   const dest = normalizeE164(to);
   if (!dest) return { ok: false, reason: "invalid_e164" };
-  const where = smsAllowlistPath({ file, consentFile });
+  const where = allowlistTarget({ file, allowlistFile, consentFile });
   const data = loadAllowlist(where);
   const had = Object.prototype.hasOwnProperty.call(data.entries, dest);
   if (had) {
@@ -272,8 +273,8 @@ export function removeSmsAllowlist(to, { file, consentFile, allowlist = [] } = {
   return { ok: true, removed: true, to: dest, static: stillStatic };
 }
 
-export function listSmsAllowlist({ file, consentFile, allowlist = [] } = {}) {
-  const data = loadAllowlist(smsAllowlistPath({ file, consentFile }));
+export function listSmsAllowlist({ file, allowlistFile, consentFile, allowlist = [] } = {}) {
+  const data = loadAllowlist(allowlistTarget({ file, allowlistFile, consentFile }));
   const dynamic = Object.keys(data.entries).sort().map((to) => ({
     to,
     label: data.entries[to].label || "",
@@ -588,11 +589,13 @@ export async function sendOutboundSms({
   }
   if (waited) sentAt = asDate(clock());
 
-  // A STOP can arrive while this send was waiting for the rate limit.
-  // needsConfirm was already accepted; only a new hard refusal cancels the send.
+  // A STOP, a removed allowlist entry, or a reply window that closed during
+  // the wait must not go out. confirm:true already approved a confirm-policy
+  // send. Anything else that now needs confirmation is refused, including notify.sms.
   try {
     const again = recipientGate(dest, { allowlist, allowlistFile: listFile, file: consentFile, now: sentAt, replyWindowHours, policy: mode, countries });
     if (!again.ok) return again;
+    if (again.needsConfirm && confirm !== true) return { ok: false, reason: "confirmation_required" };
   } catch (err) {
     const blocked = gateBlock(err);
     if (blocked) return blocked;

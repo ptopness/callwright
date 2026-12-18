@@ -138,7 +138,7 @@
         },
         {
           "name": "CALLWRIGHT_SMS_COUNTRIES",
-          "description": "Calling codes allowed when CALLWRIGHT_SMS_POLICY=confirm. Default +1.",
+          "description": "Calling codes allowed when CALLWRIGHT_SMS_POLICY=confirm. Default +1. Each prefix is + and digits; a bare + is ignored.",
           "isRequired": false,
           "isSecret": false,
           "format": "string"

@@ -33,10 +33,9 @@ const errText = (s) => ({ ...text(s), isError: true });
 const dialHistory = () => listCalls({ limit: 200, direction: "outbound" }).map((r) => ({ to: r.to, startedAt: r.startedAt || r.endedAt }));
 
 function smsStorage(config) {
-  return {
-    consentFile: config.smsConsentFile,
-    allowlistFile: config.smsAllowlistFile || smsAllowlistPath({ consentFile: config.smsConsentFile }),
-  };
+  const allowlistFile = config.smsAllowlistFile || smsAllowlistPath({ consentFile: config.smsConsentFile });
+  // `file` is the name add/list/remove read. `allowlistFile` is the name sends and status read.
+  return { consentFile: config.smsConsentFile, allowlistFile, file: allowlistFile };
 }
 
 const UNTRUSTED_NOTE =

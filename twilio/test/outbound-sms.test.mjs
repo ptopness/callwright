@@ -123,7 +123,10 @@ test("allowlist parsing keeps canonical E.164 only", async () => {
   assert.equal(parseSmsPolicy("CONFIRM"), "confirm");
   assert.equal(parseSmsPolicy("nope"), "allowlist");
   assert.deepEqual(parseSmsCountries(undefined), ["+1"]);
+  assert.deepEqual(parseSmsCountries(""), ["+1"]);
   assert.deepEqual(parseSmsCountries(" +44, 1, +44 "), ["+44", "+1"]);
+  assert.deepEqual(parseSmsCountries("+"), []);
+  assert.deepEqual(parseSmsCountries("+, +44, +usa, ++1"), ["+44"]);
 });
 
 test("STOP keywords are the whole message; START re-enables", () => {
@@ -1162,4 +1165,128 @@ test("MCP allowlist tools and confirm sends share one stored list", async () => 
   const still = parse(await client.callTool({ name: "send_sms", arguments: { to: TO, body: "Still allowed" } }));
   assert.equal(still.sent, true);
   rmSync(box.dir, { recursive: true });
+});
+
+test("add, list, remove, send, and status share config.smsAllowlistFile", async () => {
+  const consent = tempFile();
+  const customDir = mkdtempSync(path.join(tmpdir(), "sms-custom-"));
+  const customFile = path.join(customDir, "custom-allowlist.json");
+  const sent = [];
+  const { client } = await connect({
+    outboundSms: true,
+    messagingServiceSid: MG,
+    smsAllowlist: [],
+    smsClient: fakeClient(sent),
+    smsConsentFile: consent.file,
+    smsAllowlistFile: customFile,
+    smsLimiter: createSmsRateLimiter({ intervalMs: 0 }),
+  });
+  const added = parse(await client.callTool({ name: "add_sms_allowlist", arguments: { to: "+15550008888", label: "Custom" } }));
+  assert.equal(added.to, "+15550008888");
+  assert.equal(JSON.parse(readFileSync(customFile, "utf8")).entries["+15550008888"].label, "Custom");
+  assert.equal(existsSync(smsAllowlistPath({ consentFile: consent.file })), false);
+  const listed = parse(await client.callTool({ name: "list_sms_allowlist", arguments: {} }));
+  assert.equal(listed.dynamic[0].to, "+15550008888");
+  assert.equal(listed.dynamic[0].label, "Custom");
+  const status = parse(await client.callTool({ name: "get_setup_status", arguments: {} }));
+  assert.equal(status.outbound_sms.dynamic_allowlist_count, 1);
+  assert.equal(status.outbound_sms.allowlist_count, 1);
+  const sentSms = parse(await client.callTool({ name: "send_sms", arguments: { to: "+15550008888", body: "Hi" } }));
+  assert.equal(sentSms.sent, true);
+  assert.equal(sent[0].to, "+15550008888");
+  const removed = parse(await client.callTool({ name: "remove_sms_allowlist", arguments: { to: "+15550008888" } }));
+  assert.equal(removed.removed, true);
+  assert.equal(JSON.parse(readFileSync(customFile, "utf8")).entries["+15550008888"], undefined);
+  assert.equal(existsSync(smsAllowlistPath({ consentFile: consent.file })), false);
+  rmSync(consent.dir, { recursive: true });
+  rmSync(customDir, { recursive: true });
+});
+
+test("a bare + country prefix matches no number", async () => {
+  assert.deepEqual(outboundSmsStatus({
+    enabled: true, messagingServiceSid: MG, allowlist: [], replyWindowHours: 0, policy: "confirm", countries: "+",
+  }).countries, []);
+  assert.deepEqual(outboundSmsStatus({
+    enabled: true, messagingServiceSid: MG, policy: "confirm", countries: ["+", "+44"],
+  }).countries, ["+44"]);
+  const ctx = baseSend({ allowlist: [], policy: "confirm", countries: "+" });
+  const blocked = await ctx.send({ to: "+15550007777", confirm: true });
+  assert.equal(blocked.reason, "country_not_allowed");
+  assert.deepEqual(blocked.countries, []);
+  assert.equal(ctx.sent.length, 0);
+  const listed = baseSend({ allowlist: [], policy: "confirm", countries: ["+"] });
+  assert.equal((await listed.send({ to: "+447911123456", confirm: true })).reason, "country_not_allowed");
+  assert.equal(listed.sent.length, 0);
+  rmSync(ctx.box.dir, { recursive: true });
+  rmSync(listed.box.dir, { recursive: true });
+});
+
+function waitThen(change) {
+  return {
+    nextAt: () => Date.now() + 5,
+    calls: 0,
+    tryAcquire() {
+      this.calls += 1;
+      if (this.calls === 1) {
+        change();
+        return false;
+      }
+      return true;
+    },
+  };
+}
+
+test("a rate-limit wait that loses allowlist or reply-window permission does not send", async () => {
+  const stranger = "+15550007777";
+  const removed = baseSend({ allowlist: [], policy: "confirm", countries: ["+1"] });
+  addSmsAllowlist(stranger, { consentFile: removed.opts.consentFile, label: "Temp" });
+  const blocked = await removed.send({
+    to: stranger,
+    limiter: waitThen(() => removeSmsAllowlist(stranger, { consentFile: removed.opts.consentFile })),
+    waitForRateLimit: true,
+  });
+  assert.equal(blocked.reason, "confirmation_required");
+  assert.equal(removed.sent.length, 0);
+  assert.equal(existsSync(removed.opts.consentFile), false);
+
+  const notifyBox = baseSend({ allowlist: [], policy: "confirm", countries: ["+1"] });
+  addSmsAllowlist(stranger, { consentFile: notifyBox.opts.consentFile });
+  const notify = await notifyCallFinished(
+    { notify: { sms: true, to: stranger }, job: { business_name: "Test Shop" }, finalStatus: "completed", to: "+15550002222" },
+    { ...notifyBox.opts, limiter: waitThen(() => removeSmsAllowlist(stranger, { consentFile: notifyBox.opts.consentFile })) },
+  );
+  assert.equal(notify.sent, false);
+  assert.equal(notify.reason, "confirmation_required");
+  assert.equal(notifyBox.sent.length, 0);
+
+  const expired = baseSend({ allowlist: [], policy: "confirm", countries: ["+1"] });
+  const inbound = new Date("2026-12-05T15:00:00Z");
+  recordInboundForReply(stranger, { file: expired.opts.consentFile, now: inbound, body: "Hi" });
+  const closed = await expired.send({
+    to: stranger,
+    limiter: waitThen(() => {}),
+    waitForRateLimit: true,
+    now: inbound,
+    replyWindowHours: 1,
+    clock: () => new Date(inbound.getTime() + 2 * 3600000),
+  });
+  assert.equal(closed.reason, "confirmation_required");
+  assert.equal(expired.sent.length, 0);
+  assert.equal(JSON.parse(readFileSync(expired.opts.consentFile, "utf8")).daily.segments || 0, 0);
+
+  const confirmed = baseSend({ allowlist: [], policy: "confirm", countries: ["+1"] });
+  addSmsAllowlist(stranger, { consentFile: confirmed.opts.consentFile });
+  const sent = await confirmed.send({
+    to: stranger,
+    confirm: true,
+    limiter: waitThen(() => removeSmsAllowlist(stranger, { consentFile: confirmed.opts.consentFile })),
+    waitForRateLimit: true,
+  });
+  assert.equal(sent.ok, true);
+  assert.equal(confirmed.sent.length, 1);
+
+  rmSync(removed.box.dir, { recursive: true });
+  rmSync(notifyBox.box.dir, { recursive: true });
+  rmSync(expired.box.dir, { recursive: true });
+  rmSync(confirmed.box.dir, { recursive: true });
 });

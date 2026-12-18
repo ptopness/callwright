@@ -43,18 +43,26 @@ export function parseSmsPolicy(value) {
   return String(value ?? "").trim().toLowerCase() === "confirm" ? "confirm" : "allowlist";
 }
 
-// Calling-code prefixes, the same shape as CALLWRIGHT_DIAL_COUNTRIES.
-// Blank means +1. A typo is kept so status can show it; it matches no number.
+// A calling-code prefix is "+" plus at least one digit. A bare "+" would match
+// every E.164 number, so it is dropped instead.
+const SMS_COUNTRY_PREFIX = /^\+\d+$/;
+
+export function smsCountryPrefix(raw) {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return null;
+  const c = trimmed.startsWith("+") ? trimmed : `+${trimmed}`;
+  return SMS_COUNTRY_PREFIX.test(c) ? c : null;
+}
+
+// Blank means +1. Anything else keeps only real prefixes, and may be empty.
 export function parseSmsCountries(value) {
   if (value == null || String(value).trim() === "") return ["+1"];
   const out = [];
   for (const part of String(value).split(",")) {
-    const trimmed = part.trim();
-    if (!trimmed) continue;
-    const c = trimmed.startsWith("+") ? trimmed : `+${trimmed}`;
-    if (!out.includes(c)) out.push(c);
+    const c = smsCountryPrefix(part);
+    if (c && !out.includes(c)) out.push(c);
   }
-  return out.length ? out : ["+1"];
+  return out;
 }
 
 // Numbers this server answers and can use as outbound caller IDs.
