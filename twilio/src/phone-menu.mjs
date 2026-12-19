@@ -100,6 +100,17 @@ export function automaticRouteId(transcript, quote, key, { verifiedRoute = false
   return /\p{L}/u.test(route) ? key + ":" + route : null;
 }
 
+// A partial transcript can end halfway through a key or before a condition.
+// Require a finished option and check the entire surrounding sentence.
+export function canPressEarly(transcript, quote, key) {
+  if (!automaticRouteId(transcript, quote, key)) return false;
+  const start = transcript.indexOf(quote);
+  const before = transcript.slice(0, start).split(/[.!?。！？]/u).at(-1);
+  const after = transcript.slice(start + quote.length);
+  if (!/[.!?。！？]$/u.test(quote) && !/^\s*[.!?。！？]/u.test(after)) return false;
+  return !RESTRICTION.test(before + quote);
+}
+
 export function validPhoneMenuOption(value) {
   return typeof value === "string" && Boolean(value.trim()) && value.length <= 80;
 }

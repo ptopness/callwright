@@ -1,5 +1,5 @@
 import { sendKeypadFrame } from "./keypad-action.mjs";
-import { announcedKeys, automaticRouteId, matchesInspectionPin, menuText } from "./phone-menu.mjs";
+import { announcedKeys, automaticRouteId, canPressEarly, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -278,7 +278,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           // Only a complete, independently checkable public route may bypass
           // the quiet window. All other results defer to normal navigation.
           if (early && (action !== "press" || !quote || typeof result.keys !== "string" ||
-              !/^[1-9]$/.test(result.keys) || !automaticRouteId(transcript, quote, result.keys))) {
+              !/^[1-9]$/.test(result.keys) || !canPressEarly(transcript, quote, result.keys))) {
             reason = "deferred";
             return;
           }

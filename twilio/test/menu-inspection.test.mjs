@@ -572,6 +572,21 @@ for (const change of ["correction", "disconnect"]) test("early decision invalida
   assert.deepEqual(r.frames, []);
 });
 
+for (const [prefix, quote, suffix] of [
+  ["", "For the desert forecast, press 1", ""],
+  ["", "For the desert forecast, press 1", "2."],
+  ["", "If you are a licensed contractor, press one for permits.", ""],
+  ["Only for existing customers, ", "press one for billing.", ""],
+  ["", "For permits press one", " unless you are exempt."],
+  ["", "For permits press one", " or two."],
+]) test("no early key for an incomplete or conditional option: " + prefix + quote + suffix, async t => {
+  const r = replay(t, { mode: "navigate", decide: () => ({ action: "press", keys: "1", quote }) });
+  r.hear(prefix + quote + suffix);
+  await r.tick(900);
+  assert.equal(r.requests[0].early, true);
+  assert.deepEqual(r.frames, []);
+});
+
 test("early navigation rejects clipped routes, waits for quiet and retries safely", async t => {
   const r = replay(t, { mode: "navigate", decide: ({ early }) => early ? { ...desert, quote: "press two" } : desert });
   r.hear(tucson);
