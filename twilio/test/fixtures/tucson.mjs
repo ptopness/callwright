@@ -1,0 +1,3 @@
+// Public Tucson weather line, first menu as transcribed on the failed call.
+export const tucson = " Hello. You have reached the National Weather Service Information Line for Tucson, Arizona. For current weather observations, press one. For lower elevation and desert forecasts, press two. For higher elevation and mountain forecasts, press three. For daily climate information, press four. For the current daily weather synopsis, press five. For additional information, press six. To return to the main menu at anytime, press the star key.";
+export const objective = "Get the latest weather forecast for the Tucson metropolitan area.";

@@ -533,6 +533,16 @@ The invocation cases expect exactly one tool request and one frame after an expl
 
 The evaluator can request a structured response after each scripted audio segment. A passing run verifies the model-to-handler path and frame construction in the simulator. To opt in to a live one-key inspection, set `scenario_details.phone_menu_mode` to `inspect` and give the caller’s goal in `request.summary`. The call listens for an applicable menu option, presses at most one key, captures the next announcement, and hangs up. If a person answers, the agent discloses that it is AI, apologizes briefly, and ends the call. Testing tone playback on the phone network is a separate step. Run `node --env-file=.env twilio/eval/menu-decisions.mjs` to replay the anonymized Kia prompts and Spanish menu against the deployed decision model without making phone calls.
 
+In `navigate` mode without an approved sequence, Callwright starts interpreting a
+stable transcript while incoming audio continues. It allows up to two early checks
+per menu and eight per call, reserving the second check for a short audio gap.
+Changed transcripts cancel pending checks. Only a single, locally verifiable public
+menu choice can be sent early. Other choices, sequences and recorded answers use
+the normal 1.7-second quiet window. In `get_call_outcome`, `navigation_digits`
+lists queued single-digit choices by tone number. Each `playback_ms` is the time
+until Twilio returned that tone's mark, or null if unconfirmed. Multi-digit inputs
+are excluded. Playback alone does not prove the destination accepted the choice.
+
 For a controlled multi-step test of a recorded information line, use `phone_menu_mode: navigate`. If the menu may ask for an approved public ID such as a transit stop ID, supply it as `phone_menu_sequence`. Callwright stays silent, waits for a fresh prompt before each choice, blocks standalone operator shortcuts, and ends the call after it captures the recorded answer. Run `node --env-file=.env twilio/eval/keypad-live.mjs navigation` to exercise the same controller with six simulated steps before dialing.
 
 For a phone-number entry, set `phone_menu_sequence_type` to `phone_number` and supply the exact digits in `phone_menu_sequence`. Include a trailing # only when the caller approved it and the menu requires it. The model quotes the current prompt asking for the number before Callwright submits the entire sequence in one action. The read-back redacts the sequence. For menu navigation that needs no ID, omit `phone_menu_sequence`. Run `node --env-file=.env twilio/eval/keypad-live.mjs phone_number` to test the flow with synthetic audio.

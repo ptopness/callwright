@@ -8,6 +8,7 @@ import { TACConfig, VoiceChannel } from "twilio-agent-connect";
 import { callerIdConfig } from "../src/caller-id.mjs";
 import { KEYPAD_TEST_NUMBER } from "../src/phone-menu.mjs";
 import { option, replayedMenu, retestMenu, retestVoicemail } from "./fixtures/fireline.mjs";
+import { tucson, objective } from "./fixtures/tucson.mjs";
 
 const primary = "+15550009999";
 const tollFree = "+18005550199";
@@ -361,6 +362,41 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const { call_id: regularId } = await provider.placeCall({ job: echoJob, dialTo: job.target.phone_number });
       assert.equal(dial.mock.calls.at(-1).arguments[0].sessionConfig.delegation.responses.tool_choice, "auto");
       await finishCall({ callSid: regularId });
+    } finally {
+      await provider.fastify.close();
+    }
+  });
+
+  await t.test("Tucson queues a public menu digit and correlates the mark", async st => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      const nav = { ...job, request: { ...job.request, summary: objective, opening_ask: objective }, scenario_details: { phone_menu_mode: "navigate" } };
+      const { call_id } = await provider.placeCall({ job: nav, dialTo: job.target.phone_number });
+      const voice = channel.provider;
+      const frames = [];
+      const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1,
+        send(frame, cb) { frames.push(JSON.parse(frame)); cb?.(); } });
+      st.mock.method(voice, "getWebSocket", () => socket);
+      st.mock.method(globalThis, "fetch", async (_, opts) => {
+        const request = JSON.parse(opts.body);
+        assert.equal(JSON.parse(request.input[1].content).current_incoming_transcript, tucson);
+        return { ok: true, json: async () => ({ output_text: JSON.stringify({
+          action: "press", keys: "2", quote: "For lower elevation and desert forecasts, press two.",
+        }) }) };
+      });
+      const session = { metadata: { streamSid: "MZnav" } };
+      await voice.dispatchModelEvent(call_id, session, { type: "session.started" });
+      await voice.dispatchModelEvent(call_id, session, { type: "session.input_transcript.delta", delta: tucson });
+      t.mock.timers.tick(1000);
+      await new Promise(setImmediate);
+      assert.equal(frames[0]?.dtmf.digits, "2");
+      socket.emit("message", JSON.stringify(frames[1]));
+      await finishCall({ callSid: call_id });
+      const { record } = provider.getOutcome(call_id);
+      const queued = record.events.find(e => e.evt === "phone_menu.tone_queued");
+      assert.equal(queued.digit, "2");
+      assert.equal(queued.tone, 1);
+      assert.equal(record.events.find(e => e.evt === "phone_menu.playback_mark").tone, queued.tone);
     } finally {
       await provider.fastify.close();
     }

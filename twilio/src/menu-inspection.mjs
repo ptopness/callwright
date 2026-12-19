@@ -1,5 +1,5 @@
 import { sendKeypadFrame } from "./keypad-action.mjs";
-import { announcedKeys, automaticRouteId, matchesInspectionPin, menuText } from "./phone-menu.mjs";
+import { announcedKeys, automaticRouteId, canPressEarly, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -9,6 +9,10 @@ export const MENU_INQUIRY_INSTRUCTIONS =
   "Listen silently until Callwright says a live person answered or confirms voicemail is recording. Then follow the call brief and its disclosure rules.";
 
 const QUIET_MS = 1700;
+const EARLY_STABLE_MS = 300;
+const EARLY_QUIET_MS = 600;
+const MAX_EARLY_PER_MENU = 2;
+const MAX_EARLY_PER_CALL = 8;
 const INSPECT_TIMEOUT_MS = 60000;
 const NAVIGATION_TIMEOUT_MS = 210000;
 const MAX_NAVIGATION_ACTIONS = 8;
@@ -23,6 +27,10 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
   let transcriptVersion = 0;
   let considered = 0;
   let pending;
+  let earlyController;
+  let earlyVersion = 0;
+  let earlyThisMenu = 0;
+  let earlyTotal = 0;
   let attempts = 0;
   let enteredSequence = false;
   let ended;
@@ -94,6 +102,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         if (auto) pauseSpeech();
         if (mode === "inspect") firstMenu = transcript;
         attempts++;
+        earlyThisMenu = 0;
         if (keys.length > 1) enteredSequence = true;
         usedPrompts.add(routeId);
         spoken = "";
@@ -168,6 +177,8 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       latestText = now;
       spoken = (spoken + delta).slice(-4000);
       transcriptVersion++;
+      // Release a stale streaming request promptly so the complete turn can run.
+      earlyController?.abort();
       transport = { provider, streamSid };
       revision++;
     },
@@ -182,7 +193,22 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       }
       if (!auto && now - call.connectedAt >= (mode === "inspect" ? INSPECT_TIMEOUT_MS : NAVIGATION_TIMEOUT_MS)) return endReason("timeout");
       if (!isActive() || pending || !spoken.trim() || considered === transcriptVersion) return null;
-      const preview = now - Math.max(latestAudio, latestText) < QUIET_MS;
+      const quietMs = now - Math.max(latestAudio, latestText);
+      const listening = quietMs < QUIET_MS;
+      const preview = listening && auto;
+      const early = listening && navigate && !sequence;
+      if (listening && !early && !preview) return null;
+      if (early) {
+        if (transcriptVersion === earlyVersion || earlyTotal >= MAX_EARLY_PER_CALL ||
+            earlyThisMenu >= MAX_EARLY_PER_MENU || now - latestText < EARLY_STABLE_MS) return null;
+        // Don't spend both checks on a fragmented introduction. Reserve the
+        // last one for a short audio gap before the ordinary quiet window.
+        if ((earlyThisMenu || spoken.length < 96) && quietMs < EARLY_QUIET_MS) return null;
+        earlyVersion = transcriptVersion;
+        earlyThisMenu++;
+        earlyTotal++;
+        earlyController = new AbortController();
+      }
       // A longer, ongoing announcement can pause output early. Never act on
       // a preview or consume the transcript needed for the quiet-turn check.
       if (preview && (!auto || previewed || spoken.length < 96)) return null;
@@ -195,7 +221,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           return null;
         }
       }
-      if (!preview) considered = transcriptVersion;
+      if (!listening) considered = transcriptVersion;
       const requestedRevision = revision;
       const requestedVersion = transcriptVersion;
       const requestedTextAt = latestText;
@@ -210,7 +236,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         autoRequests++;
       }
       const request = ++requestCount;
-      const source = destinationOnly ? "destination" : pin ? "exact" : preview ? "preview" : "model";
+      const source = destinationOnly ? "destination" : pin ? "exact" : preview ? "preview" : early ? "early" : "model";
       onDecision("phone_menu.decision_requested", { request, mode, source });
       pending = (async () => {
         let action = "unknown";
@@ -226,10 +252,11 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             result = { action: "press", keys: pin.key, quote: pin.prompt };
           } else {
             result = await decide({ objective, mode, option, sequence, phoneNumber, afterKeypress: attempts > 0,
-              allowVoicemail: Boolean(onVoicemail), transcript, destinationOnly, preview, previousMenu: firstMenu || undefined });
+              allowVoicemail: Boolean(onVoicemail), transcript, destinationOnly, preview, early, signal: earlyController?.signal, previousMenu: firstMenu || undefined });
           }
           if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat"].includes(result?.action)) action = result.action;
-          const stale = () => requestedRevision !== revision || !isActive() || ended || humanAt || voicemail;
+          const stale = () => (early ? requestedVersion !== transcriptVersion : requestedRevision !== revision)
+            || !isActive() || ended || humanAt || voicemail;
           const candidate = typeof result?.quote === "string" ? result.quote.trim() : "";
           const quote = candidate && candidate.length <= 240 && (source === "exact" || transcript.includes(candidate)) ? candidate : "";
           if (preview) {
@@ -246,6 +273,13 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             if (auto && action === "incomplete" && isActive() && !ended && !humanAt && !voicemail &&
                 latestText - requestedTextAt <= 8000) spoken = (transcript + spoken).slice(-4000);
             reason = "stale";
+            return;
+          }
+          // Only a complete, independently checkable public route may bypass
+          // the quiet window. All other results defer to normal navigation.
+          if (early && (action !== "press" || !quote || typeof result.keys !== "string" ||
+              !/^[1-9]$/.test(result.keys) || !canPressEarly(transcript, quote, result.keys))) {
+            reason = "deferred";
             return;
           }
           if (destinationOnly) {
@@ -272,13 +306,14 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           reason = await apply(result, quote, transcript, verifiedRoute) ?? (quote || action === "stop" ? action : "ungrounded");
           if (auto && attempts > attemptsBefore) reviewed.add(signature);
         } catch {
-          if (isActive()) onDecision("phone_menu.decision_failed");
+          if (earlyController?.signal.aborted) reason = "stale";
+          else if (isActive()) onDecision("phone_menu.decision_failed");
         } finally {
           if (isActive() || voicemail) onDecision("phone_menu.decision_result", {
             request, mode, source, action, reason, elapsedMs: Date.now() - now,
           });
         }
-      })().finally(() => { pending = undefined; });
+      })().finally(() => { pending = undefined; earlyController = undefined; });
       return null;
     },
   };
