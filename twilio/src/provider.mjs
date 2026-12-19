@@ -622,8 +622,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     active.answeredBy = event.answeredBy;
     if (active.direction !== "outbound" || active.ended || active.ending || active.finished || active.listenOnly) return;
     const kind = classifyAmd(event.answeredBy);
-    if (active.menuInspection) {
-      if (kind === "voicemail") active.menuInspection.markRecordingReady();
+    const menu = active.menuObserver ?? active.menuInspection;
+    if (menu) {
+      if (kind === "voicemail") menu.markRecordingReady();
       return;
     }
     if (!liveProvider) return;
@@ -1277,7 +1278,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           call,
           mode, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
           objective: [job.request.summary, job.request.opening_ask, ...(job.constraints ?? [])].filter(Boolean).join("\n"),
-          onVoicemail: mode === "inquiry" && !wrongNumber ? (provider) => leaveOutboundVoicemail(call, provider) : undefined,
+          onVoicemail: (mode === "inquiry" || mode === "auto") && !wrongNumber ? (provider) => leaveOutboundVoicemail(call, provider) : undefined,
           decide: (input) => decideMenu(input, { apiKey: config.openaiKey, model: config.models.delegate }),
           isActive: () => call === active && !call.ended && !call.ending && !call.finished && !call.voicemailAt,
           onDecision: (event, details) => note(event, { callSid, ...details }),

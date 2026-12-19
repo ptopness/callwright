@@ -29,14 +29,15 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
 - **Outbound phone menus.** By default (`auto`), the voice agent can respond immediately.
   A background listener checks incoming speech for keypad instructions such as “For service,
   press two.” Ordinary greetings require no menu model request. After 1.7 seconds of quiet,
-  a candidate announcement can trigger a separate model request, up to eight per call.
+  a candidate announcement or voicemail invitation can trigger a separate model request,
+  up to eight per call. A fresh announcement may retry an interrupted or failed decision.
   Callwright checks the quoted option against the current announcement and can send one
   digit for a route that matches the call goal. New speech invalidates pending decisions.
   The local filter recognizes common English, Spanish and German keypad phrases. It can miss
   other languages or phrasing. Automatic routing does not enter account numbers or PINs.
   Set `scenario_details.phone_menu_mode: off` to disable it.
   For menu-first listening, set `scenario_details.phone_menu_mode: inquiry` or supply
-  `scenario_details.phone_menu_option: parts` for an approved destination. In inquiry mode,
+  `scenario_details.phone_menu_option: parts` for an approved destination. In auto and inquiry modes,
   voicemail requires both a recorded invitation and the carrier's end-of-greeting signal.
   The key is sent via [Twilio Media Streams](https://www.twilio.com/docs/voice/media-streams/websocket-messages#send-a-dtmf-message).
   For a controlled keypad test, approve an exact `scenario_details.phone_keypad_prompt` beginning

@@ -134,6 +134,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
         send(frame, cb) { frames.push(JSON.parse(frame)); cb?.(); } });
       st.mock.method(voice, "getWebSocket", () => socket);
       st.mock.method(voice, "twilioSend", (_id, frame) => frames.push(frame));
+      const instructions = st.mock.method(voice, "modelSend", () => {});
       const session = { metadata: { streamSid: "MZauto" } };
       const emit = (type, delta) => voice.dispatchModelEvent(call_id, session, { type, delta });
       const hear = (text) => emit("session.input_transcript.delta", text);
@@ -156,6 +157,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       t.mock.timers.tick(3000);
       assert.equal(fetch.mock.callCount(), 0);
       await hear(quote);
+      await reportAmd({ callSid: call_id, answeredBy: "machine_end_silence", isMachine: true });
+      assert.equal(instructions.mock.callCount(), 0);
       t.mock.timers.tick(2000);
       assert.equal(fetch.mock.callCount(), 1);
       await emit("session.output_audio.delta", audio);

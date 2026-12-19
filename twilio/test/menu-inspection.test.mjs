@@ -126,6 +126,62 @@ test("auto distinguishes an unrelated emergency notice from the requested depart
   assert.deepEqual(r.frames, ["1"]);
 });
 
+test("auto waits for a split keypad instruction even after a quiet interval", async (t) => {
+  const quote = "For service, press two.";
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "press", keys: "2", quote }) });
+  r.hear("For service, press");
+  await r.tick(2000);
+  assert.equal(r.requests.length, 0);
+  r.hear(" two.", 2200);
+  await r.tick(4000);
+  assert.deepEqual(r.frames, ["2"]);
+});
+
+test("auto allows fresh repetitions after errors or interruptions within the request budget", async (t) => {
+  const quote = "For hours press two.";
+  let resolve;
+  const r = replay(t, { mode: "auto", decide: () => {
+    if (r.requests.length === 2) return new Promise(done => { resolve = done; });
+    if (r.requests.length === 3) return { action: "press", keys: "2", quote };
+    throw Error("offline");
+  } });
+  r.hear(quote);
+  await r.tick(2000);
+  r.hear(quote, 2100);
+  await r.tick(4000);
+  assert.equal(r.requests.length, 2);
+  r.menu.audio(4100);
+  resolve({ action: "press", keys: "2", quote });
+  await r.tick(4200);
+  assert.deepEqual(r.frames, []);
+  r.hear(quote, 4300);
+  await r.tick(6200);
+  assert.deepEqual(r.frames, ["2"]);
+  for (let i = 0; i < 10; i++) {
+    r.hear("For service press one.", 6500 + 2000*i);
+    await r.tick(8400 + 2000*i);
+  }
+  assert.equal(r.requests.length, 8);
+});
+
+test("auto separates emergency options from adjacent safe choices", async (t) => {
+  const quote = "for appointments, press two.";
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "press", keys: "2", quote }) });
+  r.hear("For emergency dispatch, press one, " + quote);
+  await r.tick(2000);
+  assert.deepEqual(r.frames, ["2"]);
+});
+
+test("auto requires an actual voicemail invitation and carrier signal", async (t) => {
+  const quote = "Please leave a message after the tone.";
+  const r = replay(t, { mode: "auto", allowVoicemail: true, decide: () => ({ action: "voicemail", quote }) });
+  r.hear(quote);
+  await r.tick(2000);
+  assert.deepEqual(r.speech, []);
+  r.menu.markRecordingReady();
+  assert.deepEqual(r.speech, ["confirmed voicemail"]);
+});
+
 test("auto deduplicates the same option across changing announcements", async (t) => {
   let quote = "For parts, press two";
   const r = replay(t, { mode: "auto", decide: () => ({ action: "press", keys: "2", quote }) });

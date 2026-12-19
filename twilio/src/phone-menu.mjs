@@ -45,9 +45,13 @@ export function automaticRouteId(transcript, quote, key) {
   if (keys.length !== 1 || keys[0] !== key) return null;
   const start = transcript.indexOf(quote);
   if (start < 0 || start !== transcript.lastIndexOf(quote)) return null;
-  const before = transcript.slice(0, start).split(/[.!?;\n]/).at(-1);
-  const after = /[.!?;]\s*$/.test(quote) ? "" : transcript.slice(start + quote.length).split(/[.!?;\n]/)[0];
+  let before = transcript.slice(0, start).split(/[.!?;\n]/).at(-1);
+  let after = /[.!?;]\s*$/.test(quote) ? "" : transcript.slice(start + quote.length).split(/[.!?;\n]/)[0];
   if (/[\p{L}\d]$/u.test(before) || /^[\p{L}\d*#]/u.test(after)) return null;
+  // A comma may separate the option from its key, or two different
+  // options. Trim only neighbors with their own explicit keypad cue.
+  if (/,\s*$/.test(before) && announcedKeys(before).length) before = "";
+  if (/^\s*,/.test(after) && announcedKeys(after).length) after = "";
   const context = before + quote + after;
   if (UNSAFE_ROUTE.test(context) || MULTIPLE_KEYS.test(context) || /\b(?:not|never|don['’]t|no pulse|no presione|nicht)\b/i.test(context)) return null;
   const route = quote.toLowerCase().replace(KEY_CUE, " ")
