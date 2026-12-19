@@ -48,6 +48,8 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   `phone_menu_key: "2"` and `phone_menu_prompt: "For office hours, press two"`
   in `scenario_details`. Supply the full approved final option. Callwright checks it locally,
   sends at most that digit once, listens for the next announcement and ends silently.
+  When a confirmed keypress leads to an invitation to record a message, the inspection
+  reports completed navigation with `destination: voicemail`. It leaves no message.
   The digit alone does not authorize a press. Inspect the transcript to verify the next menu.
   For a controlled keypad test, approve an exact `scenario_details.phone_keypad_prompt` beginning
   with `press any key` and set `scenario_details.phone_keypad_digit` to one key. Use either the

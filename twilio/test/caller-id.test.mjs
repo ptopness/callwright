@@ -7,7 +7,7 @@ import path from "node:path";
 import { TACConfig, VoiceChannel } from "twilio-agent-connect";
 import { callerIdConfig } from "../src/caller-id.mjs";
 import { KEYPAD_TEST_NUMBER } from "../src/phone-menu.mjs";
-import { option, replayedMenu } from "./fixtures/fireline.mjs";
+import { option, replayedMenu, retestMenu, retestVoicemail } from "./fixtures/fireline.mjs";
 
 const primary = "+15550009999";
 const tollFree = "+18005550199";
@@ -347,7 +347,10 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
   });
 
-  await t.test("silent inspection forwards one approved tone and no media through the second menu", async (st) => {
+  for (const [destination, announcement, response] of [
+    ["second menu", replayedMenu, "For sales press three. For billing press four."],
+    ["voicemail", retestMenu, retestVoicemail],
+  ]) await t.test(`silent inspection reaches ${destination} after one confirmed keypress`, async (st) => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
       const inspection = { ...job, scenario_details: { phone_menu_mode: "inspect", phone_menu_key: "2", phone_menu_prompt: option } };
@@ -362,7 +365,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const session = { metadata: { streamSid: "MZsilent" } };
       const emit = (type, delta) => voice.dispatchModelEvent(call_id, session, { type, delta });
       await emit("session.started");
-      await emit("session.input_transcript.delta", replayedMenu);
+      await emit("session.input_transcript.delta", announcement);
       await emit("session.output_audio.delta", "AAAAAA==");
       t.mock.timers.tick(2000);
       await new Promise(setImmediate);
@@ -370,7 +373,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.equal(frames[0].dtmf.digits, "2");
       socket.emit("message", JSON.stringify(frames[1]));
       await reportAmd({ callSid: call_id, answeredBy: "machine_end_beep", isMachine: true });
-      await emit("session.input_transcript.delta", "For sales press three. For billing press four.");
+      await emit("session.input_transcript.delta", response);
       await emit("session.output_audio.delta", "AAAAAA==");
       t.mock.timers.tick(2000);
       assert.equal(frames.length, 2);
@@ -379,6 +382,11 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       await finishCall({ callSid: call_id });
       const { record } = provider.getOutcome(call_id);
       assert.equal(record.analysis.outcome.status, "completed");
+      if (destination === "voicemail") {
+        assert.equal(record.analysis.outcome.successful, true);
+        assert.equal(record.analysis.custom_analysis_data.destination, "voicemail");
+        assert.match(record.analysis.outcome.reason, /reached voicemail/i);
+      }
       assert.equal(record.latency.speechDeltas, 0);
       assert.equal(record.events.find(e => e.evt === "phone_menu.decision_result").reason, "queued");
     } finally {

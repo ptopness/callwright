@@ -15,6 +15,13 @@ const MAX_NAVIGATION_ACTIONS = 8;
 const INCOMPLETE_KEY = /\b(?:press|dial|push|pulse|presione|marque|oprima|drücken sie|wählen sie)\s*[….,:]*$/i;
 const VOICEMAIL_INVITE = /\b(?:leave|record)\b.{0,50}\bmessage\b|\bafter (?:the )?(?:tone|beep)\b|\bdeje (?:su |un )?mensaje\b|\bnach dem (?:signalton|piepton)\b/i;
 
+// A menu can mention a mailbox before routing. Require a direct invitation
+// in the new announcement, never just the carrier's machine classification.
+function reachedVoicemail(text) {
+  if (announcedKeys(text).length || /\b(?:not|never|don t|cannot|can t|unable|no deje|nicht|keine)\b/i.test(text)) return false;
+  return /\b(?<!to )(?:leave|record) (?:your|a) message\b|\bdeje (?:su |un )?mensaje\b|\bhinterlassen sie (?:eine |ihre )?nachricht\b/i.test(text);
+}
+
 export function createMenuInspection({ call, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
@@ -167,18 +174,19 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       if (!auto && now - call.connectedAt >= (mode === "inspect" ? INSPECT_TIMEOUT_MS : NAVIGATION_TIMEOUT_MS)) return endReason("timeout");
       if (!isActive() || !spoken.trim() || now - Math.max(latestAudio, latestText) < QUIET_MS) return null;
       if (mode === "inspect" && attempts) {
+        let next = menuText(spoken);
         if (pin) {
-          const current = menuText(spoken);
           const approved = menuText(pin.prompt);
-          const lastRepeat = current.lastIndexOf(approved);
-          const next = lastRepeat < 0 ? current : current.slice(lastRepeat + approved.length).trim();
+          const lastRepeat = next.lastIndexOf(approved);
+          if (lastRepeat >= 0) next = next.slice(lastRepeat + approved.length).trim();
           if (!next || firstMenu.includes(next)) {
             spoken = "";
             onDecision("phone_menu.repeated_announcement");
             return null;
           }
-          if (!announcedKeys(next).length) return endReason("stopped");
         }
+        if (reachedVoicemail(next)) return endReason("voicemail");
+        if (pin && !announcedKeys(next).length) return endReason("stopped");
         return endReason("complete");
       }
       if (pending || considered === transcriptVersion) return null;
@@ -241,6 +249,20 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
 
 export function menuInspectionOutcome(events) {
   const has = (name) => events.some(({ evt }) => evt === name);
+  const voicemail = events.findIndex(({ evt }) => evt === "hangup.menu_inspection_voicemail");
+  if (voicemail >= 0) {
+    const queuedAt = events.findIndex(({ evt }) => evt === "phone_menu.tone_queued");
+    const verified = queuedAt >= 0 && events.some(({ evt }, index) =>
+      evt === "phone_menu.playback_mark" && index > queuedAt && index < voicemail);
+    const status = verified ? "completed" : queuedAt >= 0 ? "partial" : "failed";
+    const reason = verified
+      ? "Confirmed keypad playback and reached voicemail. Ended without leaving a message."
+      : "Heard a voicemail invitation without a confirmed keypress.";
+    return {
+      outcome: { status, successful: verified, source: "menu_inspection", reason },
+      custom_analysis_data: { status, call_summary: reason, destination: "voicemail" },
+    };
+  }
   const answer = events.find(({ evt }) => evt === "phone_menu.answer")?.answer;
   const navigated = Boolean(answer) && has("hangup.menu_navigation_complete");
   const routeReached = navigated || has("hangup.menu_inspection_complete");

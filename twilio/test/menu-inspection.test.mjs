@@ -100,15 +100,49 @@ test("auto resumes for a fragmented transfer greeting and does not latch onto an
   assert.equal(r.menu.speechAllowed, true);
 });
 
-test("a repeated announcement or voicemail greeting does not prove a second keypad menu", async (t) => {
+test("a repeated announcement is ignored before reaching voicemail", async (t) => {
   const r = replay(t, { pin: { key: "2", prompt: option } });
   r.hear(menu);
   await r.tick(2000);
   r.hear(replayedMenu, 2200);
   assert.equal(await r.tick(4200), null);
   r.hear("Please leave a message after the tone.", 4500);
-  assert.equal(await r.tick(6500), "hangup.menu_inspection_stopped");
+  assert.equal(await r.tick(6500), "hangup.menu_inspection_voicemail");
   assert.deepEqual(r.frames, ["2"]);
+});
+
+for (const [text, reason] of [
+  ["Please enter your extension after the tone.", "stopped"],
+  ["Do not leave a message after the beep.", "stopped"],
+  ["To leave a message, press one.", "complete"],
+  ["Record your message now.", "voicemail"],
+  ["Leave your message now.", "voicemail"],
+]) test("inspection distinguishes recording instructions: " + text, async (t) => {
+  const r = replay(t, { pin: { key: "2", prompt: option } });
+  r.hear(menu);
+  await r.tick(2000);
+  r.hear(text, 2200);
+  assert.equal(await r.tick(4200), "hangup.menu_inspection_" + reason);
+});
+
+test("a busy notice without a recording invitation is not voicemail", async (t) => {
+  const r = replay(t, { pin: { key: "2", prompt: option } });
+  r.hear(menu);
+  await r.tick(2000);
+  r.hear("All of our agents are busy helping other customers.", 2200);
+  assert.equal(await r.tick(4200), "hangup.menu_inspection_stopped");
+});
+
+test("voicemail navigation requires a queued key and playback before the destination", () => {
+  const key = { evt: "phone_menu.tone_queued" };
+  const mark = { evt: "phone_menu.playback_mark" };
+  const vm = { evt: "hangup.menu_inspection_voicemail" };
+  const score = events => menuInspectionOutcome(events).outcome;
+  assert.equal(score([key, mark, vm]).status, "completed");
+  assert.equal(score([key, vm]).status, "partial");
+  for (const events of [[vm], [mark, vm], [key, mark], [mark, key, vm], [key, vm, mark]]) {
+    assert.equal(score(events).successful, false);
+  }
 });
 
 test("a recording starting with Hello stays muted on repeat", async (t) => {
