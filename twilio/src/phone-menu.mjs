@@ -58,8 +58,9 @@ export function matchesInspectionPin(text, pin) {
   const parts = current.split(expected);
   return parts.every(part => {
     if (announcedKeys(part).includes(pin.key)) return false;
-    const prefix = part.split(/\bpress \d\b/).at(-1);
-    return !UNSAFE_ROUTE.test(prefix) && !/\b(?:not|never|don t)\b/.test(prefix);
+    // Require the complete final option from the previous key boundary.
+    // A suffix alone could drop a prohibition or eligibility requirement.
+    return !part.split(/\bpress \d\b/).at(-1).trim();
   });
 }
 

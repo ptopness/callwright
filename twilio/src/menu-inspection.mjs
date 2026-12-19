@@ -139,13 +139,15 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       if (auto) {
         // A single digit or long greeting alone must never mute a receptionist.
         greeting = (greeting + delta).slice(-160);
-        if (quietUntil > now && /\b(?:hello|how (?:may|can) i help|who.s calling|can you hear me)\b/i.test(greeting)) {
+        const wasQuiet = quietUntil > now;
+        const newChoice = announcedKeys(greeting).length > 0;
+        if (wasQuiet && !newChoice && /(?:^\s*hello[?!.]*\s*$|\b(?:how (?:may|can) i help|who.s calling|can you hear me)\b)/i.test(greeting)) {
           quietUntil = 0;
           spoken = greeting;
           greeting = "";
           onDecision("phone_menu.speech_resumed");
-        } else if (new Set(announcedKeys(spoken)).size >= 2) {
-          if (quietUntil <= now) onDecision("phone_menu.speech_paused");
+        } else if ((!wasQuiet || newChoice) && new Set(announcedKeys(spoken)).size >= 2) {
+          if (!wasQuiet) onDecision("phone_menu.speech_paused");
           quietUntil = now + 15000;
           greeting = "";
         }
@@ -165,12 +167,18 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       if (!auto && now - call.connectedAt >= (mode === "inspect" ? INSPECT_TIMEOUT_MS : NAVIGATION_TIMEOUT_MS)) return endReason("timeout");
       if (!isActive() || !spoken.trim() || now - Math.max(latestAudio, latestText) < QUIET_MS) return null;
       if (mode === "inspect" && attempts) {
-        if (pin && (firstMenu.includes(menuText(spoken)) || menuText(spoken).includes(menuText(pin.prompt)))) {
-          spoken = "";
-          onDecision("phone_menu.repeated_announcement");
-          return null;
+        if (pin) {
+          const current = menuText(spoken);
+          const approved = menuText(pin.prompt);
+          const lastRepeat = current.lastIndexOf(approved);
+          const next = lastRepeat < 0 ? current : current.slice(lastRepeat + approved.length).trim();
+          if (!next || firstMenu.includes(next)) {
+            spoken = "";
+            onDecision("phone_menu.repeated_announcement");
+            return null;
+          }
+          if (!announcedKeys(next).length) return endReason("stopped");
         }
-        if (pin && !announcedKeys(spoken).length) return endReason("stopped");
         return endReason("complete");
       }
       if (pending || considered === transcriptVersion) return null;

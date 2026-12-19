@@ -111,6 +111,46 @@ test("a repeated announcement or voicemail greeting does not prove a second keyp
   assert.deepEqual(r.frames, ["2"]);
 });
 
+test("a recording starting with Hello stays muted on repeat", async (t) => {
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "wait" }) });
+  const repeated = "Hello, welcome. For sales press one. For service press two.";
+  r.hear(repeated);
+  await r.tick(2000);
+  r.hear(repeated, 2100);
+  assert.equal(r.menu.speechAllowed, false);
+});
+
+test("a quick transfer releases speech without waiting for a menu decision", async (t) => {
+  const r = replay(t, { mode: "auto" });
+  r.hear(menu);
+  r.hear(" Service desk, how can", 200);
+  r.hear(" I help you?", 400);
+  assert.equal(r.menu.speechAllowed, true);
+  await r.tick(2600);
+  assert.equal(r.requests.length, 0);
+});
+
+test("a new submenu directly following a repeat still completes inspection", async (t) => {
+  const r = replay(t, { pin: { key: "2", prompt: option } });
+  r.hear(menu);
+  await r.tick(2000);
+  r.hear(menu + " For sales press three, for billing press four.", 2200);
+  assert.equal(await r.tick(4300), "hangup.menu_inspection_complete");
+  assert.deepEqual(r.frames, ["2"]);
+});
+
+test("pinned inspections reject unapproved restrictions in the original language", async (t) => {
+  for (const [prefix, prompt] of [["No ", "presione dos para ventas"], ["Only if you are an existing customer, ", "for office hours, press two"],
+    ["Nicht ", "drücken Sie zwei für Termine"]]) {
+    await t.test(prefix, async st => {
+      const r = replay(st, { pin: { key: "2", prompt } });
+      r.hear(prefix + prompt);
+      await r.tick(2000);
+      assert.deepEqual(r.frames, []);
+    });
+  }
+});
+
 test("auto ignores ordinary greetings, numbers, hold and incomplete prompts without model requests", async (t) => {
   const r = replay(t, { mode: "auto", decide: () => ({ action: "stop" }) });
   let now = 1;
