@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } from "../src/menu-inspection.mjs";
 import { menu, option, replayedMenu } from "./fixtures/fireline.mjs";
+import { objective, tucson } from "./fixtures/tucson.mjs";
 
-function replay(t, { decide, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
+function replay(t, { objective, decide, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
   const frames = [];
   const requests = [];
@@ -13,7 +14,7 @@ function replay(t, { decide, mode = "inspect", destination, pin, sequence, phone
   const provider = { getWebSocket: () => socket, modelSend: (_id, event) => speech.push(event.content) };
   let active = true;
   const menu = createMenuInspection({
-    call: { connectedAt: 1, callSid: "this-call" }, isActive: () => active, mode, pin, phoneNumber, sequence, wrongNumber,
+    call: { connectedAt: 1, callSid: "this-call" }, isActive: () => active, objective, mode, pin, phoneNumber, sequence, wrongNumber,
     decide(input) { requests.push(input);
       if (input.destinationOnly && destination) return { action: destination, quote: input.transcript.slice(-60) };
       return decide(input); },
@@ -532,6 +533,80 @@ test("the carrier recording signal on its own cannot permit speech", async (t) =
   await r.tick(2000);
   assert.equal(r.menu.speechAllowed, false);
   assert.deepEqual(r.speech, []);
+});
+
+const desert = { action: "press", keys: "2", quote: "For lower elevation and desert forecasts, press two." };
+
+test("Tucson starts interpreting during audio and sends once before the recorded disconnect", async t => {
+  let resolve;
+  const r = replay(t, { objective, mode: "navigate", decide: () => new Promise(done => { resolve = done; }) });
+  r.hear(tucson);
+  r.menu.audio(490);
+  await r.tick(501);
+  assert.equal(r.requests.length, 1);
+  assert.equal(r.requests[0].objective, objective);
+  assert.equal(r.requests[0].sequence, undefined);
+  assert.equal(r.requests[0].early, true);
+  r.menu.audio(1600);
+  await r.tick(2652);
+  resolve(desert);
+  await r.tick(2653);
+  assert.deepEqual(r.frames, ["2"]);
+  await r.tick(4000);
+  assert.equal(r.requests.length, 1);
+  assert.equal(r.menu.speechAllowed, false);
+});
+
+for (const change of ["correction", "disconnect"]) test("early decision invalidated by " + change, async t => {
+  let resolve;
+  const r = replay(t, { mode: "navigate", decide: () => new Promise(done => { resolve = done; }) });
+  r.hear(tucson);
+  await r.tick(501);
+  if (change === "disconnect") r.deactivate();
+  else {
+    r.hear(" Correction, that option is unavailable.", 600);
+    assert.equal(r.requests[0].signal.aborted, true);
+  }
+  resolve(desert);
+  await r.tick(700);
+  assert.deepEqual(r.frames, []);
+});
+
+test("early navigation rejects clipped routes, waits for quiet and retries safely", async t => {
+  const r = replay(t, { mode: "navigate", decide: ({ early }) => early ? { ...desert, quote: "press two" } : desert });
+  r.hear(tucson);
+  await r.tick(501);
+  await r.tick(1001);
+  assert.equal(r.requests.length, 1);
+  assert.deepEqual(r.frames, []);
+  await r.tick(2000);
+  assert.deepEqual(r.frames, ["2"]);
+});
+
+test("Tucson streaming fragments reserve a check for the end of the recording", async t => {
+  const r = replay(t, { mode: "navigate", objective, decide: ({ transcript }) =>
+    transcript === tucson ? desert : { action: "wait" } });
+  const parts = tucson.match(/.{1,70}/g);
+  for (const [i, part] of parts.entries()) {
+    const now = i * 1500 + 1;
+    r.hear(part, now);
+    r.menu.audio(now + 490);
+    await r.tick(now + 500);
+  }
+  await r.tick(parts.length * 1500 - 200);
+  assert.deepEqual(r.frames, ["2"]);
+  assert.equal(r.requests.length, 2);
+});
+
+test("early checks are bounded and leave the quiet check available", async t => {
+  const r = replay(t, { mode: "navigate", decide: () => ({ action: "wait" }) });
+  for (let i = 0; i < 6; i++) {
+    r.hear(tucson, 1 + i * 1000);
+    await r.tick(901 + i * 1000);
+  }
+  assert.equal(r.requests.length, 2);
+  await r.tick(7000);
+  assert.equal(r.requests.length, 3);
 });
 
 test("navigation checks the current quote, blocks repeats and allows a different submenu decision", async (t) => {

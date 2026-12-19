@@ -101,6 +101,9 @@ function toInboundMessage(r) {
 
 export function toOutcome(r, { smsReadEnabled = false } = {}) {
   const analysis = inspectionAwareAnalysis(r);
+  const events = r.events ?? [];
+  const playback = new Map(events.filter(e => e.evt === "phone_menu.playback_mark" && Number.isInteger(e.tone))
+    .map(e => [e.tone, e.afterMs]));
   return {
     provider: r.provider,
     call_id: r.callSid,
@@ -134,6 +137,9 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     reply_latency_ms: r.latency?.replies ? { median: r.latency.medianMs, p90: r.latency.p90Ms } : null,
     transcript: r.transcript,
     keypad_tones_queued: queuedKeypadTones(r.events),
+    navigation_digits: events.filter(e => e.evt === "phone_menu.tone_queued" && Number.isInteger(e.tone)
+        && typeof e.digit === "string" && /^[1-9]$/.test(e.digit))
+      .map(({ tone, digit }) => ({ tone, digit, playback_ms: playback.get(tone) ?? null })),
     menu_decisions: (r.events ?? []).filter(e => e.evt === "phone_menu.decision_result")
       .map(({ request, mode, source, action, reason, elapsedMs }) => ({ request, mode, source, action, reason, elapsedMs })),
     menu_inspection_key: r.events?.find(({ evt, key }) => evt === "phone_menu.tone_queued" && key)?.key,

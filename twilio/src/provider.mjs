@@ -428,7 +428,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
 
   function trackKeypadPlayback(socket, streamSid, call) {
     call.keypadMarkCount = (call.keypadMarkCount ?? 0) + 1;
-    const name = call.keypadMarkCount === 1 ? "callwright-keypad" : `callwright-keypad-${call.keypadMarkCount}`;
+    const tone = call.keypadMarkCount;
+    const name = tone === 1 ? "callwright-keypad" : `callwright-keypad-${tone}`;
     const sentAt = Date.now();
     const cleanup = () => {
       socket.off("message", onMessage);
@@ -441,7 +442,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       cleanup();
       if (call === active && !call.finished) {
         call.keypadMarkAt = Date.now();
-        note("phone_menu.playback_mark", { callSid: call.callSid, afterMs: call.keypadMarkAt - sentAt });
+        note("phone_menu.playback_mark", { callSid: call.callSid, tone, afterMs: call.keypadMarkAt - sentAt });
       }
     };
     socket.on("message", onMessage);
@@ -1289,7 +1290,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           isActive: () => call === active && !call.ended && !call.ending && !call.finished && !call.voicemailAt,
           onDecision: (event, details) => note(event, { callSid, ...details }),
           onTone: (socket, streamSid, key) => {
-            note("phone_menu.tone_queued", { callSid, key: navigate ? undefined : key });
+            const tone = (call.keypadMarkCount ?? 0) + 1;
+            const digit = navigate && /^[1-9]$/.test(key) ? key : undefined;
+            note("phone_menu.tone_queued", { callSid, tone, digit, key: navigate ? undefined : key });
             trackKeypadPlayback(socket, streamSid, call);
           },
         });

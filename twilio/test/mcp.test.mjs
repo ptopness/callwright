@@ -233,6 +233,22 @@ test("menu decision summaries expose only routing diagnostics", async () => {
   assert.deepEqual(result.menu_decisions, [diagnostic]);
 });
 
+test("navigation reports only single route digits and matches each playback by ordinal", async () => {
+  const { client, provider } = await connect();
+  provider.getOutcome = () => ({ ready: true, record: { callSid: "CAnav", direction: "outbound", finalStatus: "completed",
+    events: [
+      { evt: "phone_menu.tone_queued", tone: 1, digit: "2" },
+      { evt: "phone_menu.tone_queued", tone: 2, digit: "1234567" },
+      { evt: "phone_menu.tone_queued", tone: 3, digit: "1" },
+      { evt: "phone_menu.playback_mark", tone: 3, afterMs: 387 },
+    ] } });
+  const result = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAnav" } }));
+  assert.deepEqual(result.navigation_digits, [
+    { tone: 1, digit: "2", playback_ms: null }, { tone: 3, digit: "1", playback_ms: 387 },
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /1234567/);
+});
+
 test("completed calls report missing agent speech separately from the outcome", async () => {
   const { client, provider } = await connect();
   const record = { callSid: "CAquiet", direction: "outbound", finalStatus: "completed", answeredBy: "human",
