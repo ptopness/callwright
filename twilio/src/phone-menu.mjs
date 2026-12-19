@@ -35,6 +35,34 @@ export function announcedKeys(text) {
   return keys;
 }
 
+export function inspectionPin(job) {
+  const { phone_menu_key: key, phone_menu_prompt: prompt } = job.scenario_details ?? {};
+  return key === undefined && prompt === undefined ? null : { key, prompt };
+}
+
+// Compare the full approved option, tolerating transcription punctuation
+// and "press two" vs "press 2". Do not match a prefix of a longer key.
+export function menuText(text) {
+  return text.toLowerCase().replace(KEY_CUE, match => {
+    const [key] = announcedKeys(match);
+    return key === undefined ? match : "press " + key;
+  }).replace(/[^\p{L}\d*#]+/gu, " ").trim();
+}
+
+export function matchesInspectionPin(text, pin) {
+  const expected = menuText(pin.prompt);
+  const current = menuText(text);
+  if (!(" " + current).endsWith(" " + expected)) return false;
+  // Reject a conflicting assignment of the same digit, including an
+  // emergency branch. Repeated announcements of the same option are fine.
+  const parts = current.split(expected);
+  return parts.every(part => {
+    if (announcedKeys(part).includes(pin.key)) return false;
+    const prefix = part.split(/\bpress \d\b/).at(-1);
+    return !UNSAFE_ROUTE.test(prefix) && !/\b(?:not|never|don t)\b/.test(prefix);
+  });
+}
+
 const UNSAFE_ROUTE = /\b(?:emergenc(?:y|ies)|911|dispatch|on[- ]call|pay|payments?|purchase|authorize|confirm|consent|accept|agree|pin|password|passcode|verification code|account number|emergencias?|pago|pagar|notruf|zahlung)\b/i;
 const MULTIPLE_KEYS = /\b(?:or|and|then|o|luego|oder|dann)\s+(?:\d|zero|one|two|three|four|five|six|seven|eight|nine|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)\b|\d\s*[\d#*]/i;
 

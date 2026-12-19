@@ -1,5 +1,5 @@
 import { sendKeypadFrame } from "./keypad-action.mjs";
-import { announcedKeys, automaticRouteId } from "./phone-menu.mjs";
+import { announcedKeys, automaticRouteId, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -15,7 +15,7 @@ const MAX_NAVIGATION_ACTIONS = 8;
 const INCOMPLETE_KEY = /\b(?:press|dial|push|pulse|presione|marque|oprima|drücken sie|wählen sie)\s*[….,:]*$/i;
 const VOICEMAIL_INVITE = /\b(?:leave|record)\b.{0,50}\bmessage\b|\bafter (?:the )?(?:tone|beep)\b|\bdeje (?:su |un )?mensaje\b|\bnach dem (?:signalton|piepton)\b/i;
 
-export function createMenuInspection({ call, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect", wrongNumber = false, onVoicemail }) {
+export function createMenuInspection({ call, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
   const navigate = mode === "navigate";
@@ -33,6 +33,10 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
   const usedPrompts = new Set();
   const reviewed = new Set();
   let autoRequests = 0;
+  let requestCount = 0;
+  let quietUntil = 0;
+  let greeting = "";
+  let firstMenu = "";
   let humanAt = 0;
   let voicemail = false;
   let recordingReady = false;
@@ -46,23 +50,24 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
   }
 
   async function apply(result, quote, transcript) {
-    // Automatic routing observes a normal conversation. It cannot take over
-    // greetings, voicemail, speech or hang-up decisions.
+    // Automatic routing never delegates control of the conversation to the classifier.
     if (auto && result?.action !== "press" &&
-        !(result?.action === "voicemail" && VOICEMAIL_INVITE.test(quote) && !announcedKeys(transcript).length)) return;
+        !(result?.action === "voicemail" && VOICEMAIL_INVITE.test(quote) && !announcedKeys(transcript).length)) return "wait";
     switch (result?.action) {
       case "press": {
         const keys = result.keys;
-        if (!quote || typeof keys !== "string" || !keys.length || [...keys].some((key) => !"0123456789*#".includes(key))) return;
-        if (navigate && keys.length === 1 && "0*#".includes(keys)) return;
-        if (keys.length > 1 && (!navigate || keys !== sequence || enteredSequence)) return;
+        if (!quote) return "ungrounded";
+        if (typeof keys !== "string" || !keys.length || [...keys].some((key) => !"0123456789*#".includes(key))) return "invalid_key";
+        if (navigate && keys.length === 1 && "0*#".includes(keys)) return "restricted_key";
+        if (keys.length > 1 && (!navigate || keys !== sequence || enteredSequence)) return "unauthorized_sequence";
         // The recording must advance before we send again, even if the menu repeats the same prompt.
         const routeId = auto ? automaticRouteId(transcript, quote, keys) : quote;
-        if (!routeId || usedPrompts.has(routeId)) return;
-        if (attempts >= (mode === "inspect" ? 1 : MAX_NAVIGATION_ACTIONS)) return;
+        if (!routeId) return "route_rejected";
+        if (usedPrompts.has(routeId)) return "duplicate";
+        if (attempts >= (mode === "inspect" ? 1 : MAX_NAVIGATION_ACTIONS)) return "limit";
         const { provider, streamSid } = transport;
         const socket = provider.getWebSocket(call.callSid);
-        if (!streamSid || !socket || socket.readyState !== socket.OPEN) return;
+        if (!streamSid || !socket || socket.readyState !== socket.OPEN) return "socket_unavailable";
         attempts++;
         if (keys.length > 1) enteredSequence = true;
         usedPrompts.add(routeId);
@@ -70,14 +75,15 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         recordingReady = false;
         voicemailGreeting = false;
         onDecision("phone_menu.key_requested");
-        await new Promise((resolve, reject) => {
+        return new Promise((resolve, reject) => {
           sendKeypadFrame(socket, streamSid, keys, (error) => error ? reject(error) : resolve());
         }).then(() => {
           if (isActive()) onTone(socket, streamSid, keys);
+          return "queued";
         }, () => {
           if (isActive()) onDecision("phone_menu.tone_failed");
+          return "send_failed";
         });
-        break;
       }
       case "human":
         if (!quote || navigate) return;
@@ -109,7 +115,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
   return {
     inquiry,
     get continueConversation() { return voicemail || (inquiry && !wrongNumber && humanAt !== 0); },
-    get speechAllowed() { return auto || voicemail || humanAt !== 0; },
+    get speechAllowed() { return (auto && Date.now() >= quietUntil) || voicemail || humanAt !== 0; },
     markRecordingReady() {
       recordingReady = true;
       speakToVoicemail();
@@ -130,6 +136,20 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       voicemailGreeting = false;
       latestText = now;
       spoken = (spoken + delta).slice(-4000);
+      if (auto) {
+        // A single digit or long greeting alone must never mute a receptionist.
+        greeting = (greeting + delta).slice(-160);
+        if (quietUntil > now && /\b(?:hello|how (?:may|can) i help|who.s calling|can you hear me)\b/i.test(greeting)) {
+          quietUntil = 0;
+          spoken = greeting;
+          greeting = "";
+          onDecision("phone_menu.speech_resumed");
+        } else if (new Set(announcedKeys(spoken)).size >= 2) {
+          if (quietUntil <= now) onDecision("phone_menu.speech_paused");
+          quietUntil = now + 15000;
+          greeting = "";
+        }
+      }
       transcriptVersion++;
       transport = { provider, streamSid };
       revision++;
@@ -144,7 +164,15 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       }
       if (!auto && now - call.connectedAt >= (mode === "inspect" ? INSPECT_TIMEOUT_MS : NAVIGATION_TIMEOUT_MS)) return endReason("timeout");
       if (!isActive() || !spoken.trim() || now - Math.max(latestAudio, latestText) < QUIET_MS) return null;
-      if (mode === "inspect" && attempts) return endReason("complete");
+      if (mode === "inspect" && attempts) {
+        if (pin && (firstMenu.includes(menuText(spoken)) || menuText(spoken).includes(menuText(pin.prompt)))) {
+          spoken = "";
+          onDecision("phone_menu.repeated_announcement");
+          return null;
+        }
+        if (pin && !announcedKeys(spoken).length) return endReason("stopped");
+        return endReason("complete");
+      }
       if (pending || considered === transcriptVersion) return null;
       considered = transcriptVersion;
       const requestedRevision = revision;
@@ -161,18 +189,41 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         if (reviewed.has(signature)) return null;
         autoRequests++;
       }
-      onDecision("phone_menu.decision_requested");
+      const request = ++requestCount;
+      const source = pin ? "exact" : "model";
+      onDecision("phone_menu.decision_requested", { request, mode, source });
       pending = (async () => {
+        let action = "unknown";
+        let reason = "classifier_error";
         try {
-          const result = await decide({ objective, mode, option, sequence, phoneNumber, afterKeypress: attempts > 0, allowVoicemail: Boolean(onVoicemail), transcript });
-          if (requestedRevision !== revision || !isActive() || ended || humanAt || voicemail) return;
+          let result;
+          if (pin) {
+            if (!matchesInspectionPin(transcript, pin)) {
+              action = "wait";
+              reason = "prompt_mismatch";
+              return;
+            }
+            firstMenu = menuText(transcript);
+            result = { action: "press", keys: pin.key, quote: pin.prompt };
+          } else {
+            result = await decide({ objective, mode, option, sequence, phoneNumber, afterKeypress: attempts > 0, allowVoicemail: Boolean(onVoicemail), transcript });
+          }
+          if (["press", "human", "wait", "stop", "voicemail", "found"].includes(result?.action)) action = result.action;
+          if (requestedRevision !== revision || !isActive() || ended || humanAt || voicemail) {
+            reason = "stale";
+            return;
+          }
           const candidate = typeof result?.quote === "string" ? result.quote.trim() : "";
-          const quote = candidate && candidate.length <= 240 && transcript.includes(candidate) ? candidate : "";
+          const quote = candidate && candidate.length <= 240 && (pin || transcript.includes(candidate)) ? candidate : "";
           const attemptsBefore = attempts;
-          await apply(result, quote, transcript);
+          reason = await apply(result, quote, transcript) ?? (quote || action === "stop" ? action : "ungrounded");
           if (auto && attempts > attemptsBefore) reviewed.add(signature);
         } catch {
           if (isActive()) onDecision("phone_menu.decision_failed");
+        } finally {
+          if (isActive() || voicemail) onDecision("phone_menu.decision_result", {
+            request, mode, source, action, reason, elapsedMs: Date.now() - now,
+          });
         }
       })().finally(() => { pending = undefined; });
       return null;

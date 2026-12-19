@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeGoal, parseGoalRequest, planCallGoals, validateGoalPlan } from "./goals.mjs";
 import { voicemailInstruction } from "./amd.mjs";
-import { KEYPAD_TEST_NUMBER, phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
+import { KEYPAD_TEST_NUMBER, automaticRouteId, inspectionPin, phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
 
 const require = createRequire(import.meta.url);
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -307,6 +307,7 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
         if (l.startsWith("Opens with:")) {
           if (listenOnly) return "Opens with:  silent listening for the approved test prompt";
           if (navigate) return "Opens with:  silent listening for recorded information; end on any live transfer.";
+          if (inspect && inspectionPin(job)) return "Opens with:  silent throughout. No speech or voicemail.";
           if (inspect) return "Opens with:  silent listening. If a person answers, disclose AI, say sorry to bother you, and hang up.";
           if (wrongNumber) return 'Opens with:  silent listening. If a person answers, say only "Sorry, wrong number" and hang up.';
           if (spoken) return `Opens with:  "${spoken.disclosureGreeting}" followed by this ask in ${spoken.name}: ${composed.vars.opening_ask}`;
@@ -329,6 +330,8 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
 }
 
 function keypadReadback(job, listenOnly) {
+  const pin = inspectionPin(job);
+  if (pin) return 'press only ' + pin.key + ' once after matching "' + pin.prompt + '" at the end of the menu, listen to the next announcement, then hang up silently';
   if (job.scenario_details?.phone_menu_mode === "navigate") return "follow the recorded options for the request, entering any approved sequence only when prompted";
   if (job.scenario_details?.phone_menu_mode === "inspect") return "choose at most one announced key based on the request, capture the next announcement, then hang up";
   if (job.scenario_details?.phone_menu_mode === "inquiry") return "follow applicable recorded options toward the call goal, then continue when a person answers";
@@ -361,6 +364,12 @@ export function validate(job, { lang = "en" } = {}) {
   }
   const route = phoneKeypadRoute(job);
   const mode = job.scenario_details?.phone_menu_mode;
+  const pin = inspectionPin(job);
+  if (pin && (mode !== "inspect" || typeof pin.key !== "string" || !/^[0-9]$/.test(pin.key) ||
+      typeof pin.prompt !== "string" || pin.prompt.length > 240 || /[\r\n]/.test(pin.prompt) ||
+      !automaticRouteId(pin.prompt, pin.prompt, pin.key))) {
+    errors.push("phone_menu_key and phone_menu_prompt require inspect mode and one matching, safe, announced digit and destination.");
+  }
   const menuExit = job.scenario_details?.phone_menu_exit;
   if (menuExit !== undefined && (menuExit !== "wrong_number" || !(mode === "inquiry" || route?.option) || plan.type === "booking")) {
     errors.push("/scenario_details/phone_menu_exit=wrong_number requires an outbound conversational menu test without a booking goal.");

@@ -50,7 +50,7 @@ import {
   DEFAULT_LIMITS,
 } from "./endrules.mjs";
 import { classifyAmd, outboundAudioWarning, voicemailInstruction, menuInstruction } from "./amd.mjs";
-import { KEYPAD_TEST_NUMBER, findPromptDigit, outboundMenuMode, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
+import { KEYPAD_TEST_NUMBER, findPromptDigit, inspectionPin, outboundMenuMode, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
 
 const HANGUP_DELAY_MS = Number(process.env.CALLWRIGHT_HANGUP_DELAY_MS || 2500);
@@ -141,7 +141,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const type = event?.type;
     const thisCall = active?.callSid === conversationId ? active : null;
     if (liveConference?.onModelEvent(thisCall?.liveRoom, event)) return;
-    const muteAgent = thisCall?.listenOnly || (thisCall?.menuInspection && !thisCall.menuInspection.speechAllowed);
+    const menu = thisCall?.menuObserver ?? thisCall?.menuInspection;
+    const muteAgent = thisCall?.listenOnly || menu?.speechAllowed === false;
     // Ignore generated speech on exact-prompt tests so it cannot interrupt the
     // recording or divide the incoming transcript.
     if (muteAgent && (type === "session.output_audio.delta" || type === "session.output_transcript.delta")) return;
@@ -202,9 +203,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         })).catch(() => {});
       }
     }
-    const inspection = thisCall?.menuObserver ?? thisCall?.menuInspection;
-    if (inspection && type === "session.input_transcript.delta" && event.delta?.trim()) {
-      inspection.transcript(now, this, session.metadata?.streamSid, event.delta);
+    if (menu && type === "session.input_transcript.delta" && event.delta?.trim()) {
+      menu.transcript(now, this, session.metadata?.streamSid, event.delta);
     }
     liveProvider = this;   // so out-of-band events (AMD) can talk to the model
     if (type === "session.input_transcript.delta" && active?.callSid === conversationId && active.phoneKeypadRoute) {
@@ -366,7 +366,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     { type: "object", properties: { reason: { type: "string", description: "Why the call is ending." } }, required: [] },
     async ({ reason } = {}) => {
       const sid = active?.callSid;
-      if (active?.menuInspection && !active.menuInspection.speechAllowed) return { ok: false, error: "Menu decision in progress." };
+      if ((active?.menuObserver ?? active?.menuInspection)?.speechAllowed === false) return { ok: false, error: "Menu decision in progress." };
       if (active?.liveRoom?.ownerJoinedAt) return { ok: false, error: "The human participants are connected." };
       note("tool.end_call", { reason: reason || "", callSid: sid || null });
       if (!sid) return { ok: false, error: "No active call." };
@@ -540,6 +540,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return;
     }
     if (active.connectedAt) active.menuObserver?.tick(now);
+    if (active.menuObserver?.speechAllowed === false) {
+      if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
+      return;
+    }
     if (active.menuInspection && active.connectedAt && !active.menuInspection.continueConversation) {
       if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
       if (active.menuInspection.inquiry && !probe.lastUserAt && now - active.connectedAt >= LIMITS.outboundSilentMs) return endActive("hangup.outbound_silent");
@@ -1239,11 +1243,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const listenOnly = dialTo === KEYPAD_TEST_NUMBER && Boolean(keypadRoute?.prompt);
       const mode = outboundMenuMode(job);
       const inspect = mode === "inspect";
+      const pin = inspectionPin(job);
       const navigate = mode === "navigate";
       const sequence = navigate ? job.scenario_details.phone_menu_sequence : undefined;
       const phoneNumber = navigate && job.scenario_details.phone_menu_sequence_type === "phone_number";
       const wrongNumber = job.scenario_details?.phone_menu_exit === "wrong_number";
-      const voiceConfig = navigate ? liveSessionConfig(config.models, MENU_NAVIGATE_INSTRUCTIONS, [])
+      const voiceConfig = navigate || pin ? liveSessionConfig(config.models, MENU_NAVIGATE_INSTRUCTIONS, [])
         : wrongNumber ? sessionConfig(MENU_WRONG_NUMBER_INSTRUCTIONS)
           : inspect ? sessionConfig(MENU_INSPECT_INSTRUCTIONS)
             : sessionConfig(mode === "inquiry" ? `${MENU_INQUIRY_INSTRUCTIONS}\n\n${brief.instructions}` : brief.instructions, { listenOnly });
@@ -1276,7 +1281,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         const call = active;
         const menu = createMenuInspection({
           call,
-          mode, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
+          mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
           objective: [job.request.summary, job.request.opening_ask, ...(job.constraints ?? [])].filter(Boolean).join("\n"),
           onVoicemail: (mode === "inquiry" || mode === "auto") && !wrongNumber ? (provider) => leaveOutboundVoicemail(call, provider) : undefined,
           decide: (input) => decideMenu(input, { apiKey: config.openaiKey, model: config.models.delegate }),

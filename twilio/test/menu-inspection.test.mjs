@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } from "../src/menu-inspection.mjs";
+import { menu, option, replayedMenu } from "./fixtures/fireline.mjs";
 
-function replay(t, { decide, mode = "inspect", sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
+function replay(t, { decide, mode = "inspect", pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
   const frames = [];
   const requests = [];
@@ -12,7 +13,7 @@ function replay(t, { decide, mode = "inspect", sequence, phoneNumber, wrongNumbe
   const provider = { getWebSocket: () => socket, modelSend: (_id, event) => speech.push(event.content) };
   let active = true;
   const menu = createMenuInspection({
-    call: { connectedAt: 1, callSid: "this-call" }, isActive: () => active, mode, phoneNumber, sequence, wrongNumber,
+    call: { connectedAt: 1, callSid: "this-call" }, isActive: () => active, mode, pin, phoneNumber, sequence, wrongNumber,
     decide(input) { requests.push(input); return decide(input); },
     onVoicemail: allowVoicemail ? () => speech.push("confirmed voicemail") : undefined,
     onTone() {}, onDecision: (evt, details) => events.push({ evt, ...details }),
@@ -29,6 +30,86 @@ function replay(t, { decide, mode = "inspect", sequence, phoneNumber, wrongNumbe
     },
   };
 }
+
+test("Fireline inspection sends only the approved 2, stays silent and waits for a different menu", async (t) => {
+  const r = replay(t, { pin: { key: "2", prompt: option } });
+  r.hear(replayedMenu);
+  await r.tick(2000);
+  assert.deepEqual(r.frames, ["2"]);
+  assert.equal(r.requests.length, 0);
+  r.menu.markRecordingReady();
+  r.hear(menu, 2200);
+  assert.equal(await r.tick(4200), null);
+  r.hear("For billing, press three. For sales, press four.", 4500);
+  assert.equal(await r.tick(6500), "hangup.menu_inspection_complete");
+  assert.deepEqual(r.frames, ["2"]);
+  assert.equal(r.menu.speechAllowed, false);
+  assert.deepEqual(r.speech, []);
+});
+
+test("pinned inspection fails closed on changed routes, emergency, voicemail or human speech", async (t) => {
+  const r = replay(t, { pin: { key: "2", prompt: option } });
+  let now = 1;
+  for (const text of [menu.replace("press two", "press three"), "For emergency dispatch press two.", "For emergency dispatch and " + option,
+    "Hello, how can I help?", "Please leave a message after the tone."]) {
+    r.hear(text, now);
+    await r.tick(now += 2000);
+    assert.equal(r.menu.speechAllowed, false);
+  }
+  assert.deepEqual(r.frames, []);
+  assert.deepEqual(r.requests, []);
+});
+
+test("a conflicting key assignment before a pause blocks the later pin", async (t) => {
+  const r = replay(t, { pin: { key: "2", prompt: option } });
+  r.hear("For emergency dispatch press two.");
+  await r.tick(2000);
+  r.hear(option, 2100);
+  await r.tick(4200);
+  assert.deepEqual(r.frames, []);
+});
+
+test("auto records bounded decision reasons without transcript, digits or model errors", async (t) => {
+  const r = replay(t, { mode: "auto", decide: () => {
+    if (r.requests.length === 1) return { action: "wait" };
+    if (r.requests.length === 2) return { action: "press", quote: "Press one", keys: "1" };
+    throw Error("private detail");
+  } });
+  for (const now of [1, 2100, 4200]) {
+    r.hear(menu, now);
+    await r.tick(now + 1900);
+  }
+  const results = r.events.filter(e => e.evt === "phone_menu.decision_result");
+  assert.deepEqual(results.map(e => e.reason), ["wait", "ungrounded", "classifier_error"]);
+  assert.deepEqual(results.map(e => e.request), [1, 2, 3]);
+  assert.ok(results.every(e => Number.isFinite(e.elapsedMs)));
+  assert.doesNotMatch(JSON.stringify(results), /Encore|Press one|private detail|"keys"/);
+});
+
+test("auto resumes for a fragmented transfer greeting and does not latch onto an old menu", async (t) => {
+  const r = replay(t, { mode: "auto", decide: () => ({action: "wait"}) });
+  r.hear(menu);
+  assert.equal(r.menu.speechAllowed, false);
+  await r.tick(2100);
+  r.hear("Service desk, how can", 2300);
+  r.hear(" I help you?", 2500);
+  assert.equal(r.menu.speechAllowed, true);
+  r.hear(menu, 2700);
+  assert.equal(r.menu.speechAllowed, false);
+  await r.tick(20000);
+  assert.equal(r.menu.speechAllowed, true);
+});
+
+test("a repeated announcement or voicemail greeting does not prove a second keypad menu", async (t) => {
+  const r = replay(t, { pin: { key: "2", prompt: option } });
+  r.hear(menu);
+  await r.tick(2000);
+  r.hear(replayedMenu, 2200);
+  assert.equal(await r.tick(4200), null);
+  r.hear("Please leave a message after the tone.", 4500);
+  assert.equal(await r.tick(6500), "hangup.menu_inspection_stopped");
+  assert.deepEqual(r.frames, ["2"]);
+});
 
 test("auto ignores ordinary greetings, numbers, hold and incomplete prompts without model requests", async (t) => {
   const r = replay(t, { mode: "auto", decide: () => ({ action: "stop" }) });
