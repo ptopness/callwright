@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } from "../src/menu-inspection.mjs";
 import { menu, option, replayedMenu } from "./fixtures/fireline.mjs";
-import { objective, tucson } from "./fixtures/tucson.mjs";
+import { forecast, objective, returningMenu, tucson } from "./fixtures/tucson.mjs";
 
 function replay(t, { objective, decide, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
@@ -623,6 +623,48 @@ test("early checks are bounded and leave the quiet check available", async t => 
   await r.tick(7000);
   assert.equal(r.requests.length, 3);
 });
+
+for (const change of ["audio", "returning menu"]) {
+  for (const action of ["found", "press"]) test("Tucson delayed " + action + " with " + change, async t => {
+    let resolve;
+    const r = replay(t, { objective, mode: "navigate", decide: () => new Promise(done => { resolve = done; }) });
+    const answer = "Rest of today, sunny. Highs sixty-nine to seventy-five.";
+    r.hear(action === "found" ? forecast : tucson);
+    await r.tick(2000);
+    r.menu.audio(3000);
+    if (change === "returning menu") r.hear(returningMenu, 6500);
+    t.mock.timers.setTime(6627);
+    resolve(action === "found" ? { action, quote: answer } : desert);
+    await new Promise(setImmediate);
+    const result = r.events.find(e => e.evt === "phone_menu.decision_result");
+    assert.equal(result.elapsedMs, 4627);
+    assert.equal(result.reason, action === "found" ? "found" : "stale");
+    assert.deepEqual(r.frames, []);
+    assert.deepEqual(r.events.filter(e => e.evt === "phone_menu.answer").map(e => e.answer),
+      action === "found" ? [answer] : []);
+    if (action === "found") {
+      assert.equal(await r.tick(6700), "hangup.menu_navigation_complete");
+      assert.equal(r.requests.length, 1);
+    }
+  });
+}
+
+for (const invalid of ["later text", "disconnect", "early", "overlong"]) {
+  test("navigation rejects answer from " + invalid, async t => {
+    let resolve;
+    const r = replay(t, { mode: "navigate", decide: () => new Promise(done => { resolve = done; }) });
+    r.hear(forecast);
+    await r.tick(invalid === "early" ? 501 : 2000);
+    if (invalid === "disconnect") r.deactivate();
+    if (invalid === "later text") r.hear(returningMenu, 2300);
+    const quote = invalid === "later text" ? returningMenu.slice(1, 60)
+      : invalid === "overlong" ? forecast.slice(0, 241) : "Rest of today, sunny.";
+    resolve({ action: "found", quote });
+    await new Promise(setImmediate);
+    assert.equal(r.events.some(e => e.evt === "phone_menu.answer"), false);
+    assert.deepEqual(r.frames, []);
+  });
+}
 
 test("navigation checks the current quote, blocks repeats and allows a different submenu decision", async (t) => {
   const r = replay(t, { mode: "navigate", decide: ({ transcript }) => {

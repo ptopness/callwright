@@ -7,7 +7,7 @@ const MENU_DECISION = [
   "Choose human only if a live person appears to be addressing the call. A fresh standalone greeting after a transfer can be a live greeting. Stop instead if the mode is navigate.",
   "In inquiry mode, use the approved destination if supplied. Otherwise infer the relevant department or action from the call objective. Select a clearly relevant path or wait. In inspect mode, select at most one route. In navigate mode, stay on the automated route. Do not select operator, repeat, generic assistance, emergency or on-call options.",
   "Use only one announced DTMF character for a menu choice. Enter a multi-digit value only if the current recording explicitly asks for the authorized kind of value and only use the exact approved sequence. A trailing # must be explicitly requested. If asked to confirm a readback, do so only if it exactly matches the authorized value.",
-  "In navigate mode return found when the recording gives the requested answer. Quote the answer itself and preserve its wording. Never infer an answer.",
+  "In navigate mode return found when the recording gives the requested answer. Quote a verbatim excerpt of at most 240 characters containing the answer itself. For a long recording, select the most relevant part. Never infer an answer.",
   "For press, quote the exact consecutive words binding the key to the chosen option, or requesting the approved value. For human, quote the actual greeting. For voicemail, quote the recording inviting a message. Copy directly from the current transcript, including its spelling and punctuation. For wait or stop, use empty strings for keys and quote.",
 ].join(" ");
 
