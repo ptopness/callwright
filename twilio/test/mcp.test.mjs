@@ -224,6 +224,33 @@ test("place_call accepts structured inquiry goals without a preferred date or ti
   assert.deepEqual(provider.placed[0].job.request, request);
 });
 
+test("completed calls report missing agent speech separately from the outcome", async () => {
+  const { client, provider } = await connect();
+  const record = { callSid: "CAquiet", direction: "outbound", finalStatus: "completed", answeredBy: "human",
+    latency: { replies: 0, audioDeltas: 12, speechDeltas: 0 }, transcript: [], analysis: { outcome: { status: "failed" } } };
+  provider.getOutcome = () => ({ ready: true, record });
+  const check = async () => parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: record.callSid } }));
+  const result = await check();
+  assert.equal(result.audio_warning, "no_agent_speech");
+  assert.equal(result.outcome.status, "failed");
+  record.latency.audioDeltas = 0;
+  assert.equal((await check()).audio_warning, "no_agent_audio");
+  record.answeredBy = null;
+  assert.equal((await check()).audio_warning, undefined);
+  record.talkOverAudio = { callerSegments: 1 };
+  assert.equal((await check()).audio_warning, "no_agent_audio");
+  for (const legacy of [{ analysis: { outcome: { source: "menu_inspection" } } },
+    { events: [{ evt: "hangup.menu_navigation_complete" }] }, { events: [{ evt: "hangup.keypad_test_complete" }] }]) {
+    provider.getOutcome = () => ({ ready: true, record: { ...record, ...legacy } });
+    assert.equal((await check()).audio_warning, undefined);
+  }
+  for (const patch of [{ direction: "inbound" }, { answeredBy: "machine_end_beep" }, { listenOnly: true },
+    { finalStatus: "no-answer" }, { latency: {} }, { latency: { speechDeltas: 1, replies: 0 } }]) {
+    provider.getOutcome = () => ({ ready: true, record: { ...record, ...patch } });
+    assert.equal((await check()).audio_warning, undefined);
+  }
+});
+
 test("get_call_outcome returns the business outcome and typed per-goal answers", async () => {
   const { client, provider } = await connect();
   const goals = [
@@ -318,6 +345,7 @@ test("callbacks: matched by number within the window and shown on the original c
   const { findRecentOutboundTo, sameNumber } = await import("../src/store.mjs");
   writeFileSync(path.join(dir, "2026-11-29T20-00-00-000Z_CAout1.json"), JSON.stringify({
     callSid: "CAout1", direction: "outbound", from: tollFree, to: "+15550004444", startedAt: "2026-11-29T20:00:00Z", finalStatus: "completed",
+    answeredBy: "human", latency: { audioDeltas: 0, speechDeltas: 0 },
     job: { business_name: "Harbor Hotel", objective: "Ask about a room" }, analysis: { custom_analysis_data: { unmet_items: "Rate not given" } },
   }));
   writeFileSync(path.join(dir, "2026-11-29T20-30-00-000Z_CAcb1.json"), JSON.stringify({
@@ -343,6 +371,7 @@ test("callbacks: matched by number within the window and shown on the original c
   assert.equal(out.callbacks[0].answers[0].answer, "$189");
   const recent = parse(await client.callTool({ name: "list_recent_calls", arguments: {} }));
   assert.equal(recent.find((call) => call.call_id === "CAout1").from, tollFree);
+  assert.equal(recent.find((call) => call.call_id === "CAout1").audio_warning, "no_agent_audio");
   const inbox = parse(await client.callTool({ name: "list_inbound_messages", arguments: {} }));
   assert.equal(inbox.messages.find((m) => m.call_id === "CAcb1").callback_for_call_id, "CAout1");
 });

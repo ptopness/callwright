@@ -11,7 +11,53 @@ export function phoneKeypadRoute(job) {
 export function outboundMenuMode(job) {
   const mode = job.scenario_details?.phone_menu_mode;
   if (mode === "off" || phoneKeypadRoute(job)?.prompt) return null;
-  return mode ?? "inquiry";
+  return mode ?? (job.scenario_details?.phone_menu_option ? "inquiry" : "auto");
+}
+
+// A cheap local filter, never a routing decision. Only ask the menu model
+// about explicit keypad instructions, not names, greetings or numbers alone.
+const DIGIT_WORDS = [
+  "zero one two three four five six seven eight nine",
+  "cero uno dos tres cuatro cinco seis siete ocho nueve",
+  "null eins zwei drei vier fünf sechs sieben acht neun",
+].map(line => line.split(" "));
+const KEY_CUE = /\b(?:press|dial|push|pulse|presione|marque|oprima|drücken sie|wählen sie)\s+(?:(?:the|el|die)\s+)?(?:(?:number|key|número|taste)\s+)?([\p{L}\d]+)(?![\p{L}\d])/giu;
+
+export function announcedKeys(text) {
+  const keys = [];
+  for (const [, token] of text.matchAll(KEY_CUE)) {
+    if (/^\d$/.test(token)) keys.push(token);
+    else {
+      const digit = DIGIT_WORDS.map(words => words.indexOf(token.toLowerCase())).find(i => i >= 0);
+      if (digit !== undefined) keys.push(String(digit));
+    }
+  }
+  return keys;
+}
+
+const UNSAFE_ROUTE = /\b(?:emergenc(?:y|ies)|911|dispatch|on[- ]call|pay|payments?|purchase|authorize|confirm|consent|accept|agree|pin|password|passcode|verification code|account number|emergencias?|pago|pagar|notruf|zahlung)\b/i;
+const MULTIPLE_KEYS = /\b(?:or|and|then|o|luego|oder|dann)\s+(?:\d|zero|one|two|three|four|five|six|seven|eight|nine|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)\b|\d\s*[\d#*]/i;
+
+// Require a destination as well as a key. Check the surrounding announcement
+// too: a selected substring can omit a condition or truncate a longer number.
+export function automaticRouteId(transcript, quote, key) {
+  const keys = announcedKeys(quote);
+  if (keys.length !== 1 || keys[0] !== key) return null;
+  const start = transcript.indexOf(quote);
+  if (start < 0 || start !== transcript.lastIndexOf(quote)) return null;
+  let before = transcript.slice(0, start).split(/[.!?;\n]/).at(-1);
+  let after = /[.!?;]\s*$/.test(quote) ? "" : transcript.slice(start + quote.length).split(/[.!?;\n]/)[0];
+  if (/[\p{L}\d]$/u.test(before) || /^[\p{L}\d*#]/u.test(after)) return null;
+  // A comma may separate the option from its key, or two different
+  // options. Trim only neighbors with their own explicit keypad cue.
+  if (/,\s*$/.test(before) && announcedKeys(before).length) before = "";
+  if (/^\s*,/.test(after) && announcedKeys(after).length) after = "";
+  const context = before + quote + after;
+  if (UNSAFE_ROUTE.test(context) || MULTIPLE_KEYS.test(context) || /\b(?:not|never|don['’]t|no pulse|no presione|nicht)\b/i.test(context)) return null;
+  const route = quote.toLowerCase().replace(KEY_CUE, " ")
+    .replace(/\b(?:please|for|to|the|press|para|el|la|für|bitte)\b/gu, " ")
+    .replace(/[^\p{L}\d]+/gu, " ").trim();
+  return /\p{L}/u.test(route) ? key + ":" + route : null;
 }
 
 export function validPhoneMenuOption(value) {

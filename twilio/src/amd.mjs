@@ -14,6 +14,20 @@ export function classifyAmd(answeredBy) {
   return "unknown";   // unknown, fax, missing: nothing to do
 }
 
+// Counts are taken after menu muting, before Twilio playback. Caller audio is
+// evidence of activity when AMD is missing, not proof of a human answer.
+export function outboundAudioWarning(record, analysis = record.analysis) {
+  if (record.direction !== "outbound" || record.finalStatus !== "completed" || record.listenOnly ||
+      record.latency?.speechDeltas !== 0) return undefined;
+  // Older records predate the listenOnly flag.
+  if (analysis?.outcome?.source === "menu_inspection" ||
+      record.events?.some(({ evt }) => evt?.startsWith("hangup.keypad_test_"))) return undefined;
+  const answer = classifyAmd(record.answeredBy);
+  const human = answer === "human" || record.events?.some(({ evt }) => evt === "phone_menu.human_answered");
+  if (!human && !(answer === "unknown" && record.talkOverAudio?.callerSegments > 0)) return undefined;
+  return record.latency.audioDeltas === 0 ? "no_agent_audio" : "no_agent_speech";
+}
+
 const NO_SOUND_LABELS = "Speak only words: never say sound labels such as \"[beep]\" or \"[click]\".";
 const ADDRESS_RECIPIENT = "Speak directly to the recipient. Use \"you\" and \"your\" for the recipient or their business. " +
   "Rephrase any third-person references to the recipient. Keep references to other people as written.";

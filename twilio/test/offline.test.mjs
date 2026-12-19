@@ -6,7 +6,7 @@ import { buildBrief, fillTemplate, applyDisclosure, applyOpening, platformNoteVa
 import { hasDisclosed } from "../src/disclosure.mjs";
 import { assertDialAllowed, checkDial } from "../src/guard.mjs";
 import { transcriptToText } from "../src/analyze.mjs";
-import { KEYPAD_TEST_NUMBER } from "../src/phone-menu.mjs";
+import { KEYPAD_TEST_NUMBER, outboundMenuMode } from "../src/phone-menu.mjs";
 import {
   callerIdInstruction, inboundInstructions, inboundGreetingInstruction, inboundScreenFirstInstruction,
   callbackContextInstruction, callbackGreetingInstruction,
@@ -102,11 +102,31 @@ test("a deployment can default named English conversational calls to on-request 
   assert.match(readback(menu).join("\n"), /silent listening/);
 });
 
-test("ordinary dry runs preview automatic navigation and its per-call opt out", () => {
-  assert.match(readback(job).join("\n"), /Phone menus: follow applicable recorded choices toward the call goal/);
+test("automatic routing is previewed by default and respects explicit overrides", () => {
+  for (const input of [job, { ...job, scenario_details: { phone_menu_mode: "auto" } }]) {
+    assert.equal(outboundMenuMode(input), "auto");
+    assert.equal(validate(input).ok, true);
+    assert.match(readback(input).join("\n"), /Phone menus: automatic routing.*call goal/);
+  }
+  for (const mode of ["inquiry", "inspect", "navigate"]) {
+    const menu = { ...job, scenario_details: { phone_menu_mode: mode } };
+    assert.equal(outboundMenuMode(menu), mode);
+    assert.doesNotMatch(readback(menu).join("\n"), /automatic menu navigation is off/);
+  }
+  assert.equal(outboundMenuMode({ scenario_details: { phone_menu_option: "Parts" } }), "inquiry");
   const optedOut = { ...job, scenario_details: { phone_menu_mode: "off" } };
+  assert.equal(outboundMenuMode(optedOut), null);
   assert.equal(validate(optedOut).ok, true);
   assert.match(readback(optedOut).join("\n"), /Phone menus: automatic menu navigation is off/);
+});
+
+test("a follow-up request belongs in the summary, not after the opening question", () => {
+  const request = { ...job.request, opening_ask: "Can you hear me clearly? Please say two digits." };
+  assert.equal(validate({ ...job, request }).ok, false);
+  const single = { ...job, request: { ...request, opening_ask: "Can you hear me clearly?", summary: "Ask for two digits after checking audio." } };
+  assert.equal(validate(single).ok, true);
+  assert.match(buildBrief(single).instructions, /wait for their answer before making another request/i);
+  assert.match(buildBrief(single).instructions, /Ask for two digits/);
 });
 
 test("the one-call apology opts out of the normal conversational opening", () => {
