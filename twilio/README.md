@@ -27,18 +27,19 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
 ## Limits (read these)
 
 - **Outbound phone menus.** By default (`auto`), the voice agent can respond immediately.
-  A background listener checks incoming speech for keypad instructions such as “For service,
-  press two.” Ordinary greetings require no menu model request. After 1.7 seconds of quiet,
-  a candidate announcement or voicemail invitation can trigger a separate model request,
-  up to eight per call. A fresh announcement may retry an interrupted or failed decision.
-  Callwright checks the quoted option against the current announcement and can send one
-  digit for a route that matches the call goal. New speech invalidates pending decisions.
-  Two distinct keypad choices in one announcement pause outgoing speech. A live greeting,
-  confirmed voicemail, or 15 seconds without renewed menu evidence releases that pause.
+  GPT-Live listens while speaking. A separate model interprets incoming transcripts
+  in their original language during the call. It can preview longer announcements
+  to pause outgoing audio. After 1.7 seconds of quiet it can select a route or
+  confirm a human and stop observing. A human greeting can incur a model request.
+  Each call allows up to eight automatic requests, including previews and checks.
+  A menu pause ends on a confirmed person, authorized voicemail, or a 15-second timeout.
+  Callwright requires a verbatim option and one digit for the stated goal.
+  Existing keypad checks can veto unsafe routes. When they cannot parse a mapping,
+  a separate model pass must agree on the exact option and digit. New speech
+  invalidates pending actions. Transcription and interpretation can still err.
+  Automatic routing does not enter account numbers or PINs.
   `get_call_outcome` includes `menu_decisions` with request number, mode, source, action,
   reason and elapsed time. These summaries omit the prompt, digits and raw errors.
-  The local filter recognizes common English, Spanish and German keypad phrases. It can miss
-  other languages or phrasing. Automatic routing does not enter account numbers or PINs.
   Set `scenario_details.phone_menu_mode: off` to disable it.
   For menu-first listening, set `scenario_details.phone_menu_mode: inquiry` or supply
   `scenario_details.phone_menu_option: parts` for an approved destination. In auto and inquiry modes,
@@ -47,7 +48,9 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   For a silent one-key inspection, set `phone_menu_mode: inspect` with both
   `phone_menu_key: "2"` and `phone_menu_prompt: "For office hours, press two"`
   in `scenario_details`. Supply the full approved final option. Callwright checks it locally,
-  sends at most that digit once, listens for the next announcement and ends silently.
+  sends at most that digit once, classifies the next announcement live and ends silently.
+  When a confirmed keypress leads to an invitation to record a message, the inspection
+  reports completed navigation with `destination: voicemail`. It leaves no message.
   The digit alone does not authorize a press. Inspect the transcript to verify the next menu.
   For a controlled keypad test, approve an exact `scenario_details.phone_keypad_prompt` beginning
   with `press any key` and set `scenario_details.phone_keypad_digit` to one key. Use either the
