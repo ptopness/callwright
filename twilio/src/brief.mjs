@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeGoal, parseGoalRequest, planCallGoals, validateGoalPlan } from "./goals.mjs";
 import { voicemailInstruction } from "./amd.mjs";
-import { KEYPAD_TEST_NUMBER, outboundMenuMode, phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
+import { KEYPAD_TEST_NUMBER, phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
 
 const require = createRequire(import.meta.url);
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -120,6 +120,10 @@ export function applyDisclosure(text, mode = process.env.CALLWRIGHT_DISCLOSURE |
 // sees our tool as end_call. Add a short platform note rather than editing the
 // shared prompt.
 const PLATFORM_NOTE = `
+## One request per turn
+Ask one question or make one request, then stop. Wait for their answer before making another request.
+If they interrupt, listen and use their answer. Ask only for what is still missing.
+
 ## Before you say goodbye: is the objective fully answered?
 Your objective is: {{objective}}{{must_confirm_line}}
 Before wrapping up, check that EVERY applicable part of it{{must_confirm_also}} is answered. A partial answer is not done: for
@@ -334,9 +338,9 @@ function keypadReadback(job, listenOnly) {
     const wait = listenOnly ? "waiting four seconds after the rest of the announcement" : "waiting four seconds";
     return `press ${route.digit} once after hearing "${route.prompt}" and ${wait}`;
   }
-  return outboundMenuMode(job) === "inquiry"
-    ? "follow applicable recorded choices toward the call goal, then continue when a person answers"
-    : "automatic menu navigation is off";
+  return job.scenario_details?.phone_menu_mode === "off"
+    ? "automatic menu navigation is off"
+    : "automatic routing for announced options that match the call goal (one digit per menu)";
 }
 
 export function validate(job, { lang = "en" } = {}) {
@@ -352,14 +356,17 @@ export function validate(job, { lang = "en" } = {}) {
   if (!validation.ok) return validation;
   const plan = withRepoCwd(() => callGoalPlan({ ...job, request: { ...request, ...parsed.data } }, lang));
   const errors = validateGoalPlan(plan, request);
+  if (/[?？؟]\s*[\p{L}\p{N}]/u.test(request.opening_ask)) {
+    errors.push("/request/opening_ask must end with the first question. Put follow-up requests in request.summary or request.success_when.");
+  }
   const route = phoneKeypadRoute(job);
   const mode = job.scenario_details?.phone_menu_mode;
   const menuExit = job.scenario_details?.phone_menu_exit;
   if (menuExit !== undefined && (menuExit !== "wrong_number" || !(mode === "inquiry" || route?.option) || plan.type === "booking")) {
     errors.push("/scenario_details/phone_menu_exit=wrong_number requires an outbound conversational menu test without a booking goal.");
   }
-  if (mode !== undefined && (!["inspect", "navigate", "inquiry", "off"].includes(mode) || route)) {
-    errors.push("/scenario_details/phone_menu_mode must be inspect, navigate, inquiry, or off and cannot be combined with phone_menu_option or an exact keypad prompt.");
+  if (mode !== undefined && (!["auto", "inspect", "navigate", "inquiry", "off"].includes(mode) || route)) {
+    errors.push("/scenario_details/phone_menu_mode must be auto, inspect, navigate, inquiry, or off and cannot be combined with phone_menu_option or an exact keypad prompt.");
   }
   const sequence = job.scenario_details?.phone_menu_sequence;
   const type = job.scenario_details?.phone_menu_sequence_type;

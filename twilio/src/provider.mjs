@@ -49,7 +49,7 @@ import {
   endReason, outboundHelloDue, OUTBOUND_HELLO, inboundSilenceStep, INBOUND_CHECK_IN, INBOUND_SILENT_GOODBYE,
   DEFAULT_LIMITS,
 } from "./endrules.mjs";
-import { classifyAmd, voicemailInstruction, menuInstruction } from "./amd.mjs";
+import { classifyAmd, outboundAudioWarning, voicemailInstruction, menuInstruction } from "./amd.mjs";
 import { KEYPAD_TEST_NUMBER, findPromptDigit, outboundMenuMode, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
 
@@ -202,7 +202,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         })).catch(() => {});
       }
     }
-    const inspection = active?.callSid === conversationId ? active.menuInspection : null;
+    const inspection = thisCall?.menuObserver ?? thisCall?.menuInspection;
     if (inspection && type === "session.input_transcript.delta" && event.delta?.trim()) {
       inspection.transcript(now, this, session.metadata?.streamSid, event.delta);
     }
@@ -325,7 +325,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const t = Date.now();
       call.audioTalk.callerChunk(msg.media?.payload, t);
       if (call.direction === "inbound" && isSpeech(msg.media?.payload, CALLER_SPEECH_RMS)) call.lastCallerAudioAt = t;
-      if (call.menuInspection && isSpeech(msg.media?.payload)) call.menuInspection.audio(t);
+      const menu = call.menuObserver ?? call.menuInspection;
+      if (menu && isSpeech(msg.media?.payload)) menu.audio(t);
       if (call.callerRecorder) call.callerRecorder.add(msg.media?.payload, t);
     };
     ws.on("message", onMessage);
@@ -538,6 +539,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (active.connectedAt && now - active.connectedAt >= KEYPAD_TEST_MAX_MS) return endActive("hangup.keypad_test_timeout");
       return;
     }
+    if (active.connectedAt) active.menuObserver?.tick(now);
     if (active.menuInspection && active.connectedAt && !active.menuInspection.continueConversation) {
       if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
       if (active.menuInspection.inquiry && !probe.lastUserAt && now - active.connectedAt >= LIMITS.outboundSilentMs) return endActive("hangup.outbound_silent");
@@ -763,6 +765,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       models: config.models,
       events: call.events,
       latency: summarizeLatency(),
+      listenOnly: call.listenOnly || (call.menuInspection && !call.menuInspection.inquiry) || undefined,
       hangupAtEnd: (() => {
         const s = hangup.state();
         return { armed: s.goodbyeAt !== null, fired: s.fired, quietForMsAtEnd: s.lastActivity ? Date.now() - s.lastActivity : null, silenceNeededMs: HANGUP_SILENCE_MS };
@@ -776,6 +779,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       relatedCallId: call.callback?.callId || null,   // inbound callback -> the outbound call it answers
       notify: call.notify || null,   // opt-in "text me when done"; sent after this returns
     };
+    const warning = outboundAudioWarning(record);
+    if (warning) log(`[callwright] audio_warning=${warning} callSid=${record.callSid}`);
     try { record.agentAudio = saveAgentAudio(RESULTS_DIR, call.callSid, call.recorder) || undefined; }
     catch (err) { log(`[callwright] agent audio not saved: ${err.message}`); }
     try { record.bothSidesAudio = saveBothSides(RESULTS_DIR, call.callSid, call.recorder, call.callerRecorder) || undefined; }
@@ -1268,19 +1273,22 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       };
       if (mode) {
         const call = active;
-        call.menuInspection = createMenuInspection({
+        const menu = createMenuInspection({
           call,
           mode, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
           objective: [job.request.summary, job.request.opening_ask, ...(job.constraints ?? [])].filter(Boolean).join("\n"),
           onVoicemail: mode === "inquiry" && !wrongNumber ? (provider) => leaveOutboundVoicemail(call, provider) : undefined,
           decide: (input) => decideMenu(input, { apiKey: config.openaiKey, model: config.models.delegate }),
-          isActive: () => call === active && !call.ended && !call.ending && !call.finished,
+          isActive: () => call === active && !call.ended && !call.ending && !call.finished && !call.voicemailAt,
           onDecision: (event, details) => note(event, { callSid, ...details }),
           onTone: (socket, streamSid, key) => {
             note("phone_menu.tone_queued", { callSid, key: navigate ? undefined : key });
             trackKeypadPlayback(socket, streamSid, call);
           },
         });
+        // Only explicit menu modes own the speech gate and call lifecycle.
+        if (mode === "auto") call.menuObserver = menu;
+        else call.menuInspection = menu;
       }
       pendingBySid.set(callSid, active);
       note("outbound.placed", { callSid, placedBy: placedBy || undefined });

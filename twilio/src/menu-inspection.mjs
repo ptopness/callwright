@@ -1,4 +1,5 @@
 import { sendKeypadFrame } from "./keypad-action.mjs";
+import { announcedKeys, automaticRouteId } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -14,6 +15,7 @@ const MAX_NAVIGATION_ACTIONS = 8;
 
 export function createMenuInspection({ call, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect", wrongNumber = false, onVoicemail }) {
   const inquiry = mode === "inquiry";
+  const auto = mode === "auto";
   const navigate = mode === "navigate";
   const endReason = (suffix) => `hangup.${inquiry ? "phone_menu_inquiry" : "menu_inspection"}_${suffix}`;
   let latestAudio = 0;
@@ -27,6 +29,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
   let ended;
   let spoken = "";
   const usedPrompts = new Set();
+  const reviewed = new Set();
   let humanAt = 0;
   let voicemail = false;
   let recordingReady = false;
@@ -39,7 +42,10 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
     onVoicemail(transport.provider);
   }
 
-  async function apply(result, quote) {
+  async function apply(result, quote, transcript) {
+    // Automatic routing observes a normal conversation. It cannot take over
+    // greetings, voicemail, speech or hang-up decisions.
+    if (auto && result?.action !== "press") return;
     switch (result?.action) {
       case "press": {
         const keys = result.keys;
@@ -47,14 +53,15 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         if (navigate && keys.length === 1 && "0*#".includes(keys)) return;
         if (keys.length > 1 && (!navigate || keys !== sequence || enteredSequence)) return;
         // The recording must advance before we send again, even if the menu repeats the same prompt.
-        if (usedPrompts.has(quote)) return;
+        const routeId = auto ? automaticRouteId(transcript, quote, keys) : quote;
+        if (!routeId || usedPrompts.has(routeId)) return;
         if (attempts >= (mode === "inspect" ? 1 : MAX_NAVIGATION_ACTIONS)) return;
         const { provider, streamSid } = transport;
         const socket = provider.getWebSocket(call.callSid);
         if (!streamSid || !socket || socket.readyState !== socket.OPEN) return;
         attempts++;
         if (keys.length > 1) enteredSequence = true;
-        usedPrompts.add(quote);
+        usedPrompts.add(routeId);
         spoken = "";
         recordingReady = false;
         voicemailGreeting = false;
@@ -98,7 +105,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
   return {
     inquiry,
     get continueConversation() { return voicemail || (inquiry && !wrongNumber && humanAt !== 0); },
-    get speechAllowed() { return voicemail || humanAt !== 0; },
+    get speechAllowed() { return auto || voicemail || humanAt !== 0; },
     markRecordingReady() {
       recordingReady = true;
       speakToVoicemail();
@@ -130,13 +137,22 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         }
         return null;
       }
-      if (now - call.connectedAt >= (mode === "inspect" ? INSPECT_TIMEOUT_MS : NAVIGATION_TIMEOUT_MS)) return endReason("timeout");
+      if (!auto && now - call.connectedAt >= (mode === "inspect" ? INSPECT_TIMEOUT_MS : NAVIGATION_TIMEOUT_MS)) return endReason("timeout");
       if (!isActive() || !spoken.trim() || now - Math.max(latestAudio, latestText) < QUIET_MS) return null;
       if (mode === "inspect" && attempts) return endReason("complete");
       if (pending || considered === transcriptVersion) return null;
       considered = transcriptVersion;
       const requestedRevision = revision;
       const transcript = spoken;
+      if (auto) {
+        // Consume this utterance now. A later greeting must never resurrect
+        // an option invalidated by speech while the decision was in flight.
+        spoken = "";
+        if (!announcedKeys(transcript).length || reviewed.size >= MAX_NAVIGATION_ACTIONS) return null;
+        const signature = transcript.toLowerCase().replace(/[^\p{L}\d]+/gu, " ").trim();
+        if (reviewed.has(signature)) return null;
+        reviewed.add(signature);
+      }
       onDecision("phone_menu.decision_requested");
       pending = (async () => {
         try {
@@ -144,7 +160,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           if (requestedRevision !== revision || !isActive() || ended || humanAt || voicemail) return;
           const candidate = typeof result?.quote === "string" ? result.quote.trim() : "";
           const quote = candidate && candidate.length <= 240 && transcript.includes(candidate) ? candidate : "";
-          await apply(result, quote);
+          await apply(result, quote, transcript);
         } catch {
           if (isActive()) onDecision("phone_menu.decision_failed");
         }

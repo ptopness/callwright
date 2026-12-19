@@ -30,6 +30,113 @@ function replay(t, { decide, mode = "inspect", sequence, phoneNumber, wrongNumbe
   };
 }
 
+test("auto ignores ordinary greetings, numbers, hold and incomplete prompts without model requests", async (t) => {
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "stop" }) });
+  let now = 1;
+  for (const line of ["Hello?", "Thank you for calling Green Valley Home Services. How can I help?",
+    "I have two appointments at 3.", "Please hold.", "Leave a message after the tone.", "For service, press…"]) {
+    r.hear(line, now);
+    assert.equal(await r.tick(now += 2000), null);
+  }
+  assert.equal(await r.tick(220000), null);
+  assert.equal(r.requests.length, 0);
+  assert.equal(r.menu.speechAllowed, true);
+});
+
+test("auto routes each fresh submenu once, including fragmented Spanish prompts", async (t) => {
+  const r = replay(t, { mode: "auto", decide: ({ transcript }) => ({
+    action: "press", keys: transcript.includes("dos") ? "2" : "3", quote: transcript.trim(),
+  }) });
+  r.hear("Para consultar el horario, pulse");
+  r.hear(" dos.", 400);
+  r.menu.audio(800);
+  await r.tick(2100);
+  assert.equal(r.requests.length, 0);
+  await r.tick(2600);
+  r.hear("Para consultar el horario, pulse dos.", 3000);
+  await r.tick(5000);
+  r.hear("Press 3 for Sunday hours.", 5100);
+  await r.tick(7100);
+  assert.deepEqual(r.frames, ["2", "3"]);
+  assert.equal(r.requests.length, 2);
+  assert.equal(r.requests[1].afterKeypress, true);
+});
+
+test("auto cancels stale decisions on barge-in and never reuses the old prompt", async (t) => {
+  let resolve;
+  const quote = "For parts, press 3.";
+  const r = replay(t, { mode: "auto", decide: () => new Promise(done => { resolve = done; }) });
+  r.hear(quote);
+  await r.tick(2000);
+  r.menu.audio(2100);
+  resolve({ action: "press", quote, keys: "3" });
+  await r.tick(2200);
+  r.hear("Hello, this is the parts desk.", 2300);
+  await r.tick(4200);
+  assert.equal(r.requests.length, 1);
+  assert.deepEqual(r.frames, []);
+  assert.deepEqual(r.speech, []);
+});
+
+test("auto refuses unsafe, mismatched and stale choices and leaves conversation control to GPT-Live", async (t) => {
+  let result;
+  const r = replay(t, { mode: "auto", decide: () => { if (!result) throw Error("offline"); return result; } });
+  let now = 1;
+  for (const [text, keys, action = "press"] of [
+    ["For parts, press 2.", "3"], ["Press 4 for emergency dispatch.", "4"],
+    ["Press 5 to authorize payment.", "5"], ["Press 6 for service.", "67"],
+    ["For sales, press 7.", "", "human"], ["For hours, press 8.", "", "stop"],
+    ["For bookings, press 9.", null],
+  ]) {
+    result = keys === null ? null : { action, keys, quote: text };
+    r.hear(text, now);
+    assert.equal(await r.tick(now += 2000), null);
+  }
+  assert.ok(r.events.some(e => e.evt === "phone_menu.decision_failed"));
+  assert.deepEqual(r.frames, []);
+  assert.deepEqual(r.speech, []);
+});
+
+test("auto requires a complete route, not a clipped quote or a prefix of a longer value", async (t) => {
+  let quote;
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "press", keys: "3", quote }) });
+  let now = 1;
+  for (const [line, fragment] of [
+    ["To authorize payment, press 3.", "press 3"],
+    ["Press 3 for emergency service.", "Press 3 for emergency service."],
+    ["Press 3 for service and authorize payment.", "Press 3 for service"],
+    ["For billing, press 1. For service, press 30.", "For service, press 3"],
+    ["Please press 3.", "Please press 3."],
+    ["For the operator, press 3 or 4.", "For the operator, press 3"],
+    ["Do not press 3 for service.", "press 3 for service"],
+    ["For sales, press 3 then two.", "For sales, press 3"],
+  ]) {
+    quote = fragment;
+    r.hear(line, now);
+    await r.tick(now += 2000);
+  }
+  assert.deepEqual(r.frames, []);
+});
+
+test("auto distinguishes an unrelated emergency notice from the requested department", async (t) => {
+  const quote = "For scheduling, press one.";
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "press", keys: "1", quote }) });
+  r.hear(quote + " For emergencies, hang up and dial 911.");
+  await r.tick(2000);
+  assert.deepEqual(r.frames, ["1"]);
+});
+
+test("auto deduplicates the same option across changing announcements", async (t) => {
+  let quote = "For parts, press two";
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "press", keys: "2", quote }) });
+  r.hear("For sales, press one. For parts, press two.");
+  await r.tick(2000);
+  quote = "for parts press 2";
+  r.hear("Again, for parts press 2.", 2100);
+  await r.tick(4000);
+  assert.deepEqual(r.frames, ["2"]);
+});
+
 test("inspection assembles transcript fragments and waits for the recording before a single grounded key", async (t) => {
   const quote = "press 3 for parts";
   const r = replay(t, { decide: () => ({ action: "press", keys: "3", quote }) });
