@@ -33,6 +33,10 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   up to eight per call. A fresh announcement may retry an interrupted or failed decision.
   Callwright checks the quoted option against the current announcement and can send one
   digit for a route that matches the call goal. New speech invalidates pending decisions.
+  Two distinct keypad choices in one announcement pause outgoing speech. A live greeting,
+  confirmed voicemail, or 15 seconds without renewed menu evidence releases that pause.
+  `get_call_outcome` includes `menu_decisions` with request number, mode, source, action,
+  reason and elapsed time. These summaries omit the prompt, digits and raw errors.
   The local filter recognizes common English, Spanish and German keypad phrases. It can miss
   other languages or phrasing. Automatic routing does not enter account numbers or PINs.
   Set `scenario_details.phone_menu_mode: off` to disable it.
@@ -40,6 +44,11 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   `scenario_details.phone_menu_option: parts` for an approved destination. In auto and inquiry modes,
   voicemail requires both a recorded invitation and the carrier's end-of-greeting signal.
   The key is sent via [Twilio Media Streams](https://www.twilio.com/docs/voice/media-streams/websocket-messages#send-a-dtmf-message).
+  For a silent one-key inspection, set `phone_menu_mode: inspect` with both
+  `phone_menu_key: "2"` and `phone_menu_prompt: "For office hours, press two"`
+  in `scenario_details`. Supply the full approved final option. Callwright checks it locally,
+  sends at most that digit once, listens for the next announcement and ends silently.
+  The digit alone does not authorize a press. Inspect the transcript to verify the next menu.
   For a controlled keypad test, approve an exact `scenario_details.phone_keypad_prompt` beginning
   with `press any key` and set `scenario_details.phone_keypad_digit` to one key. Use either the
   approved label or the approved prompt and key. `get_call_outcome` reports how many tones were

@@ -7,6 +7,7 @@ import { hasDisclosed } from "../src/disclosure.mjs";
 import { assertDialAllowed, checkDial } from "../src/guard.mjs";
 import { transcriptToText } from "../src/analyze.mjs";
 import { KEYPAD_TEST_NUMBER, outboundMenuMode } from "../src/phone-menu.mjs";
+import { option } from "./fixtures/fireline.mjs";
 import {
   callerIdInstruction, inboundInstructions, inboundGreetingInstruction, inboundScreenFirstInstruction,
   callbackContextInstruction, callbackGreetingInstruction,
@@ -100,6 +101,18 @@ test("a deployment can default named English conversational calls to on-request 
   assert.match(readback(job, { speak: "de" }).join("\n"), /Hallo! Ich bin ein KI-Assistent/);
   const menu = { ...job, scenario_details: { phone_menu_mode: "inspect" } };
   assert.match(readback(menu).join("\n"), /silent listening/);
+});
+
+test("an exact silent inspection previews and validates the only allowed route", () => {
+  const details = { phone_menu_mode: "inspect", phone_menu_key: "2", phone_menu_prompt: option };
+  const pinned = { ...job, scenario_details: details };
+  assert.equal(validate(pinned).ok, true);
+  assert.match(readback(pinned).join("\n"), /press only 2 once/);
+  assert.doesNotMatch(readback(pinned).join("\n"), /sorry to bother/i);
+  for (const patch of [{phone_menu_key: "1"}, {phone_menu_key: "22"}, {phone_menu_mode: "auto"},
+    {phone_menu_prompt: "For emergencies press two"}, {phone_menu_prompt: undefined}, {phone_menu_key: undefined}]) {
+    assert.equal(validate({ ...job, scenario_details: { ...details, ...patch } }).ok, false);
+  }
 });
 
 test("automatic routing is previewed by default and respects explicit overrides", () => {

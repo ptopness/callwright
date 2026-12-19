@@ -224,6 +224,15 @@ test("place_call accepts structured inquiry goals without a preferred date or ti
   assert.deepEqual(provider.placed[0].job.request, request);
 });
 
+test("menu decision summaries expose only routing diagnostics", async () => {
+  const { client, provider } = await connect();
+  const diagnostic = { request: 1, mode: "auto", source: "model", action: "press", reason: "queued", elapsedMs: 412 };
+  provider.getOutcome = () => ({ ready: true, record: { callSid: "CAmenu", direction: "outbound", finalStatus: "completed",
+    events: [{ evt: "phone_menu.decision_result", ...diagnostic, quote: "private", keys: "12345" }] } });
+  const result = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAmenu" } }));
+  assert.deepEqual(result.menu_decisions, [diagnostic]);
+});
+
 test("completed calls report missing agent speech separately from the outcome", async () => {
   const { client, provider } = await connect();
   const record = { callSid: "CAquiet", direction: "outbound", finalStatus: "completed", answeredBy: "human",
