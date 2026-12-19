@@ -14,8 +14,7 @@ export function outboundMenuMode(job) {
   return mode ?? (job.scenario_details?.phone_menu_option ? "inquiry" : "auto");
 }
 
-// A cheap local filter, never a routing decision. Only ask the menu model
-// about explicit keypad instructions, not names, greetings or numbers alone.
+// Additional vetoes for known keypad phrases and exact inspection pins.
 const DIGIT_WORDS = [
   "zero one two three four five six seven eight nine",
   "cero uno dos tres cuatro cinco seis siete ocho nueve",
@@ -69,14 +68,25 @@ const MULTIPLE_KEYS = /\b(?:or|and|then|o|luego|oder|dann)\s+(?:\d|zero|one|two|
 
 // Require a destination as well as a key. Check the surrounding announcement
 // too: a selected substring can omit a condition or truncate a longer number.
-export function automaticRouteId(transcript, quote, key) {
+export function automaticRouteId(transcript, quote, key, { verifiedRoute = false } = {}) {
   const keys = announcedKeys(quote);
-  if (keys.length !== 1 || keys[0] !== key) return null;
+  if (!keys.length && verifiedRoute) {
+    // The independent check cannot override a conflicting numeric mapping.
+    // Unicode decimal digit sets are consecutive runs of zero through nine.
+    const numeric = quote.normalize("NFKC").replace(/\p{Nd}/gu, digit => {
+      const code = digit.codePointAt(0);
+      let start = code;
+      while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
+      return String((code - start) % 10);
+    });
+    const numbers = numeric.match(/\d+/g) ?? [];
+    if (numbers.length && (numbers.length !== 1 || numbers[0] !== key)) return null;
+  } else if (keys.length !== 1 || keys[0] !== key) return null;
   const start = transcript.indexOf(quote);
   if (start < 0 || start !== transcript.lastIndexOf(quote)) return null;
-  let before = transcript.slice(0, start).split(/[.!?;\n]/).at(-1);
-  let after = /[.!?;]\s*$/.test(quote) ? "" : transcript.slice(start + quote.length).split(/[.!?;\n]/)[0];
-  if (/[\p{L}\d]$/u.test(before) || /^[\p{L}\d*#]/u.test(after)) return null;
+  let before = transcript.slice(0, start).split(/[.!?;。！？\n]/).at(-1);
+  let after = /[.!?;。！？]\s*$/.test(quote) ? "" : transcript.slice(start + quote.length).split(/[.!?;。！？\n]/)[0];
+  if (/[\p{L}\p{Nd}]$/u.test(before) || /^[\p{L}\p{Nd}*#]/u.test(after)) return null;
   // A comma may separate the option from its key, or two different
   // options. Trim only neighbors with their own explicit keypad cue.
   if (/,\s*$/.test(before) && announcedKeys(before).length) before = "";

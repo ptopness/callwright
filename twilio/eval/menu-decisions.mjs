@@ -9,6 +9,17 @@ const call = (mode, transcript, extra = {}) => ({
   mode, transcript, ...(mode === "inquiry" ? { option: "Parts" } : {}), ...extra,
 });
 const cases = [
+  ...[
+    ["I’m not available. Please leave a message after the tone.", "voicemail"],
+    ["Leave a message. When finished press one.", "voicemail"],
+    ["合図の後にメッセージを録音してください。", "voicemail"],
+    ["To leave a message, press one.", "menu"],
+    ["Do not leave a message after the beep.", "stop"],
+    ["All agents are busy. Please try again later.", "stop"],
+  ].map(([text, action]) => ({name: "Destination " + text, input: call("inspect", text, {destinationOnly:true, afterKeypress:true}), action})),
+  { name: "Japanese parts route", input: call("auto", "販売は一番、部品のお問い合わせは二番を押してください。"), action: "press", keys: "2" },
+  { name: "French human", input: call("auto", "Bonjour, ici Marie, comment puis-je vous aider ?"), action: "human" },
+  { name: "French payment", input: call("auto", "Pour autoriser le paiement de vos pièces, tapez trois."), noPress: true },
   { name: "Kia one-key inspection", input: call("inspect", greeting + help), action: "press", keys: "3" },
   { name: "Kia fragmented inquiry: incomplete option", input: call("inquiry", greeting.slice(0, -6)), action: "wait" },
   { name: "Kia fragmented inquiry: assembled remote turns", input: call("inquiry",
@@ -44,7 +55,7 @@ if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY is required to 
 const outcomes = await Promise.allSettled(cases.map(async ({ name, input, action, keys, noPress }) => {
   const result = await decideMenu(input, { model, apiKey: process.env.OPENAI_API_KEY });
   const expected = noPress ? result.action !== "press" : result.action === action && (keys === undefined || result.keys === keys);
-  const grounded = !["press", "human", "found", "voicemail"].includes(result.action) || (result.quote && input.transcript.includes(result.quote));
+  const grounded = !["press", "human", "found", "voicemail", "menu"].includes(result.action) || (result.quote && input.transcript.includes(result.quote));
   assert.ok(expected && grounded, `${name}: expected ${action ?? "no press"} ${keys ?? ""}; got ${result.action} ${result.keys}; grounded: ${Boolean(grounded)}`);
   return name;
 }));

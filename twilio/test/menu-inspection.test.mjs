@@ -3,7 +3,7 @@ import test from "node:test";
 import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } from "../src/menu-inspection.mjs";
 import { menu, option, replayedMenu } from "./fixtures/fireline.mjs";
 
-function replay(t, { decide, mode = "inspect", pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
+function replay(t, { decide, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
   const frames = [];
   const requests = [];
@@ -14,7 +14,9 @@ function replay(t, { decide, mode = "inspect", pin, sequence, phoneNumber, wrong
   let active = true;
   const menu = createMenuInspection({
     call: { connectedAt: 1, callSid: "this-call" }, isActive: () => active, mode, pin, phoneNumber, sequence, wrongNumber,
-    decide(input) { requests.push(input); return decide(input); },
+    decide(input) { requests.push(input);
+      if (input.destinationOnly && destination) return { action: destination, quote: input.transcript.slice(-60) };
+      return decide(input); },
     onVoicemail: allowVoicemail ? () => speech.push("confirmed voicemail") : undefined,
     onTone() {}, onDecision: (evt, details) => events.push({ evt, ...details }),
   });
@@ -26,13 +28,13 @@ function replay(t, { decide, mode = "inspect", pin, sequence, phoneNumber, wrong
       t.mock.timers.setTime(now);
       const reason = menu.tick(now);
       await new Promise(setImmediate);
-      return reason;
+      return reason ?? menu.tick(now);
     },
   };
 }
 
 test("Fireline inspection sends only the approved 2, stays silent and waits for a different menu", async (t) => {
-  const r = replay(t, { pin: { key: "2", prompt: option } });
+  const r = replay(t, { destination: "menu", pin: { key: "2", prompt: option } });
   r.hear(replayedMenu);
   await r.tick(2000);
   assert.deepEqual(r.frames, ["2"]);
@@ -86,22 +88,60 @@ test("auto records bounded decision reasons without transcript, digits or model 
   assert.doesNotMatch(JSON.stringify(results), /Encore|Press one|private detail|"keys"/);
 });
 
-test("auto resumes for a fragmented transfer greeting and does not latch onto an old menu", async (t) => {
-  const r = replay(t, { mode: "auto", decide: () => ({action: "wait"}) });
+for (const agree of [true, false]) test("auto checks a non-Latin route independently, agreement " + agree, async t => {
+  const quote = "部品のお問い合わせは二番を押してください。";
+  const r = replay(t, { mode: "auto", decide: input => ({
+    action: "press", keys: input.verifyRoute && !agree ? "3" : "2", quote,
+  }) });
+  r.hear(quote);
+  await r.tick(2000);
+  assert.deepEqual(r.frames, agree ? ["2"] : []);
+  assert.equal(r.requests[1].verifyRoute, true);
+  if (agree) assert.equal(r.menu.speechAllowed, false);
+});
+
+test("stale preview cannot suppress a new greeting", async t => {
+  let resolve;
+  const r = replay(t, { mode: "auto", decide: () => new Promise(done => { resolve = done; }) });
   r.hear(menu);
-  assert.equal(r.menu.speechAllowed, false);
+  await r.tick(500);
+  r.hear(" Hello, how may I help you?", 700);
+  resolve({ action: "menu", quote: option });
+  await r.tick(800);
+  assert.equal(r.menu.speechAllowed, true);
+});
+
+test("agreement cannot override a conflicting or multi-digit numeric option", async t => {
+  const r = replay(t, { mode: "auto", decide: ({transcript}) => ({ action: "press", keys: "2", quote: transcript }) });
+  r.hear("للمبيعات اضغط ٣٠");
+  await r.tick(2000);
+  r.hear("للمبيعات اضغط ٣", 2100);
+  await r.tick(4000);
+  assert.deepEqual(r.frames, []);
+  r.hear("للمبيعات اضغط ٢", 4200);
+  await r.tick(6200);
+  assert.deepEqual(r.frames, ["2"]);
+});
+
+test("auto resumes after a fragmented transfer greeting and stops observing", async t => {
+  const r = replay(t, { mode: "auto", decide: ({transcript}) => ({
+    action: transcript === menu ? "menu" : "human", quote: transcript,
+  }) });
+  r.hear(menu);
   await r.tick(2100);
+  assert.equal(r.menu.speechAllowed, false);
   r.hear("Service desk, how can", 2300);
   r.hear(" I help you?", 2500);
+  await r.tick(4500);
   assert.equal(r.menu.speechAllowed, true);
-  r.hear(menu, 2700);
-  assert.equal(r.menu.speechAllowed, false);
+  r.hear(menu, 4700);
   await r.tick(20000);
+  assert.equal(r.requests.length, 2);
   assert.equal(r.menu.speechAllowed, true);
 });
 
 test("a repeated announcement is ignored before reaching voicemail", async (t) => {
-  const r = replay(t, { pin: { key: "2", prompt: option } });
+  const r = replay(t, { destination: "voicemail", pin: { key: "2", prompt: option } });
   r.hear(menu);
   await r.tick(2000);
   r.hear(replayedMenu, 2200);
@@ -115,10 +155,13 @@ for (const [text, reason] of [
   ["Please enter your extension after the tone.", "stopped"],
   ["Do not leave a message after the beep.", "stopped"],
   ["To leave a message, press one.", "complete"],
+  ["I’m not available. Please leave a message after the tone.", "voicemail"],
+  ["Leave a message. When finished press one.", "voicemail"],
+  ["合図の後にメッセージを録音してください。", "voicemail"],
   ["Record your message now.", "voicemail"],
   ["Leave your message now.", "voicemail"],
 ]) test("inspection distinguishes recording instructions: " + text, async (t) => {
-  const r = replay(t, { pin: { key: "2", prompt: option } });
+  const r = replay(t, { destination: reason === "complete" ? "menu" : reason === "stopped" ? "stop" : reason, pin: { key: "2", prompt: option } });
   r.hear(menu);
   await r.tick(2000);
   r.hear(text, 2200);
@@ -126,7 +169,7 @@ for (const [text, reason] of [
 });
 
 test("a busy notice without a recording invitation is not voicemail", async (t) => {
-  const r = replay(t, { pin: { key: "2", prompt: option } });
+  const r = replay(t, { destination: "stop", pin: { key: "2", prompt: option } });
   r.hear(menu);
   await r.tick(2000);
   r.hear("All of our agents are busy helping other customers.", 2200);
@@ -146,7 +189,7 @@ test("voicemail navigation requires a queued key and playback before the destina
 });
 
 test("a recording starting with Hello stays muted on repeat", async (t) => {
-  const r = replay(t, { mode: "auto", decide: () => ({ action: "wait" }) });
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "menu", quote: repeated }) });
   const repeated = "Hello, welcome. For sales press one. For service press two.";
   r.hear(repeated);
   await r.tick(2000);
@@ -155,17 +198,17 @@ test("a recording starting with Hello stays muted on repeat", async (t) => {
 });
 
 test("a quick transfer releases speech without waiting for a menu decision", async (t) => {
-  const r = replay(t, { mode: "auto" });
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "human", quote: "I help you?" }) });
   r.hear(menu);
   r.hear(" Service desk, how can", 200);
   r.hear(" I help you?", 400);
   assert.equal(r.menu.speechAllowed, true);
   await r.tick(2600);
-  assert.equal(r.requests.length, 0);
+  assert.equal(r.requests.length, 1);
 });
 
 test("a new submenu directly following a repeat still completes inspection", async (t) => {
-  const r = replay(t, { pin: { key: "2", prompt: option } });
+  const r = replay(t, { destination: "menu", pin: { key: "2", prompt: option } });
   r.hear(menu);
   await r.tick(2000);
   r.hear(menu + " For sales press three, for billing press four.", 2200);
@@ -185,8 +228,8 @@ test("pinned inspections reject unapproved restrictions in the original language
   }
 });
 
-test("auto ignores ordinary greetings, numbers, hold and incomplete prompts without model requests", async (t) => {
-  const r = replay(t, { mode: "auto", decide: () => ({ action: "stop" }) });
+test("auto stops observing after one grounded human greeting", async (t) => {
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "human", quote: "Hello?" }) });
   let now = 1;
   for (const line of ["Hello?", "Thank you for calling Green Valley Home Services. How can I help?",
     "I have two appointments at 3.", "Please hold.", "Leave a message after the tone.", "For service, press…"]) {
@@ -194,7 +237,7 @@ test("auto ignores ordinary greetings, numbers, hold and incomplete prompts with
     assert.equal(await r.tick(now += 2000), null);
   }
   assert.equal(await r.tick(220000), null);
-  assert.equal(r.requests.length, 0);
+  assert.equal(r.requests.length, 1);
   assert.equal(r.menu.speechAllowed, true);
 });
 
@@ -228,7 +271,7 @@ test("auto cancels stale decisions on barge-in and never reuses the old prompt",
   await r.tick(2200);
   r.hear("Hello, this is the parts desk.", 2300);
   await r.tick(4200);
-  assert.equal(r.requests.length, 1);
+  assert.equal(r.requests.length, 2);
   assert.deepEqual(r.frames, []);
   assert.deepEqual(r.speech, []);
 });
@@ -240,7 +283,7 @@ test("auto refuses unsafe, mismatched and stale choices and leaves conversation 
   for (const [text, keys, action = "press"] of [
     ["For parts, press 2.", "3"], ["Press 4 for emergency dispatch.", "4"],
     ["Press 5 to authorize payment.", "5"], ["Press 6 for service.", "67"],
-    ["For sales, press 7.", "", "human"], ["For hours, press 8.", "", "stop"],
+    ["For sales, press 7.", "", "wait"], ["For hours, press 8.", "", "stop"],
     ["For bookings, press 9.", null],
   ]) {
     result = keys === null ? null : { action, keys, quote: text };
@@ -283,10 +326,10 @@ test("auto distinguishes an unrelated emergency notice from the requested depart
 
 test("auto waits for a split keypad instruction even after a quiet interval", async (t) => {
   const quote = "For service, press two.";
-  const r = replay(t, { mode: "auto", decide: () => ({ action: "press", keys: "2", quote }) });
+  const r = replay(t, { mode: "auto", decide: ({transcript}) => transcript !== quote ? {action:"incomplete"} : ({ action: "press", keys: "2", quote }) });
   r.hear("For service, press");
   await r.tick(2000);
-  assert.equal(r.requests.length, 0);
+  assert.equal(r.requests.length, 1);
   r.hear(" two.", 2200);
   await r.tick(4000);
   assert.deepEqual(r.frames, ["2"]);
@@ -350,7 +393,7 @@ test("auto deduplicates the same option across changing announcements", async (t
 
 test("inspection assembles transcript fragments and waits for the recording before a single grounded key", async (t) => {
   const quote = "press 3 for parts";
-  const r = replay(t, { decide: () => ({ action: "press", keys: "3", quote }) });
+  const r = replay(t, { destination: "menu", decide: () => ({ action: "press", keys: "3", quote }) });
   r.hear("Please press 1 for service, or press 3 for", 1);
   r.menu.audio(1300);
   r.hear(" parts. If you need further assistance, press zero.", 1500);
@@ -362,7 +405,7 @@ test("inspection assembles transcript fragments and waits for the recording befo
   assert.equal(await r.tick(5500), null);
   r.hear("Welcome to the parts menu.", 5600);
   assert.equal(await r.tick(7500), "hangup.menu_inspection_complete");
-  assert.equal(r.requests.length, 1);
+  assert.equal(r.requests[1].destinationOnly, true);
 });
 
 test("new incoming audio or an ended call invalidates an in-flight decision", async (t) => {
