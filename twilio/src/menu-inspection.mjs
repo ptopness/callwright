@@ -33,6 +33,8 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
   let requestCount = 0;
   let quietUntil = 0;
   let previewed = false;
+  let replySuppressed = false;
+  let replyDelivered = false;
   let firstMenu = "";
   let humanAt = 0;
   let voicemail = false;
@@ -55,7 +57,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
     if (auto) {
       if (result?.action === "human" && quote) {
         humanAt = Date.now();
-        if (quietUntil > humanAt) {
+        if (!replyDelivered && (replySuppressed || quietUntil > humanAt)) {
           onDecision("phone_menu.speech_resumed");
           transport.provider.modelSend(call.callSid, {
             type: "session.commentary.append", delegation_id: null,
@@ -148,6 +150,11 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       humanAt = Date.now();
       return true;
     },
+    agentAudio(muted) {
+      if (!auto || humanAt || voicemail) return;
+      if (muted) replySuppressed = true;
+      else replyDelivered = true;
+    },
     audio(now) {
       if (humanAt || voicemail) return;
       latestAudio = now;
@@ -157,6 +164,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       if (humanAt || voicemail || !delta.trim()) return;
       if (auto && now - latestText > 8000) spoken = "";
       voicemailGreeting = false;
+      if (auto && !spoken) replySuppressed = replyDelivered = false;
       latestText = now;
       spoken = (spoken + delta).slice(-4000);
       transcriptVersion++;
@@ -189,6 +197,8 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       }
       if (!preview) considered = transcriptVersion;
       const requestedRevision = revision;
+      const requestedVersion = transcriptVersion;
+      const requestedTextAt = latestText;
       const transcript = spoken;
       let signature;
       if (auto) {
@@ -223,13 +233,18 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           const candidate = typeof result?.quote === "string" ? result.quote.trim() : "";
           const quote = candidate && candidate.length <= 240 && (source === "exact" || transcript.includes(candidate)) ? candidate : "";
           if (preview) {
-            if (action === "menu" && quote && !stale()) {
+            // Continuing audio is expected. A new transcript may be a greeting.
+            if (action === "menu" && quote && requestedVersion === transcriptVersion &&
+                isActive() && !ended && !humanAt && !voicemail) {
               pauseSpeech();
               reason = "menu";
             } else reason = "wait";
             return;
           }
           if (stale()) {
+            // Retain only incomplete context, never an outdated authorization.
+            if (auto && action === "incomplete" && isActive() && !ended && !humanAt && !voicemail &&
+                latestText - requestedTextAt <= 8000) spoken = (transcript + spoken).slice(-4000);
             reason = "stale";
             return;
           }

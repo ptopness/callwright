@@ -92,6 +92,7 @@ export function automaticRouteId(transcript, quote, key, { verifiedRoute = false
   if (/,\s*$/.test(before) && announcedKeys(before).length) before = "";
   if (/^\s*,/.test(after) && announcedKeys(after).length) after = "";
   const context = before + quote + after;
+  if (/\p{Nd}\s*[\p{Nd}*#]/u.test(context)) return null;
   if (UNSAFE_ROUTE.test(context) || MULTIPLE_KEYS.test(context) || /\b(?:not|never|don['’]t|no pulse|no presione|nicht)\b/i.test(context)) return null;
   const route = quote.toLowerCase().replace(KEY_CUE, " ")
     .replace(/\b(?:please|for|to|the|press|para|el|la|für|bitte)\b/gu, " ")

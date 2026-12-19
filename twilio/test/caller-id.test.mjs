@@ -153,6 +153,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       t.mock.timers.tick(5000);
       assert.equal(instructions.mock.callCount(), 0);
       await new Promise(setImmediate);
+      t.mock.timers.tick(14000); // Classification will finish just after the pause expires.
       await emit("session.input_transcript.delta", "Hello, how may I help you?");
       await emit("session.output_audio.delta", "AAAAAA==");
       assert.equal(send.mock.callCount(), 0);

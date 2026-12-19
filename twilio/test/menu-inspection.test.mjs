@@ -100,6 +100,56 @@ for (const agree of [true, false]) test("auto checks a non-Latin route independe
   if (agree) assert.equal(r.menu.speechAllowed, false);
 });
 
+test("a reply delivered after the pause needs no recovery", async t => {
+  const r = replay(t, { mode: "auto", decide: ({ transcript }) => transcript === menu
+    ? { action: "menu", quote: option } : { action: "human", quote: transcript } });
+  r.hear(menu);
+  await r.tick(2000);
+  r.hear("Hello?", 16500);
+  r.menu.agentAudio(true);
+  await r.tick(17100);
+  assert.equal(r.menu.speechAllowed, true);
+  r.menu.agentAudio(false);
+  await r.tick(19000);
+  assert.deepEqual(r.speech, []);
+});
+
+test("ongoing audio alone does not cancel a menu preview", async t => {
+  let resolve;
+  const r = replay(t, { mode: "auto", decide: () => new Promise(done => { resolve = done; }) });
+  r.hear(menu);
+  await r.tick(500);
+  r.menu.audio(700);
+  resolve({ action: "menu", quote: option });
+  await r.tick(800);
+  assert.equal(r.menu.speechAllowed, false);
+  assert.deepEqual(r.frames, []);
+});
+
+test("an incomplete classification preserves a continuation that arrived in flight", async t => {
+  let resolve;
+  const quote = "For service, press two.";
+  const r = replay(t, { mode: "auto", decide: ({ transcript }) => transcript === quote
+    ? { action: "press", keys: "2", quote } : new Promise(done => { resolve = done; }) });
+  r.hear("For service, press");
+  await r.tick(2000);
+  r.hear(" two.", 2200);
+  resolve({ action: "incomplete" });
+  await r.tick(2400);
+  assert.deepEqual(r.frames, []);
+  await r.tick(4200);
+  assert.equal(r.requests[1].transcript, quote);
+  assert.deepEqual(r.frames, ["2"]);
+});
+
+test("a space cannot hide a numeric continuation", async t => {
+  const quote = "للمبيعات اضغط ٣";
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "press", keys: "3", quote }) });
+  r.hear(quote + " ٠");
+  await r.tick(2000);
+  assert.deepEqual(r.frames, []);
+});
+
 test("stale preview cannot suppress a new greeting", async t => {
   let resolve;
   const r = replay(t, { mode: "auto", decide: () => new Promise(done => { resolve = done; }) });
