@@ -255,10 +255,13 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
               allowVoicemail: Boolean(onVoicemail), transcript, destinationOnly, preview, early, signal: earlyController?.signal, previousMenu: firstMenu || undefined });
           }
           if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat"].includes(result?.action)) action = result.action;
-          const stale = () => (early ? requestedVersion !== transcriptVersion : requestedRevision !== revision)
-            || !isActive() || ended || humanAt || voicemail;
           const candidate = typeof result?.quote === "string" ? result.quote.trim() : "";
           const quote = candidate && candidate.length <= 240 && (source === "exact" || transcript.includes(candidate)) ? candidate : "";
+          // Later audio cannot erase an answer already in the request snapshot.
+          // Actions such as keypresses still require a current prompt.
+          const recordedAnswer = navigate && !early && action === "found" && Boolean(quote);
+          const stale = () => !isActive() || ended || humanAt || voicemail ||
+            (!recordedAnswer && (early ? requestedVersion !== transcriptVersion : requestedRevision !== revision));
           if (preview) {
             // Continuing audio is expected. A new transcript may be a greeting.
             if (action === "menu" && quote && requestedVersion === transcriptVersion &&
