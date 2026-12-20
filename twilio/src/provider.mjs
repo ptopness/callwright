@@ -147,11 +147,41 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (speech) menu?.agentAudio(muteAgent);
     // Ignore generated speech on exact-prompt tests so it cannot interrupt the
     // recording or divide the incoming transcript.
-    if (muteAgent && (type === "session.output_audio.delta" || type === "session.output_transcript.delta")) return;
+    if (muteAgent && (type === "session.output_audio.delta" || type === "session.output_transcript.delta")) {
+      menu?.holdDraft(() => {
+        if (active === thisCall && thisCall.voicemailAt && !thisCall.ending && !thisCall.ended) {
+          this.dispatchModelEvent(conversationId, session, event).catch(() => note("voicemail.playback_failed"));
+        }
+      }, speech, type === "session.output_audio.delta");
+      return;
+    }
     if (type === "session.input_transcript.delta") {
       probe.lastUserAt = now;
       if (active && !active.callerSpokeAt) active.callerSpokeAt = now;
       if (typeof event.delta === "string") hangup.onUserText(event.delta, now);
+      // A caller can answer during Live Voicemail. Only switch after our
+      // message has actually started, never on a late greeting or beep.
+      if (thisCall?.voicemailAt && thisCall.voicemailSpeechAt && !thisCall.ending && !thisCall.ended && !thisCall.finished &&
+          thisCall.pickupAudioAt - thisCall.pickupStart >= 120 && now - thisCall.pickupAudioAt < 2000 &&
+          typeof event.delta === "string" && /[\p{L}\p{N}]/u.test(event.delta.replace(/\[[^\]]*\]/gu, ""))) {
+        thisCall.voicemailAt = thisCall.voicemailSpeechAt = undefined;
+        thisCall.voicemailAgentChars = 0;
+        thisCall.inquiryClosed = false;
+        thisCall.possibleMachineAt = undefined;
+        thisCall.voicemailPickupAt = now;
+        menu?.resumeAfterVoicemail();
+        hangup = createHangupWatcher({ silenceMs: HANGUP_SILENCE_MS });
+        const streamSid = session.metadata?.streamSid;
+        if (streamSid) {
+          try { this.twilioSend(conversationId, { event: "clear", streamSid }); }
+          catch { note("voicemail.clear_failed"); }
+        }
+        note("voicemail.pickup");
+        this.modelSend(conversationId, {
+          type: "session.commentary.append", delegation_id: null,
+          content: "Someone picked up during voicemail. Stop the message. Listen to them and answer their question directly, then continue the original goal if needed. Do not repeat your introduction, message or callback number." + speakReminder(thisCall.speak),
+        });
+      }
     } else if (type === "session.output_transcript.delta") {
       if (typeof event.delta === "string") {
         if (active) active.agentText = (active.agentText || "") + event.delta;
@@ -180,6 +210,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       // GPT-Live streams silence too; only loud chunks count as agent speech.
       if (!speech) return origDispatch.call(this, conversationId, session, event);
       probe.speechDeltas += 1;
+      if (thisCall?.voicemailAt && !thisCall.voicemailSpeechAt) {
+        thisCall.voicemailSpeechAt = now;
+        note("voicemail.first_speech", { afterInstructionMs: now - thisCall.voicemailAt,
+          afterSignalMs: thisCall.recordingSignalAt ? now - thisCall.recordingSignalAt : undefined });
+      }
       const silentFor = probe.lastAgentAudioAt ? now - probe.lastAgentAudioAt : Infinity;
       if (silentFor >= SEGMENT_GAP_MS) {
         const calleeSpokeInGap = probe.lastUserAt && (!probe.lastAgentAudioAt || probe.lastUserAt > probe.lastAgentAudioAt);
@@ -326,6 +361,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (track && track !== "inbound") return;
       const t = Date.now();
       call.audioTalk.callerChunk(msg.media?.payload, t);
+      if (call.voicemailSpeechAt && isSpeech(msg.media?.payload, CALLER_SPEECH_RMS)) {
+        if (!call.pickupAudioAt || t - call.pickupAudioAt > 180) call.pickupStart = t;
+        call.pickupAudioAt = t;
+      }
       if (call.direction === "inbound" && isSpeech(msg.media?.payload, CALLER_SPEECH_RMS)) call.lastCallerAudioAt = t;
       const menu = call.menuObserver ?? call.menuInspection;
       if (menu && isSpeech(msg.media?.payload)) menu.audio(t);
@@ -383,7 +422,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       note("tool.end_call", { reason: reason || "", callSid: sid || null });
       if (!sid) return { ok: false, error: "No active call." };
       const closing = active;
+      const closingVoicemail = closing.voicemailAt;
       setTimeout(async () => {
+        if (closingVoicemail && closing.voicemailAt !== closingVoicemail) return;
         if (active?.callSid === sid && active.liveRoom?.ownerJoinedAt) return;
         const disconnected = await voiceChannel.endCall(sid).catch(() => false);
         if (disconnected === false && active === closing && closing.inquiryClosed) {
@@ -436,7 +477,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   );
 
   function checkPhoneMenu(provider, session, call) {
-    if (call.keypadAttempted || call.ended || call.ending || call.finished || call.voicemailAt) return;
+    if (call.keypadAttempted || call.ended || call.ending || call.finished || call.voicemailAt || call.voicemailPickupAt) return;
     const turn = session.metadata.transcript?.at(-1);
     if (turn?.role !== "user") return;
     const route = call.phoneKeypadRoute;
@@ -643,23 +684,28 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
   }, 500).unref();
 
-  function leaveOutboundVoicemail(call, provider) {
-    call.voicemailAt = Date.now();
+  function requestVoicemail(call, provider) {
     const brief = call.brief;
     const instruction = voicemailInstruction(brief?.vars?.voicemail_message || "", voicemailOptions(brief));
     provider.modelSend(call.callSid, { type: "session.commentary.append", delegation_id: null, content: instruction + speakReminder(call.speak) });
-    note("voicemail.instructed");
+  }
+
+  function leaveOutboundVoicemail(call, provider, prepared = false) {
+    call.voicemailAt = Date.now();
+    if (!prepared) requestVoicemail(call, provider);
+    note("voicemail.instructed", { prepared });
   }
 
   voiceChannel.onAmd(async (event) => {
     note("amd", { answeredBy: event.answeredBy, isMachine: event.isMachine });
     if (!active || event.callSid !== active.callSid) return;
     active.answeredBy = event.answeredBy;
-    if (active.direction !== "outbound" || active.ended || active.ending || active.finished || active.listenOnly) return;
+    if (active.direction !== "outbound" || active.ended || active.ending || active.finished || active.listenOnly || active.voicemailPickupAt) return;
     const kind = classifyAmd(event.answeredBy);
+    if (kind === "voicemail") active.recordingSignalAt ??= Date.now();
     const menu = active.menuObserver ?? active.menuInspection;
     if (menu) {
-      if (kind === "voicemail") menu.markRecordingReady();
+      if (kind === "voicemail") menu.markRecordingReady(event.answeredBy);
       return;
     }
     if (!liveProvider) return;
@@ -1313,7 +1359,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           call,
           information, mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
           objective: [job.request.summary, job.request.opening_ask, ...(job.constraints ?? [])].filter(Boolean).join("\n"),
-          onVoicemail: (mode === "inquiry" || mode === "auto") && !wrongNumber ? (provider) => leaveOutboundVoicemail(call, provider) : undefined,
+          onDraft: provider => requestVoicemail(call, provider),
+          onVoicemail: (mode === "inquiry" || mode === "auto") && !wrongNumber ? (provider, prepared) => leaveOutboundVoicemail(call, provider, prepared) : undefined,
           decide: (input) => decideMenu(input, { apiKey: config.openaiKey, model: config.models.delegate }),
           isActive: () => call === active && !call.inquiryClosed && !call.ended && !call.ending && !call.finished && !call.voicemailAt,
           onDecision: (event, details) => note(event, { callSid, ...details }, call),

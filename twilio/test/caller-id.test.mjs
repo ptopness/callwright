@@ -172,6 +172,111 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     } finally { await provider.fastify.close(); }
   });
 
+  // Two owner recordings. Offsets from carrier beep and speech spans in ms
+  // extracted from outbound 20 ms frames. No personal audio or names stored.
+  for (const sample of [
+    { preview: -4827, decisionMs: 1243, lastText: 305, voiceMs: 775, oldFirst: 5451, spans: [[0,2340],[2760,4400],[5160,6160]] },
+    { preview: -4399, decisionMs: 995, lastText: 331, voiceMs: 860, oldFirst: 5467, spans: [[0,2680],[3260,4800],[5320,6440]], pickup: true },
+  ]) await t.test(`voicemail replay from +${sample.oldFirst}ms: intact greeting under two seconds`, async st => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    let callId;
+    try {
+      const { call_id } = await provider.placeCall({ job: inquiry, dialTo: job.target.phone_number });
+      callId = call_id;
+      const voice = channel.provider;
+      const sent = [], instructions = [];
+      const ws = new EventEmitter();
+      voice.calls.set(call_id, { twilioWs: ws });
+      const speech = () => ws.emit("message", JSON.stringify({ event: "media", media: { payload: "AAAAAA==" } }));
+      st.mock.method(voice, "twilioSend", (_, frame) => sent.push({ frame, at: Date.now() }));
+      st.mock.method(voice, "modelSend", (_, e) => instructions.push({ text: e.content, at: Date.now() }));
+      const quote = "At the tone, please record your message.";
+      const greeting = "Your call has been forwarded to voicemail. The person you're trying to reach is not available. ";
+      const checks = [];
+      st.mock.method(globalThis, "fetch", async (_, opts) => {
+        const input = JSON.parse(JSON.parse(opts.body).input[1].content);
+        const text = input.current_incoming_transcript ?? "";
+        if (text.includes(quote)) {
+          const check = Promise.withResolvers();
+          checks.push({ check, at: Date.now() });
+          await check.promise;
+        }
+        const result = text.includes(quote) ? { action: "voicemail", quote } : { action: "wait" };
+        return { ok: true, json: async () => ({ output_text: JSON.stringify(result) }) };
+      });
+      const session = { metadata: { streamSid: "MZvoicemail" } };
+      const emit = (type, delta) => voice.dispatchModelEvent(call_id, session, { type, delta });
+      const hear = text => emit("session.input_transcript.delta", text);
+      const advance = async ms => { t.mock.timers.tick(ms); await new Promise(setImmediate); };
+      await emit("session.started");
+      const beep = Date.now() + 500 - sample.preview;
+      await hear(greeting + "At the tone, ");
+      await advance(500);
+      await advance(750);
+      await hear("please record ");
+      await advance(750);
+      await hear("your message.");
+      await advance(500);
+      speech();
+      await advance(500);
+      speech();
+      await hear(" When you have");
+      // Simulate ongoing audio and delayed transcript fragments. Each new
+      // model request incurs the full recorded turnaround independently.
+      while (Date.now() < beep - 200) {
+        await advance(200);
+        speech();
+        if (Date.now() - beep >= -1100 && Date.now() - beep < -900) await hear(" finished recording, you may");
+        for (const { check, at } of checks) if (Date.now() >= at + sample.decisionMs) check.resolve();
+      }
+      await advance(beep - Date.now());
+      assert.equal(sent.length, 0);
+      assert.ok(!instructions.some(i => i.text.includes("recording now")));
+      await reportAmd({ callSid: call_id, answeredBy: "machine_end_beep", isMachine: true });
+      await advance(sample.lastText);
+      await hear(" hang up");
+      const start = instructions.find(i => i.text.includes("recording now"));
+      assert.ok(start, "start preparing at the beep");
+      assert.ok(start.at >= beep);
+      await advance(150);
+      await advance(start.at + sample.voiceMs - Date.now());
+      const audio = (loud) => emit("session.output_audio.delta", loud ? "AAAAAA==" : "/////w==");
+      assert.equal(checks.length, 2);
+      const final = checks[1];
+      for (let ms = 0; ms < sample.spans.at(-1)[1]; ms += 20) {
+        if (Date.now() < final.at + sample.decisionMs) assert.equal(sent.length, 0);
+        else if (!final.done) {
+          final.done = true;
+          final.check.resolve();
+          await advance(0);
+        }
+        await audio(sample.spans.some(([a,b]) => ms >= a && ms < b));
+        t.mock.timers.tick(20);
+      }
+      assert.equal(sent[0].frame.media.payload, "AAAAAA==");
+      assert.equal(sent.length, sample.spans.at(-1)[1] / 20);
+      assert.ok(sent[0].at - beep < 2000);
+      speech();
+      await hear(" hang up");
+      await hear(" [beep]");
+      assert.equal(sent.at(-1).frame.event, "media");
+      if (sample.pickup) {
+        const before = endCall.mock.callCount();
+        await emit("session.output_transcript.delta", "This is a voicemail audio test. No action is needed. If");
+        await advance(1000);
+        for (let i = 0; i < 10; i++) { speech(); await advance(20); }
+        await hear("Hi, this is Alex. Can you hear me?");
+        assert.equal(sent.at(-1).frame.event, "clear");
+        assert.match(instructions.at(-1).text, /answer their question/i);
+        await advance(4500);
+        assert.equal(endCall.mock.callCount(), before);
+      }
+    } finally {
+      if (callId) await finishCall({ callSid: callId });
+      await provider.fastify.close();
+    }
+  });
+
   await t.test("Kia: the post-menu pause cannot expire into a partial voicemail", async st => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
