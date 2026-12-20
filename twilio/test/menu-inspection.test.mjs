@@ -4,7 +4,7 @@ import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } 
 import { menu, option, replayedMenu } from "./fixtures/fireline.mjs";
 import { forecast, objective, returningMenu, tucson } from "./fixtures/tucson.mjs";
 import { decideMenu } from "../src/menu-decision.mjs";
-import { first, second, hours, goal, retest, general, generalGoal, spokenMenu, libraryAnswer, recordedPass } from "./fixtures/longmont.mjs";
+import { first, second, hours, goal, retest, general, generalGoal, spokenMenu, libraryAnswer, recordedPass, capturedRecording } from "./fixtures/longmont.mjs";
 
 // Simulated verifier for timing tests. Safety tests supply their own classification.
 function classified(choice, destination = choice.quote?.split(/[ ,]/u)[0]) {
@@ -685,9 +685,74 @@ test("the recorded-answer check has no keypad or menu actions", async () => {
   assert.deepEqual(request.text.format.schema.properties.action.enum, ["found", "wait"]);
 });
 
-for (const outcome of ["found", "press", "ungrounded", "old menu", "disconnect", "wait"]) {
+async function selectAnswer(result, transcript = capturedRecording) {
+  return decideMenu({ mode: "navigate", answerOnly: true, objective: generalGoal, transcript }, {
+    model: "test", fetchImpl: async (_, opts) => {
+      const body = JSON.parse(opts.body);
+      const parts = JSON.parse(body.input[1].content).current_incoming_transcript;
+      assert.match(body.input[0].content, /480/);
+      assert.ok(parts.every(p => p.length === p.text.length && p.length <= 240));
+      assert.equal(parts.map(p => p.text).join(""), transcript);
+      assert.deepEqual(body.text.format.schema.required, ["action", "first", "last"]);
+      return { ok: true, json: async () => ({ output_text: JSON.stringify(result) }) };
+    },
+  });
+}
+
+for (const mode of ["auto", "navigate"]) test(mode + " retains the keypad evidence limit", async t => {
+  const quote = "For " + "a".repeat(227) + ", press 2.";
+  assert.equal(quote.length, 241);
+  const r = replay(t, { mode, decide: () => ({ action: "press", keys: "2", quote }) });
+  r.hear(quote);
+  await r.tick(2000);
+  assert.deepEqual(r.frames, []);
+  assert.equal(r.checks.length, 0);
+});
+
+test("Longmont returns both sentences verbatim without model-generated text", async () => {
+  const expected = capturedRecording.split(" Para obtener")[0];
+  assert.equal(expected.length, 246);
+  assert.deepEqual(await selectAnswer({ action: "found", first: 1, last: 2 }),
+    { action: "found", keys: "", quote: expected });
+});
+
+test("invalid answer references and keypad responses cannot supply evidence", async () => {
+  for (const [first, last, action = "found"] of [[0, 1], [1, 999], [2, 1], ["1", 2], [1.5, 2], [1, 2, "press"], [1, 2, "wait"]]) {
+    const result = await selectAnswer({ action, first, last });
+    assert.deepEqual(result, { action: "wait", keys: "", quote: "" });
+  }
+});
+
+test("a grounded answer can exceed the model target without clipping", async () => {
+  const transcript = "a".repeat(720);
+  assert.equal((await selectAnswer({ action: "found", first: 1, last: 3 }, transcript)).quote, transcript);
+  assert.equal((await selectAnswer({ action: "found", first: 1, last: 4 }, transcript + "b")).action, "wait");
+});
+
+test("a short schedule can span more than three sentences", async () => {
+  const transcript = "We open at nine. We close at five. We open at ten on Saturday. We are closed on Sunday.";
+  assert.equal((await selectAnswer({ action: "found", first: 1, last: 4 }, transcript)).quote, transcript);
+});
+
+test("a passage boundary preserves a combining accent", async () => {
+  const prefix = "a".repeat(239);
+  const transcript = prefix + "e\u0301" + "b".repeat(40);
+  assert.equal((await selectAnswer({ action: "found", first: 1, last: 1 }, transcript)).quote, prefix);
+  assert.equal((await selectAnswer({ action: "found", first: 2, last: 2 }, transcript)).quote, transcript.slice(239));
+});
+
+test("a long unpunctuated answer has bounded Unicode-safe passages", async () => {
+  const transcript = "a".repeat(239) + "📚" + "b".repeat(800);
+  const result = await selectAnswer({ action: "found", first: 1, last: 2 }, transcript);
+  assert.ok(result.quote.includes("📚") && result.quote.length <= 480 && transcript.startsWith(result.quote));
+  assert.equal((await selectAnswer({ action: "found", first: 1, last: 5 }, transcript)).action, "wait");
+});
+
+for (const outcome of ["found", "press", "ungrounded", "old menu", "disconnect", "wait", "long", "changed ending"]) {
   test("Longmont replay after eight streaming checks: " + outcome, async t => {
-    const answer = libraryAnswer.split(".")[0];
+    const recording = ["long", "changed ending"].includes(outcome) ? capturedRecording : libraryAnswer;
+    const answer = recording === capturedRecording ? recording.split(" Para obtener")[0] : recording.split(".")[0];
+    const success = outcome === "found" || outcome === "long";
     let resolve;
     const r = replay(t, { mode: "navigate", objective: generalGoal, decide: input => {
       if (input.answerOnly) return new Promise(done => { resolve = done; });
@@ -700,24 +765,26 @@ for (const outcome of ["found", "press", "ungrounded", "old menu", "disconnect",
       await r.tick(i * 13000 + 12001);
     }
     assert.deepEqual(r.frames, ["1"]);
-    r.hear(libraryAnswer.slice(0, 180), 78000);
+    r.hear(recording.slice(0, 180), 78000);
     await r.tick(78500);
-    r.hear(libraryAnswer.slice(180), 91000);
+    r.hear(recording.slice(180), 91000);
     await r.tick(91001);
     assert.equal(r.requests.length, 8);
-    r.hear(" " + libraryAnswer.slice(0, 145), 115000);
+    r.hear(" " + recording.slice(0, 145), 115000);
     await r.tick(115001);
     assert.equal(r.requests.length, 9);
     assert.equal(r.requests.at(-1).answerOnly, true);
-    r.hear(libraryAnswer.slice(145), 116000);
+    r.hear(recording.slice(145), 116000);
     if (outcome === "disconnect") r.deactivate();
-    const quote = outcome === "ungrounded" ? "Invented" : outcome === "old menu" ? hours : answer;
+    const quote = outcome === "ungrounded" ? "Invented" : outcome === "old menu" ? hours :
+      outcome === "changed ending" ? answer.slice(0, -2) + "x." : answer;
     resolve(outcome === "press" ? { action: "press", keys: "2", quote: "Para dejar un recado, por favor marque el número dos." }
       : { action: outcome === "wait" ? "wait" : "found", quote });
     const reason = await r.tick(116001);
-    assert.equal(reason, outcome === "found" ? "hangup.menu_navigation_complete" : null);
+    if (outcome === "changed ending") assert.equal(r.events.at(-1).reason, "ungrounded");
+    assert.equal(reason, success ? "hangup.menu_navigation_complete" : null);
     assert.deepEqual(r.events.filter(e => e.evt === "phone_menu.answer").map(e => e.answer),
-      outcome === "found" ? [answer] : []);
+      success ? [answer] : []);
     assert.deepEqual(r.frames, ["1"]);
     assert.equal(r.requests.length, 9);
     if (outcome === "wait") {
