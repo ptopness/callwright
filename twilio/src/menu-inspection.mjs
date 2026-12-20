@@ -319,7 +319,9 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           }
           if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat", "candidate", "option_repeat", "conflict", "cycle"].includes(result?.action)) action = result.action;
           const candidate = typeof result?.quote === "string" ? result.quote.trim() : "";
-          const quote = candidate && candidate.length <= 240 && (source === "exact" || inputText.includes(candidate)) ? candidate : "";
+          // Only read-only answers may combine three 240-character passages.
+          const limit = answerOnly && action === "found" ? 720 : 240;
+          const quote = candidate && candidate.length <= limit && (source === "exact" || inputText.includes(candidate)) ? candidate : "";
           // Later audio cannot erase an answer already in the request snapshot.
           // Actions such as keypresses still require a current prompt.
           const recordedAnswer = navigate && !early && action === "found" && Boolean(quote);
@@ -411,6 +413,10 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
               return;
             }
             reason = await apply({ action: "press", keys: result.keys }, quote, transcript);
+            return;
+          }
+          if (answerOnly && action === "found" && !quote) {
+            reason = "ungrounded";
             return;
           }
           if (stale()) {
