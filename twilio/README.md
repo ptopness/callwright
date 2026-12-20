@@ -29,17 +29,21 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
 - **Outbound phone menus.** By default (`auto`), the voice agent can respond immediately.
   GPT-Live listens while speaking. A separate model interprets incoming transcripts
   in their original language during the call. It can preview longer announcements
-  to pause outgoing audio. After 1.7 seconds of quiet it can select a route or
-  confirm a human and stop observing. A human greeting can incur a model request.
-  Each call allows up to eight automatic requests, including previews and checks.
-  A menu pause ends on a confirmed person, authorized voicemail, or a 15-second timeout.
-  Callwright requires a verbatim option and one digit for the stated goal.
-  Existing keypad checks can veto unsafe routes. When they cannot parse a mapping,
-  a separate model pass must agree on the exact option and digit. New speech
-  invalidates pending actions. Transcription and interpretation can still err.
+  to pause outgoing audio. It checks new menu text during playback and after
+  1.7 seconds of quiet. A confirmed human ends observation. A menu pause ends
+  on a confirmed person, authorized voicemail, or 15 seconds without menu text.
+  Each automatic call allows 120 model requests including independent checks.
+  A warning is logged at 96. The last unpaired request is read-only.
+  Callwright requires one verbatim option and one digit for the stated goal.
+  A separate model verifies the destination and key against the latest menu.
+  During verification only previously heard ordered continuations can advance
+  the transcript without invalidating the action. Two complete repeated passes
+  of a confirmed menu without a viable route can end the call.
+  Transcription and interpretation can still err.
   Automatic routing does not enter account numbers or PINs.
   `get_call_outcome` includes `menu_decisions` with request number, mode, source, action,
-  reason and elapsed time. These summaries omit the prompt, digits and raw errors.
+  reason and elapsed time. It also reports request usage in `menu_budget` and
+  flags an unproductive loop hangup with `menu_loop_ended`. These summaries omit the prompt, digits and raw errors.
   Set `scenario_details.phone_menu_mode: off` to disable it.
   For menu-first listening, set `scenario_details.phone_menu_mode: inquiry` or supply
   `scenario_details.phone_menu_option: parts` for an approved destination. In auto and inquiry modes,
@@ -264,8 +268,9 @@ while the call is active and adds the outcome and captured answers after analysi
 It shows no timestamps.
 
 Text-only clients can call `get_live_transcript` for the latest speaker-labeled snapshot.
-Both tools use the same authentication as the rest of Callwright. Use `get_call_outcome`
-for the full saved result.
+Both tools use the same authentication as the rest of Callwright. Clients without
+these tools can poll `get_call_outcome` with the call ID. It includes `live_transcript`
+while the call is in progress and the full saved result after completion.
 
 ## Outbound goals and results
 

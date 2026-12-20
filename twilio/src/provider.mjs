@@ -541,7 +541,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (active.connectedAt && now - active.connectedAt >= KEYPAD_TEST_MAX_MS) return endActive("hangup.keypad_test_timeout");
       return;
     }
-    if (active.connectedAt) active.menuObserver?.tick(now);
+    if (active.connectedAt && active.menuObserver?.tick(now) === "hangup.phone_menu_loop") {
+      return endActive("hangup.phone_menu_loop");
+    }
     if (active.menuObserver?.speechAllowed === false) {
       if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
       return;
@@ -1291,12 +1293,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           onDecision: (event, details) => note(event, { callSid, ...details }),
           onTone: (socket, streamSid, key) => {
             const tone = (call.keypadMarkCount ?? 0) + 1;
-            const digit = navigate && /^[1-9]$/.test(key) ? key : undefined;
-            note("phone_menu.tone_queued", { callSid, tone, digit, key: navigate ? undefined : key });
+            const digit = (navigate || mode === "auto") && /^[1-9]$/.test(key) ? key : undefined;
+            note("phone_menu.tone_queued", { callSid, tone, digit, key: navigate || mode === "auto" ? undefined : key });
             trackKeypadPlayback(socket, streamSid, call);
           },
         });
-        // Only explicit menu modes own the speech gate and call lifecycle.
+        // Auto leaves human calls alone and can end a confirmed unproductive menu loop.
         if (mode === "auto") call.menuObserver = menu;
         else call.menuInspection = menu;
       }

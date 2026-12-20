@@ -224,13 +224,26 @@ test("place_call accepts structured inquiry goals without a preferred date or ti
   assert.deepEqual(provider.placed[0].job.request, request);
 });
 
+test("get_call_outcome returns live speaker-labeled text for the requested call", async () => {
+  const { client, provider } = await connect();
+  provider.getOutcome = () => ({ ready: false, status: "in_progress" });
+  provider.getLiveTranscript = id => ({ call_id: id, party: "Hotel", transcript: [{ role: "user", text: "Welcome" }] });
+  const result = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAhotel" } }));
+  assert.equal(result.ready, false);
+  assert.equal(result.call_id, "CAhotel");
+  assert.equal(result.status, "in_progress");
+  assert.deepEqual(result.live_transcript, [{ speaker: "Hotel", text: "Welcome" }]);
+  assert.ok(result.trust);
+});
+
 test("menu decision summaries expose only routing diagnostics", async () => {
   const { client, provider } = await connect();
   const diagnostic = { request: 1, mode: "auto", source: "model", action: "press", reason: "queued", elapsedMs: 412 };
   provider.getOutcome = () => ({ ready: true, record: { callSid: "CAmenu", direction: "outbound", finalStatus: "completed",
-    events: [{ evt: "phone_menu.decision_result", ...diagnostic, quote: "private", keys: "12345" }] } });
+    events: [{ evt: "phone_menu.request", used: 120 }, { evt: "phone_menu.decision_result", ...diagnostic, quote: "private", keys: "12345" }] } });
   const result = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAmenu" } }));
   assert.deepEqual(result.menu_decisions, [diagnostic]);
+  assert.deepEqual(result.menu_budget, { used: 120, limit: 120, exhausted: true });
 });
 
 test("navigation reports only single route digits and matches each playback by ordinal", async () => {

@@ -93,7 +93,7 @@ const decisionSchema = {
   },
 };
 
-export async function decideMenu({ objective, mode, option, sequence, phoneNumber, afterKeypress, allowVoicemail = false, transcript, destinationOnly, previousMenu, preview, early, observe, answerOnly, signal, verifyRoute, verifyCycle, previousCandidate }, { apiKey, model, fetchImpl = fetch }) {
+export async function decideMenu({ objective, mode, option, sequence, phoneNumber, afterKeypress, allowVoicemail = false, transcript, destinationOnly, previousMenu, preview, early, observe, answerOnly, readOnly, continuous, signal, verifyRoute, verifyCycle, previousCandidate }, { apiKey, model, fetchImpl = fetch }) {
   const compareMenu = !verifyRoute && !answerOnly && mode === "navigate" && Boolean(previousMenu);
   const actions = answerOnly ? ["found", "wait"]
     : observe ? ["press", "candidate", "option_repeat", "cycle", "conflict", "repeat", "human", "wait"]
@@ -101,7 +101,7 @@ export async function decideMenu({ objective, mode, option, sequence, phoneNumbe
     : preview ? ["menu", "wait"] : verifyRoute ? ["public_information", "department", "restricted", "wait", "conflict"] : early ? ["press", "wait"]
       : mode === "auto" ? ["menu", "human", "press", "voicemail", "wait", "incomplete", "stop"]
         : decisionSchema.properties.action.enum;
-  const choices = compareMenu && !observe ? [...actions, "repeat"] : actions;
+  const choices = readOnly ? actions.filter(action => action !== "press") : compareMenu && !observe ? [...actions, "repeat"] : actions;
   const schema = { ...decisionSchema, properties: { ...decisionSchema.properties, action: { type: "string", enum: choices } } };
   const passages = answerOnly ? answerPassages(transcript) : undefined;
   if (answerOnly) {
@@ -115,7 +115,9 @@ export async function decideMenu({ objective, mode, option, sequence, phoneNumbe
     schema.required = [...decisionSchema.required, "evidence"];
   }
   const instructions = answerOnly ? ANSWER_ONLY : observe ? OBSERVE : destinationOnly ? DESTINATION : preview ? PREVIEW : early ? EARLY : verifyRoute ? VERIFY : MENU_DECISION;
-  const policy = mode === "navigate" && !sequence && !answerOnly
+  const policy = readOnly ? instructions + " This final check is read-only. Never press any key."
+    : continuous ? instructions + " The menu may still be speaking. Choose the first complete, unambiguous option that advances the goal without waiting for more options. Ignore repeated copies. A later human greeting, transfer or correction supersedes earlier options. Never select a route from a previous menu."
+    : mode === "navigate" && !sequence && !answerOnly
     ? instructions + " " + RECORDING_ROUTE : instructions;
   const response = await fetchImpl("https://api.openai.com/v1/responses", {
     method: "POST",
