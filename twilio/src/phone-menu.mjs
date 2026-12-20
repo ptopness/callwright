@@ -14,7 +14,7 @@ export function outboundMenuMode(job) {
   return mode ?? (job.scenario_details?.phone_menu_option ? "inquiry" : "auto");
 }
 
-// Additional vetoes for known keypad phrases and exact inspection pins.
+// Legacy, explicitly pinned inspections only. Never classify autonomous routes here.
 const DIGIT_WORDS = [
   "zero one two three four five six seven eight nine",
   "cero uno dos tres cuatro cinco seis siete ocho nueve",
@@ -22,7 +22,7 @@ const DIGIT_WORDS = [
 ].map(line => line.split(" "));
 const KEY_CUE = /\b(?:press|dial|push|pulse|presione|marque|oprima|drücken sie|wählen sie)\s+(?:(?:the|el|die)\s+)?(?:(?:number|key|número|taste)\s+)?([\p{L}\d]+)(?![\p{L}\d])/giu;
 
-export function announcedKeys(text) {
+function announcedKeys(text) {
   const keys = [];
   for (const [, token] of text.matchAll(KEY_CUE)) {
     if (/^\d$/.test(token)) keys.push(token);
@@ -41,7 +41,7 @@ export function inspectionPin(job) {
 
 // Compare the full approved option, tolerating transcription punctuation
 // and "press two" vs "press 2". Do not match a prefix of a longer key.
-export function menuText(text) {
+export function pinText(text) {
   return text.toLowerCase().replace(KEY_CUE, match => {
     const [key] = announcedKeys(match);
     return key === undefined ? match : "press " + key;
@@ -49,8 +49,8 @@ export function menuText(text) {
 }
 
 export function matchesInspectionPin(text, pin) {
-  const expected = menuText(pin.prompt);
-  const current = menuText(text);
+  const expected = pinText(pin.prompt);
+  const current = pinText(text);
   if (!(" " + current).endsWith(" " + expected)) return false;
   // Reject a conflicting assignment of the same digit, including an
   // emergency branch. Repeated announcements of the same option are fine.
@@ -66,50 +66,78 @@ export function matchesInspectionPin(text, pin) {
 const UNSAFE_ROUTE = /\b(?:emergenc(?:y|ies)|911|dispatch|on[- ]call|pay|payments?|purchase|authorize|confirm|consent|accept|agree|pin|password|passcode|verification code|account number|emergencias?|pago|pagar|notruf|zahlung)\b/i;
 const MULTIPLE_KEYS = /\b(?:or|and|then|o|luego|oder|dann)\s+(?:\d|zero|one|two|three|four|five|six|seven|eight|nine|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)\b|\d\s*[\d#*]/i;
 
-// Require a destination as well as a key. Check the surrounding announcement
-// too: a selected substring can omit a condition or truncate a longer number.
-export function automaticRouteId(transcript, quote, key, { verifiedRoute = false, occurrence } = {}) {
+// Validate the complete prompt supplied in an explicit inspection brief.
+export function validInspectionRoute(quote, key) {
   const keys = announcedKeys(quote);
-  if (!keys.length && verifiedRoute) {
-    // The independent check cannot override a conflicting numeric mapping.
-    // Unicode decimal digit sets are consecutive runs of zero through nine.
-    const numeric = quote.normalize("NFKC").replace(/\p{Nd}/gu, digit => {
-      const code = digit.codePointAt(0);
-      let start = code;
-      while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
-      return String((code - start) % 10);
-    });
-    const numbers = numeric.match(/\d+/g) ?? [];
-    if (numbers.length && (numbers.length !== 1 || numbers[0] !== key)) return null;
-  } else if (keys.length !== 1 || keys[0] !== key) return null;
-  const start = occurrence ?? transcript.indexOf(quote);
-  if (start < 0 || !transcript.startsWith(quote, start)) return null;
-  if (occurrence === undefined && start !== transcript.lastIndexOf(quote)) return null;
-  let before = transcript.slice(0, start).split(/[.!?;。！？\n]/).at(-1);
-  let after = /[.!?;。！？]\s*$/.test(quote) ? "" : transcript.slice(start + quote.length).split(/[.!?;。！？\n]/)[0];
-  if (/[\p{L}\p{Nd}]$/u.test(before) || /^[\p{L}\p{Nd}*#]/u.test(after)) return null;
-  // A comma may separate the option from its key, or two different
-  // options. Trim only neighbors with their own explicit keypad cue.
-  if (/,\s*$/.test(before) && announcedKeys(before).length) before = "";
-  if (/^\s*,/.test(after) && announcedKeys(after).length) after = "";
-  const context = before + quote + after;
-  if (/\p{Nd}\s*[\p{Nd}*#]/u.test(context)) return null;
-  if (UNSAFE_ROUTE.test(context) || MULTIPLE_KEYS.test(context) || /\b(?:not|never|don['’]t|no pulse|no presione|nicht)\b/i.test(context)) return null;
+  if (keys.length !== 1 || keys[0] !== key) return false;
+  if (/\p{Nd}\s*[\p{Nd}*#]/u.test(quote)) return null;
+  if (UNSAFE_ROUTE.test(quote) || MULTIPLE_KEYS.test(quote) || /\b(?:not|never|don['’]t|no pulse|no presione|nicht)\b/i.test(quote)) return null;
   const route = quote.toLowerCase().replace(KEY_CUE, " ")
     .replace(/\b(?:please|for|to|the|press|para|el|la|für|bitte)\b/gu, " ")
     .replace(/[^\p{L}\d]+/gu, " ").trim();
-  return /\p{L}/u.test(route) ? key + ":" + route : null;
+  return /\p{L}/u.test(route);
 }
 
-// A partial transcript can end halfway through a key or before a condition.
-// Require a finished option and check the entire surrounding sentence.
-export function canPressEarly(transcript, quote, key, occurrence) {
-  if (!automaticRouteId(transcript, quote, key, { occurrence })) return false;
-  const start = occurrence ?? transcript.indexOf(quote);
-  const before = transcript.slice(0, start).split(/[.!?。！？]/u).at(-1);
-  const after = transcript.slice(start + quote.length);
-  if (!/[.!?。！？]$/u.test(quote) && !/^\s*[.!?。！？]/u.test(after)) return false;
-  return !RESTRICTION.test(before + quote);
+export function menuText(text) {
+  return text.toLowerCase().replace(/[^\p{L}\p{M}\p{Nd}*#]+/gu, " ").trim();
+}
+
+// Meaning and spoken numbers require an independent semantic check.
+// A conflicting printed numeral still vetoes agreement between models.
+export function groundedOption(transcript, quote, occurrence = transcript.indexOf(quote)) {
+  if (!quote || !/\p{L}/u.test(quote) || occurrence < 0 || !transcript.startsWith(quote, occurrence)) return false;
+  const before = transcript.slice(0, occurrence);
+  const after = transcript.slice(occurrence + quote.length);
+  if (/[\p{L}\p{Nd}]$/u.test(before) || /^[\p{L}\p{Nd}*#]/u.test(after)) return false;
+  if (/\p{Nd}$/u.test(quote) && /^\s*[\p{Nd}*#]/u.test(after)) return false;
+  return true;
+}
+
+export function consistentMapping(quote, destination, key) {
+  // Remove only a unique, independently quoted destination. Never carve
+  // digits out of a longer number or hide a second occurrence of the key.
+  const index = quote.indexOf(destination);
+  let mapping = quote;
+  if (index >= 0 && index === quote.lastIndexOf(destination)) {
+    const left = quote.slice(0, index);
+    const right = quote.slice(index + destination.length);
+    if ((/\p{Nd}$/u.test(left) && /^\p{Nd}/u.test(destination)) ||
+        (/\p{Nd}$/u.test(destination) && /^\p{Nd}/u.test(right))) return false;
+    mapping = left + " " + right;
+  }
+  // Unicode decimal digit sets are consecutive runs of zero through nine.
+  const numeric = mapping.normalize("NFKC").replace(/\p{Nd}/gu, digit => {
+    const code = digit.codePointAt(0);
+    let start = code;
+    while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
+    return String((code - start) % 10);
+  });
+  const numbers = numeric.match(/\d+/g) ?? [];
+  return !numbers.length || (numbers.length === 1 && numbers[0] === key);
+}
+
+export function canPressEarly(transcript, quote, occurrence = transcript.indexOf(quote)) {
+  if (!groundedOption(transcript, quote, occurrence)) return false;
+  const after = transcript.slice(occurrence + quote.length);
+  return /[.!?。！？]$/u.test(quote) || /^\s*[.!?。！？]/u.test(after);
+}
+
+// A complete opening sentence must already have returned in the snapshot.
+// Keep every byte of the option intact and reject any unknown continuation.
+export function repeatedPass(snapshot) {
+  const text = snapshot.trimStart();
+  const first = text.match(/^.+?[.!?。！？]/su)?.[0];
+  if (!first || first.length < 8) return;
+  const next = text.indexOf(first, first.length);
+  if (next < 0) return;
+  const pass = text.slice(0, next);
+  if ((pass.match(/[.!?。！？]/gu) ?? []).length < 3 || !continuesPass(pass, snapshot)) return;
+  return pass;
+}
+
+export function continuesPass(pass, text) {
+  const current = text.trimStart();
+  return pass.repeat(Math.ceil(current.length / pass.length)).startsWith(current);
 }
 
 // Scheduling hint only. A repeated phrase cannot authorize a keypress.
@@ -137,17 +165,9 @@ export function confirmedCycle(snapshot, current, quote, evidence, key) {
   const first = snapshot.indexOf(quote);
   const last = snapshot.lastIndexOf(evidence);
   if (first < 0 || last < first + quote.length ||
-      !canPressEarly(snapshot, quote, key, first) || !canPressEarly(snapshot, evidence, key, last)) return false;
+      !canPressEarly(snapshot, quote, first) || !canPressEarly(snapshot, evidence, last)) return false;
   const between = snapshot.slice(first + quote.length, last);
-  if (!announcedKeys(between).some(other => other !== key)) return false;
-  // Don't mistake a conflicting assignment for an intervening option.
-  // Normalize spoken digits before checking both destination wordings.
-  const normalized = " " + menuText(snapshot) + " ";
-  for (const option of new Set([menuText(quote), menuText(evidence)])) {
-    for (const other of new Set(announcedKeys(snapshot))) {
-      if (other !== key && normalized.includes(" " + option.replace(/\bpress \d\b/, "press " + other) + " ")) return false;
-    }
-  }
+  if (!between.trim()) return false;
   if (current === snapshot) return true;
   // No unseen words may authorize a tone. Only the same continuation of
   // the previously heard cycle may arrive while the decision is pending.

@@ -198,6 +198,11 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
         }
         await new Promise(resolve => { resolveDecision = resolve; });
         const keys = prompt === quote ? "2" : "1";
+        if (JSON.parse(opts.body).text.format.schema.required.includes("destination")) {
+          return { ok: true, json: async () => ({ output_text: JSON.stringify({
+            action: "public_information", keys, quote: prompt, destination: "office hours",
+          }) }) };
+        }
         return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "press", keys, quote: prompt }) }) };
       });
       await emit("session.started");
@@ -216,19 +221,23 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.equal(frames[1].media.payload, audio);
       resolveDecision();
       await new Promise(setImmediate);
+      assert.equal(fetch.mock.callCount(), 3);
+      assert.deepEqual(frames.map(f => f.event), ["media", "media"]);
+      resolveDecision();
+      await new Promise(setImmediate);
       assert.deepEqual(frames.map(f => f.event), ["media", "media", "dtmf", "mark"]);
       assert.equal(frames[2].dtmf.digits, "2");
       socket.emit("message", JSON.stringify(frames[3]));
       await hear("For weekend hours press 1.");
       t.mock.timers.tick(2000);
-      assert.equal(fetch.mock.callCount(), 3);
+      assert.equal(fetch.mock.callCount(), 4);
       await hear("Hello, how may I help you?");
       resolveDecision();
       await new Promise(setImmediate);
       t.mock.timers.tick(2500);
       await new Promise(setImmediate);
       await emit("session.output_audio.delta", audio);
-      assert.equal(fetch.mock.callCount(), 4);
+      assert.equal(fetch.mock.callCount(), 5);
       assert.deepEqual(frames.map(f => f.event), ["media", "media", "dtmf", "mark", "media"]);
       await finishCall({ callSid: call_id });
       const before = fetch.mock.callCount();
@@ -381,12 +390,16 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
         const request = JSON.parse(opts.body);
         assert.equal(JSON.parse(request.input[1].content).current_incoming_transcript, tucson);
         return { ok: true, json: async () => ({ output_text: JSON.stringify({
-          action: "press", keys: "2", quote: "For lower elevation and desert forecasts, press two.",
+          action: request.text.format.schema.required.includes("destination") ? "public_information" : "press",
+          destination: "desert forecasts", keys: "2", quote: "For lower elevation and desert forecasts, press two.",
         }) }) };
       });
       const session = { metadata: { streamSid: "MZnav" } };
       await voice.dispatchModelEvent(call_id, session, { type: "session.started" });
-      await voice.dispatchModelEvent(call_id, session, { type: "session.input_transcript.delta", delta: tucson });
+      const split = tucson.indexOf(" two.");
+      for (const delta of [tucson.slice(0, split), " ", tucson.slice(split + 1)]) {
+        await voice.dispatchModelEvent(call_id, session, { type: "session.input_transcript.delta", delta });
+      }
       t.mock.timers.tick(1000);
       await new Promise(setImmediate);
       assert.equal(frames[0]?.dtmf.digits, "2");

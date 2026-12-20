@@ -204,7 +204,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         })).catch(() => {});
       }
     }
-    if (menu && type === "session.input_transcript.delta" && event.delta?.trim()) {
+    if (menu && type === "session.input_transcript.delta" && typeof event.delta === "string") {
       menu.transcript(now, this, session.metadata?.streamSid, event.delta);
     }
     liveProvider = this;   // so out-of-band events (AMD) can talk to the model

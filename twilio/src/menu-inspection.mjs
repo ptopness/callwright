@@ -1,5 +1,5 @@
 import { sendKeypadFrame } from "./keypad-action.mjs";
-import { announcedKeys, automaticRouteId, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
+import { continuesPass, consistentMapping, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -17,12 +17,6 @@ const OBSERVE_INTERVAL_MS = 12000;
 const INSPECT_TIMEOUT_MS = 60000;
 const NAVIGATION_TIMEOUT_MS = 210000;
 const MAX_NAVIGATION_ACTIONS = 8;
-
-// A better option may appear later. Veto a reassigned key for the same
-// destination, while the model checks semantic changes across paraphrases.
-function optionDestination(text) {
-  return menuText(text).replace(/\bpress \d\b/g, "").trim();
-}
 
 export function createMenuInspection({ call, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail }) {
   const inquiry = mode === "inquiry";
@@ -53,6 +47,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
   let spoken = "";
   const usedPrompts = new Set();
   const reviewed = new Set();
+  let routeChecks = 0;
   let autoRequests = 0;
   let requestCount = 0;
   let quietUntil = 0;
@@ -77,7 +72,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
     quietUntil = Date.now() + 15000;
   }
 
-  async function apply(result, quote, transcript, verifiedRoute) {
+  async function apply(result, quote, transcript, destination) {
     if (auto) {
       if (result?.action === "human" && quote) {
         humanAt = Date.now();
@@ -108,7 +103,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         if (navigate && keys.length === 1 && "0*#".includes(keys)) return "restricted_key";
         if (keys.length > 1 && (!navigate || keys !== sequence || enteredSequence)) return "unauthorized_sequence";
         // The recording must advance before we send again, even if the menu repeats the same prompt.
-        const routeId = auto ? automaticRouteId(transcript, quote, keys, { verifiedRoute })
+        const routeId = auto ? keys + ":" + menuText(destination)
           : navigate && !sequence ? menuText(quote) : quote;
         if (!routeId) return "route_rejected";
         if (usedPrompts.has(routeId)) return "duplicate";
@@ -116,7 +111,10 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         const { provider, streamSid } = transport;
         const socket = provider.getWebSocket(call.callSid);
         if (!streamSid || !socket || socket.readyState !== socket.OPEN) return "socket_unavailable";
-        if (auto) pauseSpeech();
+        if (auto) {
+          previousMenu = transcript;
+          pauseSpeech();
+        }
         if (mode === "inspect") firstMenu = transcript;
         if (navigate && !sequence) {
           toneQueued = false;
@@ -199,7 +197,11 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       revision++;
     },
     transcript(now, provider, streamSid, delta = "") {
-      if (humanAt || voicemail || !delta.trim()) return;
+      if (humanAt || voicemail) return;
+      if (!delta.trim()) {
+        if (navigate && !sequence && spoken) spoken = (spoken + delta).slice(-4000);
+        return;
+      }
       if (auto && now - latestText > 8000) spoken = "";
       voicemailGreeting = false;
       if (auto && !spoken) replySuppressed = replyDelivered = false;
@@ -242,7 +244,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       // A short first option can be unrelated. Use one observation for it
       // without consuming the early check needed when the next option arrives.
       const shortOption = canObserve && !observedVersion && spoken.length < 96 &&
-        now - latestText >= EARLY_STABLE_MS && announcedKeys(spoken).length > 0;
+        now - latestText >= EARLY_STABLE_MS && /[.!?。！？]\s*$/u.test(spoken);
       const observe = canObserve && (lastRoute || returning || shortOption || (now >= observeAfter && spoken.length >= 96));
       const early = streaming && !observe && !answerOnly;
       if (answerOnly) {
@@ -260,7 +262,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             earlyThisMenu >= MAX_EARLY_PER_MENU || now - latestText < EARLY_STABLE_MS) return null;
         // Don't spend both checks on a fragmented introduction. Reserve the
         // last one for a short audio gap before the ordinary quiet window.
-        const shortFollowUp = observedVersion && announcedKeys(spoken).length > 1;
+        const shortFollowUp = observedVersion && /[.!?。！？]\s*$/u.test(spoken);
         if ((earlyThisMenu || (spoken.length < 96 && !shortFollowUp)) && quietMs < EARLY_QUIET_MS) return null;
         earlyVersion = transcriptVersion;
         earlyThisMenu++;
@@ -272,8 +274,8 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       if (preview && (!auto || previewed || spoken.length < 96)) return null;
       const destinationOnly = mode === "inspect" && attempts > 0;
       if (destinationOnly && pin) {
-        const next = menuText(spoken);
-        if (next && (menuText(firstMenu).includes(next) || next.endsWith(menuText(pin.prompt)))) {
+        const next = pinText(spoken);
+        if (next && (pinText(firstMenu).includes(next) || next.endsWith(pinText(pin.prompt)))) {
           spoken = "";
           onDecision("phone_menu.repeated_announcement");
           return null;
@@ -284,6 +286,8 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       const requestedVersion = transcriptVersion;
       const requestedTextAt = latestText;
       const transcript = spoken;
+      const pass = observe && !previousMenu && repeatedPass(transcript);
+      const inputText = pass ? pass.trim() : transcript;
       let signature;
       if (auto) {
         if (autoRequests >= MAX_NAVIGATION_ACTIONS) return null;
@@ -310,12 +314,12 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             result = { action: "press", keys: pin.key, quote: pin.prompt };
           } else {
             result = await decide({ objective, mode, option, sequence, phoneNumber, afterKeypress: attempts > 0,
-              allowVoicemail: Boolean(onVoicemail), transcript, destinationOnly, preview, early, observe, answerOnly, signal: (observationController ?? earlyController)?.signal,
-              previousMenu: previousMenu ?? (firstMenu || undefined) });
+              allowVoicemail: Boolean(onVoicemail), transcript: inputText, destinationOnly, preview, early, observe, answerOnly, signal: (observationController ?? earlyController)?.signal,
+              previousMenu: auto ? undefined : previousMenu ?? (firstMenu || undefined) });
           }
           if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat", "candidate", "option_repeat", "conflict", "cycle"].includes(result?.action)) action = result.action;
           const candidate = typeof result?.quote === "string" ? result.quote.trim() : "";
-          const quote = candidate && candidate.length <= 240 && (source === "exact" || transcript.includes(candidate)) ? candidate : "";
+          const quote = candidate && candidate.length <= 240 && (source === "exact" || inputText.includes(candidate)) ? candidate : "";
           // Later audio cannot erase an answer already in the request snapshot.
           // Actions such as keypresses still require a current prompt.
           const recordedAnswer = navigate && !early && action === "found" && Boolean(quote);
@@ -330,8 +334,31 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             } else reason = "wait";
             return;
           }
-          const changedAssignment = () => provisional && provisional.key !== result.keys &&
-            [quote, result.evidence].some(text => typeof text === "string" && optionDestination(text) === provisional.destination);
+          // A separate request sees the recording and goal, never the proposed
+          // key. Only actual choices spend a verification slot.
+          let destination;
+          const audit = async (cycle = false) => {
+            if (!quote || typeof result.keys !== "string" || !/^[0-9]$/.test(result.keys) ||
+                !groundedOption(inputText, quote)) return "ungrounded";
+            if ((auto ? autoRequests : routeChecks) >= MAX_NAVIGATION_ACTIONS) return "limit";
+            if (auto) autoRequests++;
+            else routeChecks++;
+            const check = await decide({ objective, mode, transcript: inputText, verifyRoute: true,
+              previousMenu, verifyCycle: cycle, previousCandidate: provisional?.quote,
+              afterKeypress: attempts > 0, signal: (observationController ?? earlyController)?.signal });
+            if (check?.action === "conflict") return "conflict";
+            if (!["public_information", "department"].includes(check?.action) ||
+                check.keys !== result.keys || check.quote !== quote) return "route_rejected";
+            destination = typeof check.destination === "string" ? check.destination.trim() : "";
+            if (!/\p{L}/u.test(destination) || !quote.includes(destination) || menuText(destination) === menuText(quote)) {
+              return "ungrounded";
+            }
+            if (!consistentMapping(quote, destination, result.keys) ||
+                (observe && action !== "press" && !consistentMapping(result.evidence, destination, result.keys))) {
+              return "route_rejected";
+            }
+            return null;
+          };
           if (observe) {
             if (observationController.signal.aborted || !isActive() || ended || humanAt || voicemail) {
               reason = "stale";
@@ -350,7 +377,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             }
             if (action === "candidate") {
               if (quote && typeof result.keys === "string" && /^[1-9]$/.test(result.keys)) {
-                provisional = { key: result.keys, destination: optionDestination(quote) };
+                provisional = { quote };
                 reason = action;
               } else reason = "ungrounded";
               return;
@@ -359,25 +386,28 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
               reason = "wait";
               return;
             }
-            if (changedAssignment()) {
-              considered = requestedVersion;
-              reason = "conflict";
+            const direct = action === "press";
+            const fresh = () => direct && requestedVersion === transcriptVersion &&
+              canPressEarly(inputText, quote);
+            const replay = () => pass ? spoken.startsWith(transcript) && continuesPass(pass, spoken) &&
+              canPressEarly(inputText, quote) && (direct ||
+                confirmedCycle(transcript, spoken, quote, result.evidence, result.keys))
+              : confirmedCycle(transcript, spoken, quote, direct ? quote : result.evidence, result.keys);
+            if (!quote || typeof result.keys !== "string" || !/^[1-9]$/.test(result.keys) || (!fresh() && !replay())) {
+              if (action === "option_repeat" && quote) provisional = { quote };
+              reason = !quote || requestedVersion === transcriptVersion ? "ungrounded" : "stale";
               return;
             }
-            // A direct choice needs current text. A repeat can also tolerate
-            // a continuation already heard between its two verified excerpts.
-            const direct = action === "press";
-            const freshChoice = direct && requestedVersion === transcriptVersion && quote &&
-              typeof result.keys === "string" && /^[1-9]$/.test(result.keys) && canPressEarly(transcript, quote, result.keys);
-            // A direct response has only one excerpt. Require that exact
-            // excerpt twice in the original snapshot before treating it as a repeat.
-            const eligible = freshChoice ||
-              confirmedCycle(transcript, spoken, quote, direct ? quote : result.evidence, result.keys);
-            if (!eligible) {
-              if (action === "option_repeat" && quote && typeof result.keys === "string" && /^[1-9]$/.test(result.keys)) {
-                provisional = { key: result.keys, destination: optionDestination(quote) };
-              }
-              reason = requestedVersion === transcriptVersion ? "ungrounded" : "stale";
+            const requireCycle = !pass && !fresh();
+            const rejection = await audit(requireCycle);
+            if (observationController.signal.aborted || !isActive() || ended || humanAt || voicemail ||
+                (!fresh() && (!(pass || requireCycle) || !replay()))) {
+              reason = "stale";
+              return;
+            }
+            if (rejection) {
+              reason = rejection;
+              if (reason === "conflict") considered = requestedVersion;
               return;
             }
             reason = await apply({ action: "press", keys: result.keys }, quote, transcript);
@@ -394,11 +424,6 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             reason = action === "found" ? "ungrounded" : "wait";
             return;
           }
-          if (navigate && action === "press" && changedAssignment()) {
-            considered = requestedVersion;
-            reason = "conflict";
-            return;
-          }
           if (navigate && previousMenu && action === "repeat") {
             considered = requestedVersion;
             reason = "repeat";
@@ -407,7 +432,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           // Only a complete, independently checkable public route may bypass
           // the quiet window. All other results defer to normal navigation.
           if (early && (action !== "press" || !quote || typeof result.keys !== "string" ||
-              !/^[1-9]$/.test(result.keys) || !canPressEarly(transcript, quote, result.keys))) {
+              !/^[1-9]$/.test(result.keys) || !canPressEarly(transcript, quote))) {
             reason = "deferred";
             return;
           }
@@ -420,19 +445,19 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             reason = quote || ["repeat", "incomplete", "stop"].includes(action) ? action : "ungrounded";
             return;
           }
-          let verifiedRoute = false;
-          if (auto && action === "press" && quote && !announcedKeys(quote).length &&
-              typeof result.keys === "string" && /^[0-9]$/.test(result.keys) && autoRequests < MAX_NAVIGATION_ACTIONS) {
-            autoRequests++;
-            const check = await decide({ objective, mode, transcript, verifyRoute: true, afterKeypress: attempts > 0 });
-            if (stale()) {
+          if ((auto || (navigate && !sequence)) && action === "press" && quote) {
+            const rejection = await audit();
+            if (stale() || earlyController?.signal.aborted) {
               reason = "stale";
               return;
             }
-            verifiedRoute = check?.action === "press" && check.keys === result.keys && check.quote === quote;
+            if (rejection) {
+              reason = rejection;
+              return;
+            }
           }
           const attemptsBefore = attempts;
-          reason = await apply(result, quote, transcript, verifiedRoute) ?? (quote || action === "stop" ? action : "ungrounded");
+          reason = await apply(result, quote, transcript, destination) ?? (quote || action === "stop" ? action : "ungrounded");
           if (auto && attempts > attemptsBefore) reviewed.add(signature);
         } catch {
           if (earlyController?.signal.aborted || observationController?.signal.aborted) reason = "stale";

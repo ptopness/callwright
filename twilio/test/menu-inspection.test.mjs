@@ -4,27 +4,40 @@ import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } 
 import { menu, option, replayedMenu } from "./fixtures/fireline.mjs";
 import { forecast, objective, returningMenu, tucson } from "./fixtures/tucson.mjs";
 import { decideMenu } from "../src/menu-decision.mjs";
-import { first, second, hours, goal, retest, general, generalGoal, spokenMenu, libraryAnswer } from "./fixtures/longmont.mjs";
+import { first, second, hours, goal, retest, general, generalGoal, spokenMenu, libraryAnswer, recordedPass } from "./fixtures/longmont.mjs";
 
-function replay(t, { objective, decide, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
+// Simulated verifier for timing tests. Safety tests supply their own classification.
+function classified(choice, destination = choice.quote?.split(/[ ,]/u)[0]) {
+  return { ...choice, action: "public_information", destination };
+}
+
+function replay(t, { objective, decide, verify, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
   const frames = [];
   const requests = [];
+  const checks = [];
   const speech = [];
   const events = [];
   const socket = { OPEN: 1, readyState: 1, send(frame, cb) { frames.push(JSON.parse(frame).dtmf.digits); cb(); } };
   const provider = { getWebSocket: () => socket, modelSend: (_id, event) => speech.push(event.content) };
   let active = true;
+  let proposed;
   const menu = createMenuInspection({
     call: { connectedAt: 1, callSid: "this-call" }, isActive: () => active, objective, mode, pin, phoneNumber, sequence, wrongNumber,
-    decide(input) { requests.push(input);
+    async decide(input) {
+      // Existing timing replays simulate agreement unless testing a veto.
+      if (input.verifyRoute) {
+        checks.push(input);
+        return verify ? verify(input) : classified(proposed);
+      }
+      requests.push(input);
       if (input.destinationOnly && destination) return { action: destination, quote: input.transcript.slice(-60) };
-      return decide(input); },
+      return proposed = await decide(input); },
     onVoicemail: allowVoicemail ? () => speech.push("confirmed voicemail") : undefined,
     onTone() {}, onDecision: (evt, details) => events.push({ evt, ...details }),
   });
   return {
-    menu, frames, requests, speech, events,
+    menu, frames, requests, checks, speech, events,
     deactivate() { active = false; },
     hear(text, now = Date.now()) { t.mock.timers.setTime(now); menu.transcript(now, provider, "stream", text); },
     async tick(now) {
@@ -93,13 +106,13 @@ test("auto records bounded decision reasons without transcript, digits or model 
 
 for (const agree of [true, false]) test("auto checks a non-Latin route independently, agreement " + agree, async t => {
   const quote = "部品のお問い合わせは二番を押してください。";
-  const r = replay(t, { mode: "auto", decide: input => ({
-    action: "press", keys: input.verifyRoute && !agree ? "3" : "2", quote,
+  const r = replay(t, { mode: "auto", verify: () => classified({ keys: agree ? "2" : "3", quote }, "部品"), decide: () => ({
+    action: "press", keys: "2", quote,
   }) });
   r.hear(quote);
   await r.tick(2000);
   assert.deepEqual(r.frames, agree ? ["2"] : []);
-  assert.equal(r.requests[1].verifyRoute, true);
+  assert.equal(r.checks[0].verifyRoute, true);
   if (agree) assert.equal(r.menu.speechAllowed, false);
 });
 
@@ -144,6 +157,35 @@ test("an incomplete classification preserves a continuation that arrived in flig
   assert.equal(r.requests[1].transcript, quote);
   assert.deepEqual(r.frames, ["2"]);
 });
+
+for (const label of ["press", "restricted", "wait", "conflict", "missing destination"]) {
+  test("a second key proposal cannot substitute for a safe classification: " + label, async t => {
+    const quote = "Press 4 for emergency dispatch.";
+    const proposal = { action: "press", keys: "4", quote };
+    const r = replay(t, { mode: "auto", decide: () => proposal,
+      verify: () => ({ ...proposal, action: label === "missing destination" ? "public_information" : label,
+        destination: label === "missing destination" ? "" : "emergency dispatch" }) });
+    r.hear(quote);
+    await r.tick(2000);
+    assert.equal(r.checks.length, 1);
+    assert.deepEqual(r.frames, []);
+  });
+}
+
+for (const mode of ["auto", "navigate"]) {
+  for (const [mapping, allowed] of [["2", true], ["two", true], ["3", false], ["٢٣", false], ["2 3", false]]) {
+    test(`verified destination numeral in ${mode}, key ${mapping}`, async t => {
+      const destination = "Terminal 1 information";
+      const quote = `For ${destination}, press ${mapping}.`;
+      const proposal = { action: "press", keys: "2", quote };
+      const r = replay(t, { mode, decide: () => proposal, verify: () => classified(proposal, destination) });
+      r.hear(quote);
+      if (mode === "navigate") r.menu.audio(490);
+      await r.tick(mode === "navigate" ? 501 : 2000);
+      assert.deepEqual(r.frames, allowed ? ["2"] : []);
+    });
+  }
+}
 
 test("a space cannot hide a numeric continuation", async t => {
   const quote = "للمبيعات اضغط ٣";
@@ -331,13 +373,12 @@ test("auto cancels stale decisions on barge-in and never reuses the old prompt",
 
 test("auto refuses unsafe, mismatched and stale choices and leaves conversation control to GPT-Live", async (t) => {
   let result;
-  const r = replay(t, { mode: "auto", decide: () => { if (!result) throw Error("offline"); return result; } });
+  const r = replay(t, { mode: "auto", verify: () => ({ action: "restricted" }), decide: () => { if (!result) throw Error("offline"); return result; } });
   let now = 1;
   for (const [text, keys, action = "press"] of [
-    ["For parts, press 2.", "3"], ["Press 4 for emergency dispatch.", "4"],
+    ["For bookings, press 9.", null], ["For parts, press 2.", "3"], ["Press 4 for emergency dispatch.", "4"],
     ["Press 5 to authorize payment.", "5"], ["Press 6 for service.", "67"],
     ["For sales, press 7.", "", "wait"], ["For hours, press 8.", "", "stop"],
-    ["For bookings, press 9.", null],
   ]) {
     result = keys === null ? null : { action, keys, quote: text };
     r.hear(text, now);
@@ -350,7 +391,7 @@ test("auto refuses unsafe, mismatched and stale choices and leaves conversation 
 
 test("auto requires a complete route, not a clipped quote or a prefix of a longer value", async (t) => {
   let quote;
-  const r = replay(t, { mode: "auto", decide: () => ({ action: "press", keys: "3", quote }) });
+  const r = replay(t, { mode: "auto", verify: () => ({ action: "wait" }), decide: () => ({ action: "press", keys: "3", quote }) });
   let now = 1;
   for (const [line, fragment] of [
     ["To authorize payment, press 3.", "press 3"],
@@ -412,7 +453,7 @@ test("auto allows fresh repetitions after errors or interruptions within the req
     r.hear("For service press one.", 6500 + 2000*i);
     await r.tick(8400 + 2000*i);
   }
-  assert.equal(r.requests.length, 8);
+  assert.equal(r.requests.length + r.checks.length, 8);
 });
 
 test("auto separates emergency options from adjacent safe choices", async (t) => {
@@ -435,7 +476,7 @@ test("auto requires an actual voicemail invitation and carrier signal", async (t
 
 test("auto deduplicates the same option across changing announcements", async (t) => {
   let quote = "For parts, press two";
-  const r = replay(t, { mode: "auto", decide: () => ({ action: "press", keys: "2", quote }) });
+  const r = replay(t, { mode: "auto", verify: () => classified({ keys: "2", quote }, "parts"), decide: () => ({ action: "press", keys: "2", quote }) });
   r.hear("For sales, press one. For parts, press two.");
   await r.tick(2000);
   quote = "for parts press 2";
@@ -583,7 +624,7 @@ test("Longmont can choose a short complete option before the next option", async
 for (const change of ["none", "correction", "disconnect", "ambiguous", "wrong digit", "clipped"]) {
   test("Longmont direct observation with " + change, async t => {
     let resolve;
-    const r = replay(t, { mode: "navigate", objective: generalGoal, decide: () => new Promise(done => { resolve = done; }) });
+    const r = replay(t, { verify: change === "clipped" ? () => ({ action: "conflict" }) : undefined, mode: "navigate", objective: generalGoal, decide: () => new Promise(done => { resolve = done; }) });
     r.hear(retest.slice(0, retest.indexOf(general) + general.length));
     r.menu.audio(12000);
     await r.tick(12001);
@@ -600,7 +641,7 @@ for (const change of ["none", "correction", "disconnect", "ambiguous", "wrong di
 for (const gap of ["other options", "immediate", "filler", "correction"]) {
   test("Longmont repeated choice fallback with " + gap, async t => {
     let resolve;
-    const r = replay(t, { mode: "navigate", objective: generalGoal, decide: () => new Promise(done => { resolve = done; }) });
+    const r = replay(t, { verify: gap === "filler" ? () => ({ action: "conflict" }) : undefined, mode: "navigate", objective: generalGoal, decide: () => new Promise(done => { resolve = done; }) });
     r.hear(gap === "immediate" ? general + " " + general : gap === "filler"
       ? general + " Gracias. " + general : retest + " " + retest);
     r.menu.audio(12000);
@@ -617,7 +658,7 @@ for (const scenario of ["known continuation", "only one at request", "correction
   test("Longmont delayed direct choice with " + scenario, async t => {
     const quote = "Para información de su cuenta e información general, presione cinco.";
     let resolve;
-    const r = replay(t, { mode: "navigate", objective: generalGoal, decide: () => new Promise(done => { resolve = done; }) });
+    const r = replay(t, { verify: ["reassigned", "repeated filler"].includes(scenario) ? () => ({ action: "conflict" }) : undefined, mode: "navigate", objective: generalGoal, decide: () => new Promise(done => { resolve = done; }) });
     const middle = scenario === "reassigned" ? " " + quote.replace("cinco", "tres") : "";
     r.hear(scenario === "only one at request" ? spokenMenu :
       scenario === "repeated filler" ? quote + " Gracias. " + quote : spokenMenu + middle + " " + spokenMenu);
@@ -700,6 +741,7 @@ test("a looping intermediate menu cannot consume the final answer check", async 
   r.hear(submenu + " " + submenu, 2500);
   await r.tick(2501);
   await r.tick(4600);
+  await new Promise(setImmediate);
   assert.deepEqual(r.frames, ["1", "3"]);
   r.hear(libraryAnswer + " " + libraryAnswer, 5000);
   assert.equal(await r.tick(5001), "hangup.menu_navigation_complete");
@@ -757,6 +799,51 @@ for (const [keys, action] of [["1", "press"], ["5", "option_repeat"]]) {
   }
 }
 
+for (const tail of ["known", "new words", "different key", "no quote", "candidate", "disconnect"]) {
+  test("one verified Longmont pass with " + tail, async t => {
+    let resolve;
+    const r = replay(t, { mode: "navigate", objective: generalGoal, decide: () => new Promise(done => { resolve = done; }) });
+    r.hear(" " + recordedPass + " " + hours);
+    r.menu.audio(35000);
+    await r.tick(35001);
+    const more = tail === "new words" ? " Corrección, ese número ya no funciona."
+      : " " + (tail === "different key" ? general.replace("5", "3") : general);
+    r.hear(more, 36600);
+    if (tail === "disconnect") r.deactivate();
+    resolve({ action: tail === "candidate" ? "candidate" : "press", keys: "5",
+      quote: tail === "no quote" ? "invented" : general });
+    await new Promise(setImmediate);
+    assert.deepEqual(r.frames, tail === "known" ? ["5"] : []);
+    assert.equal(r.requests[0].transcript, recordedPass);
+    assert.equal(r.requests[0].objective, generalGoal);
+    if (tail === "no quote") assert.equal(r.events.at(-1).reason, "ungrounded");
+  });
+}
+
+for (const mode of ["auto", "navigate"]) for (const streaming of mode === "auto" ? [false] : [false, true]) {
+  for (const outcome of ["agree", "reject", "changed", "disconnect", "wrong quote"]) {
+    test(`independent route check ${mode} streaming=${streaming} ${outcome}`, async t => {
+      const quote = outcome === "agree" ? "部品のお問い合わせは二番を押してください。" : "For parts, press two.";
+      const choice = { action: "press", keys: "2", quote };
+      let checks = 0;
+      const r = replay(t, { mode, decide: () => choice, verify: input => {
+        checks++;
+        assert.equal(input.verifyRoute, true);
+        assert.equal(input.transcript, quote);
+        if (outcome === "changed") r.hear(" Hello?", 2200);
+        if (outcome === "disconnect") r.deactivate();
+        if (outcome === "wrong quote") return classified({ ...choice, quote: "press two" });
+        return outcome === "reject" ? { action: "restricted" } : classified(choice, outcome === "agree" ? "部品" : "parts");
+      } });
+      r.hear(quote);
+      if (streaming) r.menu.audio(490);
+      await r.tick(streaming ? 501 : 2000);
+      assert.equal(checks, 1);
+      assert.deepEqual(r.frames, outcome === "agree" ? ["2"] : []);
+    });
+  }
+}
+
 test("two short options get independent checks without a pause", async t => {
   const quote = "For directions, press 2.";
   const r = replay(t, { mode: "navigate", decide: ({ transcript }) =>
@@ -773,7 +860,7 @@ test("two short options get independent checks without a pause", async t => {
 for (const check of ["observation", "early", "quiet"]) test("a rejected repeat retains its assignment for " + check, async t => {
   const quote = "For library hours, press 1.";
   const changed = "For library hours, press 3.";
-  const r = replay(t, { mode: "navigate", decide: ({ transcript }) => {
+  const r = replay(t, { verify: ({ previousCandidate }) => ({ action: previousCandidate === quote ? "conflict" : "wait" }), mode: "navigate", decide: ({ transcript }) => {
     if (!transcript.includes(changed)) return { action: "option_repeat", keys: "1", quote, evidence: quote };
     return { action: check === "observation" ? "option_repeat" : "press", keys: "3", quote: changed, evidence: changed };
   } });
@@ -872,7 +959,7 @@ for (const veto of ["conflict", "repeat"]) test("no action on the same transcrip
 for (const same of [true, false]) test("candidate digit change, same destination " + same, async t => {
   const tentative = "For library hours, press one.";
   const confirmed = same ? "For library hours, press 3." : "For library hours and location, press 3.";
-  const r = replay(t, { mode: "navigate", objective: goal, decide: ({ transcript }) =>
+  const r = replay(t, { verify: same ? () => ({ action: "conflict" }) : undefined, mode: "navigate", objective: goal, decide: ({ transcript }) =>
     transcript.includes(confirmed) ? { action: "cycle", keys: "3", quote: confirmed, evidence: confirmed }
       : { action: "candidate", keys: "1", quote: tentative } });
   r.hear("Welcome to the public library. Thank you for calling our recorded information service. " + tentative);
@@ -911,7 +998,7 @@ test("Longmont recognizes a continuous second cycle while more recorded options 
 
 test("a back-to-back paraphrase alone cannot authorize navigation", async t => {
   const evidence = "Para conocer los horarios y la ubicación, presione 1.";
-  const r = replay(t, { mode: "navigate", objective: goal, decide: ({ transcript }) => ({
+  const r = replay(t, { verify: input => input.transcript.includes(second) ? classified(cycle) : { action: "wait" }, mode: "navigate", objective: goal, decide: ({ transcript }) => ({
     ...cycle, evidence, action: transcript.includes(second) ? "cycle" : "option_repeat",
   }) });
   r.hear(hours + " " + evidence);
@@ -1020,7 +1107,7 @@ for (const [prefix, quote, suffix] of [
   ["", "For permits press one", " unless you are exempt."],
   ["", "For permits press one", " or two."],
 ]) test("no early key for an incomplete or conditional option: " + prefix + quote + suffix, async t => {
-  const r = replay(t, { mode: "navigate", decide: () => ({ action: "press", keys: "1", quote }) });
+  const r = replay(t, { mode: "navigate", verify: () => ({ action: "wait" }), decide: () => ({ action: "press", keys: "1", quote }) });
   r.hear(prefix + quote + suffix);
   await r.tick(900);
   assert.equal(r.requests[0].early, true);
@@ -1028,7 +1115,7 @@ for (const [prefix, quote, suffix] of [
 });
 
 test("early navigation rejects clipped routes, waits for quiet and retries safely", async t => {
-  const r = replay(t, { mode: "navigate", decide: ({ early }) => early ? { ...desert, quote: "press two" } : desert });
+  const r = replay(t, { mode: "navigate", verify: () => classified(desert), decide: ({ early }) => early ? { ...desert, quote: "press two" } : desert });
   r.hear(tucson);
   await r.tick(501);
   await r.tick(1001);
