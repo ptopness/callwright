@@ -4,7 +4,7 @@ import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } 
 import { menu, option, replayedMenu } from "./fixtures/fireline.mjs";
 import { forecast, objective, returningMenu, tucson } from "./fixtures/tucson.mjs";
 import { decideMenu } from "../src/menu-decision.mjs";
-import { returnedMenu, parking, concierge, hotels, objective as hotelGoal } from "./fixtures/hotels.mjs";
+import { seattle, returnedMenu, parking, concierge, hotels, objective as hotelGoal } from "./fixtures/hotels.mjs";
 import { first, second, hours, goal, retest, general, generalGoal, spokenMenu, libraryAnswer, recordedPass, capturedRecording, sharedServiceMenu } from "./fixtures/longmont.mjs";
 
 // Simulated verifier for timing tests. Safety tests supply their own classification.
@@ -12,7 +12,7 @@ function classified(choice, destination = choice.quote?.split(/[ ,]/u)[0]) {
   return { ...choice, action: "public_information", destination };
 }
 
-function replay(t, { objective, decide, verify, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
+function replay(t, { objective, decide, verify, information = false, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
   const frames = [];
   const requests = [];
@@ -24,7 +24,7 @@ function replay(t, { objective, decide, verify, mode = "inspect", destination, p
   let active = true;
   let proposed;
   const menu = createMenuInspection({
-    call: { connectedAt: 1, callSid: "this-call" }, isActive: () => active, objective, mode, pin, phoneNumber, sequence, wrongNumber,
+    call: { connectedAt: 1, callSid: "this-call" }, isActive: () => active, information, objective, mode, pin, phoneNumber, sequence, wrongNumber,
     async decide(input) {
       // Existing timing replays simulate agreement unless testing a veto.
       if (input.verifyRoute) {
@@ -1628,4 +1628,90 @@ test("menu inspection outcomes require playback confirmation and a subsequent an
   const stale = { outcome: { source: "custom_status", status: "failed" } };
   assert.equal(inspectionAwareAnalysis({ analysis: stale, events: [complete, playback] }).outcome.status, "completed");
   assert.equal(inspectionAwareAnalysis({ analysis: stale, events: [] }), stale);
+});
+
+test("Seattle referral stays unresolved and only confirmed transfer rearms listening", async t => {
+  const r = replay(t, { mode: "auto", information: true, objective: hotelGoal,
+    decide: ({ transcript }) => ({ action: "human", quote: transcript }) });
+  r.hear(seattle[1]);
+  await r.tick(2000);
+  r.hear(seattle[3], 3000);
+  assert.equal(r.menu.transfer("request"), "ask");
+  assert.equal(r.menu.transfer("request"), "exhausted");
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.requests.length, 1);
+  assert.equal(r.menu.transfer("confirmed"), "listen");
+  assert.equal(r.menu.transfer("confirmed"), "exhausted");
+  assert.equal(r.menu.speechAllowed, false);
+  r.hear("Front desk speaking.", 4000);
+  await r.tick(6000);
+  assert.equal(r.requests.at(-1).transcript, "Front desk speaking.");
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.events.filter(e => e.evt === "inquiry.transfer_completed").length, 1);
+});
+
+for (const agree of [true, false]) test("SF parking return needs independent alternate agreement " + agree, async t => {
+  const first = { action: "press", keys: "1", quote: "For general hotel information and valet inquiries, please press one." };
+  const other = { action: "press", keys: "9", quote: "For the hotel operator, please press nine." };
+  const r = replay(t, { mode: "auto", information: true, objective: hotelGoal,
+    decide: x => x.transcript.includes(returnedMenu) ? x.afterKeypress ? { ...other, route: "fallback" } : first : { action: "wait" },
+    verify: x => x.afterKeypress ? { ...classified(other, "hotel operator"), route: agree ? "fallback" : "direct" } : classified(first, "general hotel information") });
+  r.hear(returnedMenu);
+  await r.tick(2000);
+  r.hear(parking, 3000);
+  await r.tick(5000);
+  r.hear(returnedMenu, 6000);
+  await r.tick(8000);
+  assert.equal(r.requests.at(-1).priorContext, parking);
+  assert.equal(r.checks.at(-1).priorContext, parking);
+  assert.deepEqual(r.frames, agree ? ["1","9"] : ["1"]);
+  assert.equal(r.events.filter(e => e.evt === "inquiry.alternate_selected").length, Number(agree));
+  if (agree) assert.equal(r.menu.transfer("request"), "exhausted");
+});
+
+test("confirmed transfer can reach a fresh menu but cannot spend another fallback", async t => {
+  const first = { action: "press", keys: "2", quote: "Press 2 for fitness.", route: "direct" };
+  const second = { action: "press", keys: "9", quote: "Press 9 for reception.", route: "fallback" };
+  const r = replay(t, { information: true, mode: "auto", objective: hotelGoal,
+    decide: x => x.afterKeypress ? second : first,
+    verify: x => x.afterKeypress ? classified(second, "reception") : classified(first, "fitness") });
+  assert.equal(r.menu.transfer("request"), "ask");
+  assert.equal(r.menu.transfer("confirmed"), "listen");
+  r.hear(first.quote, 3000);
+  await r.tick(5000);
+  r.hear(second.quote, 7000);
+  await r.tick(9000);
+  assert.equal(r.checks.at(-1).fallbackAvailable, false);
+  assert.deepEqual(r.frames, ["2"]);
+});
+
+test("an in-flight decision cannot send a pre-transfer key", async t => {
+  let finish;
+  const r = replay(t, { information: true, mode: "auto", objective: hotelGoal,
+    decide: () => new Promise(resolve => { finish = resolve; }) });
+  r.hear(returnedMenu);
+  await r.tick(2000);
+  assert.equal(r.menu.transfer("confirmed"), "listen");
+  finish({ action: "press", keys: "9", quote: "For the hotel operator, please press nine." });
+  await r.tick(4000);
+  assert.deepEqual(r.frames, []);
+  assert.equal(r.checks.length, 0);
+});
+
+for (const gap of [false, true]) test("prior route cannot supply a key on menu return, long gap " + gap, async t => {
+  const first = { action: "press", keys: "1", quote: "For general hotel information and valet inquiries, please press one." };
+  const stale = { action: "press", keys: "3", quote: "Press 3 for the previous desk.", route: "fallback" };
+  const earlier = parking + " " + stale.quote + " ";
+  const r = replay(t, { information: true, mode: "auto", objective: hotelGoal,
+    decide: x => x.preview ? { action: "wait" } : x.afterKeypress ? stale : first,
+    verify: x => x.afterKeypress ? classified(stale, "previous desk") : classified(first, "general hotel information") });
+  r.hear(returnedMenu);
+  await r.tick(2000);
+  r.hear(earlier, 3000);
+  await r.tick(3500);
+  r.hear(returnedMenu, gap ? 14000 : 9000);
+  await r.tick(gap ? 16000 : 9001);
+  assert.equal(r.requests.at(-1).transcript, returnedMenu);
+  assert.equal(r.requests.at(-1).priorContext.trim(), earlier.trim());
+  assert.deepEqual(r.frames, ["1"]);
 });

@@ -84,6 +84,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const [callParams] = createCall.mock.calls.at(-1).arguments;
       assert.equal(callParams.from, expected);
       assert.doesNotMatch(options.sessionConfig.instructions, /Listen silently until Callwright/);
+      assert.doesNotMatch(options.sessionConfig.instructions, /If they can't or won't|You must also confirm: the date, the time/);
+      assert.ok(options.sessionConfig.delegation.responses.tools.some(tool => tool.name === "inquiry_transfer"));
       assert.ok(options.sessionConfig.instructions.includes(`**${expected}**`));
       assert.equal(provider.getLiveTranscript().call_id, call_id);
       assert.equal(provider.getLiveTranscript(call_id).status, "ringing");

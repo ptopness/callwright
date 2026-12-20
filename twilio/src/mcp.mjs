@@ -138,6 +138,8 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     reply_latency_ms: r.latency?.replies ? { median: r.latency.medianMs, p90: r.latency.p90Ms } : null,
     transcript: r.transcript,
     keypad_tones_queued: queuedKeypadTones(r.events),
+    inquiry_events: events.filter(e => e.evt?.startsWith("inquiry."))
+      .map(({ evt, status, reason }) => ({ evt, status, reason })),
     navigation_digits: events.filter(e => e.evt === "phone_menu.tone_queued" && Number.isInteger(e.tone)
         && typeof e.digit === "string" && /^[1-9]$/.test(e.digit))
       .map(({ tone, digit }) => ({ tone, digit, playback_ms: playback.get(tone) ?? null })),
