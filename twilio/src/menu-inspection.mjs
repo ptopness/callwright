@@ -19,6 +19,7 @@ const NAVIGATION_TIMEOUT_MS = 210000;
 const MAX_NAVIGATION_ACTIONS = 8;
 export const MENU_REQUEST_LIMIT = 120;
 const AUTO_INTERVAL_MS = 5000;
+const SPEECH_GAP_MS = 700;
 
 // Only public, single-digit auto routes. Use the same allowlist at event
 // creation and when reading persisted calls. Never copy model text into logs.
@@ -127,6 +128,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let humanAt = 0;
   let voicemail = false;
   let recordingReady = false;
+  let prepared = false;
+  let audioTurn = 0;
+  let invitation;
   // An invitation holds the mute until a human or a new route. Only the
   // current transcript version can authorize leaving a message.
   let voicemailVersion;
@@ -143,6 +147,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   }
 
   function resetMenu() {
+    invitation = undefined;
+    prepared = false;
     autoHistory = "";
     menuActive = false;
     detectedAtVersion = 0;
@@ -152,11 +158,22 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     previewed = false;
     nextCheck = 0;
   }
+  function prepareVoicemail() {
+    if (!auto || prepared || !onVoicemail || recordingReady || !isActive() || humanAt || ended || voicemail) return;
+    prepared = true;
+    pauseSpeech();
+    onDecision("voicemail.prepared");
+    transport.provider.modelSend(call.callSid, {
+      type: "session.commentary.append", delegation_id: null,
+      content: "Prepare the voicemail message silently. Do not speak at the beep. Wait for Callwright to tell you it is recording. If a person answers, listen to them.",
+    });
+  }
+
   function speakToVoicemail() {
     if (!onVoicemail || !recordingReady || voicemailVersion !== transcriptVersion || humanAt || voicemail || ended || !isActive()) return;
     // A continuous GPT-Live stream can already be mid-word behind the mute.
     // Stop that draft, then request a fresh opening after a speech gap.
-    if (Date.now() - lastMutedSpeech < 700) {
+    if (Date.now() - lastMutedSpeech < SPEECH_GAP_MS) {
       if (!draining) {
         draining = true;
         onDecision("voicemail.draft_suppressed");
@@ -173,6 +190,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   }
 
   function confirmMenu(version) {
+    invitation = undefined;
     if (!menuActive) detectedAtVersion = version;
     menuActive = true;
     pauseSpeech();
@@ -287,6 +305,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       case "voicemail":
         if (!onVoicemail || !quote) return;
         voicemailVersion = transcriptVersion;
+        prepareVoicemail();
         speakToVoicemail();
         break;
       case "found":
@@ -335,17 +354,40 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       return "listen";
     },
     get continueConversation() { return voicemail || (inquiry && !wrongNumber && humanAt !== 0); },
+    resumeAfterVoicemail() {
+      if (!voicemail) return;
+      voicemail = recordingReady = false;
+      voicemailVersion = undefined;
+      humanAt = Date.now();
+    },
     get speechAllowed() {
       if (voicemailVersion !== undefined && !voicemail && !humanAt) return false;
       const exhausted = used >= MENU_REQUEST_LIMIT && !pending && !pendingLoop;
       return (auto && (exhausted || Date.now() >= quietUntil)) || voicemail || humanAt !== 0;
     },
-    markRecordingReady() {
-      if (recordingReady || humanAt || voicemail || ended || !onVoicemail) return;
+    markRecordingReady(answeredBy) {
+      if (recordingReady || humanAt || voicemail || ended || !onVoicemail || !isActive()) return;
       recordingReady = true;
+      const recordingAt = Date.now();
+      // A beep closes the recording we were already hearing. The transcript
+      // can still be catching up with its last few words. Only a grounded
+      // invitation in this uninterrupted audio turn can cross that boundary.
+      if (answeredBy === "machine_end_beep" && invitation && invitation.turn === audioTurn &&
+          recordingAt - latestAudio < SPEECH_GAP_MS && recordingAt - invitation.at < AUTO_INTERVAL_MS &&
+          autoHistory.includes(invitation.quote) && !menuActive) {
+        voicemailVersion = transcriptVersion;
+        onDecision("voicemail.invitation_at_beep");
+      }
+      invitation = undefined;
       // A late carrier false positive must not interrupt a live exchange.
       if (auto && voicemailVersion === undefined && ((latestText && !call.firstAgentSpeechAt) || quietUntil > Date.now())) pauseSpeech();
       speakToVoicemail();
+      // The beep can arrive between preview and the full decision. Bring
+      // that check forward, without letting the preview itself authorize speech.
+      if (auto && previewed && !menuActive && !voicemail && !draining) {
+        nextCheck = 0;
+        this.tick(recordingAt);
+      }
     },
     authorizeSilentHuman() {
       if (!inquiry || wrongNumber || latestAudio || latestText || voicemail || ended) return false;
@@ -360,6 +402,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     },
     audio(now) {
       if (humanAt || voicemail) return;
+      if (now - latestAudio >= SPEECH_GAP_MS) {
+        audioTurn++;
+        invitation = undefined;
+      }
       latestAudio = now;
       revision++;
     },
@@ -490,6 +536,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (!listening) considered = transcriptVersion;
       const epoch = generation;
       const requestedRevision = revision;
+      const requestedTurn = audioTurn;
       const requestedVersion = transcriptVersion;
       const requestedChars = incomingChars;
       const requestedTextAt = latestText;
@@ -514,7 +561,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (auto) {
         previewed = listening;
         lastCheck = requestedVersion;
-        nextCheck = now + AUTO_INTERVAL_MS;
+        // Move only the first full check forward while the greeting is
+        // still playing. Keep the normal cadence for confirmed menus.
+        nextCheck = now + (preview && onVoicemail ? 2500 : AUTO_INTERVAL_MS);
         if (replay) lastCycle = replay.cycle;
         if (!listening) spoken = "";
       }
@@ -550,6 +599,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             proposal = { digit: result.keys, route: result.route, verification: "not_run" };
           }
           if (generation !== epoch) { reason = "stale"; return; }
+          if (!preview && auto) invitation = undefined;
           if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat", "candidate", "option_repeat", "conflict", "cycle"].includes(result?.action)) action = result.action;
           if (readOnly && action === "press") {
             reason = "limit";
@@ -728,8 +778,20 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             reason = "wait";
             return;
           }
+          if (auto && action === "voicemail" && quote && onVoicemail && !recordingReady && !menuActive &&
+              requestedTurn === audioTurn && latestAudio && Date.now() - latestAudio < SPEECH_GAP_MS &&
+              isActive() && !humanAt && !ended && !voicemail) {
+            invitation = { turn: requestedTurn, quote, at: now };
+          }
           if (stale()) {
-            // Retain only incomplete context, never an outdated authorization.
+            if (auto && action === "voicemail" && quote && !menuActive && isActive() && !humanAt && !ended && !voicemail) {
+              // Preparation alone cannot release speech. Without continuous
+              // audio, ask again for current evidence on the next tick.
+              if (!prepared && !recordingReady) {
+                prepareVoicemail();
+                if (!invitation) nextCheck = Date.now() + 500;
+              } else if (recordingReady) nextCheck = 0;
+            }
             if (auto && !listening && action === "incomplete" && isActive() && !ended && !humanAt && !voicemail &&
                 latestText - requestedTextAt <= 8000) spoken = (transcript + spoken).slice(-4000);
             reason = "stale";

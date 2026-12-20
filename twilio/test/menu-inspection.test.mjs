@@ -784,11 +784,67 @@ test("a live pickup while a voicemail draft drains cancels the stale instruction
   assert.ok(!r.speech.includes("confirmed voicemail"));
 });
 
+test("a stale invitation can prepare silence, never speech, and the beep rechecks the latest text", async t => {
+  const quote = "At the tone, please record your message.";
+  const human = "Hello, can I help?";
+  const check = Promise.withResolvers();
+  const r = replay(t, { mode: "auto", allowVoicemail: true, decide: x => x.preview ? { action: "wait" }
+    : x.transcript.endsWith(human) ? { action: "human", quote: human } : check.promise });
+  r.hear("Your call has been forwarded to voicemail. The person you're trying to reach is not available. At the tone, ");
+  await r.tick(500);
+  r.hear("please record your message.", 2800);
+  await r.tick(3000);
+  r.hear(" When you have finished recording, you may hang up", 3200);
+  check.resolve({ action: "voicemail", quote });
+  await r.tick(3500);
+  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.speech.length, 1);
+  assert.match(r.speech[0], /silently/);
+  r.hear(human, 4500);
+  r.menu.markRecordingReady();
+  await new Promise(setImmediate);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.ok(!r.speech.includes("confirmed voicemail"));
+  assert.match(r.speech.at(-1), /live person/);
+});
+
+for (const interruption of ["new turn", "silence only", "disconnect"]) {
+  test("voicemail preparation cannot release on " + interruption, async t => {
+    const quote = "Please leave a message after the tone.";
+    const check = Promise.withResolvers();
+    const r = replay(t, { mode: "auto", allowVoicemail: true, decide: x =>
+      x.preview ? { action: "wait" } : x.transcript.endsWith("hello") ? { action: "human", quote: "hello" } : check.promise });
+    r.hear("Your call has been forwarded to voicemail. The person you're trying to reach is not available. Please ");
+    await r.tick(500);
+    r.hear("leave a message after the tone.", 2800);
+    r.menu.audio(2900);
+    await r.tick(3000);
+    r.menu.audio(3200);
+    r.hear(" When done", 3300);
+    check.resolve({ action: "voicemail", quote });
+    await r.tick(3400);
+    assert.equal(r.menu.speechAllowed, false);
+    if (interruption === "disconnect") r.deactivate();
+    if (interruption === "new turn") {
+      r.menu.audio(4300);
+      r.hear(" hello", 4400);
+    }
+    r.menu.markRecordingReady(interruption === "silence only" ? "machine_end_silence" : "machine_end_beep");
+    assert.ok(!r.speech.includes("confirmed voicemail"));
+    assert.ok(!r.events.some(e => e.evt === "voicemail.invitation_at_beep"));
+    if (interruption === "new turn") {
+      await new Promise(setImmediate);
+      assert.match(r.speech.at(-1), /live person/);
+    }
+  });
+}
+
 test("auto requires an actual voicemail invitation and carrier signal", async (t) => {
   const quote = "Please leave a message after the tone.";
   const r = replay(t, { mode: "auto", allowVoicemail: true, decide: () => ({ action: "voicemail", quote }) });
   r.hear(quote);
   await r.tick(2000);
+  assert.match(r.speech.shift(), /Prepare .*silently/);
   assert.deepEqual(r.speech, []);
   assert.equal(r.menu.speechAllowed, false);
   await r.tick(20000);
