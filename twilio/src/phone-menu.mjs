@@ -139,6 +139,23 @@ export function confirmedCycle(snapshot, current, quote, evidence, key) {
       !canPressEarly(snapshot, quote, key, first) || !canPressEarly(snapshot, evidence, key, last)) return false;
   const between = snapshot.slice(first + quote.length, last);
   if (!announcedKeys(between).some(other => other !== key)) return false;
+  // Don't mistake a conflicting assignment for an intervening option.
+  // Every use of the selected digit must belong to a verified option.
+  let remaining = snapshot;
+  for (const excerpt of new Set([quote, evidence])) {
+    for (let at = snapshot.indexOf(excerpt); at >= 0; at = snapshot.indexOf(excerpt, at + excerpt.length)) {
+      if (!canPressEarly(snapshot, excerpt, key, at)) return false;
+    }
+    remaining = remaining.replaceAll(excerpt, " ");
+  }
+  if (announcedKeys(remaining).includes(key)) return false;
+  // Normalize spoken digits before checking both destination wordings.
+  const normalized = " " + menuText(snapshot) + " ";
+  for (const option of new Set([menuText(quote), menuText(evidence)])) {
+    for (const other of new Set(announcedKeys(snapshot))) {
+      if (other !== key && normalized.includes(" " + option.replace(/\bpress \d\b/, "press " + other) + " ")) return false;
+    }
+  }
   const known = replayText(between);
   if (current === snapshot) return true;
   // No unseen words may authorize a tone. Only the same continuation of

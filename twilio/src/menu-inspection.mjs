@@ -351,10 +351,12 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             // A direct choice needs current text. A repeat can also tolerate
             // a continuation already heard between its two verified excerpts.
             const direct = action === "press";
-            const eligible = direct
-              ? requestedVersion === transcriptVersion && quote && typeof result.keys === "string" &&
-                /^[1-9]$/.test(result.keys) && canPressEarly(transcript, quote, result.keys)
-              : confirmedCycle(transcript, spoken, quote, result.evidence, result.keys);
+            const freshChoice = direct && requestedVersion === transcriptVersion && quote &&
+              typeof result.keys === "string" && /^[1-9]$/.test(result.keys) && canPressEarly(transcript, quote, result.keys);
+            // A direct response has only one excerpt. Require that exact
+            // excerpt twice in the original snapshot before treating it as a repeat.
+            const eligible = freshChoice ||
+              confirmedCycle(transcript, spoken, quote, direct ? quote : result.evidence, result.keys);
             if (!eligible) {
               if (action === "option_repeat" && quote && typeof result.keys === "string" && /^[1-9]$/.test(result.keys)) {
                 provisional = { key: result.keys, destination: optionDestination(quote) };
