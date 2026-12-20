@@ -142,7 +142,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const thisCall = active?.callSid === conversationId ? active : null;
     if (liveConference?.onModelEvent(thisCall?.liveRoom, event)) return;
     const menu = thisCall?.menuObserver ?? thisCall?.menuInspection;
-    const muteAgent = thisCall?.listenOnly || menu?.speechAllowed === false;
+    const muteAgent = thisCall?.inquiryClosed || thisCall?.listenOnly || menu?.speechAllowed === false;
     if (type === "session.output_audio.delta") thisCall?.menuObserver?.agentAudio(muteAgent);
     // Ignore generated speech on exact-prompt tests so it cannot interrupt the
     // recording or divide the incoming transcript.
@@ -371,15 +371,24 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (active?.liveRoom?.ownerJoinedAt) return { ok: false, error: "The human participants are connected." };
       if (active?.information) {
         if (toolContext.getStore() !== sid) return { ok: false, error: "Inactive inquiry." };
+        if (active.inquiryClosed) return { ok: true };
         if (outcome === "referred") return { ok: false, error: "Ask for the suggested transfer using inquiry_transfer unless exhausted or prohibited." };
         const status = ["resolved", "refused", "unavailable"].includes(outcome) ? outcome : "unknown";
+        // The SDK requests another response after every tool, even end_call.
+        // Let buffered audio drain without speaking a summary to the business.
+        active.inquiryClosed = true;
         note("inquiry.outcome", { status });
       }
       note("tool.end_call", { reason: reason || "", callSid: sid || null });
       if (!sid) return { ok: false, error: "No active call." };
-      setTimeout(() => {
+      const closing = active;
+      setTimeout(async () => {
         if (active?.callSid === sid && active.liveRoom?.ownerJoinedAt) return;
-        voiceChannel.endCall(sid).catch(() => {});
+        const disconnected = await voiceChannel.endCall(sid).catch(() => false);
+        if (disconnected === false && active === closing && closing.inquiryClosed) {
+          closing.inquiryClosed = false;
+          note("inquiry.disconnect_failed");
+        }
       }, HANGUP_DELAY_MS);
       return { ok: true };
     },
@@ -826,6 +835,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         record.analysis = await analyzeCall({
           transcript,
           vars: call.brief?.vars || {},
+          information: call.information,
           plan: call.brief?.plan,
           booking: call.brief?.booking,
           finalStatus: record.finalStatus,
@@ -1312,7 +1322,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           objective: [job.request.summary, job.request.opening_ask, ...(job.constraints ?? [])].filter(Boolean).join("\n"),
           onVoicemail: (mode === "inquiry" || mode === "auto") && !wrongNumber ? (provider) => leaveOutboundVoicemail(call, provider) : undefined,
           decide: (input) => decideMenu(input, { apiKey: config.openaiKey, model: config.models.delegate }),
-          isActive: () => call === active && !call.ended && !call.ending && !call.finished && !call.voicemailAt,
+          isActive: () => call === active && !call.inquiryClosed && !call.ended && !call.ending && !call.finished && !call.voicemailAt,
           onDecision: (event, details) => note(event, { callSid, ...details }),
           onTone: (socket, streamSid, key) => {
             const tone = (call.keypadMarkCount ?? 0) + 1;
