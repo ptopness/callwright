@@ -213,6 +213,52 @@ test("the final unpaired auto request cannot propose or send a key", async t => 
   assert.deepEqual(r.checks, []);
 });
 
+test("exhaustion releases the speech gate even with continuing hold audio", async t => {
+  const r = replay(t, { mode: "auto", decide: ({ transcript }) => ({ action: "menu", quote: transcript }) });
+  for (let i = 1; i <= 120; i++) {
+    r.hear("Hold announcement " + i + ".", i * 2500);
+    await r.tick(i * 2500 + 2000);
+  }
+  assert.equal(r.requests.length, 120);
+  r.hear("Hello, can you hear me?", 303000);
+  assert.equal(r.menu.speechAllowed, true);
+  await r.tick(305000);
+  assert.equal(r.requests.length, 120);
+});
+
+test("an incomplete continuous decision cannot duplicate accumulated words", async t => {
+  const { menu, quote } = hotels[0];
+  let resolve;
+  const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "menu", quote }
+    : new Promise(done => { resolve = done; }) });
+  r.hear(menu);
+  await r.tick(501);
+  r.menu.audio(5600);
+  await r.tick(5601);
+  r.hear(" More information.", 6100);
+  resolve({ action: "incomplete" });
+  await r.tick(8200);
+  assert.equal(r.requests.at(-1).transcript, menu + " More information.");
+});
+
+for (const transferred of [true, false]) test("loop hangup waits for fresh audio, transfer " + transferred, async t => {
+  const { menu, quote } = hotels[0];
+  const greeting = "Hello, this is reception.";
+  const r = replay(t, { mode: "auto", decide: x => x.transcript.includes(greeting)
+    ? { action: "human", quote: greeting } : { action: "menu", quote } });
+  r.hear(menu);
+  await r.tick(501);
+  r.hear(" " + menu, 7000);
+  r.menu.tick(7001);
+  await new Promise(setImmediate);
+  r.menu.audio(7200);
+  assert.equal(await r.tick(7500), null);
+  if (transferred) r.hear(" " + greeting, 7900);
+  else r.menu.audio(8500);
+  assert.equal(await r.tick(10000), transferred ? null : "hangup.phone_menu_loop");
+  if (transferred) assert.equal(r.menu.speechAllowed, true);
+});
+
 test("auto counts verification, warns once at 96 and caps at 120", async t => {
   const r = replay(t, { mode: "auto", decide: ({ transcript }) =>
     ({ action: "press", keys: "2", quote: transcript }), verify: () => ({ action: "wait" }) });

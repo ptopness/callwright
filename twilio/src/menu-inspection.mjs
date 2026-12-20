@@ -206,7 +206,10 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
   return {
     inquiry,
     get continueConversation() { return voicemail || (inquiry && !wrongNumber && humanAt !== 0); },
-    get speechAllowed() { return (auto && Date.now() >= quietUntil) || voicemail || humanAt !== 0; },
+    get speechAllowed() {
+      const exhausted = used >= MENU_REQUEST_LIMIT && !pending && !pendingLoop;
+      return (auto && (exhausted || Date.now() >= quietUntil)) || voicemail || humanAt !== 0;
+    },
     markRecordingReady() {
       recordingReady = true;
       speakToVoicemail();
@@ -239,7 +242,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           resetMenu();
         }
         autoHistory = (autoHistory + delta).slice(-4000);
-        if (menuActive) quietUntil = now + 15000;
+        if (menuActive && used < MENU_REQUEST_LIMIT) quietUntil = now + 15000;
       }
       voicemailGreeting = false;
       if (auto && !spoken) replySuppressed = replyDelivered = false;
@@ -256,7 +259,13 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       if (ended) return ended;
       if (auto && (humanAt || voicemail)) return null;
       if (pendingLoop) {
-        if (isActive() && menuActive && (autoHistory === pendingLoop || sameMenuReplay(pendingLoop, autoHistory))) {
+        if (isActive() && menuActive && (autoHistory === pendingLoop.text || sameMenuReplay(pendingLoop.text, autoHistory))) {
+          // Audio can precede a transfer greeting. Start one bounded grace
+          // period, never extend it for each packet of the same recording.
+          if (latestAudio > pendingLoop.audio) {
+            pendingLoop.deadline ??= now + QUIET_MS;
+            if (now < pendingLoop.deadline) return null;
+          }
           return "hangup.phone_menu_loop";
         }
         pendingLoop = undefined;
@@ -340,6 +349,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       const requestedVersion = transcriptVersion;
       const requestedTextAt = latestText;
       const history = autoHistory;
+      const audioAtRequest = latestAudio;
       const transcript = autoListen || replay ? history : spoken;
       const pass = observe && !previousMenu && repeatedPass(transcript);
       const inputText = pass ? pass.trim() : transcript;
@@ -356,7 +366,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       // A decision that can issue a tone must leave room for its audit.
       const readOnly = auto && used === MENU_REQUEST_LIMIT - 1;
       if (used >= MENU_REQUEST_LIMIT - (navigate && !sequence && !answerOnly ? 1 : 0)) {
-        if (auto && menuActive && replay?.complete) return "hangup.phone_menu_loop";
+        if (auto && menuActive && replay?.complete) pendingLoop = { text: history, audio: latestText };
         return null;
       }
       const request = ++requestCount;
@@ -515,7 +525,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           }
           if (stale()) {
             // Retain only incomplete context, never an outdated authorization.
-            if (auto && action === "incomplete" && isActive() && !ended && !humanAt && !voicemail &&
+            if (auto && !listening && action === "incomplete" && isActive() && !ended && !humanAt && !voicemail &&
                 latestText - requestedTextAt <= 8000) spoken = (transcript + spoken).slice(-4000);
             reason = "stale";
             return;
@@ -566,7 +576,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           if (auto && menuActive && isActive() && !humanAt && !voicemail && replay?.complete &&
               (history === autoHistory || sameMenuReplay(history, autoHistory)) &&
               ["menu", "wait", "route_rejected", "duplicate", "conflict"].includes(reason)) {
-            pendingLoop = history;
+            pendingLoop = { text: history, audio: audioAtRequest };
           }
           if (isActive() || voicemail) onDecision("phone_menu.decision_result", {
             request, mode, source, action, reason, elapsedMs: Date.now() - now,
