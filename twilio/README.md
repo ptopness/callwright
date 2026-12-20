@@ -344,6 +344,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_DIAL_COUNTRIES` | `+1` | calling codes allowed under `confirm`, comma-separated (e.g. `+1,+44`). Twilio's Voice Geo Permissions must allow the country too |
 | `CALLWRIGHT_MAX_CALLS_PER_HOUR` | `10` | hourly cap |
 | `CALLWRIGHT_SAME_NUMBER_COOLDOWN_MIN` | `10` | minutes before redialing the same number |
+| `CALLWRIGHT_OUTBOUND_NAME` | `CALLWRIGHT_PRINCIPAL_NAME` | Full name for English `on_request` MCP calls when the principal object is omitted. An explicit principal takes precedence. |
 | `CALLWRIGHT_PRINCIPAL_NAME` | `config.json` `principal.name` | who the inbound agent takes messages for |
 | `CALLWRIGHT_HANDOFF_TARGET` | off | Owner's mobile, E.164. `CALLWRIGHT_HANDOFF_NUMBER` and `CALLWRIGHT_OWNER_NUMBER` are aliases. |
 | `CALLWRIGHT_HANDOFF_SCREEN_FIRST` | `0` | Let callers who explicitly ask to speak to the owner request a screened transfer. |
@@ -366,7 +367,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_VOICE` | `marin` | GPT-Live voice |
 | (`place_call` `speak: "de"`) | — | Experimental: the agent holds the call in German (prompt stays English; fixed German AI disclosure "Ich bin ein KI-Assistent"; German goodbyes and disclosure are detected) |
 | `CALLWRIGHT_LOCAL_ACCENT` | off | `1` asks for a light British English accent on +44 calls (prompt only; GPT-Live has no locale voices). Experimental |
-| `CALLWRIGHT_DISCLOSURE` | `short`, `on_request` on `callwright-gptlive` | `short` discloses AI up front, `original` uses the original prompt wording, and `on_request` opens with the principal's name and discloses AI if asked. The default falls back to `short` when the call is anonymous, lacks a name, uses another language, or uses a dedicated menu mode. For an eligible call, `scenario_details.opening_disclosure: "on_request"` opts in per call. |
+| `CALLWRIGHT_DISCLOSURE` | `short`, `on_request` on `callwright-gptlive` | `short` discloses AI up front, `original` uses the original prompt wording, and `on_request` says “Hi, I'm calling on behalf of [full name].” before the question. Anonymous or unnamed calls open with “Hi,” followed by the question. Both disclose AI if asked. Set `principal.anonymous: true` to omit the configured name. Other languages and dedicated silent menu modes retain their existing behavior. For an eligible call, `scenario_details.opening_disclosure: "on_request"` opts in per call. |
 | `CALLWRIGHT_HANGUP_SILENCE_MS` | `3000` | quiet after a goodbye before hanging up |
 | `CALLWRIGHT_INBOUND_IDLE_MS` | `20000` | inbound dead air before hanging up |
 | `CALLWRIGHT_INBOUND_GREET_DELAY_MS` | `1000` | inbound: pause after the line connects before greeting (skipped if the caller speaks first) |

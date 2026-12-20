@@ -35,10 +35,10 @@ function fakeProvider() {
   };
 }
 
-async function connect({ smsReadEnabled = false, callFrom } = {}) {
+async function connect({ smsReadEnabled = false, callFrom, outboundName } = {}) {
   const provider = fakeProvider();
   const twilio = callerIdConfig({ ...numberEnv, TWILIO_CALL_FROM: callFrom });
-  const server = buildMcpServer({ provider, config: { principalName: "Alex", timezone: "America/New_York", smsReadEnabled, twilio } });
+  const server = buildMcpServer({ provider, config: { principalName: "Alex", outboundName, timezone: "America/New_York", smsReadEnabled, twilio } });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -190,7 +190,7 @@ test("place_call previews and carries through the opt-in opening disclosure", as
   const { client, provider } = await connect();
   const args = { ...job, test_to: "+15550001111", scenario_details: { opening_disclosure: "on_request" } };
   const dry = parse(await client.callTool({ name: "place_call", arguments: args }));
-  assert.match(dry.read_back, /Opens with:\s+"Hi, I'm calling for Alex\./);
+  assert.match(dry.read_back, /Opens with:\s+"Hi, I'm calling on behalf of Alex\./);
   assert.equal(provider.placed.length, 0);
   const otherLanguage = await client.callTool({ name: "place_call", arguments: { ...args, speak: "de", confirm: true } });
   assert.equal(otherLanguage.isError, true);
@@ -198,7 +198,27 @@ test("place_call previews and carries through the opt-in opening disclosure", as
   const confirmed = parse(await client.callTool({ name: "place_call", arguments: { ...args, confirm: true } }));
   assert.equal(confirmed.placed, true);
   assert.equal(provider.placed[0].job.scenario_details.opening_disclosure, "on_request");
+  const anonymous = { ...args, principal: { anonymous: true } };
+  const preview = parse(await client.callTool({ name: "place_call", arguments: anonymous }));
+  assert.match(preview.read_back, /Opens with:\s+"Hi, I'm calling to check/);
+  assert.doesNotMatch(preview.read_back, /Alex|AI assistant/);
+  const placed = parse(await client.callTool({ name: "place_call", arguments: { ...anonymous, confirm: true } }));
+  assert.equal(placed.read_back, preview.read_back);
+  assert.equal(provider.placed[1].job.principal.name, undefined);
   assert.equal(confirmed.read_back, dry.read_back);
+});
+
+test("configured outbound full name applies only to calls using the default principal", async () => {
+  const { client } = await connect({ outboundName: "Alex Example" });
+  const preview = async principal => parse(await client.callTool({ name: "place_call", arguments: {
+    ...job, principal, scenario_details: { opening_disclosure: "on_request" },
+  } })).read_back;
+  const named = await preview(undefined);
+  assert.match(named, /Hi, I'm calling on behalf of Alex Example\./);
+  assert.doesNotMatch(named, /Personal data sent \(if asked\):.*name/);
+  assert.match(named, /Personal data sent \(if asked\):.*callback_number/);
+  assert.doesNotMatch(await preview({ anonymous: true }), /Alex|Example|on behalf/);
+  assert.match(await preview({ name: "Sam" }), /on behalf of Sam\./);
 });
 
 test("place_call accepts structured inquiry goals without a preferred date or time", async () => {

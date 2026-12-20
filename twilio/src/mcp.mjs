@@ -11,7 +11,7 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import { readback, validate } from "./brief.mjs";
+import { outboundDisclosureMode, readback, validate } from "./brief.mjs";
 import { outboundAudioWarning } from "./amd.mjs";
 import { checkDial, dialPolicy } from "./guard.mjs";
 import { listCalls, listSms, listCallbacksFor, listTextsFor, maskNumber, extractCode, sameNumber, RESULTS_DIR } from "./store.mjs";
@@ -363,7 +363,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           acceptable_windows: z.array(z.object({ date: z.string(), earliest: z.string(), latest: z.string() })).optional(),
         }),
         scenario_details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional()
-          .describe("Default phone_menu_mode auto listens for recorded keypad choices in the background and routes toward the call goal, one digit per menu. Set off to disable navigation. For menu-first listening, set inquiry or supply phone_menu_option for an approved destination. Set phone_keypad_prompt to an approved exact 'press any key' prompt together with one phone_keypad_digit. For an approved one-key menu inspection, set phone_menu_mode to inspect instead and describe the goal in request.summary. For a silent exact inspection, also set phone_menu_key to one approved digit string and phone_menu_prompt to the complete final option including that digit. This sends at most one tone and never speaks. For multiple steps through a recorded menu, use phone_menu_mode navigate. Include phone_menu_sequence only for an approved value, and set phone_menu_sequence_type to phone_number when the approved value is a phone number. For an expressly requested test that should say only Sorry, wrong number to a live person and hang up, set phone_menu_exit to wrong_number on a conversational menu call. Set opening_disclosure to on_request only when the user asks to try omitting the opening AI phrase on an English conversational call. The opening says who the call is for and requires a non-anonymous principal name."),
+          .describe("Default phone_menu_mode auto listens for recorded keypad choices in the background and routes toward the call goal, one digit per menu. Set off to disable navigation. For menu-first listening, set inquiry or supply phone_menu_option for an approved destination. Set phone_keypad_prompt to an approved exact 'press any key' prompt together with one phone_keypad_digit. For an approved one-key menu inspection, set phone_menu_mode to inspect instead and describe the goal in request.summary. For a silent exact inspection, also set phone_menu_key to one approved digit string and phone_menu_prompt to the complete final option including that digit. This sends at most one tone and never speaks. For multiple steps through a recorded menu, use phone_menu_mode navigate. Include phone_menu_sequence only for an approved value, and set phone_menu_sequence_type to phone_number when the approved value is a phone number. For an expressly requested test that should say only Sorry, wrong number to a live person and hang up, set phone_menu_exit to wrong_number on a conversational menu call. In English conversational calls, opening_disclosure on_request introduces the full principal name when supplied and discloses AI if asked. Set principal.anonymous to true to omit the name and go straight to the question."),
         preferences: z.array(z.string()).optional(),
         constraints: z.array(z.string()).optional(),
         must_confirm: z.array(z.string()).optional(),
@@ -387,7 +387,13 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       try { from = resolveCallerId(config.twilio, from_number); } catch (e) { return errText(e.message); }
       // The job schema requires `principal`; like the main server's config backfill,
       // fill it from the configured name (or leave it empty) so clients may omit it.
-      if (!job.principal) job.principal = config.principalName ? { name: config.principalName } : {};
+      if (!job.principal) {
+        let name = config.principalName;
+        try {
+          if (config.outboundName && outboundDisclosureMode(job, { lang, speak }) === "on_request") name = config.outboundName;
+        } catch (e) { return errText(e.message); }
+        job.principal = name ? { name } : {};
+      }
       Object.assign(job, withDefaultCallback(job, from));
       const notifyPlan = planCallNotify(job.notify, {
         allowlist: config.smsAllowlist || [],
