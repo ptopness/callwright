@@ -1,5 +1,5 @@
 import { sendKeypadFrame } from "./keypad-action.mjs";
-import { menuReplay, sameMenuReplay, continuesPass, consistentMapping, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
+import { menuReplay, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -590,7 +590,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             const destination = typeof result.destination === "string" ? result.destination.trim() : "";
             if (!/\p{L}/u.test(destination) || !quote.includes(destination) ||
                 menuText(destination) === menuText(quote)) return "ungrounded";
-            if (!consistentMapping(quote, destination, result.keys)) return "route_rejected";
+            if (!consistentPrintedKey(quote, result.keys)) return "route_rejected";
             if (proposal.option_span) proposal.selector_destination_span = evidenceSpan(quote, destination, proposal.option_span[1]);
             const end = autoHistory.endsWith(evidence) ? incomingChars : undefined;
             const before = attempts;

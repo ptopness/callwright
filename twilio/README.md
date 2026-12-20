@@ -37,6 +37,8 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   Callwright requires one verbatim option and one digit for the stated goal.
   The selector supplies the destination and digit. Callwright checks the current
   quote, digit mapping, duplicate routes and fallback allowance before sending.
+  Auto mode checks printed numbers across the whole option, including the
+  destination. Multiple printed numbers or one that conflicts with the key block dispatch.
   New text during selection invalidates the choice unless it continues a known replay.
   A separate request checks the same menu in parallel with dispatch. This monitor
   cannot delay, veto or repeat a digit, including when it flags a restricted option.

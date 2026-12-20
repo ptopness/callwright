@@ -460,7 +460,7 @@ for (const label of ["press", "restricted", "wait", "conflict", "missing destina
 
 for (const mode of ["auto", "navigate"]) {
   for (const [mapping, allowed] of [["2", true], ["two", true], ["3", false], ["٢٣", false], ["2 3", false]]) {
-    test(`verified destination numeral in ${mode}, key ${mapping}`, async t => {
+    test(`numeric destination in ${mode}, key ${mapping}`, async t => {
       const destination = "Terminal 1 information";
       const quote = `For ${destination}, press ${mapping}.`;
       const proposal = { action: "press", destination, keys: "2", quote };
@@ -468,7 +468,8 @@ for (const mode of ["auto", "navigate"]) {
       r.hear(quote);
       if (mode === "navigate") r.menu.audio(490);
       await r.tick(mode === "navigate" ? 501 : 2000);
-      assert.deepEqual(r.frames, allowed ? ["2"] : []);
+      // Only blocking navigation has an independently verified destination to exclude.
+      assert.deepEqual(r.frames, mode === "navigate" && allowed ? ["2"] : []);
     });
   }
 }
@@ -1859,4 +1860,17 @@ test("disconnect while a keypad send is pending preserves the monitor without cl
   callback();
   await new Promise(setImmediate);
   assert.equal(r.events.filter(e => e.evt === "phone_menu.decision_result").length, 1);
+});
+
+for (const [quote, destination] of [
+  ["For Terminal 2 information, press 3.", "Terminal 2 information, press 3"],
+  ["Press 3 for Terminal 2 information.", "Press 3 for Terminal 2 information"],
+  ["For billing, press ٣.", "billing, press ٣"],
+  ["For billing, press 12.", "billing, press 12"],
+]) test("selector destination cannot conceal a numeric conflict: " + quote, async t => {
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "press", keys: "2", quote, destination }) });
+  r.hear(quote);
+  await r.tick(2000);
+  assert.deepEqual(r.frames, []);
+  assert.deepEqual(r.checks, []);
 });

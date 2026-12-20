@@ -105,6 +105,11 @@ export function consistentMapping(quote, destination, key) {
         (/\p{Nd}$/u.test(destination) && /^\p{Nd}/u.test(right))) return false;
     mapping = left + " " + right;
   }
+  return consistentPrintedKey(mapping, key);
+}
+
+// Auto dispatch cannot use a selector-supplied label to discard any numbers.
+export function consistentPrintedKey(mapping, key) {
   // Unicode decimal digit sets are consecutive runs of zero through nine.
   const numeric = mapping.normalize("NFKC").replace(/\p{Nd}/gu, digit => {
     const code = digit.codePointAt(0);
