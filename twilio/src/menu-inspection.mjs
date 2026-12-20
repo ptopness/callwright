@@ -127,7 +127,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let humanAt = 0;
   let voicemail = false;
   let recordingReady = false;
-  let voicemailGreeting = false;
+  // An invitation holds the mute until a human or a new route. Only the
+  // current transcript version can authorize leaving a message.
+  let voicemailVersion;
   let lastMutedSpeech = -Infinity;
   let draining = false;
   let transport;
@@ -151,7 +153,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     nextCheck = 0;
   }
   function speakToVoicemail() {
-    if (!onVoicemail || !recordingReady || !voicemailGreeting || humanAt || voicemail || ended || !isActive()) return;
+    if (!onVoicemail || !recordingReady || voicemailVersion !== transcriptVersion || humanAt || voicemail || ended || !isActive()) return;
     // A continuous GPT-Live stream can already be mid-word behind the mute.
     // Stop that draft, then request a fresh opening after a speech gap.
     if (Date.now() - lastMutedSpeech < 700) {
@@ -189,7 +191,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           transferPending = false;
           onDecision("inquiry.transfer_completed");
         }
-        if (!replyDelivered && (replySuppressed || quietUntil > humanAt)) {
+        const wasMuted = voicemailVersion !== undefined || quietUntil > humanAt;
+        voicemailVersion = undefined;
+        if (!replyDelivered && (replySuppressed || wasMuted)) {
           onDecision("phone_menu.speech_resumed");
           transport.provider.modelSend(call.callSid, {
             type: "session.commentary.append", delegation_id: null,
@@ -252,7 +256,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         usedPrompts.add(routeId);
         spoken = "";
         recordingReady = false;
-        voicemailGreeting = false;
+        voicemailVersion = undefined;
         onDecision("phone_menu.key_requested");
         return new Promise((resolve, reject) => {
           if (auto) finishUnknownSend = () => resolve("send_unconfirmed");
@@ -282,8 +286,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         break;
       case "voicemail":
         if (!onVoicemail || !quote) return;
-        voicemailGreeting = true;
-        if (auto && !recordingReady) pauseSpeech();
+        voicemailVersion = transcriptVersion;
         speakToVoicemail();
         break;
       case "found":
@@ -333,7 +336,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     },
     get continueConversation() { return voicemail || (inquiry && !wrongNumber && humanAt !== 0); },
     get speechAllowed() {
-      if (draining) return false;
+      if (voicemailVersion !== undefined && !voicemail && !humanAt) return false;
       const exhausted = used >= MENU_REQUEST_LIMIT && !pending && !pendingLoop;
       return (auto && (exhausted || Date.now() >= quietUntil)) || voicemail || humanAt !== 0;
     },
@@ -341,7 +344,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (recordingReady || humanAt || voicemail || ended || !onVoicemail) return;
       recordingReady = true;
       // A late carrier false positive must not interrupt a live exchange.
-      if (auto && !voicemailGreeting && ((latestText && !call.firstAgentSpeechAt) || quietUntil > Date.now())) pauseSpeech();
+      if (auto && voicemailVersion === undefined && ((latestText && !call.firstAgentSpeechAt) || quietUntil > Date.now())) pauseSpeech();
       speakToVoicemail();
     },
     authorizeSilentHuman() {
@@ -361,7 +364,6 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       revision++;
     },
     transcript(now, provider, streamSid, delta = "") {
-      if (draining) return;
       if (auto) incomingChars += delta.length;
       if (humanAt || voicemail) return;
       if (!delta.trim()) {
@@ -381,7 +383,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         autoHistory = (autoHistory + delta).slice(-4000);
         if (menuActive && used < MENU_REQUEST_LIMIT) quietUntil = now + 15000;
       }
-      voicemailGreeting = false;
+      draining = false;
       if (auto && !spoken) replySuppressed = replyDelivered = false;
       if (!observeAfter) observeAfter = now + OBSERVE_INTERVAL_MS;
       latestText = now;

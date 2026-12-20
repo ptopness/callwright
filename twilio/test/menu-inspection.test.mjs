@@ -765,12 +765,33 @@ test("auto ignores an isolated machine signal on a silent line and resumes for a
   assert.deepEqual(r.speech, []);
 });
 
+test("a live pickup while a voicemail draft drains cancels the stale instruction", async t => {
+  const greeting = "Please leave a message after the tone.";
+  const human = "Hello, Parts speaking.";
+  const r = replay(t, { mode: "auto", allowVoicemail: true, decide: ({ transcript }) =>
+    transcript === greeting ? { action: "voicemail", quote: greeting } : { action: "human", quote: human } });
+  r.hear(greeting);
+  await r.tick(2000);
+  r.menu.agentAudio(true);
+  r.menu.markRecordingReady();
+  assert.equal(r.menu.speechAllowed, false);
+  r.hear(human, 2100);
+  await r.tick(3000);
+  assert.equal(r.menu.speechAllowed, false);
+  await r.tick(4100);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.match(r.speech.at(-1), /live person/);
+  assert.ok(!r.speech.includes("confirmed voicemail"));
+});
+
 test("auto requires an actual voicemail invitation and carrier signal", async (t) => {
   const quote = "Please leave a message after the tone.";
   const r = replay(t, { mode: "auto", allowVoicemail: true, decide: () => ({ action: "voicemail", quote }) });
   r.hear(quote);
   await r.tick(2000);
   assert.deepEqual(r.speech, []);
+  assert.equal(r.menu.speechAllowed, false);
+  await r.tick(20000);
   assert.equal(r.menu.speechAllowed, false);
   r.menu.markRecordingReady();
   r.menu.markRecordingReady();
