@@ -35,6 +35,7 @@ function replay(t, { objective, decide, verify, sendDone = cb => cb(), informati
       if (input.destinationOnly && destination) return { action: destination, quote: input.transcript.slice(-60) };
       return proposed = await decide(input); },
     onVoicemail: allowVoicemail ? () => speech.push("confirmed voicemail") : undefined,
+    onDraft: () => speech.push("generate privately"),
     onTone() {}, onDecision: (evt, details) => events.push({ evt, ...details }),
   });
   return {
@@ -808,7 +809,7 @@ test("a stale invitation can prepare silence, never speech, and the beep recheck
   assert.match(r.speech.at(-1), /live person/);
 });
 
-for (const interruption of ["new turn", "silence only", "disconnect"]) {
+for (const interruption of ["new turn", "silence only", "disconnect", "quick pickup", "late beep"]) {
   test("voicemail preparation cannot release on " + interruption, async t => {
     const quote = "Please leave a message after the tone.";
     const check = Promise.withResolvers();
@@ -825,11 +826,32 @@ for (const interruption of ["new turn", "silence only", "disconnect"]) {
     await r.tick(3400);
     assert.equal(r.menu.speechAllowed, false);
     if (interruption === "disconnect") r.deactivate();
+    if (interruption === "quick pickup") {
+      r.menu.audio(3500);
+      r.hear(" hello", 3550);
+    }
+    if (interruption === "late beep") {
+      r.hear(" still speaking", 19000);
+      await r.tick(19200);
+      assert.equal(r.menu.speechAllowed, false);
+      return;
+    }
     if (interruption === "new turn") {
       r.menu.audio(4300);
       r.hear(" hello", 4400);
     }
     r.menu.markRecordingReady(interruption === "silence only" ? "machine_end_silence" : "machine_end_beep");
+    if (interruption === "quick pickup") {
+      assert.equal(r.speech.at(-1), "generate privately");
+      r.menu.agentAudio(true);
+      r.menu.holdDraft(() => assert.fail("a person must not hear voicemail"), true, true);
+      await r.tick(4000);
+      assert.equal(r.menu.speechAllowed, false);
+      r.menu.agentAudio(true);
+      await r.tick(5000);
+      assert.equal(r.menu.speechAllowed, true);
+      assert.match(r.speech.at(-1), /live person/);
+    }
     assert.ok(!r.speech.includes("confirmed voicemail"));
     assert.ok(!r.events.some(e => e.evt === "voicemail.invitation_at_beep"));
     if (interruption === "new turn") {

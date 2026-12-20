@@ -236,24 +236,35 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       await advance(sample.lastText);
       await hear(" hang up");
       const start = instructions.find(i => i.text.includes("recording now"));
-      assert.ok(start, "release without waiting for a second quiet-turn classification");
+      assert.ok(start, "start preparing at the beep");
       assert.ok(start.at >= beep);
+      await advance(150);
       await advance(start.at + sample.voiceMs - Date.now());
-      const first = Date.now();
       const audio = (loud) => emit("session.output_audio.delta", loud ? "AAAAAA==" : "/////w==");
+      assert.equal(checks.length, 2);
+      const final = checks[1];
       for (let ms = 0; ms < sample.spans.at(-1)[1]; ms += 20) {
+        if (Date.now() < final.at + sample.decisionMs) assert.equal(sent.length, 0);
+        else if (!final.done) {
+          final.done = true;
+          final.check.resolve();
+          await advance(0);
+        }
         await audio(sample.spans.some(([a,b]) => ms >= a && ms < b));
         t.mock.timers.tick(20);
       }
       assert.equal(sent[0].frame.media.payload, "AAAAAA==");
-      assert.equal(sent[0].at, first);
-      assert.ok(first - beep < 2000);
+      assert.equal(sent.length, sample.spans.at(-1)[1] / 20);
+      assert.ok(sent[0].at - beep < 2000);
+      speech();
+      await hear(" hang up");
       await hear(" [beep]");
       assert.equal(sent.at(-1).frame.event, "media");
       if (sample.pickup) {
         const before = endCall.mock.callCount();
         await emit("session.output_transcript.delta", "This is a voicemail audio test. No action is needed. If");
-        speech();
+        await advance(1000);
+        for (let i = 0; i < 10; i++) { speech(); await advance(20); }
         await hear("Hi, this is Alex. Can you hear me?");
         assert.equal(sent.at(-1).frame.event, "clear");
         assert.match(instructions.at(-1).text, /answer their question/i);
