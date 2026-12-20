@@ -48,7 +48,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
   let ended;
   let spoken = "";
   const usedPrompts = new Set();
-  const reviewed = new Set();
+  const attemptedOptions = [];
   let used = 0;
   let autoHistory = "";
   let menuActive = false;
@@ -94,6 +94,12 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
     onVoicemail(transport.provider);
   }
 
+  function confirmMenu(version) {
+    if (!menuActive) detectedAtVersion = version;
+    menuActive = true;
+    pauseSpeech();
+  }
+
   function pauseSpeech() {
     if (quietUntil <= Date.now()) onDecision("phone_menu.speech_paused");
     quietUntil = Date.now() + 15000;
@@ -113,9 +119,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         return "human";
       }
       if (result?.action === "menu" && quote) {
-        if (!menuActive) detectedAtVersion = transcriptVersion;
-        menuActive = true;
-        pauseSpeech();
+        confirmMenu(transcriptVersion);
         return "menu";
       }
       if (result?.action === "incomplete") {
@@ -142,6 +146,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         if (!streamSid || !socket || socket.readyState !== socket.OPEN) return "socket_unavailable";
         if (auto) {
           previousMenu = transcript;
+          attemptedOptions.push(quote);
           resetMenu();
           pauseSpeech();
         }
@@ -349,19 +354,17 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       const requestedVersion = transcriptVersion;
       const requestedTextAt = latestText;
       const history = autoHistory;
+      const tried = auto && attemptedOptions.length ? [...attemptedOptions] : undefined;
       const audioAtRequest = latestAudio;
       const transcript = autoListen || replay ? history : spoken;
       const pass = observe && !previousMenu && repeatedPass(transcript);
       const inputText = pass ? pass.trim() : transcript;
-      let signature;
       if (auto) {
         previewed = listening;
         lastCheck = requestedVersion;
         nextCheck = now + AUTO_INTERVAL_MS;
         if (replay) lastCycle = replay.cycle;
         if (!listening) spoken = "";
-        signature = transcript.toLowerCase().replace(/[^\p{L}\d]+/gu, " ").trim();
-        if (reviewed.has(signature)) return null;
       }
       // A decision that can issue a tone must leave room for its audit.
       const readOnly = auto && used === MENU_REQUEST_LIMIT - 1;
@@ -387,7 +390,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           } else {
             result = await ask({ objective, mode, option, sequence, phoneNumber, afterKeypress: attempts > 0,
               allowVoicemail: Boolean(onVoicemail), transcript: inputText, destinationOnly, preview, early, observe, answerOnly, readOnly, continuous: autoListen, signal: (observationController ?? earlyController)?.signal,
-              previousMenu: previousMenu ?? (firstMenu || undefined) });
+              attemptedOptions: tried, previousMenu: previousMenu ?? (firstMenu || undefined) });
           }
           if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat", "candidate", "option_repeat", "conflict", "cycle"].includes(result?.action)) action = result.action;
           if (readOnly && action === "press") {
@@ -407,10 +410,8 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             // Continuing audio is expected. A new transcript may be a greeting.
             if (action === "menu" && quote && requestedVersion === transcriptVersion &&
                 isActive() && !ended && !humanAt && !voicemail) {
-              detectedAtVersion = requestedVersion;
-              menuActive = true;
+              confirmMenu(requestedVersion);
               lastCheck = 0;
-              pauseSpeech();
               reason = "menu";
             } else reason = "wait";
             return;
@@ -421,9 +422,12 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           const audit = async (cycle = false, evidence = inputText) => {
             if (!quote || typeof result.keys !== "string" || !/^[0-9]$/.test(result.keys) ||
                 !groundedOption(evidence, quote)) return "ungrounded";
+            // Suppress keypad chatter during both quiet and continuous
+            // verification. Only a separate successful audit permits a tone.
+            if (auto) confirmMenu(requestedVersion);
             if (used >= MENU_REQUEST_LIMIT) return "limit";
             const check = await ask({ objective, mode, transcript: evidence, verifyRoute: true,
-              previousMenu, verifyCycle: cycle, previousCandidate: provisional?.quote,
+              previousMenu, attemptedOptions: tried, verifyCycle: cycle, previousCandidate: provisional?.quote,
               afterKeypress: attempts > 0, signal: (observationController ?? earlyController)?.signal });
             if (check?.action === "conflict") return "conflict";
             if (!["public_information", "department"].includes(check?.action) ||
@@ -492,13 +496,18 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             reason = await apply({ action: "press", keys: result.keys }, quote, transcript);
             return;
           }
-          if (auto && (menuActive || autoListen) && action === "press" && quote) {
+          if (auto && (autoListen || (menuActive && requestedRevision !== revision)) && action === "press" && quote) {
             // Verify against the newest menu, including any new options,
             // correction or transfer heard since the first decision.
             const current = () => isActive() && !ended && !humanAt && !voicemail && (menuActive || previewed);
             const latest = autoHistory;
             if (!current() || !latest.startsWith(history) || !canPressEarly(latest, quote)) {
               reason = "stale";
+              return;
+            }
+            if (attemptedOptions.some(text => menuText(text) === menuText(quote))) {
+              confirmMenu(requestedVersion);
+              reason = "duplicate";
               return;
             }
             const rejected = await audit(false, latest);
@@ -511,7 +520,6 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
               return;
             }
             reason = await apply(result, quote, latest, destination);
-            if (reason === "queued") reviewed.add(signature);
             return;
           }
           if (answerOnly && action === "found" && !quote) {
@@ -521,6 +529,11 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           if (auto && action === "menu" && quote && isActive() && !ended && !humanAt && !voicemail &&
               (requestedVersion === transcriptVersion || sameMenuReplay(history, autoHistory))) {
             reason = await apply(result, quote, transcript);
+            return;
+          }
+          if (auto && replay?.complete && ["wait", "incomplete"].includes(action) &&
+              (history === autoHistory || sameMenuReplay(history, autoHistory))) {
+            reason = "wait";
             return;
           }
           if (stale()) {
@@ -555,6 +568,11 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             reason = quote || ["repeat", "incomplete", "stop"].includes(action) ? action : "ungrounded";
             return;
           }
+          if (auto && action === "press" && quote && attemptedOptions.some(text => menuText(text) === menuText(quote))) {
+            confirmMenu(requestedVersion);
+            reason = "duplicate";
+            return;
+          }
           if ((auto || (navigate && !sequence)) && action === "press" && quote) {
             const rejection = await audit();
             if (stale() || earlyController?.signal.aborted) {
@@ -566,9 +584,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
               return;
             }
           }
-          const attemptsBefore = attempts;
           reason = await apply(result, quote, transcript, destination) ?? (quote || action === "stop" ? action : "ungrounded");
-          if (auto && attempts > attemptsBefore) reviewed.add(signature);
         } catch {
           if (earlyController?.signal.aborted || observationController?.signal.aborted) reason = "stale";
           else if (isActive()) onDecision("phone_menu.decision_failed");
