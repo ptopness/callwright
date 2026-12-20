@@ -44,6 +44,8 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
   let observationController;
   let checkedRepeat = false;
   let previousMenu;
+  let toneQueued = false;
+  let checkedAnswer = false;
   let provisional;
   let attempts = 0;
   let enteredSequence = false;
@@ -117,6 +119,8 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         if (auto) pauseSpeech();
         if (mode === "inspect") firstMenu = transcript;
         if (navigate && !sequence) {
+          toneQueued = false;
+          checkedAnswer = false;
           previousMenu = transcript;
           observeAfter = 0;
           observedVersion = 0;
@@ -134,7 +138,10 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         return new Promise((resolve, reject) => {
           sendKeypadFrame(socket, streamSid, keys, (error) => error ? reject(error) : resolve());
         }).then(() => {
-          if (isActive()) onTone(socket, streamSid, keys);
+          if (isActive()) {
+            if (navigate && !sequence) toneQueued = true;
+            onTone(socket, streamSid, keys);
+          }
           return "queued";
         }, () => {
           if (isActive()) onDecision("phone_menu.tone_failed");
@@ -222,17 +229,26 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       const preview = listening && auto;
       const streaming = listening && navigate && !sequence;
       if (listening && !streaming && !preview) return null;
-      // Observe a continuous recording even when it never pauses. Share the
-      // early request cap and leave the ordinary quiet fallback available.
-      const canObserve = streaming && quietMs < EARLY_QUIET_MS &&
+      // Share the streaming budget across submenus. Reserve one final
+      // read-only check beyond the cap for a continuously looping answer.
+      const newReplay = streaming && toneQueued && !checkedAnswer && hasReturningPhrase(spoken, previousMenu);
+      // A repeating submenu still needs a chance to route. Use the last
+      // actionable slot first, then allow the extra read-only check.
+      const lastRoute = newReplay && earlyTotal === MAX_EARLY_PER_CALL - 1;
+      const answerOnly = newReplay && !lastRoute && earlyTotal <= MAX_EARLY_PER_CALL;
+      const canObserve = streaming && !answerOnly && quietMs < EARLY_QUIET_MS &&
         observedVersion !== transcriptVersion && earlyTotal < MAX_EARLY_PER_CALL;
       const returning = canObserve && !checkedRepeat && hasReturningPhrase(spoken);
       // A short first option can be unrelated. Use one observation for it
       // without consuming the early check needed when the next option arrives.
       const shortOption = canObserve && !observedVersion && spoken.length < 96 &&
         now - latestText >= EARLY_STABLE_MS && announcedKeys(spoken).length > 0;
-      const observe = canObserve && (returning || shortOption || (now >= observeAfter && spoken.length >= 96));
-      const early = streaming && !observe;
+      const observe = canObserve && (lastRoute || returning || shortOption || (now >= observeAfter && spoken.length >= 96));
+      const early = streaming && !observe && !answerOnly;
+      if (answerOnly) {
+        checkedAnswer = true;
+        earlyTotal++;
+      }
       if (observe) {
         observationController = new AbortController();
         if (returning) checkedRepeat = true;
@@ -278,7 +294,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         autoRequests++;
       }
       const request = ++requestCount;
-      const source = destinationOnly ? "destination" : pin ? "exact" : preview ? "preview" : observe ? "observation" : early ? "early" : "model";
+      const source = answerOnly ? "answer" : destinationOnly ? "destination" : pin ? "exact" : preview ? "preview" : observe ? "observation" : early ? "early" : "model";
       onDecision("phone_menu.decision_requested", { request, mode, source });
       pending = (async () => {
         let action = "unknown";
@@ -294,7 +310,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             result = { action: "press", keys: pin.key, quote: pin.prompt };
           } else {
             result = await decide({ objective, mode, option, sequence, phoneNumber, afterKeypress: attempts > 0,
-              allowVoicemail: Boolean(onVoicemail), transcript, destinationOnly, preview, early, observe, signal: (observationController ?? earlyController)?.signal,
+              allowVoicemail: Boolean(onVoicemail), transcript, destinationOnly, preview, early, observe, answerOnly, signal: (observationController ?? earlyController)?.signal,
               previousMenu: previousMenu ?? (firstMenu || undefined) });
           }
           if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat", "candidate", "option_repeat", "conflict", "cycle"].includes(result?.action)) action = result.action;
@@ -372,6 +388,10 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             if (auto && action === "incomplete" && isActive() && !ended && !humanAt && !voicemail &&
                 latestText - requestedTextAt <= 8000) spoken = (transcript + spoken).slice(-4000);
             reason = "stale";
+            return;
+          }
+          if (answerOnly && (action !== "found" || !quote || menuText(previousMenu).includes(menuText(quote)))) {
+            reason = action === "found" ? "ungrounded" : "wait";
             return;
           }
           if (navigate && action === "press" && changedAssignment()) {

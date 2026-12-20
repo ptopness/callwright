@@ -546,7 +546,10 @@ when both excerpts are verified and no unknown continuation has arrived. After a
 compares new speech with the preceding menu to avoid repeating a failed choice.
 A replay alone never authorizes another key. Only a single, locally verifiable public
 menu choice can be sent early. Other choices, sequences and recorded answers use
-the normal 1.7-second quiet window. In `get_call_outcome`, `navigation_digits`
+the normal 1.7-second quiet window. If a new recording loops after a queued
+key, a read-only check can extract the answer without waiting for silence.
+It runs at most once per queued key, shares the streaming budget and may use
+one extra request per call after that budget is exhausted. It cannot send keys. In `get_call_outcome`, `navigation_digits`
 lists queued single-digit choices by tone number. Each `playback_ms` is the time
 until Twilio returned that tone's mark, or null if unconfirmed. Multi-digit inputs
 are excluded. Playback alone does not prove the destination accepted the choice.
