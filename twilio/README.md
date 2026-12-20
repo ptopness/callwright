@@ -43,7 +43,17 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   Automatic routing does not enter account numbers or PINs.
   `get_call_outcome` includes `menu_decisions` with request number, mode, source, action,
   reason and elapsed time. It also reports request usage in `menu_budget` and
-  flags an unproductive loop hangup with `menu_loop_ended`. These summaries omit the prompt, digits and raw errors.
+  flags an unproductive loop hangup with `menu_loop_ended`. For automatic key suggestions, `proposal.digit` and
+  `proposal.verifier_digit` are independent suggestions, including zero. Only
+  `navigation_digits` and playback marks describe actual tone activity. The existing
+  playback summary identifies digits 1–9 only. A zero proposal alone cannot confirm playback.
+  `proposal.verifier_action`, `verification`, `quote_relation` and `verifier_quote_verbatim`
+  distinguish a declined route, different digits, and different evidence for the same digit.
+  A stale decision can have an accepted check. The outer `reason` remains authoritative.
+  Optional `option_span`, `verifier_span` and `destination_span` are half-open UTF-16
+  offsets into the concatenated user turns (no separator) for the selector's option,
+  verifier's quote and verifier's destination. The selector supplies no separate destination.
+  Decision events omit free text, private sequences and raw errors.
   Set `scenario_details.phone_menu_mode: off` to disable it.
   For menu-first listening, set `scenario_details.phone_menu_mode: inquiry` or supply
   `scenario_details.phone_menu_option: parts` for an approved destination. In auto and inquiry modes,
