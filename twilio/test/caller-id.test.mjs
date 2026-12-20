@@ -8,6 +8,7 @@ import { TACConfig, VoiceChannel } from "twilio-agent-connect";
 import { callerIdConfig } from "../src/caller-id.mjs";
 import { KEYPAD_TEST_NUMBER } from "../src/phone-menu.mjs";
 import { option, replayedMenu, retestMenu, retestVoicemail } from "./fixtures/fireline.mjs";
+import { mgm } from "./fixtures/hotels.mjs";
 import { tucson, objective } from "./fixtures/tucson.mjs";
 
 const primary = "+15550009999";
@@ -467,6 +468,34 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       }
       assert.equal(record.latency.speechDeltas, 0);
       assert.equal(record.events.find(e => e.evt === "phone_menu.decision_result").reason, "queued");
+    } finally {
+      await provider.fastify.close();
+    }
+  });
+
+  await t.test("auto ends the call once after two confirmed MGM passes", async st => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
+      const session = { metadata: { streamSid: "MZloop" } };
+      const before = endCall.mock.callCount();
+      st.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({
+        output_text: JSON.stringify({ action: "menu", quote: mgm.split(".")[0] }),
+      }) }));
+      const emit = (type, delta) => channel.provider.dispatchModelEvent(call_id, session, { type, delta });
+      await emit("session.started");
+      await emit("session.input_transcript.delta", mgm);
+      t.mock.timers.tick(1000);
+      await new Promise(setImmediate);
+      assert.equal(endCall.mock.callCount(), before);
+      await emit("session.input_transcript.delta", " " + mgm);
+      t.mock.timers.tick(1000);
+      await new Promise(setImmediate);
+      t.mock.timers.tick(1500);
+      assert.equal(endCall.mock.callCount(), before + 1);
+      assert.deepEqual(endCall.mock.calls.at(-1).arguments, [call_id]);
+      await finishCall({ callSid: call_id });
+      assert.ok(provider.getOutcome(call_id).record.events.some(e => e.evt === "hangup.phone_menu_loop"));
     } finally {
       await provider.fastify.close();
     }

@@ -4,6 +4,7 @@ import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } 
 import { menu, option, replayedMenu } from "./fixtures/fireline.mjs";
 import { forecast, objective, returningMenu, tucson } from "./fixtures/tucson.mjs";
 import { decideMenu } from "../src/menu-decision.mjs";
+import { hotels, objective as hotelGoal } from "./fixtures/hotels.mjs";
 import { first, second, hours, goal, retest, general, generalGoal, spokenMenu, libraryAnswer, recordedPass, capturedRecording, sharedServiceMenu } from "./fixtures/longmont.mjs";
 
 // Simulated verifier for timing tests. Safety tests supply their own classification.
@@ -84,6 +85,191 @@ test("a conflicting key assignment before a pause blocks the later pin", async (
   await r.tick(2000);
   r.hear(option, 2100);
   await r.tick(4200);
+  assert.deepEqual(r.frames, []);
+});
+
+for (const { name, intro, menu: pass, quote, keys, destination } of hotels) {
+  const proposal = { action: "press", keys, quote };
+  const choice = { ...proposal, action: "department", destination };
+  const detected = { action: "menu", quote };
+  const start = intro + pass.slice(0, pass.indexOf(quote) + quote.length);
+  const rest = pass.slice(pass.indexOf(quote) + quote.length);
+
+  test(name + " progresses during uninterrupted deltas, including a stale preview", async t => {
+    let finish;
+    const r = replay(t, { mode: "auto", objective: hotelGoal,
+      decide: x => new Promise(done => { finish = () => done(x.preview ? detected : proposal); }),
+      verify: () => new Promise(done => { finish = () => done(choice); }) });
+    const recording = intro + pass + " " + pass + " " + pass;
+    const chunks = recording.match(/.{1,20}/gu);
+    for (let i = 0; i < chunks.length && !r.frames.length; i++) {
+      const now = i * 1000 + 1;
+      r.hear(chunks[i], now);
+      r.menu.audio(now + 400);
+      const complete = finish;
+      finish = undefined;
+      complete?.();
+      await r.tick(now + 500);
+    }
+    assert.deepEqual(r.frames, [keys]);
+    assert.ok(r.checks.length > 0);
+    assert.equal(r.menu.speechAllowed, false);
+  });
+
+  test(name + " auto verifies continuing options on the first pass then releases a human", async t => {
+    let resolve;
+    const r = replay(t, { mode: "auto", objective: hotelGoal, decide: input => {
+      if (input.preview) return detected;
+      if (input.afterKeypress) return { action: "human", quote: "Guest services, hello?" };
+      return new Promise(done => { resolve = done; });
+    }, verify: () => choice });
+    r.hear(start);
+    r.menu.audio(490);
+    await r.tick(501);
+    assert.equal(r.menu.speechAllowed, false);
+    r.menu.audio(5600);
+    await r.tick(5601);
+    assert.equal(r.requests.length, 2);
+    r.hear(rest, 6000);
+    resolve(proposal);
+    await r.tick(6550);
+    assert.equal(r.checks[0].transcript, intro + pass);
+    assert.deepEqual(r.frames, [keys]);
+    r.menu.agentAudio(true);
+    r.hear("Guest services, hello?", 7000);
+    await r.tick(9000);
+    assert.equal(r.menu.speechAllowed, true);
+    assert.equal(r.speech.length, 1);
+    assert.deepEqual(r.frames, [keys]);
+  });
+
+  for (const tail of ["replay", "human", "correction", "disconnect"]) {
+    test(name + " while verifying a loop with " + tail, async t => {
+      let resolve;
+      const r = replay(t, { mode: "auto", objective: hotelGoal, decide: x => x.preview ? detected : proposal,
+        verify: () => new Promise(done => { resolve = done; }) });
+      r.hear(intro + pass);
+      await r.tick(501);
+      r.hear(" " + pass.split(". ")[0] + ".", 6000);
+      r.menu.audio(6500);
+      await r.tick(6501);
+      assert.equal(r.checks.length, 1);
+      if (tail === "disconnect") r.deactivate();
+      else r.hear(tail === "human" ? " Hello, front desk." : tail === "correction" ? " Correction, use 8." :
+        pass.slice(pass.indexOf(". ") + 1, pass.indexOf(". ") + 35), 7000);
+      resolve(choice);
+      await r.tick(7500);
+      assert.deepEqual(r.frames, tail === "replay" ? [keys] : []);
+    });
+  }
+
+  test(name + " a live transfer supersedes a pending loop hangup", async t => {
+    const greeting = "Hello, front desk, how can I help?";
+    const r = replay(t, { mode: "auto", decide: x => x.transcript.includes(greeting)
+      ? { action: "human", quote: greeting } : detected });
+    r.hear(intro + pass);
+    await r.tick(501);
+    r.hear(" " + pass, 7000);
+    r.menu.tick(7001);
+    await new Promise(setImmediate);
+    r.hear(" " + greeting, 7200);
+    assert.equal(await r.tick(7500), null);
+    assert.equal(await r.tick(9200), null);
+    assert.equal(r.menu.speechAllowed, true);
+    assert.deepEqual(r.frames, []);
+  });
+
+  test(name + " two complete unsuccessful cycles end a confirmed menu", async t => {
+    const r = replay(t, { mode: "auto", objective: hotelGoal, decide: () => detected });
+    r.hear(intro + pass);
+    await r.tick(501);
+    await r.tick(6001);
+    r.menu.audio(10900);
+    r.hear(" " + pass.slice(0, 70), 11000);
+    assert.equal(await r.tick(11001), null);
+    r.menu.audio(18000);
+    await r.tick(18001);
+    assert.equal(r.menu.speechAllowed, false);
+    r.hear(pass.slice(70), 20000);
+    assert.equal(await r.tick(20001), "hangup.phone_menu_loop");
+    assert.deepEqual(r.frames, []);
+  });
+}
+
+test("the final unpaired auto request cannot propose or send a key", async t => {
+  let schema;
+  const r = replay(t, { mode: "auto", decide: input => input.readOnly
+    ? decideMenu(input, { model: "test", fetchImpl: async (_, opts) => {
+      schema = JSON.parse(opts.body).text.format.schema;
+      return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "press", keys: "2", quote: input.transcript }) }) };
+    } }) : { action: "wait" } });
+  for (let n = 1; n <= 122; n++) {
+    r.hear("For service press two.", 3000 * n);
+    await r.tick(3000 * n + 2000);
+  }
+  assert.equal(r.requests.length, 120);
+  assert.equal(schema.properties.action.enum.includes("press"), false);
+  assert.deepEqual(r.frames, []);
+  assert.deepEqual(r.checks, []);
+});
+
+test("exhaustion releases the speech gate even with continuing hold audio", async t => {
+  const r = replay(t, { mode: "auto", decide: ({ transcript }) => ({ action: "menu", quote: transcript }) });
+  for (let i = 1; i <= 120; i++) {
+    r.hear("Hold announcement " + i + ".", i * 2500);
+    await r.tick(i * 2500 + 2000);
+  }
+  assert.equal(r.requests.length, 120);
+  r.hear("Hello, can you hear me?", 303000);
+  assert.equal(r.menu.speechAllowed, true);
+  await r.tick(305000);
+  assert.equal(r.requests.length, 120);
+});
+
+test("an incomplete continuous decision cannot duplicate accumulated words", async t => {
+  const { menu, quote } = hotels[0];
+  let resolve;
+  const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "menu", quote }
+    : new Promise(done => { resolve = done; }) });
+  r.hear(menu);
+  await r.tick(501);
+  r.menu.audio(5600);
+  await r.tick(5601);
+  r.hear(" More information.", 6100);
+  resolve({ action: "incomplete" });
+  await r.tick(8200);
+  assert.equal(r.requests.at(-1).transcript, menu + " More information.");
+});
+
+for (const transferred of [true, false]) test("loop hangup waits for fresh audio, transfer " + transferred, async t => {
+  const { menu, quote } = hotels[0];
+  const greeting = "Hello, this is reception.";
+  const r = replay(t, { mode: "auto", decide: x => x.transcript.includes(greeting)
+    ? { action: "human", quote: greeting } : { action: "menu", quote } });
+  r.hear(menu);
+  await r.tick(501);
+  r.hear(" " + menu, 7000);
+  r.menu.tick(7001);
+  await new Promise(setImmediate);
+  r.menu.audio(7200);
+  assert.equal(await r.tick(7500), null);
+  if (transferred) r.hear(" " + greeting, 7900);
+  else r.menu.audio(8500);
+  assert.equal(await r.tick(10000), transferred ? null : "hangup.phone_menu_loop");
+  if (transferred) assert.equal(r.menu.speechAllowed, true);
+});
+
+test("auto counts verification, warns once at 96 and caps at 120", async t => {
+  const r = replay(t, { mode: "auto", decide: ({ transcript }) =>
+    ({ action: "press", keys: "2", quote: transcript }), verify: () => ({ action: "wait" }) });
+  for (let n = 1; n <= 65; n++) {
+    r.hear("For service " + "x".repeat(n) + " press two.", 2100 * n);
+    await r.tick(2100 * n + 1800);
+  }
+  assert.equal(r.checks.length, 60);
+  assert.equal(r.requests.length + r.checks.length, 120);
+  assert.deepEqual(r.events.filter(e => e.evt === "phone_menu.budget_warning").map(e => e.used), [96]);
+  assert.deepEqual(r.events.filter(e => e.evt === "phone_menu.budget_exhausted").map(e => e.used), [120]);
   assert.deepEqual(r.frames, []);
 });
 
@@ -453,7 +639,7 @@ test("auto allows fresh repetitions after errors or interruptions within the req
     r.hear("For service press one.", 6500 + 2000*i);
     await r.tick(8400 + 2000*i);
   }
-  assert.equal(r.requests.length + r.checks.length, 8);
+  assert.equal(r.requests.length + r.checks.length, 14);
 });
 
 test("auto separates emergency options from adjacent safe choices", async (t) => {

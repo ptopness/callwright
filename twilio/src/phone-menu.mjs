@@ -157,6 +157,33 @@ function replayText(text) {
   return text.toLowerCase().replace(/[.,!?;:。！？\s]+/gu, " ").trim();
 }
 
+// A one-time greeting can precede the repeating portion of a recording.
+// Match only ordered replays with two distinct phrases. This is never an
+// authorization to press a key: the choice and verifier still need exact quotes.
+export function menuReplay(text) {
+  const normalized = replayText(text);
+  const seen = new Set();
+  for (const sentence of text.split(/[.!?。！？\n]/u).slice(0, -1)) {
+    const anchor = replayText(sentence);
+    if (anchor.length < 8 || seen.has(anchor)) continue;
+    seen.add(anchor);
+    const first = normalized.indexOf(anchor);
+    const next = normalized.indexOf(anchor, first + anchor.length);
+    if (next < 0) continue;
+    const cycle = normalized.slice(first, next);
+    if (cycle.trim().length <= anchor.length || !cycle.endsWith(" ")) continue;
+    const body = normalized.slice(first);
+    if (!continuesPass(cycle, body)) continue;
+    return { cycle, first, complete: body.length >= 2 * cycle.length - 1 };
+  }
+}
+
+export function sameMenuReplay(snapshot, current) {
+  if (!current.startsWith(snapshot)) return false;
+  const replay = menuReplay(snapshot);
+  return Boolean(replay && continuesPass(replay.cycle, replayText(current).slice(replay.first)));
+}
+
 // The model identifies a semantic cycle. Verify two distinct options in
 // context, then check any audio transcribed since the model's snapshot.
 export function confirmedCycle(snapshot, current, quote, evidence, key) {
