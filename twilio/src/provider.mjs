@@ -143,7 +143,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (liveConference?.onModelEvent(thisCall?.liveRoom, event)) return;
     const menu = thisCall?.menuObserver ?? thisCall?.menuInspection;
     const muteAgent = thisCall?.inquiryClosed || thisCall?.listenOnly || menu?.speechAllowed === false;
-    if (type === "session.output_audio.delta") thisCall?.menuObserver?.agentAudio(muteAgent);
+    const speech = type === "session.output_audio.delta" && isSpeech(event.delta);
+    if (speech) menu?.agentAudio(muteAgent);
     // Ignore generated speech on exact-prompt tests so it cannot interrupt the
     // recording or divide the incoming transcript.
     if (muteAgent && (type === "session.output_audio.delta" || type === "session.output_transcript.delta")) return;
@@ -172,12 +173,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         note("model.function_call", { name: inner.item.name, status: inner.item.status });
       }
     } else if (type === "session.output_audio.delta") {
-      if (active?.callSid === conversationId) realtime.onOutputAudio(event.delta, now, { speech: isSpeech(event.delta) });
+      if (active?.callSid === conversationId) realtime.onOutputAudio(event.delta, now, { speech });
       probe.audioDeltas += 1;
       if (active?.recorder && active.callSid === conversationId) active.recorder.add(event.delta, now);
       if (active?.audioTalk && active.callSid === conversationId) active.audioTalk.agentChunk(event.delta, now);
       // GPT-Live streams silence too; only loud chunks count as agent speech.
-      if (!isSpeech(event.delta)) return origDispatch.call(this, conversationId, session, event);
+      if (!speech) return origDispatch.call(this, conversationId, session, event);
       probe.speechDeltas += 1;
       const silentFor = probe.lastAgentAudioAt ? now - probe.lastAgentAudioAt : Infinity;
       if (silentFor >= SEGMENT_GAP_MS) {
@@ -299,7 +300,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     // Ask Twilio to confirm when the greeting's first audio has actually PLAYED to the caller:
     // a "mark" after it comes back once playback reaches it (Agent Connect ignores marks, so we
     // listen on the call's Twilio socket ourselves). Diagnostic only; never affects the call.
-    if (type === "session.output_audio.delta" && active?.greetMarkPending && active.callSid === conversationId && isSpeech(event.delta)) {
+    if (speech && active?.greetMarkPending && active.callSid === conversationId) {
       active.greetMarkPending = false;
       try { watchGreetingMark(this, conversationId, session, active); } catch { /* diagnostic only */ }
     }

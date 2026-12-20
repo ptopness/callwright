@@ -172,6 +172,66 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     } finally { await provider.fastify.close(); }
   });
 
+  await t.test("Kia: the post-menu pause cannot expire into a partial voicemail", async st => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      const { call_id } = await provider.placeCall({ job: inquiry, dialTo: job.target.phone_number });
+      const voice = channel.provider;
+      const send = st.mock.method(voice, "twilioSend", () => {});
+      const instructions = st.mock.method(voice, "modelSend", () => {});
+      const menu = "Press 1 for service, press 2 for sales, or press 3 for parts.";
+      const frames = [];
+      const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1,
+        send(frame, cb) { frames.push(JSON.parse(frame)); cb?.(); } });
+      st.mock.method(voice, "getWebSocket", () => socket);
+      const quote = "Please leave a message after the tone.";
+      const decision = Promise.withResolvers();
+      st.mock.method(globalThis, "fetch", async (_, opts) => {
+        const text = JSON.parse(JSON.parse(opts.body).input[1].content).current_incoming_transcript;
+        const result = text === menu
+          ? { action: "press", quote: "press 3 for parts.", destination: "parts", keys: "3", route: "direct" }
+          : await decision.promise;
+        return { ok: true, json: async () => ({ output_text: JSON.stringify(result) }) };
+      });
+      const session = { metadata: { streamSid: "MZkia" } };
+      const emit = (type, delta) => voice.dispatchModelEvent(call_id, session, { type, delta });
+      const advance = async ms => { t.mock.timers.tick(ms); await new Promise(setImmediate); };
+      await emit("session.started");
+      await emit("session.input_transcript.delta", menu);
+      await advance(2000);
+      assert.equal(frames[0].dtmf.digits, "3");
+      socket.emit("message", JSON.stringify(frames[1]));
+      await advance(11000);
+      await emit("session.input_transcript.delta", quote + " Press the pound key to end recording.");
+      await advance(2308); // AMD at 27.933s, pause started at 14.625s
+      await reportAmd({ callSid: call_id, answeredBy: "machine_end_beep", isMachine: true });
+      await advance(1773);
+      // Kia outgoing recording from first audible suffix, 20ms speech flags only.
+      const envelope = "111111100011111111111110000111000001111111111110000000000000000000000011111111111101111111";
+      for (const [i, loud] of [...envelope].entries()) {
+        if (i === 46) {
+          decision.resolve({ action: "voicemail", quote });
+          await new Promise(setImmediate);
+          await emit("session.output_transcript.delta", " for Alex.");
+        }
+        await emit("session.output_audio.delta", loud === "1" ? "AAAAAA==" : "/////w==");
+        t.mock.timers.tick(20);
+      }
+      assert.equal(send.mock.callCount(), 0);
+      assert.deepEqual(session.metadata.transcript.map(t => t.role), ["user"]);
+      await advance(1500);
+      const messages = instructions.mock.calls.map(c => c.arguments[1].content).filter(s => s.includes("recording now"));
+      assert.equal(messages.length, 1);
+      assert.match(messages[0], /first sentence.*AI assistant/i);
+      await emit("session.output_transcript.delta", "Hi, I'm an AI assistant.");
+      await emit("session.output_audio.delta", "AAAAAA==");
+      assert.equal(send.mock.callCount(), 1);
+      await finishCall({ callSid: call_id });
+    } finally {
+      await provider.fastify.close();
+    }
+  });
+
   await t.test("Fireline auto suppresses IVR chatter and resumes on a live greeting", async (st) => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
