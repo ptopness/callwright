@@ -21,6 +21,7 @@ test("brief fills every {{var}} from composeCall", () => {
   assert.match(b.instructions, /Callwright Test Line/);
   assert.match(b.instructions, /open this Sunday/);
   assert.match(b.instructions, /AI assistant/);          // disclosure rule kept
+  assert.doesNotMatch(b.instructions, /If the loop continues, end the call|If the menu repeats with no approved option, end the call/);
   assert.doesNotMatch(b.instructions, /you may say the exact approved option/);
   assert.match(b.instructions, /Never announce a keypress or guess another option/);
   assert.match(b.instructions, /end_call/);

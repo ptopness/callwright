@@ -422,6 +422,9 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           const audit = async (cycle = false, evidence = inputText) => {
             if (!quote || typeof result.keys !== "string" || !/^[0-9]$/.test(result.keys) ||
                 !groundedOption(evidence, quote)) return "ungrounded";
+            // Suppress keypad chatter during both quiet and continuous
+            // verification. Only a separate successful audit permits a tone.
+            if (auto) confirmMenu(requestedVersion);
             if (used >= MENU_REQUEST_LIMIT) return "limit";
             const check = await ask({ objective, mode, transcript: evidence, verifyRoute: true,
               previousMenu, attemptedOptions: tried, verifyCycle: cycle, previousCandidate: provisional?.quote,
@@ -493,7 +496,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             reason = await apply({ action: "press", keys: result.keys }, quote, transcript);
             return;
           }
-          if (auto && (menuActive || autoListen) && action === "press" && quote) {
+          if (auto && (autoListen || (menuActive && requestedRevision !== revision)) && action === "press" && quote) {
             // Verify against the newest menu, including any new options,
             // correction or transfer heard since the first decision.
             const current = () => isActive() && !ended && !humanAt && !voicemail && (menuActive || previewed);
@@ -502,12 +505,8 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
               reason = "stale";
               return;
             }
-            // A complete, current keypad instruction establishes that a
-            // menu is speaking. It does not authorize the proposed digit.
-            if (!menuActive && (history === latest || sameMenuReplay(history, latest))) {
-              confirmMenu(requestedVersion);
-            }
             if (attemptedOptions.some(text => menuText(text) === menuText(quote))) {
+              confirmMenu(requestedVersion);
               reason = "duplicate";
               return;
             }

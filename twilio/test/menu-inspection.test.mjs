@@ -259,6 +259,28 @@ for (const transferred of [true, false]) test("loop hangup waits for fresh audio
   if (transferred) assert.equal(r.menu.speechAllowed, true);
 });
 
+for (const streaming of [false, true]) test("grounded choice mutes before audit, streaming " + streaming, async t => {
+  const { quote, keys, menu } = hotels[0];
+  let propose, verify;
+  const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "wait" }
+    : new Promise(done => { propose = done; }), verify: () => new Promise(done => { verify = done; }) });
+  r.hear(menu);
+  if (streaming) {
+    await r.tick(501);
+    r.hear(" More", 6000);
+    await r.tick(6100);
+    r.hear(" options follow.", 6300);
+  } else await r.tick(2000);
+  propose({ action: "press", quote, keys });
+  await new Promise(setImmediate);
+  assert.equal(r.checks.length, 1);
+  assert.equal(r.menu.speechAllowed, false);
+  verify({ action: "wait" });
+  await new Promise(setImmediate);
+  assert.equal(r.menu.speechAllowed, false);
+  assert.deepEqual(r.frames, []);
+});
+
 test("MGM pauses speech for a grounded choice before the secondary check finishes", async t => {
   const quote = concierge.slice(concierge.indexOf("To book"));
   let resolve;
