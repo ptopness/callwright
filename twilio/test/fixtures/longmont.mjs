@@ -3,3 +3,7 @@ export const first = "Para información sobre la ubicación y el horario de la b
 export const second = " Para información sobre la ubicación y el horario de la biblioteca, presione 1. Para información de su cuenta e información general, presione 5. Para el mostrador de referencia para adultos, presione 2. Para la sala de computadoras, presione 3. Para el mostrador de referencia para niños y adolescentes, presione 4. Puede visitar la biblioteca en línea en cualquier momento en longmontcolorado punto gov barra diagonal L I B R A R Y E.";
 export const hours = "Para información sobre la ubicación y el horario de la biblioteca, presione 1.";
 export const goal = "Find the library's recorded location and opening hours.";
+// Deployment retest: the model reported option_repeat five times without acting.
+export const retest = "Para información sobre la ubicación y el horario de la biblioteca, presione 1. Para información de su cuenta e información general, presione 5. Para el mostrador de referencia para adultos, presione 2 . Para la sala de computadoras, presione 3. Para el mostrador de referencia para niños y adolescentes, presione 4 . Puede visitar la biblioteca en línea en cualquier momento en lomond colorado punto gov barra diagonal l i b r a r y e.";
+export const general = "Para información de su cuenta e información general, presione 5.";
+export const generalGoal = "Get the library’s recorded general information in Spanish for an English summary.";

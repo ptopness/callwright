@@ -119,6 +119,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         if (navigate && !sequence) {
           previousMenu = transcript;
           observeAfter = 0;
+          observedVersion = 0;
           checkedRepeat = false;
           provisional = undefined;
         }
@@ -226,7 +227,11 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       const canObserve = streaming && quietMs < EARLY_QUIET_MS &&
         observedVersion !== transcriptVersion && earlyTotal < MAX_EARLY_PER_CALL;
       const returning = canObserve && !checkedRepeat && hasReturningPhrase(spoken);
-      const observe = canObserve && (returning || (now >= observeAfter && spoken.length >= 96));
+      // A short first option can be unrelated. Use one observation for it
+      // without consuming the early check needed when the next option arrives.
+      const shortOption = canObserve && !observedVersion && spoken.length < 96 &&
+        now - latestText >= EARLY_STABLE_MS && announcedKeys(spoken).length > 0;
+      const observe = canObserve && (returning || shortOption || (now >= observeAfter && spoken.length >= 96));
       const early = streaming && !observe;
       if (observe) {
         observationController = new AbortController();
@@ -324,14 +329,14 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
               reason = action;
               return;
             }
-            if (action === "candidate" || action === "option_repeat") {
+            if (action === "candidate") {
               if (quote && typeof result.keys === "string" && /^[1-9]$/.test(result.keys)) {
                 provisional = { key: result.keys, destination: optionDestination(quote) };
                 reason = action;
               } else reason = "ungrounded";
               return;
             }
-            if (action !== "cycle") {
+            if (!["press", "option_repeat", "cycle"].includes(action)) {
               reason = "wait";
               return;
             }
@@ -342,7 +347,14 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
               reason = "conflict";
               return;
             }
-            if (!confirmedCycle(transcript, spoken, quote, result.evidence, result.keys)) {
+            // A direct choice needs current text. A repeat can also tolerate
+            // a continuation already heard between its two verified excerpts.
+            const direct = action === "press";
+            const eligible = direct
+              ? requestedVersion === transcriptVersion && quote && typeof result.keys === "string" &&
+                /^[1-9]$/.test(result.keys) && canPressEarly(transcript, quote, result.keys)
+              : confirmedCycle(transcript, spoken, quote, result.evidence, result.keys);
+            if (!eligible) {
               reason = requestedVersion === transcriptVersion ? "ungrounded" : "stale";
               return;
             }

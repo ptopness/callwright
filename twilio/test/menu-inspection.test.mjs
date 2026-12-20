@@ -4,7 +4,7 @@ import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } 
 import { menu, option, replayedMenu } from "./fixtures/fireline.mjs";
 import { forecast, objective, returningMenu, tucson } from "./fixtures/tucson.mjs";
 import { decideMenu } from "../src/menu-decision.mjs";
-import { first, second, hours, goal } from "./fixtures/longmont.mjs";
+import { first, second, hours, goal, retest, general, generalGoal } from "./fixtures/longmont.mjs";
 
 function replay(t, { objective, decide, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
@@ -552,12 +552,66 @@ test("the observation contract asks for semantic evidence without giving the mod
   const schema = observe.text.format.schema;
   assert.ok(schema.required.includes("evidence"));
   assert.ok(schema.properties.action.enum.includes("cycle"));
-  assert.ok(!schema.properties.action.enum.includes("press"));
+  assert.ok(schema.properties.action.enum.includes("press"));
   assert.equal(JSON.parse(observe.input[1].content).approved_sequence, undefined);
   assert.equal(JSON.parse(normal.input[1].content).previous_menu, first);
   assert.ok(normal.text.format.schema.properties.action.enum.includes("repeat"));
   assert.ok(!normal.text.format.schema.required.includes("evidence"));
 });
+
+test("a short unrelated first option leaves room for the next direct match", async t => {
+  const r = replay(t, { mode: "navigate", objective: generalGoal, decide: ({ transcript }) =>
+    transcript.includes(general) ? { action: "press", quote: general, keys: "5" } : { action: "wait" } });
+  r.hear(hours);
+  r.menu.audio(490);
+  await r.tick(501);
+  r.hear(" " + general, 3000);
+  r.menu.audio(3490);
+  await r.tick(3500);
+  assert.equal(r.requests.length, 2);
+  assert.deepEqual(r.frames, ["5"]);
+});
+
+test("Longmont can choose a short complete option before the next option", async t => {
+  const r = replay(t, { mode: "navigate", objective: goal, decide: () => ({ action: "press", quote: hours, keys: "1" }) });
+  r.hear(hours);
+  r.menu.audio(490);
+  await r.tick(501);
+  assert.deepEqual(r.frames, ["1"]);
+});
+
+for (const change of ["none", "correction", "disconnect", "ambiguous", "wrong digit", "clipped"]) {
+  test("Longmont direct observation with " + change, async t => {
+    let resolve;
+    const r = replay(t, { mode: "navigate", objective: generalGoal, decide: () => new Promise(done => { resolve = done; }) });
+    r.hear(retest.slice(0, retest.indexOf(general) + general.length));
+    r.menu.audio(12000);
+    await r.tick(12001);
+    assert.equal(r.requests[0].observe, true);
+    if (change === "correction") r.hear(" Corrección, presione 3.", 12100);
+    if (change === "disconnect") r.deactivate();
+    resolve({ action: change === "ambiguous" ? "candidate" : "press",
+      quote: change === "clipped" ? "presione 5." : general, keys: change === "wrong digit" ? "4" : "5" });
+    await r.tick(12200);
+    assert.deepEqual(r.frames, change === "none" ? ["5"] : []);
+  });
+}
+
+for (const gap of ["other options", "immediate", "filler", "correction"]) {
+  test("Longmont repeated choice fallback with " + gap, async t => {
+    let resolve;
+    const r = replay(t, { mode: "navigate", objective: generalGoal, decide: () => new Promise(done => { resolve = done; }) });
+    r.hear(gap === "immediate" ? general + " " + general : gap === "filler"
+      ? general + " Gracias. " + general : retest + " " + retest);
+    r.menu.audio(12000);
+    await r.tick(12001);
+    if (gap === "correction") r.hear(" Corrección, presione 3.", 12200);
+    else if (gap === "other options") r.hear(" " + retest.slice(0, 35), 12200);
+    resolve({ action: "option_repeat", quote: general, evidence: general, keys: "5" });
+    await r.tick(12300);
+    assert.deepEqual(r.frames, gap === "other options" ? ["5"] : []);
+  });
+}
 
 test("continuous observations share the streaming budget and preserve quiet decisions", async t => {
   const r = replay(t, { mode: "navigate", objective: goal, decide: () => ({ action: "wait" }) });
@@ -680,7 +734,7 @@ test("Longmont recognizes a continuous second cycle while more recorded options 
   assert.equal(r.events.filter(e => e.evt === "phone_menu.decision_result").at(-1).reason, "queued");
 });
 
-test("a paraphrased option repeat is evidence but only a complete cycle authorizes navigation", async t => {
+test("a back-to-back paraphrase alone cannot authorize navigation", async t => {
   const evidence = "Para conocer los horarios y la ubicación, presione 1.";
   const r = replay(t, { mode: "navigate", objective: goal, decide: ({ transcript }) => ({
     ...cycle, evidence, action: transcript.includes(second) ? "cycle" : "option_repeat",
