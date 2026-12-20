@@ -17,6 +17,13 @@ const OBSERVE_INTERVAL_MS = 12000;
 const INSPECT_TIMEOUT_MS = 60000;
 const NAVIGATION_TIMEOUT_MS = 210000;
 const MAX_NAVIGATION_ACTIONS = 8;
+
+// A better option may appear later. Veto a reassigned key for the same
+// destination, while the model checks semantic changes across paraphrases.
+function optionDestination(text) {
+  return menuText(text).replace(/\bpress \d\b/g, "").trim();
+}
+
 export function createMenuInspection({ call, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
@@ -37,7 +44,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
   let observationController;
   let checkedRepeat = false;
   let previousMenu;
-  let candidateKey;
+  let provisional;
   let attempts = 0;
   let enteredSequence = false;
   let ended;
@@ -113,7 +120,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           previousMenu = transcript;
           observeAfter = 0;
           checkedRepeat = false;
-          candidateKey = undefined;
+          provisional = undefined;
         }
         attempts++;
         earlyThisMenu = 0;
@@ -313,13 +320,13 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             }
             if (action === "conflict" || action === "repeat") {
               considered = requestedVersion;
-              candidateKey = undefined;
+              provisional = undefined;
               reason = action;
               return;
             }
             if (action === "candidate" || action === "option_repeat") {
               if (quote && typeof result.keys === "string" && /^[1-9]$/.test(result.keys)) {
-                candidateKey = result.keys;
+                provisional = { key: result.keys, destination: optionDestination(quote) };
                 reason = action;
               } else reason = "ungrounded";
               return;
@@ -328,9 +335,10 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
               reason = "wait";
               return;
             }
-            if (candidateKey && candidateKey !== result.keys) {
+            if (provisional && provisional.key !== result.keys &&
+                [quote, result.evidence].some(text => typeof text === "string" && optionDestination(text) === provisional.destination)) {
               considered = requestedVersion;
-              candidateKey = undefined;
+              provisional = undefined;
               reason = "conflict";
               return;
             }

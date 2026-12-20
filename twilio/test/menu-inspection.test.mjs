@@ -640,6 +640,22 @@ for (const veto of ["conflict", "repeat"]) test("no action on the same transcrip
   assert.equal(r.requests.length, 1);
 });
 
+for (const same of [true, false]) test("candidate digit change, same destination " + same, async t => {
+  const tentative = "For library hours, press one.";
+  const confirmed = same ? "For library hours, press 3." : "For library hours and location, press 3.";
+  const r = replay(t, { mode: "navigate", objective: goal, decide: ({ transcript }) =>
+    transcript.includes(confirmed) ? { action: "cycle", keys: "3", quote: confirmed, evidence: confirmed }
+      : { action: "candidate", keys: "1", quote: tentative } });
+  r.hear("Welcome to the public library. Thank you for calling our recorded information service. " + tentative);
+  r.menu.audio(12000);
+  await r.tick(12001);
+  assert.equal(r.events.at(-1).reason, "candidate");
+  r.hear(" " + confirmed + " For the computer room, press 4. " + confirmed, 13000);
+  await r.tick(13001);
+  assert.deepEqual(r.frames, same ? [] : ["3"]);
+  assert.equal(r.events.at(-1).reason, same ? "conflict" : "queued");
+});
+
 test("Longmont recognizes a continuous second cycle while more recorded options arrive", async t => {
   let resolve;
   const r = replay(t, { mode: "navigate", objective: goal, decide: input => {
