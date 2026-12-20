@@ -35,9 +35,15 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   Each automatic call allows 120 model requests including independent checks.
   A warning is logged at 96. The last unpaired request is read-only.
   Callwright requires one verbatim option and one digit for the stated goal.
-  A separate model verifies the destination and key against the latest menu.
-  During verification only previously heard ordered continuations can advance
-  the transcript without invalidating the action. Two complete repeated passes
+  The selector supplies the destination and digit. Callwright checks the current
+  quote, digit mapping, duplicate routes and fallback allowance before sending.
+  Auto mode checks printed numbers across the whole option, including the
+  destination. Multiple printed numbers or one that conflicts with the key block dispatch.
+  New text during selection invalidates the choice unless it continues a known replay.
+  A separate request checks the same menu in parallel with dispatch. This monitor
+  cannot delay, veto or repeat a digit, including when it flags a restricted option.
+  Recognizing restricted actions therefore depends on the selector. Explicit
+  recorded navigation retains its existing blocking checks. Two complete repeated passes
   of a confirmed menu without a viable route can end the call.
   Transcription and interpretation can still err.
   Automatic routing does not enter account numbers or PINs.
@@ -49,10 +55,12 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   playback summary identifies digits 1–9 only. A zero proposal alone cannot confirm playback.
   `proposal.verifier_action`, `verification`, `quote_relation` and `verifier_quote_verbatim`
   distinguish a declined route, different digits, and different evidence for the same digit.
-  A stale decision can have an accepted check. The outer `reason` remains authoritative.
-  Optional `option_span`, `verifier_span` and `destination_span` are half-open UTF-16
-  offsets into the concatenated user turns (no separator) for the selector's option,
-  verifier's quote and verifier's destination. The selector supplies no separate destination.
+  When `proposal.monitor` is true, `verification` is advisory. The outer `reason`
+  reports the dispatch result. A monitor error does not imply a failed keypress.
+  Monitor results are linked by request number and retained with the originating call.
+  Optional `option_span`, `selector_destination_span`, `verifier_span` and `destination_span` are half-open UTF-16
+  offsets into the concatenated user turns (no separator) for the selector's option and
+  destination, followed by the verifier's quote and destination.
   Decision events omit free text, private sequences and raw errors.
   Set `scenario_details.phone_menu_mode: off` to disable it.
   For menu-first listening, set `scenario_details.phone_menu_mode: inquiry` or supply

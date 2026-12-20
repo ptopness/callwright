@@ -107,7 +107,7 @@ export async function decideMenu({ fallbackAvailable, priorContext, objective, m
   if (answerOnly) {
     schema.required = ["action", "first", "last"];
     schema.properties = { action: schema.properties.action, first: { type: "integer" }, last: { type: "integer" } };
-  } else if (verifyRoute) {
+  } else if (verifyRoute || (mode === "auto" && !preview && !readOnly)) {
     schema.properties.destination = { type: "string" };
     schema.required = [...decisionSchema.required, "destination"];
   } else if (observe) {
@@ -119,7 +119,10 @@ export async function decideMenu({ fallbackAvailable, priorContext, objective, m
     schema.properties.route = { type: "string", enum: ["direct", "fallback", "none"] };
     schema.required = [...schema.required, "route"];
   }
-  const instructions = answerOnly ? ANSWER_ONLY : observe ? OBSERVE : destinationOnly ? DESTINATION : preview ? PREVIEW : early ? EARLY : verifyRoute ? VERIFY : MENU_DECISION;
+  const selector = mode === "auto" && !readOnly
+    ? MENU_DECISION + " For press, also put just the verbatim destination inside the option in destination, excluding the keypad instruction. Otherwise leave destination empty."
+    : MENU_DECISION;
+  const instructions = answerOnly ? ANSWER_ONLY : observe ? OBSERVE : destinationOnly ? DESTINATION : preview ? PREVIEW : early ? EARLY : verifyRoute ? VERIFY : selector;
   const policy = readOnly ? instructions + " This final check is read-only. Never press any key."
     : continuous ? instructions + " The menu may still be speaking. Choose the first complete, unambiguous option that advances the goal without waiting for more options. If clearly hearing a keypad menu without a complete relevant choice, return menu with a short exact quote rather than incomplete. Ignore repeated copies. A later human greeting, transfer or correction supersedes earlier options. Never select a route that is absent from the current menu."
     : mode === "navigate" && !sequence && !answerOnly

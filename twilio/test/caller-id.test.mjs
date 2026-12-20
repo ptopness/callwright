@@ -244,12 +244,12 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
         }
         await new Promise(resolve => { resolveDecision = resolve; });
         const keys = prompt === quote ? "2" : "1";
-        if (JSON.parse(opts.body).text.format.schema.required.includes("destination")) {
+        if (JSON.parse(opts.body).text.format.schema.properties.action.enum.includes("public_information")) {
           return { ok: true, json: async () => ({ output_text: JSON.stringify({
             action: "public_information", keys, quote: prompt, destination: "office hours",
           }) }) };
         }
-        return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "press", keys, quote: prompt }) }) };
+        return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "press", keys, quote: prompt, destination: prompt === quote ? "office hours" : "weekend hours" }) }) };
       });
       await emit("session.started");
       await hear("Thank you for calling Example Services. How can I help you today?");
@@ -268,9 +268,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       resolveDecision();
       await new Promise(setImmediate);
       assert.equal(fetch.mock.callCount(), 3);
-      assert.deepEqual(frames.map(f => f.event), ["media", "media"]);
-      resolveDecision();
-      await new Promise(setImmediate);
+      const finishMonitor = resolveDecision;
       assert.deepEqual(frames.map(f => f.event), ["media", "media", "dtmf", "mark"]);
       assert.equal(frames[2].dtmf.digits, "2");
       socket.emit("message", JSON.stringify(frames[3]));
@@ -285,7 +283,14 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       await emit("session.output_audio.delta", audio);
       assert.equal(fetch.mock.callCount(), 5);
       assert.deepEqual(frames.map(f => f.event), ["media", "media", "dtmf", "mark", "media"]);
-      await finishCall({ callSid: call_id });
+      const closing = finishCall({ callSid: call_id });
+      await new Promise(setImmediate);
+      finishMonitor();
+      await closing;
+      const events = provider.getOutcome(call_id).record.events;
+      const monitor = events.find(e => e.evt === "phone_menu.monitor_result");
+      assert.equal(monitor.proposal.verification, "accepted");
+      assert.equal(monitor.request, events.find(e => e.reason === "queued").request);
       const before = fetch.mock.callCount();
       const off = { ...job, scenario_details: { phone_menu_mode: "off" } };
       const { call_id: offId } = await provider.placeCall({ job: off, dialTo: job.target.phone_number });

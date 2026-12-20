@@ -103,6 +103,8 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
   const analysis = inspectionAwareAnalysis(r);
   const events = r.events ?? [];
   const used = events.findLast(e => e.evt === "phone_menu.request")?.used;
+  const monitors = new Map(events.filter(e => e.evt === "phone_menu.monitor_result" && Number.isInteger(e.request))
+    .map(e => [e.request, e.proposal]));
   const playback = new Map(events.filter(e => e.evt === "phone_menu.playback_mark" && Number.isInteger(e.tone))
     .map(e => [e.tone, e.afterMs]));
   return {
@@ -147,7 +149,7 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     menu_loop_ended: events.some(e => e.evt === "hangup.phone_menu_loop") || undefined,
     menu_decisions: (r.events ?? []).filter(e => e.evt === "phone_menu.decision_result")
       .map(({ request, mode, source, action, reason, elapsedMs, proposal }) => ({
-        request, mode, source, action, reason, elapsedMs, proposal: menuProposal({ mode, action, proposal }),
+        request, mode, source, action, reason, elapsedMs, proposal: menuProposal({ mode, action, proposal: monitors.get(request) ?? proposal }),
       })),
     menu_inspection_key: r.events?.find(({ evt, key }) => evt === "phone_menu.tone_queued" && key)?.key,
     keypad_playback_marks: (r.events ?? []).filter(({ evt }) => evt === "phone_menu.playback_mark").map(({ afterMs }) => afterMs),
