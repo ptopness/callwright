@@ -53,6 +53,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   const usedPrompts = new Set();
   const attemptedOptions = [];
   let used = 0;
+  let routeHistory = "";
   let autoHistory = "";
   let menuActive = false;
   let detectedAtVersion = 0;
@@ -157,6 +158,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             fallback = "alternate";
             onDecision("inquiry.alternate_selected", { reason: "unanswered_return" });
           }
+          routeHistory = "";
           previousMenu = transcript;
           attemptedOptions.push(quote);
           resetMenu();
@@ -240,6 +242,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       humanAt = latestAudio = latestText = 0;
       spoken = "";
       previousMenu = undefined;
+      routeHistory = "";
       resetMenu();
       pauseSpeech();
       onDecision("inquiry.transfer_confirmed");
@@ -278,6 +281,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       if (auto) {
         if (now - latestText > 8000 && (!menuActive || now - latestAudio > 8000)) {
+          if (information && attemptedOptions.length) {
+            routeHistory = (routeHistory + autoHistory).slice(-4000);
+            generation++;
+          }
           spoken = "";
           resetMenu();
         }
@@ -392,10 +399,18 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       const history = autoHistory;
       const tried = auto && attemptedOptions.length ? [...attemptedOptions] : undefined;
       const audioAtRequest = latestAudio;
-      const transcript = autoListen || replay ? history : spoken;
+      const windowText = autoListen || replay ? history : spoken;
+      // A replayed opening bounds the evidence window even without a pause.
+      // It can only exclude text. It never grants permission to press.
+      const opening = information && tried && !preview ? previousMenu?.trimStart().match(/^.+?[.!?。！？]/su)?.[0] : undefined;
+      const currentMenu = text => {
+        const start = opening?.length >= 8 ? text.indexOf(opening) : -1;
+        return start > 0 ? text.slice(start) : text;
+      };
+      const transcript = currentMenu(windowText);
       // Earlier turns explain the failed route but cannot ground a new action.
       const routeContext = auto && information && tried && !preview
-        ? { fallbackAvailable: !fallback, priorContext: history.endsWith(transcript) ? history.slice(0, -transcript.length) : "" }
+        ? { fallbackAvailable: !fallback, priorContext: (routeHistory + (history.endsWith(transcript) ? history.slice(0, -transcript.length) : "")).slice(-4000) }
         : undefined;
       const pass = observe && !previousMenu && repeatedPass(transcript);
       const inputText = pass ? pass.trim() : transcript;
@@ -543,9 +558,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           if (auto && (autoListen || (menuActive && requestedRevision !== revision)) && action === "press" && quote) {
             // Verify against the newest menu, including any new options,
             // correction or transfer heard since the first decision.
-            const current = () => isActive() && !ended && !humanAt && !voicemail && (menuActive || previewed);
+            const current = () => epoch === generation && isActive() && !ended && !humanAt && !voicemail && (menuActive || previewed);
             const latest = autoHistory;
-            if (!current() || !latest.startsWith(history) || !canPressEarly(latest, quote)) {
+            if (!current() || !latest.startsWith(history)) {
               reason = "stale";
               return;
             }
@@ -554,7 +569,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
               reason = "duplicate";
               return;
             }
-            const rejected = await audit(false, latest);
+            const evidence = routeContext ? transcript + latest.slice(history.length) : latest;
+            if (currentMenu(evidence) !== evidence || !canPressEarly(evidence, quote)) {
+              reason = "stale";
+              return;
+            }
+            const rejected = await audit(false, evidence);
             if (!current() || (latest !== autoHistory && !sameMenuReplay(latest, autoHistory))) {
               reason = "stale";
               return;
@@ -563,7 +583,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
               reason = rejected;
               return;
             }
-            reason = await apply(result, quote, latest, destination);
+            reason = await apply(result, quote, evidence, destination);
             return;
           }
           if (answerOnly && action === "found" && !quote) {

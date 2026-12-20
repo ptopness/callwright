@@ -50,7 +50,7 @@ async function conversation(lines, expected) {
 
 const swapped = returnedMenu.replace("nine", "zero").replace("options, please press zero", "options, please press nine");
 const cases = {
-  parking: () => replay({ transcript: parking + " " + returnedMenu }, "9"),
+  parking: () => replay({ transcript: returnedMenu, priorContext: parking }, "9"),
   changed: () => replay({ transcript: swapped, previousMenu: swapped, priorContext: parking, continuous: false }, "0"),
   exhausted: () => replay({ transcript: returnedMenu, priorContext: parking, fallbackAvailable: false }),
   answered: () => replay({ transcript: returnedMenu, priorContext: "Guests can use our Peloton bikes in the gym." }),

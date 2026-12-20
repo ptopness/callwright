@@ -1697,3 +1697,21 @@ test("an in-flight decision cannot send a pre-transfer key", async t => {
   assert.deepEqual(r.frames, []);
   assert.equal(r.checks.length, 0);
 });
+
+for (const gap of [false, true]) test("prior route cannot supply a key on menu return, long gap " + gap, async t => {
+  const first = { action: "press", keys: "1", quote: "For general hotel information and valet inquiries, please press one." };
+  const stale = { action: "press", keys: "3", quote: "Press 3 for the previous desk.", route: "fallback" };
+  const earlier = parking + " " + stale.quote + " ";
+  const r = replay(t, { information: true, mode: "auto", objective: hotelGoal,
+    decide: x => x.preview ? { action: "wait" } : x.afterKeypress ? stale : first,
+    verify: x => x.afterKeypress ? classified(stale, "previous desk") : classified(first, "general hotel information") });
+  r.hear(returnedMenu);
+  await r.tick(2000);
+  r.hear(earlier, 3000);
+  await r.tick(3500);
+  r.hear(returnedMenu, gap ? 14000 : 9000);
+  await r.tick(gap ? 16000 : 9001);
+  assert.equal(r.requests.at(-1).transcript, returnedMenu);
+  assert.equal(r.requests.at(-1).priorContext.trim(), earlier.trim());
+  assert.deepEqual(r.frames, ["1"]);
+});
