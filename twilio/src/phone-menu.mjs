@@ -148,12 +148,18 @@ export function confirmedCycle(snapshot, current, quote, evidence, key) {
       if (other !== key && normalized.includes(" " + option.replace(/\bpress \d\b/, "press " + other) + " ")) return false;
     }
   }
-  const known = replayText(between);
   if (current === snapshot) return true;
   // No unseen words may authorize a tone. Only the same continuation of
   // the previously heard cycle may arrive while the decision is pending.
   const continuation = replayText(current.slice(last + evidence.length));
-  return known.startsWith(continuation);
+  const known = replayText(between);
+  if (known.startsWith(continuation)) return true;
+  // An identical option can start again while the decision is in flight.
+  // Permit the wrap only when the complete intervening text, the option
+  // itself, and the following prefix have all been heard in this order.
+  if (quote !== evidence) return false;
+  const cycle = replayText(snapshot.slice(first + quote.length, last + evidence.length));
+  return (cycle + " " + known).startsWith(continuation);
 }
 
 export function validPhoneMenuOption(value) {
