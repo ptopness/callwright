@@ -32,7 +32,7 @@ You (chat) --> Host LLM --gathers context from other MCPs--> shapes a place_call
 ```
 
 - **Generic agent, not per-scenario.** One agent prompt = fixed guardrails (disclose AI, never pay, never fabricate, PII-minimize) + injected per-call direction. Both servers share the same job format (`place_call.schema.json`), prompt (`generic-prompt.md`) and outcome fields.
-- **Purpose-first disclosure.** Opens with the goal and a clear "I'm an AI assistant." Your name surfaces only when a business needs it.
+- **Caller identity.** GPT-Live can introduce itself on behalf of the caller or give an anonymous greeting. It identifies itself as AI when asked. See [disclosure settings](#a-note-on-disclosure--legality).
 - **Data minimization.** PII lives in `principal.facts` (shared *only if asked*); each call carries only the minimal relevant subset, and the dry-run read-back lists exactly which data types go out.
 - **Dry run first.** `place_call` returns a read-back; it dials only after you confirm.
 - **Both directions (Twilio).** Answers calls to your number and takes messages, recognises callbacks from businesses you called (answers attach to the original call), and stores inbound texts.
@@ -232,11 +232,12 @@ Add a custom MCP connector with the same URL — header or `?key=` both work.
 
 ## A note on disclosure & legality
 
-The agent **always discloses that it's an AI** at the start of every call — this is a hard,
-non-removable behavior. AI-call disclosure is legally required in some jurisdictions (e.g.
-California's B.O.T. Act) and is good practice everywhere. The agent also never fabricates
-information and shares personal data only when a business asks for it. For commercial or
-at-scale use, confirm requirements with counsel in your jurisdiction.
+Retell keeps its mandatory opening AI disclosure. GPT-Live inbound calls and callbacks
+use a first-name assistant greeting and disclose AI when asked. For English outbound calls,
+GPT-Live's `on_request` mode uses the approved full name for both live answers and voicemail.
+Anonymous calls omit the name. Other outbound modes retain opening AI disclosure.
+See [GPT-Live settings](twilio/README.md) for the available options. Confirm disclosure
+requirements for your use case and jurisdiction before placing or answering calls.
 
 ## Optional: push events and email
 
