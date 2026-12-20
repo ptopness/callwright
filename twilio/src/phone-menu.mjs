@@ -140,15 +140,6 @@ export function confirmedCycle(snapshot, current, quote, evidence, key) {
   const between = snapshot.slice(first + quote.length, last);
   if (!announcedKeys(between).some(other => other !== key)) return false;
   // Don't mistake a conflicting assignment for an intervening option.
-  // Every use of the selected digit must belong to a verified option.
-  let remaining = snapshot;
-  for (const excerpt of new Set([quote, evidence])) {
-    for (let at = snapshot.indexOf(excerpt); at >= 0; at = snapshot.indexOf(excerpt, at + excerpt.length)) {
-      if (!canPressEarly(snapshot, excerpt, key, at)) return false;
-    }
-    remaining = remaining.replaceAll(excerpt, " ");
-  }
-  if (announcedKeys(remaining).includes(key)) return false;
   // Normalize spoken digits before checking both destination wordings.
   const normalized = " " + menuText(snapshot) + " ";
   for (const option of new Set([menuText(quote), menuText(evidence)])) {

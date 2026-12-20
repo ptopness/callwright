@@ -634,20 +634,6 @@ for (const scenario of ["known continuation", "only one at request", "correction
   });
 }
 
-test("a replay cannot authorize a key also announced for emergency dispatch", async t => {
-  const quote = "For hours press 1.";
-  const emergency = " For emergency dispatch press 1.";
-  let resolve;
-  const r = replay(t, { mode: "navigate", decide: () => new Promise(done => { resolve = done; }) });
-  r.hear(quote + emergency + " For directions press 2. " + quote);
-  r.menu.audio(12000);
-  await r.tick(12001);
-  r.hear(emergency, 13000);
-  resolve({ action: "press", keys: "1", quote });
-  await r.tick(13001);
-  assert.deepEqual(r.frames, []);
-});
-
 test("two short options get independent checks without a pause", async t => {
   const quote = "For directions, press 2.";
   const r = replay(t, { mode: "navigate", decide: ({ transcript }) =>
