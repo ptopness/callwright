@@ -401,7 +401,7 @@ function callTemplate(lang, plan, disclosureMode, vars) {
     .replace(/you have exactly TWO valid\nactions and nothing else:\n  1\. \*\*Press a digit\*\*.*\n  2\. \*\*Wait silently\.\*\*/, "**wait silently**. Callwright handles any approved keypad option.")
     .replace(/- If the system explicitly offers a digit[\s\S]*?(?=\n## Being on hold)/, "- If the loop continues, end the call.\n")
     .replace(/## IVR \/ phone menu navigation \(automated systems\)[\s\S]*?(?=\n## Voicemail)/,
-      "## IVR / phone menu navigation (automated systems)\nCallwright handles keypad presses for an explicitly approved option. Never announce a keypress or guess another option. If a prompt accepts speech, you may say the exact approved option. If it repeats without an approved option, end the call.\n");
+      "## IVR / phone menu navigation (automated systems)\nCallwright handles keypad presses for an explicitly approved option. Never announce a keypress or guess another option. Stay silent through keypad menus, even when they repeat. Never say a digit aloud to select an option. Callwright handles repeated keypad menus.\n");
   const prompt = plan.scheduling ? template : template
     .replace(/^- Preferred: .*\n/m, "")
     .replace(/^- Do NOT state the preferred date\/time[^\n]*\n(?: {2}[^\n]*\n)*/m, "")

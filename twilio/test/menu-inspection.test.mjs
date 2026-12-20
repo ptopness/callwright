@@ -4,7 +4,7 @@ import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } 
 import { menu, option, replayedMenu } from "./fixtures/fireline.mjs";
 import { forecast, objective, returningMenu, tucson } from "./fixtures/tucson.mjs";
 import { decideMenu } from "../src/menu-decision.mjs";
-import { hotels, objective as hotelGoal } from "./fixtures/hotels.mjs";
+import { returnedMenu, parking, concierge, hotels, objective as hotelGoal } from "./fixtures/hotels.mjs";
 import { first, second, hours, goal, retest, general, generalGoal, spokenMenu, libraryAnswer, recordedPass, capturedRecording, sharedServiceMenu } from "./fixtures/longmont.mjs";
 
 // Simulated verifier for timing tests. Safety tests supply their own classification.
@@ -257,6 +257,78 @@ for (const transferred of [true, false]) test("loop hangup waits for fresh audio
   else r.menu.audio(8500);
   assert.equal(await r.tick(10000), transferred ? null : "hangup.phone_menu_loop");
   if (transferred) assert.equal(r.menu.speechAllowed, true);
+});
+
+test("MGM pauses speech for a grounded choice before the secondary check finishes", async t => {
+  const quote = concierge.slice(concierge.indexOf("To book"));
+  let resolve;
+  const r = replay(t, { mode: "auto", objective: hotelGoal,
+    decide: x => x.preview ? { action: "wait" } : { action: "press", quote, keys: "3" },
+    verify: () => new Promise(done => { resolve = done; }) });
+  r.hear(concierge.slice(0, 110));
+  await r.tick(501);
+  r.hear(concierge.slice(110), 6000);
+  await r.tick(6001);
+  assert.equal(r.menu.speechAllowed, false);
+  r.hear(" Additional options.", 6400);
+  resolve(classified({ quote, keys: "3" }, "concierge related requests"));
+  await r.tick(6500);
+  assert.deepEqual(r.frames, []);
+  assert.equal(r.menu.speechAllowed, false);
+});
+
+test("a delayed wait on a confirmed two-pass loop ends despite further known speech", async t => {
+  const { menu, quote } = hotels[0];
+  let resolve;
+  const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "menu", quote }
+    : new Promise(done => { resolve = done; }) });
+  r.hear(menu);
+  await r.tick(501);
+  r.hear(" " + menu, 5500);
+  await r.tick(5501);
+  r.hear(" " + menu.slice(0, 30), 6000);
+  resolve({ action: "wait" });
+  assert.equal(await r.tick(7000), "hangup.phone_menu_loop");
+});
+
+test("Fairmont reconsiders identical menu after a quiet parking recording", async t => {
+  const first = "For general hotel information and valet inquiries, please press one.";
+  const next = "For the hotel operator, please press nine.";
+  const r = replay(t, { mode: "auto", objective: hotelGoal, decide: x =>
+    x.transcript === parking ? { action: "wait" } : x.attemptedOptions?.includes(first)
+      ? { action: "press", quote: next, keys: "9" } : { action: "press", quote: first, keys: "1" } });
+  for (const [time, fragment] of [[1, returnedMenu], [3000, parking], [9000, returnedMenu]]) {
+    r.hear(fragment, time);
+    await r.tick(time + 2000);
+  }
+  assert.deepEqual(r.frames, ["1", "9"]);
+});
+
+for (const alternate of [true, false]) test("Fairmont returns from parking with alternate " + alternate, async t => {
+  const first = "For general hotel information and valet inquiries, please press one.";
+  const other = "For the hotel operator, please press nine.";
+  const r = replay(t, { mode: "auto", objective: hotelGoal, decide: x => {
+    if (x.preview) return { action: "wait" };
+    return x.attemptedOptions?.includes(first) && alternate
+      ? { action: "press", quote: other, keys: "9" } : { action: "press", quote: first, keys: "1" };
+  }, verify: x => x.attemptedOptions?.includes(first) && alternate
+    ? classified({ quote: other, keys: "9" }, "hotel operator")
+    : classified({ quote: first, keys: "1" }, "general hotel information") });
+  r.hear(returnedMenu);
+  await r.tick(2000);
+  assert.deepEqual(r.frames, ["1"]);
+  r.hear(parking, 3000);
+  await r.tick(3500);
+  r.hear(" " + returnedMenu, 9000);
+  await r.tick(9001);
+  assert.equal(r.menu.speechAllowed, false);
+  assert.deepEqual(r.requests.at(-1).attemptedOptions, [first]);
+  assert.deepEqual(r.frames, alternate ? ["1", "9"] : ["1"]);
+  if (!alternate) {
+    r.hear(" " + returnedMenu, 15000);
+    assert.equal(await r.tick(15001), "hangup.phone_menu_loop");
+    assert.deepEqual(r.frames, ["1"]);
+  }
 });
 
 test("auto counts verification, warns once at 96 and caps at 120", async t => {
@@ -537,8 +609,10 @@ test("auto routes each fresh submenu once, including fragmented Spanish prompts"
   r.hear("Press 3 for Sunday hours.", 5100);
   await r.tick(7100);
   assert.deepEqual(r.frames, ["2", "3"]);
-  assert.equal(r.requests.length, 2);
+  assert.equal(r.requests.length, 3);
+  assert.equal(r.checks.length, 2);
   assert.equal(r.requests[1].afterKeypress, true);
+  assert.equal(r.requests[2].afterKeypress, true);
 });
 
 test("auto cancels stale decisions on barge-in and never reuses the old prompt", async (t) => {
