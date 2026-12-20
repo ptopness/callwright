@@ -84,14 +84,29 @@ export function menuText(text) {
 
 // Meaning and spoken numbers require an independent semantic check.
 // A conflicting printed numeral still vetoes agreement between models.
-export function groundedKey(transcript, quote, key, occurrence = transcript.indexOf(quote)) {
+export function groundedOption(transcript, quote, occurrence = transcript.indexOf(quote)) {
   if (!quote || !/\p{L}/u.test(quote) || occurrence < 0 || !transcript.startsWith(quote, occurrence)) return false;
   const before = transcript.slice(0, occurrence);
   const after = transcript.slice(occurrence + quote.length);
   if (/[\p{L}\p{Nd}]$/u.test(before) || /^[\p{L}\p{Nd}*#]/u.test(after)) return false;
   if (/\p{Nd}$/u.test(quote) && /^\s*[\p{Nd}*#]/u.test(after)) return false;
+  return true;
+}
+
+export function consistentMapping(quote, destination, key) {
+  // Remove only a unique, independently quoted destination. Never carve
+  // digits out of a longer number or hide a second occurrence of the key.
+  const index = quote.indexOf(destination);
+  let mapping = quote;
+  if (index >= 0 && index === quote.lastIndexOf(destination)) {
+    const left = quote.slice(0, index);
+    const right = quote.slice(index + destination.length);
+    if ((/\p{Nd}$/u.test(left) && /^\p{Nd}/u.test(destination)) ||
+        (/\p{Nd}$/u.test(destination) && /^\p{Nd}/u.test(right))) return false;
+    mapping = left + " " + right;
+  }
   // Unicode decimal digit sets are consecutive runs of zero through nine.
-  const numeric = quote.normalize("NFKC").replace(/\p{Nd}/gu, digit => {
+  const numeric = mapping.normalize("NFKC").replace(/\p{Nd}/gu, digit => {
     const code = digit.codePointAt(0);
     let start = code;
     while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
@@ -101,8 +116,8 @@ export function groundedKey(transcript, quote, key, occurrence = transcript.inde
   return !numbers.length || (numbers.length === 1 && numbers[0] === key);
 }
 
-export function canPressEarly(transcript, quote, key, occurrence = transcript.indexOf(quote)) {
-  if (!groundedKey(transcript, quote, key, occurrence)) return false;
+export function canPressEarly(transcript, quote, occurrence = transcript.indexOf(quote)) {
+  if (!groundedOption(transcript, quote, occurrence)) return false;
   const after = transcript.slice(occurrence + quote.length);
   return /[.!?。！？]$/u.test(quote) || /^\s*[.!?。！？]/u.test(after);
 }
@@ -150,7 +165,7 @@ export function confirmedCycle(snapshot, current, quote, evidence, key) {
   const first = snapshot.indexOf(quote);
   const last = snapshot.lastIndexOf(evidence);
   if (first < 0 || last < first + quote.length ||
-      !canPressEarly(snapshot, quote, key, first) || !canPressEarly(snapshot, evidence, key, last)) return false;
+      !canPressEarly(snapshot, quote, first) || !canPressEarly(snapshot, evidence, last)) return false;
   const between = snapshot.slice(first + quote.length, last);
   if (!between.trim()) return false;
   if (current === snapshot) return true;

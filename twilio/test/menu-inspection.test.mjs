@@ -172,6 +172,21 @@ for (const label of ["press", "restricted", "wait", "conflict", "missing destina
   });
 }
 
+for (const mode of ["auto", "navigate"]) {
+  for (const [mapping, allowed] of [["2", true], ["two", true], ["3", false], ["٢٣", false], ["2 3", false]]) {
+    test(`verified destination numeral in ${mode}, key ${mapping}`, async t => {
+      const destination = "Terminal 1 information";
+      const quote = `For ${destination}, press ${mapping}.`;
+      const proposal = { action: "press", keys: "2", quote };
+      const r = replay(t, { mode, decide: () => proposal, verify: () => classified(proposal, destination) });
+      r.hear(quote);
+      if (mode === "navigate") r.menu.audio(490);
+      await r.tick(mode === "navigate" ? 501 : 2000);
+      assert.deepEqual(r.frames, allowed ? ["2"] : []);
+    });
+  }
+}
+
 test("a space cannot hide a numeric continuation", async t => {
   const quote = "للمبيعات اضغط ٣";
   const r = replay(t, { mode: "auto", decide: () => ({ action: "press", keys: "3", quote }) });

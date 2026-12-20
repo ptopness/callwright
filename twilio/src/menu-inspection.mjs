@@ -1,5 +1,5 @@
 import { sendKeypadFrame } from "./keypad-action.mjs";
-import { continuesPass, groundedKey, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
+import { continuesPass, consistentMapping, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -339,7 +339,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           let destination;
           const audit = async (cycle = false) => {
             if (!quote || typeof result.keys !== "string" || !/^[0-9]$/.test(result.keys) ||
-                !groundedKey(inputText, quote, result.keys)) return "ungrounded";
+                !groundedOption(inputText, quote)) return "ungrounded";
             if ((auto ? autoRequests : routeChecks) >= MAX_NAVIGATION_ACTIONS) return "limit";
             if (auto) autoRequests++;
             else routeChecks++;
@@ -352,6 +352,10 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             destination = typeof check.destination === "string" ? check.destination.trim() : "";
             if (!/\p{L}/u.test(destination) || !quote.includes(destination) || menuText(destination) === menuText(quote)) {
               return "ungrounded";
+            }
+            if (!consistentMapping(quote, destination, result.keys) ||
+                (observe && action !== "press" && !consistentMapping(result.evidence, destination, result.keys))) {
+              return "route_rejected";
             }
             return null;
           };
@@ -384,9 +388,9 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             }
             const direct = action === "press";
             const fresh = () => direct && requestedVersion === transcriptVersion &&
-              canPressEarly(inputText, quote, result.keys);
+              canPressEarly(inputText, quote);
             const replay = () => pass ? spoken.startsWith(transcript) && continuesPass(pass, spoken) &&
-              canPressEarly(inputText, quote, result.keys) && (direct ||
+              canPressEarly(inputText, quote) && (direct ||
                 confirmedCycle(transcript, spoken, quote, result.evidence, result.keys))
               : confirmedCycle(transcript, spoken, quote, direct ? quote : result.evidence, result.keys);
             if (!quote || typeof result.keys !== "string" || !/^[1-9]$/.test(result.keys) || (!fresh() && !replay())) {
@@ -428,7 +432,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           // Only a complete, independently checkable public route may bypass
           // the quiet window. All other results defer to normal navigation.
           if (early && (action !== "press" || !quote || typeof result.keys !== "string" ||
-              !/^[1-9]$/.test(result.keys) || !canPressEarly(transcript, quote, result.keys))) {
+              !/^[1-9]$/.test(result.keys) || !canPressEarly(transcript, quote))) {
             reason = "deferred";
             return;
           }
