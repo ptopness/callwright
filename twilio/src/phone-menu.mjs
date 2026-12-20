@@ -137,8 +137,9 @@ export function confirmedCycle(snapshot, current, quote, evidence, key) {
   const last = snapshot.lastIndexOf(evidence);
   if (first < 0 || last < first + quote.length ||
       !canPressEarly(snapshot, quote, key, first) || !canPressEarly(snapshot, evidence, key, last)) return false;
-  const known = replayText(snapshot.slice(first + quote.length, last));
-  if (!known) return false;
+  const between = snapshot.slice(first + quote.length, last);
+  if (!announcedKeys(between).some(other => other !== key)) return false;
+  const known = replayText(between);
   if (current === snapshot) return true;
   // No unseen words may authorize a tone. Only the same continuation of
   // the previously heard cycle may arrive while the decision is pending.
