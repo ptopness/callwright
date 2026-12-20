@@ -1,3 +1,5 @@
+export const ON_REQUEST_IDENTITY = "Do not volunteer that you are AI. If asked whether you are AI, automated, or human, say clearly that you are an AI assistant. Never claim or imply that you are human.";
+
 // Code-enforced AI disclosure (outbound). The prompt asks for "I'm an AI assistant."
 // right after the ask, and to slip it in later if interrupted, but on a live test the
 // callee cut in before it and the model never said it. So the server watches the

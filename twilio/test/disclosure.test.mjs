@@ -19,7 +19,7 @@ test("nudges once, only when missing, after the conversation has started", () =>
   assert.equal(disclosureNudgeDue({ ...base, agentText: "...I'm an AI assistant.", now: 6000 }), false);           // already said
   assert.equal(disclosureNudgeDue({ ...base, nudged: true, agentText: "Hi", now: 9000 }), false);                  // once only
   assert.equal(disclosureNudgeDue({ ...base, callerSpokeAt: null, agentText: "Hi", now: 9000 }), false);           // nobody answered yet
-  assert.equal(disclosureNudgeDue({ ...base, direction: "inbound", agentText: "Hi", now: 9000 }), false);          // inbound greets with it
+  assert.equal(disclosureNudgeDue({ ...base, direction: "inbound", agentText: "Hi", now: 9000 }), false);          // inbound discloses on request
 });
 
 test("waits for the agent to finish its turn before judging (Hyatt Regency double disclosure)", () => {

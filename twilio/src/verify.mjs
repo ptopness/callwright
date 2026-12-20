@@ -103,7 +103,7 @@ async function main() {
   } else {
     check("Dial policy (allowlist)", p.allowed.length > 0, p.allowed.length ? `${p.allowed.length} allowed number(s)` : "CALLWRIGHT_ALLOWED_NUMBERS is empty — outbound calls are disabled", { optional: true });
   }
-  check("Principal name set (inbound greeting)", Boolean(config.principalName), config.principalName ? "" : "set CALLWRIGHT_PRINCIPAL_NAME or config.json principal.name; otherwise it says 'an AI assistant'", { optional: true });
+  check("Principal name set (inbound greeting)", Boolean(config.principalName), config.principalName ? "" : "set CALLWRIGHT_PRINCIPAL_NAME or config.json principal.name to include a first name", { optional: true });
 }
 
 await main();

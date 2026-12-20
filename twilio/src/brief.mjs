@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeGoal, parseGoalRequest, planCallGoals, validateGoalPlan } from "./goals.mjs";
 import { voicemailScript } from "./amd.mjs";
+import { ON_REQUEST_IDENTITY } from "./disclosure.mjs";
 import { outboundMenuMode, KEYPAD_TEST_NUMBER, validInspectionRoute, inspectionPin, phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
 
 const require = createRequire(import.meta.url);
@@ -85,7 +86,7 @@ function callwrightOpening(mode, named) {
   const onRequest = mode === "on_request";
   const greeting = onRequest ? onRequestGreeting(named) : "Hi! I'm an AI assistant…";
   const identityRule = onRequest
-    ? "When speaking to a live person, do not volunteer that you are AI. If asked whether you are AI, automated, or human, say clearly that you are an AI assistant. Never claim or imply that you are human."
+    ? ON_REQUEST_IDENTITY
     : `The AI disclosure is REQUIRED, stated clearly as "I'm an AI assistant". Never shorten it to "an assistant", never claim or imply you're a person, and say it once.`;
   const nameRule = onRequest
     ? (named
@@ -413,6 +414,16 @@ export function validate(job, { lang = "en" } = {}) {
   return { ok: errors.length === 0, errors };
 }
 
+export function voicemailOptions({ plan, disclosureMode, vars } = {}) {
+  return {
+    deliver: plan?.type === "message",
+    greeting: disclosureMode === "on_request"
+      ? fillTemplate(onRequestGreeting(Boolean(vars?.principal_name)), vars) : undefined,
+    callerName: vars?.principal_first_name,
+    callbackNumber: vars?.callback_number,
+  };
+}
+
 function callTemplate(lang, plan, disclosureMode, vars, menuMode) {
   const template = applyOpening(loadPromptTemplate(lang), disclosureMode, Boolean(vars.principal_name))
     .replace(/you have exactly TWO valid\nactions and nothing else:\n  1\. \*\*Press a digit\*\*.*\n  2\. \*\*Wait silently\.\*\*/, "**wait silently**. Callwright handles any approved keypad option.")
@@ -425,11 +436,12 @@ function callTemplate(lang, plan, disclosureMode, vars, menuMode) {
     .replace(/## Flexibility — your negotiation ladder[\s\S]*?(?=\n## )/, "## Scope\nGather the requested answers or deliver the requested message. Do not book, change, or cancel an appointment or make any commitment.\n")
     .replace(/## Before ending — confirm ONCE[\s\S]*?(?=\n## )/, "## Before ending\nOnce the applicable goals are answered, thank them and wrap up. If the business gives you a reference number, say it back only once.\n")
     .replace("NEVER accept terms beyond the goal and acceptable windows above.", "NEVER accept terms on this call.");
-  const voicemail = voicemailScript("{{voicemail_message}}", {
-    deliver: plan.type === "message",
-    callerName: vars.principal_first_name ? "{{principal_first_name}}" : "",
-    callbackNumber: vars.callback_number ? "{{callback_number}}" : "",
-  });
+  // Keep caller data out of the template until the final substitution.
+  const voicemail = voicemailScript("{{voicemail_message}}", voicemailOptions({ plan, disclosureMode, vars: {
+    principal_name: vars.principal_name && "{{principal_name}}",
+    principal_first_name: vars.principal_first_name && "{{principal_first_name}}",
+    callback_number: vars.callback_number && "{{callback_number}}",
+  } }));
   const wait = menuMode
     ? "Callwright explicitly confirms voicemail is recording. A beep alone is not permission to speak."
     : "you are sure recording has started.";

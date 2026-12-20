@@ -67,7 +67,7 @@ console.log(`[callwright]   SMS webhook    ${smsUrl}`);
 const mcpClients = [...new Set(Object.values(config.mcpTokens))];
 console.log(`[callwright]   MCP endpoint   ${mcpClients.length ? `https://${d}/mcp  (token clients: ${mcpClients.join(", ")})` : `http://localhost:${config.port}/mcp  (local only; set CALLWRIGHT_MCP_TOKENS for remote)`}`);
 if (webhook.enabled) console.log(`[callwright]   webhooks       ${config.webhook.urls.map((u) => new URL(u).host).join(", ")}`);
-if (!config.principalName) console.log("[callwright]   note: no principal name set (CALLWRIGHT_PRINCIPAL_NAME or config.json); inbound agent says 'an AI assistant'");
+if (!config.principalName) console.log("[callwright]   note: no principal name set (CALLWRIGHT_PRINCIPAL_NAME or config.json); inbound greeting omits the name");
 
 // ---- optional one-off outbound call from the command line ----------------
 const { values: args } = parseArgs({

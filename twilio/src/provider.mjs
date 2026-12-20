@@ -25,7 +25,7 @@ import { handoffIdleAnchor } from "./handoff.mjs";
 import { createWarmHandoff } from "./warm-handoff.mjs";
 import { createLiveConference, liveConferenceSettings } from "./live-conference.mjs";
 
-import { buildBrief, speakReminder } from "./brief.mjs";
+import { buildBrief, speakReminder, voicemailOptions } from "./brief.mjs";
 import { analyzeCall, analyzeInbound } from "./analyze.mjs";
 import {
   inboundInstructions, inboundGreetingInstruction, callerIdInstruction,
@@ -646,11 +646,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   function leaveOutboundVoicemail(call, provider) {
     call.voicemailAt = Date.now();
     const brief = call.brief;
-    const instruction = voicemailInstruction(brief?.vars?.voicemail_message || "", {
-      deliver: brief?.plan?.type === "message",
-      callerName: brief?.vars?.principal_first_name,
-      callbackNumber: brief?.vars?.callback_number,
-    });
+    const instruction = voicemailInstruction(brief?.vars?.voicemail_message || "", voicemailOptions(brief));
     provider.modelSend(call.callSid, { type: "session.commentary.append", delegation_id: null, content: instruction + speakReminder(call.speak) });
     note("voicemail.instructed");
   }
@@ -668,11 +664,6 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
     if (!liveProvider) return;
     const msg = active.brief?.vars?.voicemail_message || "";
-    const messageOptions = {
-      deliver: active.brief?.plan?.type === "message",
-      callerName: active.brief?.vars?.principal_first_name,
-      callbackNumber: active.brief?.vars?.callback_number,
-    };
     if (kind === "voicemail") {
       leaveOutboundVoicemail(active, liveProvider);
     } else if (kind === "maybe_menu") {
@@ -682,7 +673,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         return;
       }
       active.possibleMachineAt = Date.now();
-      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: menuInstruction(msg, messageOptions) + speakReminder(active.speak) });
+      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: menuInstruction(msg, voicemailOptions(active.brief)) + speakReminder(active.speak) });
       note("menu.instructed", { answeredBy: event.answeredBy });
     }
   });
