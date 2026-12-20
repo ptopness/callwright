@@ -143,7 +143,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (liveConference?.onModelEvent(thisCall?.liveRoom, event)) return;
     const menu = thisCall?.menuObserver ?? thisCall?.menuInspection;
     const muteAgent = thisCall?.inquiryClosed || thisCall?.listenOnly || menu?.speechAllowed === false;
-    if (type === "session.output_audio.delta") thisCall?.menuObserver?.agentAudio(muteAgent);
+    if (menu && type === "session.output_audio.delta" && isSpeech(event.delta)) menu.agentAudio(muteAgent);
     // Ignore generated speech on exact-prompt tests so it cannot interrupt the
     // recording or divide the incoming transcript.
     if (muteAgent && (type === "session.output_audio.delta" || type === "session.output_transcript.delta")) return;

@@ -190,6 +190,11 @@ test("outbound inquiry voicemail uses the short ask and never exposes the surnam
   const voicemail = brief.instructions.split("## Voicemail\n")[1].split("\n## ")[0];
   assert.match(voicemail, /Use "you" and "your" for the recipient or their business/);
   assert.match(voicemail, /stay silent until it finishes/);
+  assert.match(voicemail, /Callwright explicitly confirms voicemail is recording/);
+  assert.doesNotMatch(voicemail, /it is recording now/);
+  assert.match(voicemail, /first sentence must identify you as an AI assistant/);
+  const off = buildBrief({ ...inquiry, scenario_details: { phone_menu_mode: "off" } });
+  assert.match(off.instructions, /until it finishes and you are sure recording has started/);
   assert.match(voicemail, /AI assistant calling for Alex\./);
   assert.match(voicemail, /Give this callback number once: \+12025550199/);
   assert.match(voicemail, /Do you have a waitlist for New Year's Eve\?/);

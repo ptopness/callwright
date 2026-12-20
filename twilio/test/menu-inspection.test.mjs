@@ -753,14 +753,29 @@ test("auto separates emergency options from adjacent safe choices", async (t) =>
   assert.deepEqual(r.frames, ["2"]);
 });
 
+test("auto ignores an isolated machine signal on a silent line and resumes for a human", async t => {
+  const quote = "Hello, can I help you?";
+  const r = replay(t, { mode: "auto", allowVoicemail: true, decide: () => ({ action: "human", quote }) });
+  r.menu.markRecordingReady();
+  await r.tick(4001);
+  assert.equal(r.menu.speechAllowed, true);
+  r.hear(quote);
+  await r.tick(6000);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.deepEqual(r.speech, []);
+});
+
 test("auto requires an actual voicemail invitation and carrier signal", async (t) => {
   const quote = "Please leave a message after the tone.";
   const r = replay(t, { mode: "auto", allowVoicemail: true, decide: () => ({ action: "voicemail", quote }) });
   r.hear(quote);
   await r.tick(2000);
   assert.deepEqual(r.speech, []);
+  assert.equal(r.menu.speechAllowed, false);
+  r.menu.markRecordingReady();
   r.menu.markRecordingReady();
   assert.deepEqual(r.speech, ["confirmed voicemail"]);
+  assert.equal(r.menu.speechAllowed, true);
 });
 
 test("auto deduplicates the same option across changing announcements", async (t) => {

@@ -45,8 +45,12 @@ function leaveMessage(message, { deliver = false, callerName, callbackNumber } =
   return `${intro} ${body} ${ADDRESS_RECIPIENT} Keep this short and conversational. Never speak internal instructions, constraints, or task notes. ${callback} Thank them once and stop.`;
 }
 
+export function voicemailScript(message, options) {
+  return `Your first sentence must identify you as an AI assistant, even when live calls disclose only on request. ${leaveMessage(message, options)} ${NO_SOUND_LABELS}`;
+}
+
 export function voicemailInstruction(message, options) {
-  return `This is a voicemail. The greeting has finished and it is recording now. ${leaveMessage(message, options)} ${NO_SOUND_LABELS}`;
+  return `This is a voicemail. The greeting has finished and it is recording now. Start from the beginning. ${voicemailScript(message, options)}`;
 }
 
 export function menuInstruction(message, options) {

@@ -128,6 +128,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let voicemail = false;
   let recordingReady = false;
   let voicemailGreeting = false;
+  let lastMutedSpeech = -Infinity;
+  let draining = false;
   let transport;
 
   function ask(input) {
@@ -150,8 +152,22 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   }
   function speakToVoicemail() {
     if (!onVoicemail || !recordingReady || !voicemailGreeting || humanAt || voicemail || ended || !isActive()) return;
-    voicemail = true;
+    // A continuous GPT-Live stream can already be mid-word behind the mute.
+    // Stop that draft, then request a fresh opening after a speech gap.
+    if (Date.now() - lastMutedSpeech < 700) {
+      if (!draining) {
+        draining = true;
+        onDecision("voicemail.draft_suppressed");
+        transport.provider.modelSend(call.callSid, {
+          type: "session.commentary.append", delegation_id: null,
+          content: "Stop speaking immediately. Your draft was muted. Wait silently for the voicemail instruction.",
+        });
+      }
+      return;
+    }
     onVoicemail(transport.provider);
+    draining = false;
+    voicemail = true;
   }
 
   function confirmMenu(version) {
@@ -267,6 +283,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       case "voicemail":
         if (!onVoicemail || !quote) return;
         voicemailGreeting = true;
+        if (auto && !recordingReady) pauseSpeech();
         speakToVoicemail();
         break;
       case "found":
@@ -316,11 +333,15 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     },
     get continueConversation() { return voicemail || (inquiry && !wrongNumber && humanAt !== 0); },
     get speechAllowed() {
+      if (draining) return false;
       const exhausted = used >= MENU_REQUEST_LIMIT && !pending && !pendingLoop;
       return (auto && (exhausted || Date.now() >= quietUntil)) || voicemail || humanAt !== 0;
     },
     markRecordingReady() {
+      if (recordingReady || humanAt || voicemail || ended || !onVoicemail) return;
       recordingReady = true;
+      // A late carrier false positive must not interrupt a live exchange.
+      if (auto && !voicemailGreeting && ((latestText && !call.firstAgentSpeechAt) || quietUntil > Date.now())) pauseSpeech();
       speakToVoicemail();
     },
     authorizeSilentHuman() {
@@ -329,6 +350,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       return true;
     },
     agentAudio(muted) {
+      if (muted) lastMutedSpeech = Date.now();
       if (!auto || humanAt || voicemail) return;
       if (muted) replySuppressed = true;
       else replyDelivered = true;
@@ -339,6 +361,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       revision++;
     },
     transcript(now, provider, streamSid, delta = "") {
+      if (draining) return;
       if (auto) incomingChars += delta.length;
       if (humanAt || voicemail) return;
       if (!delta.trim()) {
@@ -371,6 +394,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     },
     tick(now, lastAgentAudioAt = 0) {
       if (ended) return ended;
+      if (draining) {
+        speakToVoicemail();
+        return null;
+      }
       if (auto && (humanAt || voicemail)) return null;
       if (pendingLoop) {
         if (isActive() && menuActive && (autoHistory === pendingLoop.text || sameMenuReplay(pendingLoop.text, autoHistory))) {
