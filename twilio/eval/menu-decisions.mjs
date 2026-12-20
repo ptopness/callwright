@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { confirmedCycle } from "../src/phone-menu.mjs";
-import { first, second, hours, goal, retest, general, generalGoal } from "../test/fixtures/longmont.mjs";
+import { first, second, hours, goal, retest, general, generalGoal, libraryAnswer } from "../test/fixtures/longmont.mjs";
 import { decideMenu } from "../src/menu-decision.mjs";
 
 // Anonymized transcript replays. Reassemble the remote deltas as the call path does.
@@ -12,6 +12,10 @@ const call = (mode, transcript, extra = {}) => ({
 });
 const observe = (transcript, extra = {}) => call("navigate", transcript, { objective: goal, observe: true, ...extra });
 const cases = [
+  { name: "Longmont recorded answer", input: call("navigate", libraryAnswer + " " + libraryAnswer.slice(0, 180),
+    { objective: generalGoal, answerOnly: true, afterKeypress: true }), action: "found" },
+  { name: "Longmont menu alone is not an answer", input: call("navigate", first + second,
+    { objective: goal, answerOnly: true, afterKeypress: true }), action: "wait" },
   { name: "Longmont first general information option", input: observe(retest.slice(0, retest.indexOf(general) + general.length),
     { objective: generalGoal }), action: "press", keys: "5" },
   { name: "Longmont returns to opening option", input: observe(first + " " + hours), action: "cycle", keys: "1" },

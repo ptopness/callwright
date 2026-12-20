@@ -113,11 +113,12 @@ export function canPressEarly(transcript, quote, key, occurrence) {
 }
 
 // Scheduling hint only. A repeated phrase cannot authorize a keypress.
-export function hasReturningPhrase(text) {
+export function hasReturningPhrase(text, previousMenu = "") {
   const seen = new Set();
+  const previous = menuText(previousMenu);
   for (const part of text.split(/[.!?。！？\n]/u).slice(0, -1)) {
     const phrase = part.trim().toLowerCase().replace(/\s+/gu, " ");
-    if (phrase.length < 8) continue;
+    if (phrase.length < 8 || (previous && previous.includes(menuText(phrase)))) continue;
     if (seen.has(phrase)) return true;
     seen.add(phrase);
   }

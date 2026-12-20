@@ -4,7 +4,7 @@ import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } 
 import { menu, option, replayedMenu } from "./fixtures/fireline.mjs";
 import { forecast, objective, returningMenu, tucson } from "./fixtures/tucson.mjs";
 import { decideMenu } from "../src/menu-decision.mjs";
-import { first, second, hours, goal, retest, general, generalGoal, spokenMenu } from "./fixtures/longmont.mjs";
+import { first, second, hours, goal, retest, general, generalGoal, spokenMenu, libraryAnswer } from "./fixtures/longmont.mjs";
 
 function replay(t, { objective, decide, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
@@ -633,6 +633,77 @@ for (const scenario of ["known continuation", "only one at request", "correction
     assert.deepEqual(r.frames, scenario === "known continuation" ? ["5"] : []);
   });
 }
+
+test("the recorded-answer check has no keypad or menu actions", async () => {
+  let request;
+  await decideMenu({ mode: "navigate", answerOnly: true, objective: generalGoal, transcript: libraryAnswer,
+    previousMenu: spokenMenu, afterKeypress: true }, { model: "test", fetchImpl: async (_, opts) => {
+    request = JSON.parse(opts.body);
+    return { ok: true, json: async () => ({ output_text: '{"action":"wait","quote":"","keys":""}' }) };
+  } });
+  assert.deepEqual(request.text.format.schema.properties.action.enum, ["found", "wait"]);
+});
+
+for (const outcome of ["found", "press", "ungrounded", "old menu", "disconnect", "wait"]) {
+  test("Longmont replay after eight streaming checks: " + outcome, async t => {
+    const answer = libraryAnswer.split(".")[0];
+    let resolve;
+    const r = replay(t, { mode: "navigate", objective: generalGoal, decide: input => {
+      if (input.answerOnly) return new Promise(done => { resolve = done; });
+      if (!input.afterKeypress && r.requests.length === 6) return cycle;
+      return { action: "wait" };
+    } });
+    for (let i = 0; i < 6; i++) {
+      r.hear(i ? second : first, i * 13000 + 1);
+      r.menu.audio(i * 13000 + 12000);
+      await r.tick(i * 13000 + 12001);
+    }
+    assert.deepEqual(r.frames, ["1"]);
+    r.hear(libraryAnswer.slice(0, 180), 78000);
+    await r.tick(78500);
+    r.hear(libraryAnswer.slice(180), 91000);
+    await r.tick(91001);
+    assert.equal(r.requests.length, 8);
+    r.hear(" " + libraryAnswer.slice(0, 145), 115000);
+    await r.tick(115001);
+    assert.equal(r.requests.length, 9);
+    assert.equal(r.requests.at(-1).answerOnly, true);
+    r.hear(libraryAnswer.slice(145), 116000);
+    if (outcome === "disconnect") r.deactivate();
+    const quote = outcome === "ungrounded" ? "Invented" : outcome === "old menu" ? hours : answer;
+    resolve(outcome === "press" ? { action: "press", keys: "2", quote: "Para dejar un recado, por favor marque el número dos." }
+      : { action: outcome === "wait" ? "wait" : "found", quote });
+    const reason = await r.tick(116001);
+    assert.equal(reason, outcome === "found" ? "hangup.menu_navigation_complete" : null);
+    assert.deepEqual(r.events.filter(e => e.evt === "phone_menu.answer").map(e => e.answer),
+      outcome === "found" ? [answer] : []);
+    assert.deepEqual(r.frames, ["1"]);
+    assert.equal(r.requests.length, 9);
+    if (outcome === "wait") {
+      await r.tick(118000);
+      assert.equal(r.requests.length, 10);
+      assert.ok(!r.requests.at(-1).answerOnly);
+    }
+  });
+}
+
+test("a looping intermediate menu cannot consume the final answer check", async t => {
+  const submenu = "For hours today, press three. For hours tomorrow, press four.";
+  const r = replay(t, { mode: "navigate", objective: goal, decide: input => {
+    if (!input.afterKeypress) return { action: "press", quote: hours, keys: "1" };
+    if (input.answerOnly) return input.transcript.includes(libraryAnswer)
+      ? { action: "found", quote: libraryAnswer.split(".")[0] } : { action: "wait" };
+    return { action: "press", quote: "For hours today, press three.", keys: "3" };
+  } });
+  r.hear(first);
+  await r.tick(2000);
+  r.hear(submenu + " " + submenu, 2500);
+  await r.tick(2501);
+  await r.tick(4600);
+  assert.deepEqual(r.frames, ["1", "3"]);
+  r.hear(libraryAnswer + " " + libraryAnswer, 5000);
+  assert.equal(await r.tick(5001), "hangup.menu_navigation_complete");
+});
 
 test("two short options get independent checks without a pause", async t => {
   const quote = "For directions, press 2.";
