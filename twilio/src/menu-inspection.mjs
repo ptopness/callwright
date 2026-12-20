@@ -244,7 +244,8 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             earlyThisMenu >= MAX_EARLY_PER_MENU || now - latestText < EARLY_STABLE_MS) return null;
         // Don't spend both checks on a fragmented introduction. Reserve the
         // last one for a short audio gap before the ordinary quiet window.
-        if ((earlyThisMenu || spoken.length < 96) && quietMs < EARLY_QUIET_MS) return null;
+        const shortFollowUp = observedVersion && announcedKeys(spoken).length > 1;
+        if ((earlyThisMenu || (spoken.length < 96 && !shortFollowUp)) && quietMs < EARLY_QUIET_MS) return null;
         earlyVersion = transcriptVersion;
         earlyThisMenu++;
         earlyTotal++;
@@ -313,6 +314,8 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             } else reason = "wait";
             return;
           }
+          const changedAssignment = () => provisional && provisional.key !== result.keys &&
+            [quote, result.evidence].some(text => typeof text === "string" && optionDestination(text) === provisional.destination);
           if (observe) {
             if (observationController.signal.aborted || !isActive() || ended || humanAt || voicemail) {
               reason = "stale";
@@ -340,10 +343,8 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
               reason = "wait";
               return;
             }
-            if (provisional && provisional.key !== result.keys &&
-                [quote, result.evidence].some(text => typeof text === "string" && optionDestination(text) === provisional.destination)) {
+            if (changedAssignment()) {
               considered = requestedVersion;
-              provisional = undefined;
               reason = "conflict";
               return;
             }
@@ -355,6 +356,9 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
                 /^[1-9]$/.test(result.keys) && canPressEarly(transcript, quote, result.keys)
               : confirmedCycle(transcript, spoken, quote, result.evidence, result.keys);
             if (!eligible) {
+              if (action === "option_repeat" && quote && typeof result.keys === "string" && /^[1-9]$/.test(result.keys)) {
+                provisional = { key: result.keys, destination: optionDestination(quote) };
+              }
               reason = requestedVersion === transcriptVersion ? "ungrounded" : "stale";
               return;
             }
@@ -366,6 +370,11 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             if (auto && action === "incomplete" && isActive() && !ended && !humanAt && !voicemail &&
                 latestText - requestedTextAt <= 8000) spoken = (transcript + spoken).slice(-4000);
             reason = "stale";
+            return;
+          }
+          if (navigate && action === "press" && changedAssignment()) {
+            considered = requestedVersion;
+            reason = "conflict";
             return;
           }
           if (navigate && previousMenu && action === "repeat") {

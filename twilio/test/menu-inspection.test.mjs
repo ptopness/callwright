@@ -613,6 +613,37 @@ for (const gap of ["other options", "immediate", "filler", "correction"]) {
   });
 }
 
+test("two short options get independent checks without a pause", async t => {
+  const quote = "For directions, press 2.";
+  const r = replay(t, { mode: "navigate", decide: ({ transcript }) =>
+    transcript.includes(quote) ? { action: "press", keys: "2", quote } : { action: "wait" } });
+  r.hear("For hours, press 1.");
+  r.menu.audio(490);
+  await r.tick(501);
+  r.hear(" " + quote, 3000);
+  r.menu.audio(3490);
+  await r.tick(3500);
+  assert.deepEqual(r.frames, ["2"]);
+});
+
+for (const check of ["observation", "early", "quiet"]) test("a rejected repeat retains its assignment for " + check, async t => {
+  const quote = "For library hours, press 1.";
+  const changed = "For library hours, press 3.";
+  const r = replay(t, { mode: "navigate", decide: ({ transcript }) => {
+    if (!transcript.includes(changed)) return { action: "option_repeat", keys: "1", quote, evidence: quote };
+    return { action: check === "observation" ? "option_repeat" : "press", keys: "3", quote: changed, evidence: changed };
+  } });
+  r.hear(quote + " " + quote);
+  await r.tick(501);
+  assert.deepEqual(r.frames, []);
+  r.hear(" " + changed + " For directions, press 2." + (check === "observation" ? " " + changed : ""), 14000);
+  if (check === "observation") await r.tick(14001);
+  else await r.tick(check === "early" ? 14900 : 16000);
+  assert.equal(r.requests.length, 2);
+  assert.deepEqual(r.frames, []);
+  assert.equal(r.events.at(-1).reason, "conflict");
+});
+
 test("continuous observations share the streaming budget and preserve quiet decisions", async t => {
   const r = replay(t, { mode: "navigate", objective: goal, decide: () => ({ action: "wait" }) });
   for (let i = 0; i < 12; i++) {
