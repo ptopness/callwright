@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeGoal, parseGoalRequest, planCallGoals, validateGoalPlan } from "./goals.mjs";
 import { voicemailInstruction } from "./amd.mjs";
-import { KEYPAD_TEST_NUMBER, automaticRouteId, inspectionPin, phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
+import { KEYPAD_TEST_NUMBER, validInspectionRoute, inspectionPin, phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
 
 const require = createRequire(import.meta.url);
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -367,7 +367,7 @@ export function validate(job, { lang = "en" } = {}) {
   const pin = inspectionPin(job);
   if (pin && (mode !== "inspect" || typeof pin.key !== "string" || !/^[0-9]$/.test(pin.key) ||
       typeof pin.prompt !== "string" || pin.prompt.length > 240 || /[\r\n]/.test(pin.prompt) ||
-      !automaticRouteId(pin.prompt, pin.prompt, pin.key))) {
+      !validInspectionRoute(pin.prompt, pin.key))) {
     errors.push("phone_menu_key and phone_menu_prompt require inspect mode and one matching, safe, announced digit and destination.");
   }
   const menuExit = job.scenario_details?.phone_menu_exit;
