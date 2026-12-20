@@ -367,7 +367,7 @@ test("auto counts verification, warns once at 96 and caps at 120", async t => {
   assert.deepEqual(r.frames, []);
 });
 
-test("auto records bounded decision reasons without transcript, digits or model errors", async (t) => {
+test("auto records bounded decision reasons without raw quotes, sequences or model errors", async (t) => {
   const r = replay(t, { mode: "auto", decide: () => {
     if (r.requests.length === 1) return { action: "wait" };
     if (r.requests.length === 2) return { action: "press", quote: "Press one", keys: "1" };
@@ -381,6 +381,7 @@ test("auto records bounded decision reasons without transcript, digits or model 
   assert.deepEqual(results.map(e => e.reason), ["wait", "ungrounded", "classifier_error"]);
   assert.deepEqual(results.map(e => e.request), [1, 2, 3]);
   assert.ok(results.every(e => Number.isFinite(e.elapsedMs)));
+  assert.equal(results[1].proposal.verification, "not_run");
   assert.doesNotMatch(JSON.stringify(results), /Encore|Press one|private detail|"keys"/);
 });
 
@@ -1665,6 +1666,11 @@ for (const agree of [true, false]) test("SF parking return needs independent alt
   assert.equal(r.requests.at(-1).priorContext, parking);
   assert.equal(r.checks.at(-1).priorContext, parking);
   assert.deepEqual(r.frames, agree ? ["1","9"] : ["1"]);
+  const { proposal } = r.events.findLast(e => e.evt === "phone_menu.decision_result");
+  assert.equal(proposal.route, "fallback");
+  assert.equal(proposal.verifier_route, agree ? "fallback" : "direct");
+  assert.equal(proposal.verification, agree ? "accepted" : "route_mismatch");
+  assert.equal((returnedMenu + parking + returnedMenu).slice(...proposal.destination_span), "hotel operator");
   assert.equal(r.events.filter(e => e.evt === "inquiry.alternate_selected").length, Number(agree));
   if (agree) assert.equal(r.menu.transfer("request"), "exhausted");
 });
@@ -1714,4 +1720,58 @@ for (const gap of [false, true]) test("prior route cannot supply a key on menu r
   assert.equal(r.requests.at(-1).transcript, returnedMenu);
   assert.equal(r.requests.at(-1).priorContext.trim(), earlier.trim());
   assert.deepEqual(r.frames, ["1"]);
+});
+
+const kiaSentence = "Press two for sales or press three for parts.";
+const kiaMenu = "Thank you for calling Orisman Chantilly Kia. Please press one for service. " + kiaSentence + " If you need further assistance, please press zero. Thank you";
+const kiaChoice = { action: "press", keys: "3", quote: kiaSentence };
+const kiaAudit = { action: "department", keys: "3", destination: "parts", quote: kiaSentence };
+
+for (const [patch, expected] of [
+  [{ quote: "Press three for parts." }, "quote_mismatch"],
+  [{ quote: "press three for parts." }, "quote_mismatch"],
+  [{ keys: "2", destination: "sales" }, "digit_mismatch"],
+  [{ action: "wait", keys: "", quote: "", destination: "" }, "verifier_declined"],
+  [{ action: "restricted", keys: "123456", quote: "private", destination: "secret" }, "verifier_declined"],
+  [{ destination: "secret" }, "invalid_destination"],
+  [{}, "accepted"],
+]) test("Kia auto diagnostics: " + expected + " " + (patch.quote || patch.keys || ""), async t => {
+  const r = replay(t, { mode: "auto", objective: "private", decide: () => kiaChoice,
+    verify: () => ({ ...kiaAudit, ...patch }) });
+  r.hear(kiaMenu);
+  await r.tick(2000);
+  assert.deepEqual(r.frames, expected === "accepted" ? ["3"] : []);
+  assert.equal(r.requests.length, 1);
+  assert.equal(r.checks.length, 1);
+  const event = r.events.find(e => e.evt === "phone_menu.decision_result");
+  const p = event.proposal;
+  assert.equal(p.digit, "3");
+  assert.equal(p.verification, expected);
+  assert.equal(p.verifier_action, patch.action ?? "department");
+  if (expected === "quote_mismatch") {
+    assert.equal(event.reason, "route_rejected");
+    assert.equal(p.verifier_digit, "3");
+    assert.equal(p.quote_relation, "selector_longer");
+    assert.equal(p.verifier_quote_verbatim, kiaMenu.includes(patch.quote));
+    if (p.verifier_quote_verbatim) assert.equal(kiaMenu.slice(...p.verifier_span), patch.quote);
+    else assert.equal(p.verifier_span, undefined);
+    assert.equal(kiaMenu.slice(...p.option_span), kiaSentence);
+    assert.equal(kiaMenu.slice(...p.destination_span), "parts");
+  }
+  if (expected === "digit_mismatch") assert.equal(p.verifier_digit, "2");
+  assert.doesNotMatch(JSON.stringify(r.events), /123456|private|secret|parts|sales|Chantilly/);
+});
+
+test("stale after verification preserves both decisions without sending a digit", async t => {
+  const r = replay(t, { mode: "auto", decide: () => kiaChoice, verify: () => {
+    r.menu.audio(2010);
+    return kiaAudit;
+  } });
+  r.hear(kiaMenu);
+  await r.tick(2000);
+  const event = r.events.find(e => e.evt === "phone_menu.decision_result");
+  assert.equal(event.reason, "stale");
+  assert.equal(event.proposal.verification, "accepted");
+  assert.equal(event.proposal.verifier_digit, "3");
+  assert.deepEqual(r.frames, []);
 });

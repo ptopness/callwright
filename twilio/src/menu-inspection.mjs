@@ -20,6 +20,58 @@ const MAX_NAVIGATION_ACTIONS = 8;
 export const MENU_REQUEST_LIMIT = 120;
 const AUTO_INTERVAL_MS = 5000;
 
+// Only public, single-digit auto routes. Use the same allowlist at event
+// creation and when reading persisted calls. Never copy model text into logs.
+export function menuProposal({ mode, action, proposal: p }) {
+  if (mode !== "auto" || action !== "press" || !p) return;
+  const safe = {};
+  for (const key of ["digit", "verifier_digit"]) {
+    if (typeof p[key] === "string" && /^[0-9]$/.test(p[key])) safe[key] = p[key];
+  }
+  for (const key of ["option_span", "verifier_span", "destination_span"]) {
+    const span = p[key];
+    if (Array.isArray(span) && span.length === 2 && span.every(Number.isSafeInteger) &&
+        span[0] >= 0 && span[1] > span[0] && span[1] - span[0] <= 240) safe[key] = span;
+  }
+  for (const key of ["route", "verifier_route"]) {
+    if (["direct", "fallback", "none"].includes(p[key])) safe[key] = p[key];
+  }
+  if (["department", "public_information", "wait", "restricted", "conflict"].includes(p.verifier_action)) safe.verifier_action = p.verifier_action;
+  if (["not_run", "error", "accepted", "verifier_declined", "route_mismatch", "digit_mismatch",
+    "quote_mismatch", "invalid_destination", "mapping_mismatch", "stale"].includes(p.verification)) safe.verification = p.verification;
+  if (["exact", "case_only", "selector_longer", "verifier_longer", "different"].includes(p.quote_relation)) safe.quote_relation = p.quote_relation;
+  if (typeof p.verifier_quote_verbatim === "boolean") safe.verifier_quote_verbatim = p.verifier_quote_verbatim;
+  return Object.keys(safe).length ? safe : undefined;
+}
+
+// UTF-16 offsets in concatenated incoming turns. Record only verbatim spans.
+function evidenceSpan(text, fragment, end) {
+  if (!fragment || fragment.length > 240 || end == null) return;
+  const index = text.lastIndexOf(fragment);
+  if (index < 0) return;
+  const start = end - text.length + index;
+  return [start, start + fragment.length];
+}
+
+function describeCheck(proposal, check, quote, evidence, end) {
+  proposal.verifier_action = check?.action;
+  proposal.verifier_digit = check?.keys;
+  proposal.verifier_route = check?.route;
+  const other = check?.quote;
+  if (typeof other !== "string" || !other || other.length > 240) return;
+  proposal.verifier_quote_verbatim = evidence.includes(other);
+  proposal.verifier_span = evidenceSpan(evidence, other, end);
+  // Case folding describes a disagreement only. The audit still compares verbatim.
+  const a = quote.toLowerCase(), b = other.toLowerCase();
+  proposal.quote_relation = quote === other ? "exact" : a === b ? "case_only"
+    : a.includes(b) ? "selector_longer" : b.includes(a) ? "verifier_longer" : "different";
+  const label = typeof check.destination === "string" ? check.destination.trim() : "";
+  if (label && other.includes(label)) {
+    if (proposal.verifier_span) proposal.destination_span = evidenceSpan(other, label, proposal.verifier_span[1]);
+    else if (proposal.option_span) proposal.destination_span = evidenceSpan(quote, label, proposal.option_span[1]);
+  }
+}
+
 export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
@@ -29,6 +81,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let latestText = 0;
   let revision = 0;
   let transcriptVersion = 0;
+  let incomingChars = 0;
   let considered = 0;
   let pending;
   let earlyController;
@@ -273,6 +326,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       revision++;
     },
     transcript(now, provider, streamSid, delta = "") {
+      if (auto) incomingChars += delta.length;
       if (humanAt || voicemail) return;
       if (!delta.trim()) {
         if ((auto || (navigate && !sequence)) && spoken) spoken = (spoken + delta).slice(-4000);
@@ -395,6 +449,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       const epoch = generation;
       const requestedRevision = revision;
       const requestedVersion = transcriptVersion;
+      const requestedChars = incomingChars;
       const requestedTextAt = latestText;
       const history = autoHistory;
       const tried = auto && attemptedOptions.length ? [...attemptedOptions] : undefined;
@@ -433,6 +488,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       pending = (async () => {
         let action = "unknown";
         let reason = "classifier_error";
+        let proposal;
         try {
           let result;
           if (pin && !destinationOnly) {
@@ -447,6 +503,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
               allowVoicemail: Boolean(onVoicemail), transcript: inputText, destinationOnly, preview, early, observe, answerOnly, readOnly, continuous: autoListen, signal: (observationController ?? earlyController)?.signal,
               ...routeContext, attemptedOptions: tried, previousMenu: previousMenu ?? (firstMenu || undefined) });
           }
+          if (auto && result?.action === "press") {
+            action = "press";
+            proposal = { digit: result.keys, route: result.route, verification: "not_run" };
+          }
           if (generation !== epoch) { reason = "stale"; return; }
           if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat", "candidate", "option_repeat", "conflict", "cycle"].includes(result?.action)) action = result.action;
           if (readOnly && action === "press") {
@@ -457,6 +517,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           // Only read-only answers have headroom beyond the 480-character prompt target.
           const limit = answerOnly && action === "found" ? 720 : 240;
           const quote = candidate && candidate.length <= limit && (source === "exact" || inputText.includes(candidate)) ? candidate : "";
+          if (proposal && history.endsWith(inputText)) proposal.option_span = evidenceSpan(inputText, quote, requestedChars);
           // Later audio cannot erase an answer already in the request snapshot.
           // Actions such as keypresses still require a current prompt.
           const recordedAnswer = navigate && !early && action === "found" && Boolean(quote);
@@ -482,24 +543,32 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             // verification. Only a separate successful audit permits a tone.
             if (auto) confirmMenu(requestedVersion);
             if (used >= MENU_REQUEST_LIMIT) return "limit";
+            const evidenceEnd = autoHistory.endsWith(evidence) ? incomingChars : undefined;
+            if (proposal) proposal.verification = "error";
             const check = await ask({ objective, mode, transcript: evidence, verifyRoute: true,
               ...routeContext, previousMenu, attemptedOptions: tried, verifyCycle: cycle, previousCandidate: provisional?.quote,
               afterKeypress: attempts > 0, signal: (observationController ?? earlyController)?.signal });
-            if (epoch !== generation) return "stale";
+            if (proposal) describeCheck(proposal, check, quote, evidence, evidenceEnd);
+            const report = (detail, rejection) => {
+              if (proposal) proposal.verification = detail;
+              return rejection;
+            };
+            if (epoch !== generation) return report("stale", "stale");
             if (routeContext && (!["direct", "fallback"].includes(result.route) || check.route !== result.route ||
-                (result.route === "fallback" && !routeContext.fallbackAvailable))) return "route_rejected";
-            if (check?.action === "conflict") return "conflict";
-            if (!["public_information", "department"].includes(check?.action) ||
-                check.keys !== result.keys || check.quote !== quote) return "route_rejected";
+                (result.route === "fallback" && !routeContext.fallbackAvailable))) return report("route_mismatch", "route_rejected");
+            if (check?.action === "conflict") return report("verifier_declined", "conflict");
+            if (!["public_information", "department"].includes(check?.action)) return report("verifier_declined", "route_rejected");
+            if (check.keys !== result.keys) return report("digit_mismatch", "route_rejected");
+            if (check.quote !== quote) return report("quote_mismatch", "route_rejected");
             destination = typeof check.destination === "string" ? check.destination.trim() : "";
             if (!/\p{L}/u.test(destination) || !quote.includes(destination) || menuText(destination) === menuText(quote)) {
-              return "ungrounded";
+              return report("invalid_destination", "ungrounded");
             }
             if (!consistentMapping(quote, destination, result.keys) ||
                 (observe && action !== "press" && !consistentMapping(result.evidence, destination, result.keys))) {
-              return "route_rejected";
+              return report("mapping_mismatch", "route_rejected");
             }
-            return null;
+            return report("accepted", null);
           };
           if (observe) {
             if (observationController.signal.aborted || !isActive() || ended || humanAt || voicemail) {
@@ -660,6 +729,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           }
           if (isActive() || voicemail) onDecision("phone_menu.decision_result", {
             request, mode, source, action, reason, elapsedMs: Date.now() - now,
+            ...(proposal && { proposal: menuProposal({ mode, action, proposal }) }),
           });
         }
       })().finally(() => { pending = undefined; earlyController = undefined; observationController = undefined; });

@@ -454,3 +454,20 @@ test("list_inbound_messages returns structured, untrusted-labelled messages", as
   assert.equal(res.messages[0].caller_id_available, true);
   assert.equal(JSON.stringify(res).includes("5550003333"), false);   // raw caller ID isn't exposed here
 });
+
+test("menu proposals are bounded and separate from confirmed navigation", async () => {
+  const { client, provider } = await connect();
+  const proposal = { digit: "0", verifier_digit: "3", verifier_action: "department", verification: "digit_mismatch", option_span: [0, 24] };
+  const event = { evt: "phone_menu.decision_result", action: "press", reason: "route_rejected", mode: "auto" };
+  provider.getOutcome = () => ({ ready: true, record: { callSid: "CAkia", direction: "outbound", finalStatus: "completed",
+    events: [
+      { ...event, proposal: { ...proposal, quote: "private", destination: "secret", destination_span: [0, 500] } },
+      { ...event, proposal: { digit: "12345", verifier_digit: "12345", verifier_action: "secret", verification: "private" } },
+      { ...event, mode: "navigate", proposal },
+    ] } });
+  const result = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAkia" } }));
+  assert.deepEqual(result.menu_decisions[0].proposal, proposal);
+  assert.equal(result.menu_decisions[2].proposal, undefined);
+  assert.doesNotMatch(JSON.stringify(result), /12345|private|secret/);
+  assert.deepEqual(result.navigation_digits, []);
+});

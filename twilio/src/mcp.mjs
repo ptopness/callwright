@@ -17,7 +17,7 @@ import { checkDial, dialPolicy } from "./guard.mjs";
 import { listCalls, listSms, listCallbacksFor, listTextsFor, maskNumber, extractCode, sameNumber, RESULTS_DIR } from "./store.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import { resolveCallerId } from "./caller-id.mjs";
-import { MENU_REQUEST_LIMIT, inspectionAwareAnalysis } from "./menu-inspection.mjs";
+import { MENU_REQUEST_LIMIT, menuProposal, inspectionAwareAnalysis } from "./menu-inspection.mjs";
 import { queuedKeypadTones } from "./phone-menu.mjs";
 import { formatStoredGoal, goalRequestFields } from "./goals.mjs";
 import {
@@ -146,7 +146,9 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     menu_budget: Number.isInteger(used) ? { used, limit: MENU_REQUEST_LIMIT, exhausted: used >= MENU_REQUEST_LIMIT } : undefined,
     menu_loop_ended: events.some(e => e.evt === "hangup.phone_menu_loop") || undefined,
     menu_decisions: (r.events ?? []).filter(e => e.evt === "phone_menu.decision_result")
-      .map(({ request, mode, source, action, reason, elapsedMs }) => ({ request, mode, source, action, reason, elapsedMs })),
+      .map(({ request, mode, source, action, reason, elapsedMs, proposal }) => ({
+        request, mode, source, action, reason, elapsedMs, proposal: menuProposal({ mode, action, proposal }),
+      })),
     menu_inspection_key: r.events?.find(({ evt, key }) => evt === "phone_menu.tone_queued" && key)?.key,
     keypad_playback_marks: (r.events ?? []).filter(({ evt }) => evt === "phone_menu.playback_mark").map(({ afterMs }) => afterMs),
     ...(r.handoff ? { handoff: r.handoff } : {}),
