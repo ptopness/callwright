@@ -74,19 +74,19 @@ test("opening disclosure experiment matches prompt and dry run and keeps voicema
   const testJob = { ...job, scenario_details: { ...job.scenario_details, opening_disclosure: "on_request" } };
   const brief = buildBrief(testJob);
   assert.equal(brief.disclosureMode, "on_request");
-  assert.match(brief.instructions, /brief greeting: "Hi, I'm calling for Alex\."/);
+  assert.match(brief.instructions, /brief greeting: "Hi, I'm calling on behalf of Alex\."/);
   assert.match(brief.instructions, /If asked whether you are AI, automated, or human, say clearly/);
-  assert.match(brief.instructions, /open with "Hi, I'm calling for Alex\." and then ask only the first unresolved/);
+  assert.match(brief.instructions, /open with "Hi, I'm calling on behalf of Alex\." and then ask only the first unresolved/);
   assert.doesNotMatch(brief.instructions, /If you're interrupted before the AI disclosure|The AI disclosure is REQUIRED|Hi! I'm an AI assistant/);
   assert.match(brief.instructions, /Briefly disclose that you're an AI assistant calling for Alex/);
-  assert.match(readback(testJob).join("\n"), /Opens with:\s+"Hi, I'm calling for Alex\. I'm calling to check/);
+  assert.match(readback(testJob).join("\n"), /Opens with:\s+"Hi, I'm calling on behalf of Alex\. I'm calling to check/);
   assert.throws(() => buildBrief(testJob, { speak: "de" }), /only available for English conversational calls/);
   const anonymous = { ...testJob, principal: { name: "Alex", anonymous: true } };
-  assert.throws(() => readback(anonymous), /requires a name/);
-  assert.throws(() => buildBrief(anonymous), /requires a name/);
+  assert.equal(buildBrief(anonymous).disclosureMode, "on_request");
+  assert.doesNotMatch(readback(anonymous).join("\n"), /Alex/);
 });
 
-test("a deployment can default named English conversational calls to on-request disclosure", (t) => {
+test("a deployment can default English conversational calls to on-request disclosure", (t) => {
   const previous = process.env.CALLWRIGHT_DISCLOSURE;
   process.env.CALLWRIGHT_DISCLOSURE = "on_request";
   t.after(() => {
@@ -94,12 +94,26 @@ test("a deployment can default named English conversational calls to on-request 
     else process.env.CALLWRIGHT_DISCLOSURE = previous;
   });
 
+  for (const principal of [{ name: "Alex Example" }, { anonymous: true, name: "Alex Example" }, {}, { name: "  " }]) {
+    const named = principal.name?.trim() && !principal.anonymous;
+    const call = { ...job, principal, request: { ...job.request, opening_ask: "Does your gym have a bike?" } };
+    const greeting = named ? "Hi, I'm calling on behalf of Alex Example." : "Hi,";
+    const preview = readback(call).join("\n");
+    const { instructions, unfilled } = buildBrief(call);
+    assert.ok(preview.includes('Opens with:  "' + greeting + (named ? " Does" : " does") + ' your gym have a bike?"'));
+    assert.ok(instructions.includes('brief greeting: "' + greeting + '"'));
+    assert.ok(instructions.includes('open with "' + greeting + '" and then ask only the first unresolved'));
+    assert.match(instructions, /If asked whether you are AI, automated, or human, say clearly that you are an AI assistant/);
+    assert.doesNotMatch(instructions, /Do not state the name before then|The AI disclosure is REQUIRED/);
+    if (!named) assert.doesNotMatch(instructions + preview, /Alex|Example|identifies who the call is for/);
+    assert.deepEqual(unfilled, []);
+  }
   assert.equal(buildBrief(job).disclosureMode, "on_request");
-  assert.match(readback(job).join("\n"), /Opens with:\s+"Hi, I'm calling for Alex/);
+  assert.match(readback(job).join("\n"), /Opens with:\s+"Hi, I'm calling on behalf of Alex/);
   const anonymous = { ...job, principal: { name: "Alex", anonymous: true } };
-  assert.equal(buildBrief(anonymous).disclosureMode, "short");
+  assert.equal(buildBrief(anonymous).disclosureMode, "on_request");
   assert.doesNotMatch(readback(anonymous).join("\n"), /calling for Alex/);
-  assert.equal(buildBrief({ ...job, principal: {} }).disclosureMode, "short");
+  assert.equal(buildBrief({ ...job, principal: {} }).disclosureMode, "on_request");
   assert.match(readback(job, { speak: "de" }).join("\n"), /Hallo! Ich bin ein KI-Assistent/);
   const menu = { ...job, scenario_details: { phone_menu_mode: "inspect" } };
   assert.match(readback(menu).join("\n"), /silent listening/);
@@ -180,7 +194,7 @@ test("outbound inquiry voicemail uses the short ask and never exposes the surnam
   assert.match(voicemail, /Give this callback number once: \+12025550199/);
   assert.match(voicemail, /Do you have a waitlist for New Year's Eve\?/);
   assert.doesNotMatch(voicemail, /Example|Information only|Never book/);
-  assert.match(readback(inquiry).join("\n"), /Opens with:\s+"Hi, I'm calling for Alex\. Do you have a waitlist/);
+  assert.match(readback(inquiry).join("\n"), /Opens with:\s+"Hi, I'm calling on behalf of Alex Example\. Do you have a waitlist/);
   assert.equal(brief.vars.voicemail_message, inquiry.request.opening_ask);
 });
 

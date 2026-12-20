@@ -66,20 +66,31 @@ Do it early in the call, before you wrap up, and only once; never repeat it.`;
 // New order: greeting + short disclosure, then the question LAST.
 // Applied to the template before {{vars}} are filled; English only (headings must match).
 const OPENING_SECTION = /## Mandatory opening \(only when the first interactive party is human\)[\s\S]*?(?=\n## )/;
-const NAMED_GREETING = "Hi, I'm calling for {{principal_first_name}}.";
+function onRequestGreeting(named) {
+  return named ? "Hi, I'm calling on behalf of {{principal_name}}." : "Hi,";
+}
+
+// Explicit anonymity wins over any name left on the job.
+function withoutAnonymousName(job) {
+  if (!job.principal?.anonymous || !job.principal.name) return job;
+  const { name, ...principal } = job.principal;
+  return { ...job, principal };
+}
 
 function principalFirstName(principal) {
   return principal?.anonymous ? "" : principal?.name?.trim().split(/\s+/, 1)[0] || "";
 }
 
-function callwrightOpening(mode) {
+function callwrightOpening(mode, named) {
   const onRequest = mode === "on_request";
-  const greeting = onRequest ? NAMED_GREETING : "Hi! I'm an AI assistant…";
+  const greeting = onRequest ? onRequestGreeting(named) : "Hi! I'm an AI assistant…";
   const identityRule = onRequest
-    ? "Identify who you are calling for in the greeting. If interrupted, identify them at the next natural pause. Do not volunteer that you are AI. If asked whether you are AI, automated, or human, say clearly that you are an AI assistant. Never claim or imply that you are human."
+    ? "Do not volunteer that you are AI. If asked whether you are AI, automated, or human, say clearly that you are an AI assistant. Never claim or imply that you are human."
     : `The AI disclosure is REQUIRED, stated clearly as "I'm an AI assistant". Never shorten it to "an assistant", never claim or imply you're a person, and say it once.`;
   const nameRule = onRequest
-    ? "Use only the supplied name in the greeting. Share other personal details only when needed and permitted."
+    ? (named
+      ? "Use the supplied full name in the greeting. If interrupted, identify them at the next natural pause. Share other personal details only when needed and permitted."
+      : "Go straight from Hi to the question. Do not give or invent a name.")
     : `Do not name whose behalf beyond "someone" / "a guest" unless the business asks for a name.
   The name only becomes relevant once you're engaged and the business needs it (e.g. "what
   name is this under?"). Provide it THEN (see name handling below), not in the opening.`;
@@ -103,12 +114,12 @@ const CALLWRIGHT_TRANSFER_RULE = `open with "Hi! I'm an AI assistant —" and th
   substantive question, ending your turn on that question. Then STOP and wait for the new person to
   respond. Never replay the routing request or the full original opener.`;
 
-export function applyOpening(template, mode = process.env.CALLWRIGHT_DISCLOSURE || "short") {
+export function applyOpening(template, mode = process.env.CALLWRIGHT_DISCLOSURE || "short", named = false) {
   if (mode === "original") return template;
   const transfer = mode === "on_request"
-    ? CALLWRIGHT_TRANSFER_RULE.replace("Hi! I'm an AI assistant —", NAMED_GREETING)
+    ? CALLWRIGHT_TRANSFER_RULE.replace("Hi! I'm an AI assistant —", onRequestGreeting(named))
     : CALLWRIGHT_TRANSFER_RULE;
-  return template.replace(OPENING_SECTION, callwrightOpening(mode).trimEnd()).replace(TRANSFER_RULE, transfer);
+  return template.replace(OPENING_SECTION, callwrightOpening(mode, named).trimEnd()).replace(TRANSFER_RULE, transfer);
 }
 
 export function applyDisclosure(text, mode = process.env.CALLWRIGHT_DISCLOSURE || "short") {
@@ -262,7 +273,7 @@ export function localAccentLine(target = {}, env = process.env) {
     `(e.g. "lovely", "brilliant", "cheers"; "fortnight"; "ring back"). Keep it subtle and consistent; never exaggerate it.`;
 }
 
-function outboundDisclosureMode(job, { lang, speak, mode = process.env.CALLWRIGHT_DISCLOSURE } = {}) {
+export function outboundDisclosureMode(job, { lang, speak, mode = process.env.CALLWRIGHT_DISCLOSURE } = {}) {
   const requested = job.scenario_details?.opening_disclosure;
   if (requested === undefined && mode !== "on_request") return mode === "original" ? "original" : "short";
   if (requested !== undefined && requested !== "on_request") {
@@ -273,10 +284,6 @@ function outboundDisclosureMode(job, { lang, speak, mode = process.env.CALLWRIGH
     if (requested === undefined) return "short";
     throw new Error("opening_disclosure=on_request is only available for English conversational calls.");
   }
-  if (job.principal?.anonymous || !job.principal?.name?.trim()) {
-    if (requested === undefined) return "short";
-    throw new Error("opening_disclosure=on_request requires a name to identify in the greeting.");
-  }
   return "on_request";
 }
 
@@ -284,10 +291,15 @@ function outboundDisclosureMode(job, { lang, speak, mode = process.env.CALLWRIGH
 // provider actually does (no retries, short disclosure, outbound keypad tones).
 export function readback(job, { lang = "en", testTo = null, mode, speak = null } = {}) {
   return withRepoCwd(() => {
+    job = withoutAnonymousName(job);
     const disclosureMode = outboundDisclosureMode(job, { lang, speak, mode });
     const plan = callGoalPlan(job, lang);
     const composed = core.composeCall(JSON.parse(JSON.stringify(job)), { lang, scheduling: plan.scheduling });
     composed.vars.principal_first_name = principalFirstName(job.principal);
+    if (disclosureMode === "on_request" && composed.vars.principal_name) {
+      // The opening already discloses the name. Only list remaining data as on-request.
+      composed.piiKeys = composed.piiKeys.filter(key => key !== "name");
+    }
     const lines = core.buildReadback(job, composed, { testTo, agentId: "GPT-Live (instructions sent per call)" });
     const navigate = job.scenario_details?.phone_menu_mode === "navigate";
     const inspect = navigate || job.scenario_details?.phone_menu_mode === "inspect";
@@ -310,7 +322,13 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
           if (inspect) return "Opens with:  silent listening. If a person answers, disclose AI, say sorry to bother you, and hang up.";
           if (wrongNumber) return 'Opens with:  silent listening. If a person answers, say only "Sorry, wrong number" and hang up.';
           if (spoken) return `Opens with:  "${spoken.disclosureGreeting}" followed by this ask in ${spoken.name}: ${composed.vars.opening_ask}`;
-          if (onRequest) return `Opens with:  "${fillTemplate(NAMED_GREETING, composed.vars)} ${composed.vars.opening_ask}"`;
+          if (onRequest) {
+            const named = Boolean(composed.vars.principal_name);
+            const greeting = fillTemplate(onRequestGreeting(named), composed.vars);
+            const ask = composed.vars.opening_ask;
+            // Preserve "I", contractions and initialisms when joining the question.
+            return 'Opens with:  "' + greeting + " " + (named ? ask : ask.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase())) + '"';
+          }
           if (short) return `Opens with:  "Hi! I'm an AI assistant — ${composed.vars.opening_ask}"`;
         }
         return l;
@@ -320,7 +338,7 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
       .concat(spoken && !listenOnly ? [`Language:    ${spoken.name} (spoken) — experimental`] : [])
       .concat(businessNow(job.target) ? [`Their time:  ${businessNow(job.target).text} (${businessNow(job.target).tz})`] : [])
       .concat(listenOnly || inspect || wrongNumber ? [] : [
-        onRequest ? "Disclosure:  identifies who the call is for, answers honestly if asked whether it's AI" : short
+        onRequest ? (composed.vars.principal_name ? "Disclosure:  name in greeting, AI if asked" : "Disclosure:  AI if asked") : short
           ? `Disclosure:  "I'm an AI assistant" up front, question last; enforced if someone talks over it`
           : "Disclosure:  original prompt wording; enforced if someone talks over it",
       ])
@@ -396,7 +414,7 @@ export function validate(job, { lang = "en" } = {}) {
 }
 
 function callTemplate(lang, plan, disclosureMode, vars) {
-  const template = applyOpening(loadPromptTemplate(lang), disclosureMode)
+  const template = applyOpening(loadPromptTemplate(lang), disclosureMode, Boolean(vars.principal_name))
     .replace(/you have exactly TWO valid\nactions and nothing else:\n  1\. \*\*Press a digit\*\*.*\n  2\. \*\*Wait silently\.\*\*/, "**wait silently**. Callwright handles any approved keypad option.")
     .replace(/- If the system explicitly offers a digit[\s\S]*?(?=\n## Being on hold)/, "- If the speech bot continues looping, end the call. Leave repeating keypad menus to Callwright.\n")
     .replace(/## IVR \/ phone menu navigation \(automated systems\)[\s\S]*?(?=\n## Voicemail)/,
@@ -418,6 +436,7 @@ function callTemplate(lang, plan, disclosureMode, vars) {
 
 export function buildBrief(job, { lang = "en", now = new Date(), speak = null } = {}) {
   return withRepoCwd(() => {
+    job = withoutAnonymousName(job);
     const validation = validate(job, { lang });
     if (validation && validation.ok === false) {
       const err = new Error(`Invalid job: ${JSON.stringify(validation.errors)}`);
@@ -451,6 +470,9 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
         plan.goals.map((goal) => `- ${describeGoal(goal)}`).join("\n")
       : "";
     const disclosureMode = outboundDisclosureMode(job, { lang, speak });
+    if (disclosureMode === "on_request" && composed.vars.principal_name) {
+      composed.vars.booking_name_line = "If the business needs the booking name, use **" + composed.vars.principal_name + "**.";
+    }
     const instructions = applyDisclosure(fillTemplate(callTemplate(lang, plan, disclosureMode, composed.vars), composed.vars), disclosureMode) + goals + partyInstruction + "\n" + fillTemplate(platformNote(information), platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
     const unfilled = instructions.match(/\{\{\s*\w+\s*\}\}/g) || [];
     return {
