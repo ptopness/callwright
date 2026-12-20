@@ -729,6 +729,34 @@ test("a continuous submenu keeps the eighth routing opportunity", async t => {
   assert.equal(r.requests.length, 9);
 });
 
+// The recorded option itself starts again before the observation resolves.
+for (const [keys, action] of [["1", "press"], ["5", "option_repeat"]]) {
+  for (const tail of ["partial", "next option", "changed key", "greeting", "reordered"]) {
+    test("Longmont crosses a recording boundary: " + keys + " " + tail, async t => {
+      const pass = spokenMenu.replace("Para sala", "Para la sala").replace("lomondcolorado", "LongmontColorado");
+      const quote = pass.split(". ").at(keys === "1" ? 0 : 1) + ".";
+      const start = pass.indexOf(quote);
+      let resolve;
+      const r = replay(t, { mode: "navigate", objective: generalGoal, decide: () => new Promise(done => { resolve = done; }) });
+      r.hear(pass + " " + pass);
+      r.menu.audio(61000);
+      await r.tick(61001);
+      assert.equal(r.requests[0].observe, true);
+      const continuation = {
+        partial: pass.slice(0, start + 12),
+        "next option": pass.slice(0, start + quote.length + 25),
+        "changed key": pass.slice(0, start) + quote.replace(/(uno|cinco)/, "tres"),
+        greeting: pass.slice(0, start + quote.length) + " Hola, ¿en qué puedo ayudarle?",
+        reordered: pass.slice(0, start + quote.length) + " Para la sala de computadoras, presione tres.",
+      }[tail];
+      r.hear(" " + continuation, 63200);
+      resolve({ action, keys, quote, evidence: action === "press" ? "" : quote });
+      await r.tick(63201);
+      assert.deepEqual(r.frames, ["partial", "next option"].includes(tail) ? [keys] : []);
+    });
+  }
+}
+
 test("two short options get independent checks without a pause", async t => {
   const quote = "For directions, press 2.";
   const r = replay(t, { mode: "navigate", decide: ({ transcript }) =>
