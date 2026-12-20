@@ -4,7 +4,7 @@ import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } 
 import { menu, option, replayedMenu } from "./fixtures/fireline.mjs";
 import { forecast, objective, returningMenu, tucson } from "./fixtures/tucson.mjs";
 import { decideMenu } from "../src/menu-decision.mjs";
-import { first, second, hours, goal, retest, general, generalGoal, spokenMenu, libraryAnswer, recordedPass, capturedRecording } from "./fixtures/longmont.mjs";
+import { first, second, hours, goal, retest, general, generalGoal, spokenMenu, libraryAnswer, recordedPass, capturedRecording, sharedServiceMenu } from "./fixtures/longmont.mjs";
 
 // Simulated verifier for timing tests. Safety tests supply their own classification.
 function classified(choice, destination = choice.quote?.split(/[ ,]/u)[0]) {
@@ -598,6 +598,43 @@ test("the observation contract asks for semantic evidence without giving the mod
   assert.equal(JSON.parse(normal.input[1].content).previous_menu, first);
   assert.ok(normal.text.format.schema.properties.action.enum.includes("repeat"));
   assert.ok(!normal.text.format.schema.required.includes("evidence"));
+});
+
+test("ordinary route verification keeps the original shared-option policy", async () => {
+  let instructions;
+  await decideMenu({ mode: "auto", verifyRoute: true, objective: generalGoal, transcript: sharedServiceMenu },
+    { model: "test", fetchImpl: async (_, opts) => {
+      instructions = JSON.parse(opts.body).input[0].content;
+      return { ok: true, json: async () => ({ output_text: '{"action":"wait"}' }) };
+    } });
+  assert.match(instructions, /A public information option may also serve other purposes/);
+  assert.doesNotMatch(instructions, /dedicated self-service/);
+});
+
+test("Longmont asks both navigation decisions for recorded self-service without route hints", async t => {
+  const requests = [];
+  const decide = input => decideMenu(input, { model: "test", fetchImpl: async (_, opts) => {
+    requests.push(JSON.parse(opts.body));
+    const result = input.verifyRoute ? classified({ quote: hours, keys: "1" }, "el horario de la biblioteca")
+      : { action: "press", keys: "1", quote: hours, evidence: "" };
+    return { ok: true, json: async () => ({ output_text: JSON.stringify(result) }) };
+  } });
+  const r = replay(t, { mode: "navigate", objective: generalGoal, decide, verify: decide });
+  r.hear(sharedServiceMenu);
+  r.menu.audio(12000);
+  await r.tick(12001);
+  assert.deepEqual(r.frames, ["1"]);
+  assert.equal(requests.length, 2);
+  for (const request of requests) {
+    const [policy, data] = request.input;
+    assert.match(policy.content, /dedicated self-service/);
+    assert.match(policy.content, /shared account/);
+    assert.doesNotMatch(policy.content, /Longmont|library|press [15]|horario/i);
+    const payload = JSON.parse(data.content);
+    assert.equal(payload.authorized_objective, generalGoal);
+    assert.equal(payload.current_incoming_transcript, sharedServiceMenu);
+    assert.equal(payload.approved_sequence, undefined);
+  }
 });
 
 test("a short unrelated first option leaves room for the next direct match", async t => {
