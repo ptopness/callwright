@@ -105,9 +105,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (active?.callSid === view.call_id) active.handoff = view;
     onHandoffResult?.(view);
   }
-  function note(evt, data = {}) {
+  function note(evt, data = {}, owner = active) {
     const e = { t: new Date().toISOString(), evt, ...data };
-    if (active) active.events.push(e);
+    if (owner) owner.events.push(e);
     log(`[callwright] ${evt}`, Object.keys(data).length ? JSON.stringify(data) : "");
   }
 
@@ -850,6 +850,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         record.analysis.goals = scoreGoals(call.brief.plan);
       }
     }
+    if (call.menuObserver) await call.menuObserver.drainMonitors();
     const file = saveCall(record);
     log(`[callwright] result written: ${file}`);
     if (onCallFinished) { try { onCallFinished(record); } catch { /* never affect call handling */ } }
@@ -1323,7 +1324,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           onVoicemail: (mode === "inquiry" || mode === "auto") && !wrongNumber ? (provider) => leaveOutboundVoicemail(call, provider) : undefined,
           decide: (input) => decideMenu(input, { apiKey: config.openaiKey, model: config.models.delegate }),
           isActive: () => call === active && !call.inquiryClosed && !call.ended && !call.ending && !call.finished && !call.voicemailAt,
-          onDecision: (event, details) => note(event, { callSid, ...details }),
+          onDecision: (event, details) => note(event, { callSid, ...details }, call),
           onTone: (socket, streamSid, key) => {
             const tone = (call.keypadMarkCount ?? 0) + 1;
             const digit = (navigate || mode === "auto") && /^[1-9]$/.test(key) ? key : undefined;

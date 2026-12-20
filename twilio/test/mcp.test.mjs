@@ -471,3 +471,20 @@ test("menu proposals are bounded and separate from confirmed navigation", async 
   assert.doesNotMatch(JSON.stringify(result), /12345|private|secret/);
   assert.deepEqual(result.navigation_digits, []);
 });
+
+test("late auto monitors join the correct selection without overwriting dispatch or exposing text", async () => {
+  const { client, provider } = await connect();
+  const decision = { evt: "phone_menu.decision_result", mode: "auto", action: "press", reason: "queued" };
+  const monitor = { evt: "phone_menu.monitor_result" };
+  provider.getOutcome = () => ({ ready: true, record: { callSid: "CAmonitor", direction: "outbound", finalStatus: "completed",
+    events: [
+      { ...decision, request: 2, proposal: { digit: "3", verification: "pending" } },
+      { ...decision, request: 5, proposal: { digit: "9", verification: "pending" } },
+      { ...monitor, request: 5, proposal: { monitor: true, digit: "9", verification: "accepted", keys: "private" } },
+      { ...monitor, request: 2, proposal: { monitor: true, digit: "3", verification: "quote_mismatch", quote: "private" } },
+    ] } });
+  const result = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAmonitor" } }));
+  assert.deepEqual(result.menu_decisions.map(x => [x.request, x.reason, x.proposal.monitor, x.proposal.digit, x.proposal.verification]),
+    [[2, "queued", true, "3", "quote_mismatch"], [5, "queued", true, "9", "accepted"]]);
+  assert.doesNotMatch(JSON.stringify(result), /private/);
+});
