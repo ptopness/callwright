@@ -231,8 +231,11 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       if (listening && !streaming && !preview) return null;
       // Share the streaming budget across submenus. Reserve one final
       // read-only check beyond the cap for a continuously looping answer.
-      const answerOnly = streaming && toneQueued && !checkedAnswer && earlyTotal <= MAX_EARLY_PER_CALL &&
-        hasReturningPhrase(spoken, previousMenu);
+      const newReplay = streaming && toneQueued && !checkedAnswer && hasReturningPhrase(spoken, previousMenu);
+      // A repeating submenu still needs a chance to route. Use the last
+      // actionable slot first, then allow the extra read-only check.
+      const lastRoute = newReplay && earlyTotal === MAX_EARLY_PER_CALL - 1;
+      const answerOnly = newReplay && !lastRoute && earlyTotal <= MAX_EARLY_PER_CALL;
       const canObserve = streaming && !answerOnly && quietMs < EARLY_QUIET_MS &&
         observedVersion !== transcriptVersion && earlyTotal < MAX_EARLY_PER_CALL;
       const returning = canObserve && !checkedRepeat && hasReturningPhrase(spoken);
@@ -240,7 +243,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       // without consuming the early check needed when the next option arrives.
       const shortOption = canObserve && !observedVersion && spoken.length < 96 &&
         now - latestText >= EARLY_STABLE_MS && announcedKeys(spoken).length > 0;
-      const observe = canObserve && (returning || shortOption || (now >= observeAfter && spoken.length >= 96));
+      const observe = canObserve && (lastRoute || returning || shortOption || (now >= observeAfter && spoken.length >= 96));
       const early = streaming && !observe && !answerOnly;
       if (answerOnly) {
         checkedAnswer = true;

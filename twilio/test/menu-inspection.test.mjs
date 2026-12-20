@@ -705,6 +705,30 @@ test("a looping intermediate menu cannot consume the final answer check", async 
   assert.equal(await r.tick(5001), "hangup.menu_navigation_complete");
 });
 
+test("a continuous submenu keeps the eighth routing opportunity", async t => {
+  const choice = "For hours today, press three.";
+  const submenu = choice + " For hours tomorrow, press four.";
+  const r = replay(t, { mode: "navigate", objective: goal, decide: input => {
+    if (input.answerOnly) return input.transcript.includes(libraryAnswer)
+      ? { action: "found", quote: libraryAnswer.split(".")[0] } : { action: "wait" };
+    if (input.afterKeypress) return { action: "option_repeat", keys: "3", quote: choice, evidence: choice };
+    return r.requests.length === 7 ? cycle : { action: "wait" };
+  } });
+  for (let i = 0; i < 7; i++) {
+    r.hear(i ? second : first, i * 13000 + 1);
+    r.menu.audio(i * 13000 + 12000);
+    await r.tick(i * 13000 + 12001);
+  }
+  assert.deepEqual(r.frames, ["1"]);
+  r.hear(submenu + " " + submenu, 98000);
+  await r.tick(98001);
+  assert.equal(r.requests[7].observe, true);
+  assert.deepEqual(r.frames, ["1", "3"]);
+  r.hear(libraryAnswer + " " + libraryAnswer, 149000);
+  assert.equal(await r.tick(149001), "hangup.menu_navigation_complete");
+  assert.equal(r.requests.length, 9);
+});
+
 test("two short options get independent checks without a pause", async t => {
   const quote = "For directions, press 2.";
   const r = replay(t, { mode: "navigate", decide: ({ transcript }) =>
