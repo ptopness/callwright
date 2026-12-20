@@ -4,7 +4,7 @@ import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } 
 import { menu, option, replayedMenu } from "./fixtures/fireline.mjs";
 import { forecast, objective, returningMenu, tucson } from "./fixtures/tucson.mjs";
 import { decideMenu } from "../src/menu-decision.mjs";
-import { first, second, hours, goal, retest, general, generalGoal } from "./fixtures/longmont.mjs";
+import { first, second, hours, goal, retest, general, generalGoal, spokenMenu } from "./fixtures/longmont.mjs";
 
 function replay(t, { objective, decide, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
@@ -610,6 +610,27 @@ for (const gap of ["other options", "immediate", "filler", "correction"]) {
     resolve({ action: "option_repeat", quote: general, evidence: general, keys: "5" });
     await r.tick(12300);
     assert.deepEqual(r.frames, gap === "other options" ? ["5"] : []);
+  });
+}
+
+for (const scenario of ["known continuation", "only one at request", "correction", "reassigned", "greeting", "repeated filler"]) {
+  test("Longmont delayed direct choice with " + scenario, async t => {
+    const quote = "Para información de su cuenta e información general, presione cinco.";
+    let resolve;
+    const r = replay(t, { mode: "navigate", objective: generalGoal, decide: () => new Promise(done => { resolve = done; }) });
+    const middle = scenario === "reassigned" ? " " + quote.replace("cinco", "tres") : "";
+    r.hear(scenario === "only one at request" ? spokenMenu :
+      scenario === "repeated filler" ? quote + " Gracias. " + quote : spokenMenu + middle + " " + spokenMenu);
+    r.menu.audio(12000);
+    await r.tick(12001);
+    assert.equal(r.requests[0].observe, true);
+    const extra = scenario === "correction" ? " Corrección, presione tres." :
+      scenario === "greeting" ? " Hola, ¿cómo puedo ayudarle?" :
+      scenario === "only one at request" ? " " + spokenMenu : " " + spokenMenu.slice(0, 30);
+    r.hear(extra, 13500);
+    resolve({ action: "press", keys: "5", quote });
+    await r.tick(13600);
+    assert.deepEqual(r.frames, scenario === "known continuation" ? ["5"] : []);
   });
 }
 
