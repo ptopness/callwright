@@ -68,7 +68,7 @@ const MULTIPLE_KEYS = /\b(?:or|and|then|o|luego|oder|dann)\s+(?:\d|zero|one|two|
 
 // Require a destination as well as a key. Check the surrounding announcement
 // too: a selected substring can omit a condition or truncate a longer number.
-export function automaticRouteId(transcript, quote, key, { verifiedRoute = false } = {}) {
+export function automaticRouteId(transcript, quote, key, { verifiedRoute = false, occurrence } = {}) {
   const keys = announcedKeys(quote);
   if (!keys.length && verifiedRoute) {
     // The independent check cannot override a conflicting numeric mapping.
@@ -82,8 +82,9 @@ export function automaticRouteId(transcript, quote, key, { verifiedRoute = false
     const numbers = numeric.match(/\d+/g) ?? [];
     if (numbers.length && (numbers.length !== 1 || numbers[0] !== key)) return null;
   } else if (keys.length !== 1 || keys[0] !== key) return null;
-  const start = transcript.indexOf(quote);
-  if (start < 0 || start !== transcript.lastIndexOf(quote)) return null;
+  const start = occurrence ?? transcript.indexOf(quote);
+  if (start < 0 || !transcript.startsWith(quote, start)) return null;
+  if (occurrence === undefined && start !== transcript.lastIndexOf(quote)) return null;
   let before = transcript.slice(0, start).split(/[.!?;。！？\n]/).at(-1);
   let after = /[.!?;。！？]\s*$/.test(quote) ? "" : transcript.slice(start + quote.length).split(/[.!?;。！？\n]/)[0];
   if (/[\p{L}\p{Nd}]$/u.test(before) || /^[\p{L}\p{Nd}*#]/u.test(after)) return null;
@@ -102,13 +103,47 @@ export function automaticRouteId(transcript, quote, key, { verifiedRoute = false
 
 // A partial transcript can end halfway through a key or before a condition.
 // Require a finished option and check the entire surrounding sentence.
-export function canPressEarly(transcript, quote, key) {
-  if (!automaticRouteId(transcript, quote, key)) return false;
-  const start = transcript.indexOf(quote);
+export function canPressEarly(transcript, quote, key, occurrence) {
+  if (!automaticRouteId(transcript, quote, key, { occurrence })) return false;
+  const start = occurrence ?? transcript.indexOf(quote);
   const before = transcript.slice(0, start).split(/[.!?。！？]/u).at(-1);
   const after = transcript.slice(start + quote.length);
   if (!/[.!?。！？]$/u.test(quote) && !/^\s*[.!?。！？]/u.test(after)) return false;
   return !RESTRICTION.test(before + quote);
+}
+
+// Scheduling hint only. A repeated phrase cannot authorize a keypress.
+export function hasReturningPhrase(text) {
+  const seen = new Set();
+  for (const part of text.split(/[.!?。！？\n]/u).slice(0, -1)) {
+    const phrase = part.trim().toLowerCase().replace(/\s+/gu, " ");
+    if (phrase.length < 8) continue;
+    if (seen.has(phrase)) return true;
+    seen.add(phrase);
+  }
+  return false;
+}
+
+function replayText(text) {
+  return text.toLowerCase().replace(/[.,!?;:。！？\s]+/gu, " ").trim();
+}
+
+// The model identifies a semantic cycle. Verify two distinct options in
+// context, then check any audio transcribed since the model's snapshot.
+export function confirmedCycle(snapshot, current, quote, evidence, key) {
+  if (!quote || typeof evidence !== "string" || !evidence.trim() || evidence.length > 240 ||
+      typeof key !== "string" || !/^[1-9]$/.test(key) || !current.startsWith(snapshot)) return false;
+  const first = snapshot.indexOf(quote);
+  const last = snapshot.lastIndexOf(evidence);
+  if (first < 0 || last < first + quote.length ||
+      !canPressEarly(snapshot, quote, key, first) || !canPressEarly(snapshot, evidence, key, last)) return false;
+  const known = replayText(snapshot.slice(first + quote.length, last));
+  if (!known) return false;
+  if (current === snapshot) return true;
+  // No unseen words may authorize a tone. Only the same continuation of
+  // the previously heard cycle may arrive while the decision is pending.
+  const continuation = replayText(current.slice(last + evidence.length));
+  return known.startsWith(continuation);
 }
 
 export function validPhoneMenuOption(value) {

@@ -1,5 +1,5 @@
 import { sendKeypadFrame } from "./keypad-action.mjs";
-import { announcedKeys, automaticRouteId, canPressEarly, matchesInspectionPin, menuText } from "./phone-menu.mjs";
+import { announcedKeys, automaticRouteId, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -13,9 +13,17 @@ const EARLY_STABLE_MS = 300;
 const EARLY_QUIET_MS = 600;
 const MAX_EARLY_PER_MENU = 2;
 const MAX_EARLY_PER_CALL = 8;
+const OBSERVE_INTERVAL_MS = 12000;
 const INSPECT_TIMEOUT_MS = 60000;
 const NAVIGATION_TIMEOUT_MS = 210000;
 const MAX_NAVIGATION_ACTIONS = 8;
+
+// A better option may appear later. Veto a reassigned key for the same
+// destination, while the model checks semantic changes across paraphrases.
+function optionDestination(text) {
+  return menuText(text).replace(/\bpress \d\b/g, "").trim();
+}
+
 export function createMenuInspection({ call, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
@@ -31,6 +39,12 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
   let earlyVersion = 0;
   let earlyThisMenu = 0;
   let earlyTotal = 0;
+  let observeAfter = 0;
+  let observedVersion = 0;
+  let observationController;
+  let checkedRepeat = false;
+  let previousMenu;
+  let provisional;
   let attempts = 0;
   let enteredSequence = false;
   let ended;
@@ -92,7 +106,8 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         if (navigate && keys.length === 1 && "0*#".includes(keys)) return "restricted_key";
         if (keys.length > 1 && (!navigate || keys !== sequence || enteredSequence)) return "unauthorized_sequence";
         // The recording must advance before we send again, even if the menu repeats the same prompt.
-        const routeId = auto ? automaticRouteId(transcript, quote, keys, { verifiedRoute }) : quote;
+        const routeId = auto ? automaticRouteId(transcript, quote, keys, { verifiedRoute })
+          : navigate && !sequence ? menuText(quote) : quote;
         if (!routeId) return "route_rejected";
         if (usedPrompts.has(routeId)) return "duplicate";
         if (attempts >= (mode === "inspect" ? 1 : MAX_NAVIGATION_ACTIONS)) return "limit";
@@ -101,6 +116,12 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         if (!streamSid || !socket || socket.readyState !== socket.OPEN) return "socket_unavailable";
         if (auto) pauseSpeech();
         if (mode === "inspect") firstMenu = transcript;
+        if (navigate && !sequence) {
+          previousMenu = transcript;
+          observeAfter = 0;
+          checkedRepeat = false;
+          provisional = undefined;
+        }
         attempts++;
         earlyThisMenu = 0;
         if (keys.length > 1) enteredSequence = true;
@@ -174,6 +195,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       if (auto && now - latestText > 8000) spoken = "";
       voicemailGreeting = false;
       if (auto && !spoken) replySuppressed = replyDelivered = false;
+      if (!observeAfter) observeAfter = now + OBSERVE_INTERVAL_MS;
       latestText = now;
       spoken = (spoken + delta).slice(-4000);
       transcriptVersion++;
@@ -192,14 +214,28 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         return null;
       }
       if (!auto && now - call.connectedAt >= (mode === "inspect" ? INSPECT_TIMEOUT_MS : NAVIGATION_TIMEOUT_MS)) return endReason("timeout");
-      if (!isActive() || pending || !spoken.trim() || considered === transcriptVersion) return null;
       const quietMs = now - Math.max(latestAudio, latestText);
+      if (quietMs >= QUIET_MS) observationController?.abort();
+      if (!isActive() || pending || !spoken.trim() || considered === transcriptVersion) return null;
       const listening = quietMs < QUIET_MS;
       const preview = listening && auto;
-      const early = listening && navigate && !sequence;
-      if (listening && !early && !preview) return null;
-      if (early) {
-        if (transcriptVersion === earlyVersion || earlyTotal >= MAX_EARLY_PER_CALL ||
+      const streaming = listening && navigate && !sequence;
+      if (listening && !streaming && !preview) return null;
+      // Observe a continuous recording even when it never pauses. Share the
+      // early request cap and leave the ordinary quiet fallback available.
+      const canObserve = streaming && quietMs < EARLY_QUIET_MS &&
+        observedVersion !== transcriptVersion && earlyTotal < MAX_EARLY_PER_CALL;
+      const returning = canObserve && !checkedRepeat && hasReturningPhrase(spoken);
+      const observe = canObserve && (returning || (now >= observeAfter && spoken.length >= 96));
+      const early = streaming && !observe;
+      if (observe) {
+        observationController = new AbortController();
+        if (returning) checkedRepeat = true;
+        observedVersion = transcriptVersion;
+        observeAfter = now + OBSERVE_INTERVAL_MS;
+        earlyTotal++;
+      } else if (early) {
+        if (transcriptVersion === observedVersion || transcriptVersion === earlyVersion || earlyTotal >= MAX_EARLY_PER_CALL ||
             earlyThisMenu >= MAX_EARLY_PER_MENU || now - latestText < EARLY_STABLE_MS) return null;
         // Don't spend both checks on a fragmented introduction. Reserve the
         // last one for a short audio gap before the ordinary quiet window.
@@ -236,7 +272,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         autoRequests++;
       }
       const request = ++requestCount;
-      const source = destinationOnly ? "destination" : pin ? "exact" : preview ? "preview" : early ? "early" : "model";
+      const source = destinationOnly ? "destination" : pin ? "exact" : preview ? "preview" : observe ? "observation" : early ? "early" : "model";
       onDecision("phone_menu.decision_requested", { request, mode, source });
       pending = (async () => {
         let action = "unknown";
@@ -252,9 +288,10 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             result = { action: "press", keys: pin.key, quote: pin.prompt };
           } else {
             result = await decide({ objective, mode, option, sequence, phoneNumber, afterKeypress: attempts > 0,
-              allowVoicemail: Boolean(onVoicemail), transcript, destinationOnly, preview, early, signal: earlyController?.signal, previousMenu: firstMenu || undefined });
+              allowVoicemail: Boolean(onVoicemail), transcript, destinationOnly, preview, early, observe, signal: (observationController ?? earlyController)?.signal,
+              previousMenu: previousMenu ?? (firstMenu || undefined) });
           }
-          if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat"].includes(result?.action)) action = result.action;
+          if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat", "candidate", "option_repeat", "conflict", "cycle"].includes(result?.action)) action = result.action;
           const candidate = typeof result?.quote === "string" ? result.quote.trim() : "";
           const quote = candidate && candidate.length <= 240 && (source === "exact" || transcript.includes(candidate)) ? candidate : "";
           // Later audio cannot erase an answer already in the request snapshot.
@@ -271,11 +308,57 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             } else reason = "wait";
             return;
           }
+          if (observe) {
+            if (observationController.signal.aborted || !isActive() || ended || humanAt || voicemail) {
+              reason = "stale";
+              return;
+            }
+            if (action === "human" && requestedVersion === transcriptVersion) {
+              ended = endReason("stopped");
+              reason = "human";
+              return;
+            }
+            if (action === "conflict" || action === "repeat") {
+              considered = requestedVersion;
+              provisional = undefined;
+              reason = action;
+              return;
+            }
+            if (action === "candidate" || action === "option_repeat") {
+              if (quote && typeof result.keys === "string" && /^[1-9]$/.test(result.keys)) {
+                provisional = { key: result.keys, destination: optionDestination(quote) };
+                reason = action;
+              } else reason = "ungrounded";
+              return;
+            }
+            if (action !== "cycle") {
+              reason = "wait";
+              return;
+            }
+            if (provisional && provisional.key !== result.keys &&
+                [quote, result.evidence].some(text => typeof text === "string" && optionDestination(text) === provisional.destination)) {
+              considered = requestedVersion;
+              provisional = undefined;
+              reason = "conflict";
+              return;
+            }
+            if (!confirmedCycle(transcript, spoken, quote, result.evidence, result.keys)) {
+              reason = requestedVersion === transcriptVersion ? "ungrounded" : "stale";
+              return;
+            }
+            reason = await apply({ action: "press", keys: result.keys }, quote, transcript);
+            return;
+          }
           if (stale()) {
             // Retain only incomplete context, never an outdated authorization.
             if (auto && action === "incomplete" && isActive() && !ended && !humanAt && !voicemail &&
                 latestText - requestedTextAt <= 8000) spoken = (transcript + spoken).slice(-4000);
             reason = "stale";
+            return;
+          }
+          if (navigate && previousMenu && action === "repeat") {
+            considered = requestedVersion;
+            reason = "repeat";
             return;
           }
           // Only a complete, independently checkable public route may bypass
@@ -309,14 +392,14 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           reason = await apply(result, quote, transcript, verifiedRoute) ?? (quote || action === "stop" ? action : "ungrounded");
           if (auto && attempts > attemptsBefore) reviewed.add(signature);
         } catch {
-          if (earlyController?.signal.aborted) reason = "stale";
+          if (earlyController?.signal.aborted || observationController?.signal.aborted) reason = "stale";
           else if (isActive()) onDecision("phone_menu.decision_failed");
         } finally {
           if (isActive() || voicemail) onDecision("phone_menu.decision_result", {
             request, mode, source, action, reason, elapsedMs: Date.now() - now,
           });
         }
-      })().finally(() => { pending = undefined; earlyController = undefined; });
+      })().finally(() => { pending = undefined; earlyController = undefined; observationController = undefined; });
       return null;
     },
   };

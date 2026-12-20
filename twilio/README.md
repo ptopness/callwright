@@ -536,7 +536,14 @@ The evaluator can request a structured response after each scripted audio segmen
 In `navigate` mode without an approved sequence, Callwright starts interpreting a
 stable transcript while incoming audio continues. It allows up to two early checks
 per menu and eight per call, reserving the second check for a short audio gap.
-Changed transcripts cancel pending checks. Only a single, locally verifiable public
+Changed transcripts cancel pending early presses. On continuously speaking
+menus the first repeated phrase can trigger a semantic check immediately.
+A 12-second check also catches paraphrases. These checks share the eight-request
+streaming budget. The model distinguishes a repeated option from a restarted
+menu. A cycle can trigger a key only when two separate, complete announcements
+support the same choice, with no unknown continuation. After a press the model
+compares new speech with the preceding menu to avoid repeating a failed choice.
+A replay alone never authorizes another key. Only a single, locally verifiable public
 menu choice can be sent early. Other choices, sequences and recorded answers use
 the normal 1.7-second quiet window. In `get_call_outcome`, `navigation_digits`
 lists queued single-digit choices by tone number. Each `playback_ms` is the time

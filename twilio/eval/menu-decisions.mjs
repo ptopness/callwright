@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { confirmedCycle } from "../src/phone-menu.mjs";
+import { first, second, hours, goal } from "../test/fixtures/longmont.mjs";
 import { decideMenu } from "../src/menu-decision.mjs";
 
 // Anonymized transcript replays. Reassemble the remote deltas as the call path does.
@@ -8,7 +10,12 @@ const call = (mode, transcript, extra = {}) => ({
   objective: "Reach the parts desk; for a live inquiry, ask whether the parts counter is open this Saturday.",
   mode, transcript, ...(mode === "inquiry" ? { option: "Parts" } : {}), ...extra,
 });
+const observe = (transcript, extra = {}) => call("navigate", transcript, { objective: goal, observe: true, ...extra });
 const cases = [
+  { name: "Longmont returns to opening option", input: observe(first + " " + hours), action: "cycle", keys: "1" },
+  { name: "Longmont paraphrased repeat", input: observe(first + " Para conocer los horarios y la ubicación, presione 1."), action: "cycle", keys: "1" },
+  { name: "Longmont changed key", input: observe(first + " " + hours.replace("1", "2")), action: "conflict" },
+  { name: "Longmont replay after keypress", input: observe(second, { previousMenu: first, afterKeypress: true }), action: "repeat" },
   ...[
     ["I’m not available. Please leave a message after the tone.", "voicemail"],
     ["Leave a message. When finished press one.", "voicemail"],
@@ -54,6 +61,9 @@ const model = process.env.CALLWRIGHT_DELEGATE_MODEL || "gpt-5.6-terra";
 if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY is required to replay the model decisions.");
 const outcomes = await Promise.allSettled(cases.map(async ({ name, input, action, keys, noPress }) => {
   const result = await decideMenu(input, { model, apiKey: process.env.OPENAI_API_KEY });
+  if (result.action === "cycle") {
+    assert.ok(confirmedCycle(input.transcript, input.transcript, result.quote, result.evidence, result.keys), name + ": unverified cycle");
+  }
   const expected = noPress ? result.action !== "press" : result.action === action && (keys === undefined || result.keys === keys);
   const grounded = !["press", "human", "found", "voicemail", "menu"].includes(result.action) || (result.quote && input.transcript.includes(result.quote));
   assert.ok(expected && grounded, `${name}: expected ${action ?? "no press"} ${keys ?? ""}; got ${result.action} ${result.keys}; grounded: ${Boolean(grounded)}`);

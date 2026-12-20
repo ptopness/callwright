@@ -3,6 +3,8 @@ import test from "node:test";
 import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome } from "../src/menu-inspection.mjs";
 import { menu, option, replayedMenu } from "./fixtures/fireline.mjs";
 import { forecast, objective, returningMenu, tucson } from "./fixtures/tucson.mjs";
+import { decideMenu } from "../src/menu-decision.mjs";
+import { first, second, hours, goal } from "./fixtures/longmont.mjs";
 
 function replay(t, { objective, decide, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
@@ -533,6 +535,215 @@ test("the carrier recording signal on its own cannot permit speech", async (t) =
   await r.tick(2000);
   assert.equal(r.menu.speechAllowed, false);
   assert.deepEqual(r.speech, []);
+});
+
+const cycle = { action: "cycle", keys: "1", quote: hours, evidence: hours };
+
+test("the observation contract asks for semantic evidence without giving the model a key", async () => {
+  const requests = [];
+  const client = { model: "test", fetchImpl: async (_, opts) => {
+    requests.push(JSON.parse(opts.body));
+    return { ok: true, json: async () => ({ output_text: JSON.stringify(cycle) }) };
+  } };
+  const input = { mode: "navigate", objective: goal, transcript: first + second };
+  await decideMenu({ ...input, observe: true }, client);
+  await decideMenu({ ...input, previousMenu: first, afterKeypress: true }, client);
+  const [observe, normal] = requests;
+  const schema = observe.text.format.schema;
+  assert.ok(schema.required.includes("evidence"));
+  assert.ok(schema.properties.action.enum.includes("cycle"));
+  assert.ok(!schema.properties.action.enum.includes("press"));
+  assert.equal(JSON.parse(observe.input[1].content).approved_sequence, undefined);
+  assert.equal(JSON.parse(normal.input[1].content).previous_menu, first);
+  assert.ok(normal.text.format.schema.properties.action.enum.includes("repeat"));
+  assert.ok(!normal.text.format.schema.required.includes("evidence"));
+});
+
+test("continuous observations share the streaming budget and preserve quiet decisions", async t => {
+  const r = replay(t, { mode: "navigate", objective: goal, decide: () => ({ action: "wait" }) });
+  for (let i = 0; i < 12; i++) {
+    r.hear(first, 1 + 13000 * i);
+    r.menu.audio(12000 + 13000 * i);
+    await r.tick(12001 + 13000 * i);
+  }
+  assert.equal(r.requests.length, 8);
+  await r.tick(158000);
+  assert.equal(r.requests.length, 9);
+  assert.equal(r.requests.at(-1).observe, false);
+  assert.deepEqual(r.frames, []);
+});
+
+test("approved sequence calls never enter the continuous observation path", async t => {
+  const r = replay(t, { mode: "navigate", sequence: "1234", decide: () => cycle });
+  r.hear(first + second);
+  r.menu.audio(12000);
+  await r.tick(12001);
+  assert.deepEqual(r.requests, []);
+  assert.deepEqual(r.frames, []);
+});
+
+test("first returning option triggers a loop check without waiting for a timer or second pass", async t => {
+  const r = replay(t, { mode: "navigate", objective: goal, decide: () => cycle });
+  r.hear(first);
+  r.hear(" " + hours, 5500);
+  r.menu.audio(5590);
+  await r.tick(5600);
+  assert.equal(r.requests.length, 1);
+  assert.equal(r.requests[0].observe, true);
+  assert.deepEqual(r.frames, ["1"]);
+});
+
+test("continuing a loop tolerates punctuation drift in the Longmont transcript", async t => {
+  let resolve;
+  const r = replay(t, { mode: "navigate", objective: goal, decide: () => new Promise(done => { resolve = done; }) });
+  r.hear(first + second.slice(0, 200));
+  r.menu.audio(12000);
+  await r.tick(12001);
+  r.hear(second.slice(200, 220), 12500);
+  resolve(cycle);
+  await r.tick(12501);
+  assert.deepEqual(r.frames, ["1"]);
+});
+
+test("an immediate duplicate cannot authorize a cycle even with a mistaken model label", async t => {
+  const r = replay(t, { mode: "navigate", objective: goal, decide: () => cycle });
+  r.hear(hours + " " + hours);
+  r.menu.audio(12000);
+  await r.tick(12001);
+  assert.equal(r.requests[0].observe, true);
+  assert.deepEqual(r.frames, []);
+});
+
+test("quiet fallback supersedes a pending observation", async t => {
+  let resolve;
+  const r = replay(t, { mode: "navigate", objective: goal, decide: input =>
+    input.observe ? new Promise(done => { resolve = done; }) : { action: "wait" } });
+  r.hear(first + second);
+  r.menu.audio(12000);
+  await r.tick(12001);
+  await r.tick(14000);
+  assert.equal(r.requests[0].signal.aborted, true);
+  resolve(cycle);
+  await r.tick(14500);
+  assert.deepEqual(r.frames, []);
+  assert.equal(r.requests[1].observe, false);
+});
+
+for (const veto of ["conflict", "repeat"]) test("no action on the same transcript after " + veto, async t => {
+  const r = replay(t, { mode: "navigate", objective: goal, decide: input =>
+    input.observe ? { action: veto } : { action: "press", quote: hours, keys: "1" } });
+  r.hear(first);
+  r.menu.audio(12000);
+  await r.tick(12001);
+  await r.tick(14500);
+  assert.deepEqual(r.frames, []);
+  assert.equal(r.requests.length, 1);
+});
+
+for (const same of [true, false]) test("candidate digit change, same destination " + same, async t => {
+  const tentative = "For library hours, press one.";
+  const confirmed = same ? "For library hours, press 3." : "For library hours and location, press 3.";
+  const r = replay(t, { mode: "navigate", objective: goal, decide: ({ transcript }) =>
+    transcript.includes(confirmed) ? { action: "cycle", keys: "3", quote: confirmed, evidence: confirmed }
+      : { action: "candidate", keys: "1", quote: tentative } });
+  r.hear("Welcome to the public library. Thank you for calling our recorded information service. " + tentative);
+  r.menu.audio(12000);
+  await r.tick(12001);
+  assert.equal(r.events.at(-1).reason, "candidate");
+  r.hear(" " + confirmed + " For the computer room, press 4. " + confirmed, 13000);
+  await r.tick(13001);
+  assert.deepEqual(r.frames, same ? [] : ["3"]);
+  assert.equal(r.events.at(-1).reason, same ? "conflict" : "queued");
+});
+
+test("Longmont recognizes a continuous second cycle while more recorded options arrive", async t => {
+  let resolve;
+  const r = replay(t, { mode: "navigate", objective: goal, decide: input => {
+    assert.equal(input.observe, true);
+    return new Promise(done => { resolve = done; });
+  } });
+  r.hear(first.slice(0, 200));
+  r.menu.audio(12000);
+  await r.tick(12001);
+  assert.equal(r.requests.length, 1);
+  r.hear(first.slice(200), 18000);
+  resolve({ action: "candidate", keys: "1", quote: hours });
+  await r.tick(18001);
+  assert.deepEqual(r.frames, []);
+  r.hear(second.slice(0, 100), 35000);
+  await r.tick(35001);
+  assert.equal(r.requests.length, 2);
+  r.hear(second.slice(100, 135), 36000);
+  resolve(cycle);
+  await r.tick(36001);
+  assert.deepEqual(r.frames, ["1"]);
+  assert.equal(r.events.filter(e => e.evt === "phone_menu.decision_result").at(-1).reason, "queued");
+});
+
+test("a paraphrased option repeat is evidence but only a complete cycle authorizes navigation", async t => {
+  const evidence = "Para conocer los horarios y la ubicación, presione 1.";
+  const r = replay(t, { mode: "navigate", objective: goal, decide: ({ transcript }) => ({
+    ...cycle, evidence, action: transcript.includes(second) ? "cycle" : "option_repeat",
+  }) });
+  r.hear(hours + " " + evidence);
+  r.menu.audio(12000);
+  await r.tick(12001);
+  assert.deepEqual(r.frames, []);
+  assert.ok(r.events.some(e => e.action === "option_repeat"));
+  r.hear(second + " " + evidence, 24500);
+  await r.tick(24501);
+  assert.deepEqual(r.frames, ["1"]);
+});
+
+for (const problem of ["single occurrence", "changed key", "new greeting", "correction", "disconnect", "conflict"]) {
+  test("continuous navigation refuses " + problem, async t => {
+    let resolve;
+    const r = replay(t, { mode: "navigate", objective: goal, decide: () => new Promise(done => { resolve = done; }) });
+    const evidence = problem === "changed key" ? hours.replace("1", "2") : hours;
+    r.hear(first + (problem === "single occurrence" ? "" : " " + evidence));
+    r.menu.audio(12000);
+    await r.tick(12001);
+    assert.equal(r.requests[0].observe, true);
+    if (problem === "new greeting") r.hear(" Hola, ¿en qué puedo ayudarle?", 13000);
+    if (problem === "correction") r.hear(" Corrección, presione 3.", 13000);
+    if (problem === "disconnect") r.deactivate();
+    resolve({ ...cycle, evidence, action: problem === "conflict" ? "conflict" : "cycle" });
+    await r.tick(13001);
+    assert.deepEqual(r.frames, []);
+  });
+}
+
+test("a paraphrased replay detected early cannot be retried at quiet", async t => {
+  const changed = "Para conocer los horarios y la ubicación, presione 1.";
+  const r = replay(t, { mode: "navigate", objective: goal, decide: input => {
+    if (input.early) return { action: "repeat" };
+    return { action: "press", keys: "1", quote: input.afterKeypress ? changed : hours };
+  } });
+  r.hear(first);
+  await r.tick(2000);
+  r.hear(changed, 2500);
+  await r.tick(3400);
+  await r.tick(5000);
+  assert.equal(r.requests[1].early, true);
+  assert.deepEqual(r.frames, ["1"]);
+});
+
+test("post-key replay is suppressed and a different submenu may reuse its digit", async t => {
+  const next = "Para el horario de hoy, presione 1.";
+  const r = replay(t, { mode: "navigate", objective: goal, decide: ({ previousMenu, transcript }) => {
+    if (!previousMenu) return { action: "press", keys: "1", quote: hours };
+    return transcript.includes(next) ? { action: "press", keys: "1", quote: next } : { action: "repeat" };
+  } });
+  r.hear(first);
+  await r.tick(2000);
+  r.hear(second, 2500);
+  await r.tick(4500);
+  assert.equal(r.requests[1].previousMenu, first);
+  assert.ok(r.events.some(e => e.reason === "repeat"));
+  assert.deepEqual(r.frames, ["1"]);
+  r.hear(next, 4700);
+  await r.tick(6700);
+  assert.deepEqual(r.frames, ["1", "1"]);
 });
 
 const desert = { action: "press", keys: "2", quote: "For lower elevation and desert forecasts, press two." };
