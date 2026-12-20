@@ -690,6 +690,8 @@ async function selectAnswer(result, transcript = capturedRecording) {
     model: "test", fetchImpl: async (_, opts) => {
       const body = JSON.parse(opts.body);
       const parts = JSON.parse(body.input[1].content).current_incoming_transcript;
+      assert.match(body.input[0].content, /480/);
+      assert.ok(parts.every(p => p.length === p.text.length && p.length <= 240));
       assert.equal(parts.map(p => p.text).join(""), transcript);
       assert.deepEqual(body.text.format.schema.required, ["action", "first", "last"]);
       return { ok: true, json: async () => ({ output_text: JSON.stringify(result) }) };
@@ -719,6 +721,24 @@ test("invalid answer references and keypad responses cannot supply evidence", as
     const result = await selectAnswer({ action, first, last });
     assert.deepEqual(result, { action: "wait", keys: "", quote: "" });
   }
+});
+
+test("a grounded answer can exceed the model target without clipping", async () => {
+  const transcript = "a".repeat(720);
+  assert.equal((await selectAnswer({ action: "found", first: 1, last: 3 }, transcript)).quote, transcript);
+  assert.equal((await selectAnswer({ action: "found", first: 1, last: 4 }, transcript + "b")).action, "wait");
+});
+
+test("a short schedule can span more than three sentences", async () => {
+  const transcript = "We open at nine. We close at five. We open at ten on Saturday. We are closed on Sunday.";
+  assert.equal((await selectAnswer({ action: "found", first: 1, last: 4 }, transcript)).quote, transcript);
+});
+
+test("a passage boundary preserves a combining accent", async () => {
+  const prefix = "a".repeat(239);
+  const transcript = prefix + "e\u0301" + "b".repeat(40);
+  assert.equal((await selectAnswer({ action: "found", first: 1, last: 1 }, transcript)).quote, prefix);
+  assert.equal((await selectAnswer({ action: "found", first: 2, last: 2 }, transcript)).quote, transcript.slice(239));
 });
 
 test("a long unpunctuated answer has bounded Unicode-safe passages", async () => {

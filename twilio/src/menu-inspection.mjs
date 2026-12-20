@@ -319,7 +319,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           }
           if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat", "candidate", "option_repeat", "conflict", "cycle"].includes(result?.action)) action = result.action;
           const candidate = typeof result?.quote === "string" ? result.quote.trim() : "";
-          // Only read-only answers may combine three 240-character passages.
+          // Only read-only answers have headroom beyond the 480-character prompt target.
           const limit = answerOnly && action === "found" ? 720 : 240;
           const quote = candidate && candidate.length <= limit && (source === "exact" || inputText.includes(candidate)) ? candidate : "";
           // Later audio cannot erase an answer already in the request snapshot.
