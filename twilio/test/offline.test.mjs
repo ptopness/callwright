@@ -431,3 +431,16 @@ test("speakReminder: German calls translate mid-call instructions", async () => 
   assert.match(speakReminder("de"), /in German/);
   assert.equal(speakReminder(null), "");
 });
+
+test("automatic factual inquiries keep explicit requirements and exclude scheduling defaults", () => {
+  const brief = buildBrief(job);
+  assert.equal(brief.vars.must_confirm, job.request.summary);
+  assert.match(brief.instructions, /inquiry_transfer/);
+  for (const other of [
+    { ...job, scenario_details: { phone_menu_mode: "off" } },
+    { ...job, request: { ...job.request, goal_type: "booking" } },
+    { ...job, call_type: "appointment_confirmation" },
+  ]) {
+    assert.doesNotMatch(buildBrief(other).instructions, /inquiry_transfer/);
+  }
+});

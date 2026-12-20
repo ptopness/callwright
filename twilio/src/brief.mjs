@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeGoal, parseGoalRequest, planCallGoals, validateGoalPlan } from "./goals.mjs";
 import { voicemailInstruction } from "./amd.mjs";
-import { KEYPAD_TEST_NUMBER, validInspectionRoute, inspectionPin, phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
+import { outboundMenuMode, KEYPAD_TEST_NUMBER, validInspectionRoute, inspectionPin, phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
 
 const require = createRequire(import.meta.url);
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -119,7 +119,7 @@ export function applyDisclosure(text, mode = process.env.CALLWRIGHT_DISCLOSURE |
 // Tool-name adaptation: the prompt says "end-call function" in places; GPT-Live
 // sees our tool as end_call. Add a short platform note rather than editing the
 // shared prompt.
-const PLATFORM_NOTE = `
+const platformNote = (information) => `
 ## One request per turn
 Ask one question or make one request, then stop. Wait for their answer before making another request.
 If they interrupt, listen and use their answer. Ask only for what is still missing.
@@ -128,8 +128,7 @@ If they interrupt, listen and use their answer. Ask only for what is still missi
 Your objective is: {{objective}}{{must_confirm_line}}
 Before wrapping up, check that EVERY applicable part of it{{must_confirm_also}} is answered. A partial answer is not done: for
 example, if you need their hours and they only said when they close, ask "And what time do you
-open?" Ask at most one short follow-up per missing part, then wrap up. If they can't or won't
-answer, accept that politely and end the call.
+open?" Ask at most one short follow-up per missing part${information ? ". If still unanswered, follow the information inquiry rules below." : ", then wrap up. If they can't or won't answer, accept that politely and end the call."}
 
 ## Let them finish before you reply
 Before you reply, make sure they've finished. If what they said sounds unfinished (a greeting cut
@@ -427,6 +426,10 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
     }
     const plan = callGoalPlan(job, lang);
     const composed = core.composeCall(job, { lang, scheduling: plan.scheduling });
+    const information = outboundMenuMode(job) === "auto" &&
+      (plan.type === "information" || (plan.legacy && job.call_type === "general_inquiry"));
+    // Legacy connectors require a preferred time even for a factual inquiry.
+    if (information && plan.legacy && !job.must_confirm?.length) composed.vars.must_confirm = job.request.summary;
     if (plan.type === "booking") composed.vars.must_confirm = plan.confirmations.join(", ");
     composed.vars.principal_first_name = principalFirstName(job.principal);
     composed.vars.voicemail_message = plan.type === "message" ? composed.vars.objective : composed.vars.opening_ask;
@@ -448,10 +451,11 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
         plan.goals.map((goal) => `- ${describeGoal(goal)}`).join("\n")
       : "";
     const disclosureMode = outboundDisclosureMode(job, { lang, speak });
-    const instructions = applyDisclosure(fillTemplate(callTemplate(lang, plan, disclosureMode, composed.vars), composed.vars), disclosureMode) + goals + partyInstruction + "\n" + fillTemplate(PLATFORM_NOTE, platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
+    const instructions = applyDisclosure(fillTemplate(callTemplate(lang, plan, disclosureMode, composed.vars), composed.vars), disclosureMode) + goals + partyInstruction + "\n" + fillTemplate(platformNote(information), platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
     const unfilled = instructions.match(/\{\{\s*\w+\s*\}\}/g) || [];
     return {
-      instructions,
+      instructions: information ? instructions + INQUIRY_FALLBACK : instructions,
+      information,
       disclosureMode,
       vars: composed.vars,
       plan,
@@ -469,3 +473,12 @@ export function speakReminder(speak) {
   const L = CALL_LANGUAGES[speak];
   return L ? ` Say it in ${L.name} (translate it; this call is in ${L.name}).` : "";
 }
+
+const INQUIRY_FALLBACK = `
+
+## Completing an information inquiry
+For factual questions, ignore scheduling placeholders. Follow the original authorization and disclosure rules in any language.
+A specific answer (including no) resolves that part. Only once every applicable question is answered, thank them and end_call with outcome resolved. General facts, uncertainty and referrals leave it unanswered. Never claim a referral answered it.
+If they don't know, ask once who can help unless they already suggested someone. Before asking for or accepting a same-call transfer use inquiry_transfer request. On ask, politely request the suggested desk or accept their offer aloud. With a virtual receptionist make only the routing request. Never arrange a callback or dial another number.
+Only when they actually announce they are transferring you, use inquiry_transfer confirmed. Stay silent during ringing, hold and menus. When a new person answers follow the transfer disclosure rule and ask the original unresolved question. A transfer alone is not success.
+One fallback total, shared with automatic alternate routing. On exhausted or unavailable do not ask again. Respect any refusal, closure or prohibition immediately. End politely with outcome refused or unavailable if unresolved and no authorized help remains.`;

@@ -20,7 +20,7 @@ const MAX_NAVIGATION_ACTIONS = 8;
 export const MENU_REQUEST_LIMIT = 120;
 const AUTO_INTERVAL_MS = 5000;
 
-export function createMenuInspection({ call, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail }) {
+export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
   const navigate = mode === "navigate";
@@ -43,6 +43,9 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
   let toneQueued = false;
   let checkedAnswer = false;
   let provisional;
+  let fallback;
+  let transferPending = false;
+  let generation = 0;
   let attempts = 0;
   let enteredSequence = false;
   let ended;
@@ -109,6 +112,10 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
     if (auto) {
       if (result?.action === "human" && quote) {
         humanAt = Date.now();
+        if (transferPending) {
+          transferPending = false;
+          onDecision("inquiry.transfer_completed");
+        }
         if (!replyDelivered && (replySuppressed || quietUntil > humanAt)) {
           onDecision("phone_menu.speech_resumed");
           transport.provider.modelSend(call.callSid, {
@@ -145,6 +152,11 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         const socket = provider.getWebSocket(call.callSid);
         if (!streamSid || !socket || socket.readyState !== socket.OPEN) return "socket_unavailable";
         if (auto) {
+          if (result.route === "fallback") {
+            if (!information || fallback || !attempts) return "route_rejected";
+            fallback = "alternate";
+            onDecision("inquiry.alternate_selected", { reason: "unanswered_return" });
+          }
           previousMenu = transcript;
           attemptedOptions.push(quote);
           resetMenu();
@@ -210,6 +222,29 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
 
   return {
     inquiry,
+    transfer(step) {
+      if (!information || !auto || !isActive() || ended || voicemail || menuActive && !humanAt) return "unavailable";
+      if (step === "request" && !fallback) {
+        fallback = "requested";
+        onDecision("inquiry.transfer_requested", { reason: "unanswered" });
+        return "ask";
+      }
+      if (step !== "confirmed" || (fallback && fallback !== "requested")) {
+        onDecision("inquiry.fallback_exhausted");
+        return "exhausted";
+      }
+      fallback = "transferring";
+      transferPending = true;
+      generation++;
+      revision++;
+      humanAt = latestAudio = latestText = 0;
+      spoken = "";
+      previousMenu = undefined;
+      resetMenu();
+      pauseSpeech();
+      onDecision("inquiry.transfer_confirmed");
+      return "listen";
+    },
     get continueConversation() { return voicemail || (inquiry && !wrongNumber && humanAt !== 0); },
     get speechAllowed() {
       const exhausted = used >= MENU_REQUEST_LIMIT && !pending && !pendingLoop;
@@ -350,6 +385,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
         }
       }
       if (!listening) considered = transcriptVersion;
+      const epoch = generation;
       const requestedRevision = revision;
       const requestedVersion = transcriptVersion;
       const requestedTextAt = latestText;
@@ -357,6 +393,10 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
       const tried = auto && attemptedOptions.length ? [...attemptedOptions] : undefined;
       const audioAtRequest = latestAudio;
       const transcript = autoListen || replay ? history : spoken;
+      // Earlier turns explain the failed route but cannot ground a new action.
+      const routeContext = auto && information && tried && !preview
+        ? { fallbackAvailable: !fallback, priorContext: history.endsWith(transcript) ? history.slice(0, -transcript.length) : "" }
+        : undefined;
       const pass = observe && !previousMenu && repeatedPass(transcript);
       const inputText = pass ? pass.trim() : transcript;
       if (auto) {
@@ -390,8 +430,9 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           } else {
             result = await ask({ objective, mode, option, sequence, phoneNumber, afterKeypress: attempts > 0,
               allowVoicemail: Boolean(onVoicemail), transcript: inputText, destinationOnly, preview, early, observe, answerOnly, readOnly, continuous: autoListen, signal: (observationController ?? earlyController)?.signal,
-              attemptedOptions: tried, previousMenu: previousMenu ?? (firstMenu || undefined) });
+              ...routeContext, attemptedOptions: tried, previousMenu: previousMenu ?? (firstMenu || undefined) });
           }
+          if (generation !== epoch) { reason = "stale"; return; }
           if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat", "candidate", "option_repeat", "conflict", "cycle"].includes(result?.action)) action = result.action;
           if (readOnly && action === "press") {
             reason = "limit";
@@ -427,8 +468,11 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
             if (auto) confirmMenu(requestedVersion);
             if (used >= MENU_REQUEST_LIMIT) return "limit";
             const check = await ask({ objective, mode, transcript: evidence, verifyRoute: true,
-              previousMenu, attemptedOptions: tried, verifyCycle: cycle, previousCandidate: provisional?.quote,
+              ...routeContext, previousMenu, attemptedOptions: tried, verifyCycle: cycle, previousCandidate: provisional?.quote,
               afterKeypress: attempts > 0, signal: (observationController ?? earlyController)?.signal });
+            if (epoch !== generation) return "stale";
+            if (routeContext && (!["direct", "fallback"].includes(result.route) || check.route !== result.route ||
+                (result.route === "fallback" && !routeContext.fallbackAvailable))) return "route_rejected";
             if (check?.action === "conflict") return "conflict";
             if (!["public_information", "department"].includes(check?.action) ||
                 check.keys !== result.keys || check.quote !== quote) return "route_rejected";
@@ -589,7 +633,7 @@ export function createMenuInspection({ call, isActive, onTone, onDecision, decid
           if (earlyController?.signal.aborted || observationController?.signal.aborted) reason = "stale";
           else if (isActive()) onDecision("phone_menu.decision_failed");
         } finally {
-          if (auto && menuActive && isActive() && !humanAt && !voicemail && replay?.complete &&
+          if (epoch === generation && auto && menuActive && isActive() && !humanAt && !voicemail && replay?.complete &&
               (history === autoHistory || sameMenuReplay(history, autoHistory)) &&
               ["menu", "wait", "route_rejected", "duplicate", "conflict"].includes(reason)) {
             pendingLoop = { text: history, audio: audioAtRequest };

@@ -119,14 +119,14 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     hangup = createHangupWatcher({ silenceMs: HANGUP_SILENCE_MS });
   }
 
-  const screeningContext = new AsyncLocalStorage();
+  const toolContext = new AsyncLocalStorage();
   const handoffOn = Boolean(isCanonicalE164(config.handoffTarget) &&
     !config.twilio.callerIdOptions.includes(config.handoffTarget));
   const screenFirst = Boolean(config.handoffScreenFirst && handoffOn);
   const originalFunctionCall = GPTLiveProvider.prototype.handleFunctionCall;
   GPTLiveProvider.prototype.handleFunctionCall = function (conversationId, item) {
-    if (item.name === "request_screened_handoff") {
-      return screeningContext.run(conversationId, () => originalFunctionCall.call(this, conversationId, item));
+    if (["request_screened_handoff", "inquiry_transfer", "end_call"].includes(item.name)) {
+      return toolContext.run(conversationId, () => originalFunctionCall.call(this, conversationId, item));
     }
     return originalFunctionCall.call(this, conversationId, item);
   };
@@ -365,10 +365,16 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     "end_call",
     "Hang up the phone call. Use after the closing pleasantry, after leaving a voicemail, or when told to call back.",
     { type: "object", properties: { reason: { type: "string", description: "Why the call is ending." } }, required: [] },
-    async ({ reason } = {}) => {
+    async ({ reason, outcome } = {}) => {
       const sid = active?.callSid;
       if ((active?.menuObserver ?? active?.menuInspection)?.speechAllowed === false) return { ok: false, error: "Menu decision in progress." };
       if (active?.liveRoom?.ownerJoinedAt) return { ok: false, error: "The human participants are connected." };
+      if (active?.information) {
+        if (toolContext.getStore() !== sid) return { ok: false, error: "Inactive inquiry." };
+        if (outcome === "referred") return { ok: false, error: "Ask for the suggested transfer using inquiry_transfer unless exhausted or prohibited." };
+        const status = ["resolved", "refused", "unavailable"].includes(outcome) ? outcome : "unknown";
+        note("inquiry.outcome", { status });
+      }
       note("tool.end_call", { reason: reason || "", callSid: sid || null });
       if (!sid) return { ok: false, error: "No active call." };
       setTimeout(() => {
@@ -379,6 +385,21 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     },
   );
   const TOOLS = [endCall];
+  const transfer = defineTool(
+    "inquiry_transfer",
+    "Track a same-call fallback. request before asking or accepting a transfer. confirmed only once the other party says the transfer is underway. This tool never dials or speaks.",
+    { type: "object", properties: { step: { type: "string", enum: ["request", "confirmed"] } }, required: ["step"], additionalProperties: false },
+    async ({ step } = {}) => {
+      if (!active?.information || active.callSid !== toolContext.getStore() || !["request", "confirmed"].includes(step)) return { status: "unavailable" };
+      return { status: active.menuObserver.transfer(step) };
+    },
+  );
+  const inquiryEnd = defineTool("end_call", "End after an answer or when no further authorized help is available. A referral is unresolved.",
+    { type: "object", properties: {
+      reason: endCall.parameters.properties.reason,
+      outcome: { type: "string", enum: ["resolved", "referred", "refused", "unavailable"] },
+    }, required: ["outcome"] }, endCall.implementation);
+
   const requestScreenedHandoff = defineTool(
     "request_screened_handoff",
     "Ring the configured owner only after the caller explicitly requests to speak and gives their name and brief reason. Never use for an ordinary message.",
@@ -393,7 +414,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       additionalProperties: false,
     },
     async (args) => {
-      const callId = screeningContext.getStore();
+      const callId = toolContext.getStore();
       if (!screenFirst || !callId || active?.callSid !== callId || active.direction !== "inbound" ||
           !active.connectedAt || active.ended || active.finished || active.ending) return { status: "call_not_ready" };
       const transcript = voiceChannel.getConversationSession(callId)?.metadata?.transcript || [];
@@ -468,7 +489,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   const inboundSession = liveSessionConfig(config.models, [screenPrompt, inboundPrompt].filter(Boolean).join("\n\n"), inboundTools);
   if (screenFirst) inboundSession.delegation.responses.instructions = screenPrompt;
   voiceChannel = new VoiceChannel(tac, new GPTLiveProviderConfig({
-    tools: inboundTools,
+    tools: [...inboundTools, transfer],
     // Inbound default; outbound calls override per call with the composed brief.
     // No welcomeInstruction: it is channel-wide and outbound must wait for "hello".
     defaultSessionConfig: inboundSession,
@@ -1252,7 +1273,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const sequence = navigate ? job.scenario_details.phone_menu_sequence : undefined;
       const phoneNumber = navigate && job.scenario_details.phone_menu_sequence_type === "phone_number";
       const wrongNumber = job.scenario_details?.phone_menu_exit === "wrong_number";
-      const voiceConfig = navigate || pin ? liveSessionConfig(config.models, MENU_NAVIGATE_INSTRUCTIONS, [])
+      const { information } = brief;
+      const voiceConfig = information ? liveSessionConfig(config.models, brief.instructions, [inquiryEnd, transfer])
+        : navigate || pin ? liveSessionConfig(config.models, MENU_NAVIGATE_INSTRUCTIONS, [])
         : wrongNumber ? sessionConfig(MENU_WRONG_NUMBER_INSTRUCTIONS)
           : inspect ? sessionConfig(MENU_INSPECT_INSTRUCTIONS)
             : sessionConfig(mode === "inquiry" ? `${MENU_INQUIRY_INSTRUCTIONS}\n\n${brief.instructions}` : brief.instructions, { listenOnly });
@@ -1275,7 +1298,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           if_they_call_back: ifTheyCallBack,
           ...(brief.disclosureMode === "on_request" && { opening_disclosure: brief.disclosureMode }),
         },
-        dialTo, from, brief, placedBy, speak, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
+        dialTo, from, brief, information, placedBy, speak, startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: false,
         phoneKeypadRoute: keypadRoute?.prompt ? keypadRoute : null, listenOnly,
         notify: notifyIntentFromJob(job),
         // Dialed somewhere other than the business (test_to / --to): never a callback source.
@@ -1285,7 +1308,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         const call = active;
         const menu = createMenuInspection({
           call,
-          mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
+          information, mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
           objective: [job.request.summary, job.request.opening_ask, ...(job.constraints ?? [])].filter(Boolean).join("\n"),
           onVoicemail: (mode === "inquiry" || mode === "auto") && !wrongNumber ? (provider) => leaveOutboundVoicemail(call, provider) : undefined,
           decide: (input) => decideMenu(input, { apiKey: config.openaiKey, model: config.models.delegate }),
