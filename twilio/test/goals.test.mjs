@@ -377,3 +377,25 @@ test("legacy bookings keep the existing analysis contract", async () => {
   assert.equal(result.goals, undefined);
   assert.match(request.input[1].content, /Must confirm:/);
 });
+
+test("Seattle handoff can be captured without a second live tool signal", async () => {
+  for (const job of [legacyJob, inquiry]) {
+    const { request, result } = await assess(job, [
+      turn("Please allow me to connect you with a member of our Royal Service team."),
+      turn("We are presently assisting other guests."),
+      turn("Good evening, thank you for calling Fairmont Olympic. How may I assist you?"),
+      { role: "assistant", text: "I'm an AI assistant. Does your gym have a Peloton?" },
+      turn("Yes ma'am, we do."),
+    ], [], { transfer_completed: true });
+    assert.ok(request.text.format.schema.required.includes("transfer_completed"));
+    assert.equal(result.custom_analysis_data.transfer_completed, true);
+  }
+});
+
+test("hold alone does not establish transfer completion or change non-inquiry analysis", async () => {
+  const hold = [turn("Please remain on the line.")];
+  const { result } = await assess(inquiry, hold, [], { transfer_completed: false });
+  assert.equal(result.custom_analysis_data.transfer_completed, false);
+  const other = await assess({ ...legacyJob, call_type: "appointment_confirmation" }, hold, []);
+  assert.ok(!other.request.text.format.schema.required.includes("transfer_completed"));
+});

@@ -236,7 +236,7 @@ function scoredCall(plan, parsed, transport) {
 }
 
 export async function analyzeCall({
-  transcript, vars, plan, booking, finalStatus, voicemail = false, keypadTones,
+  transcript, vars, plan, information = false, booking, finalStatus, voicemail = false, keypadTones,
   apiKey = process.env.OPENAI_API_KEY, model, fetchImpl = fetch,
 }) {
   const analysisModel = model || process.env.CALLWRIGHT_ANALYSIS_MODEL || "gpt-5.6-terra";
@@ -275,6 +275,15 @@ export async function analyzeCall({
       (booking?.name ? `Expected booking name: ${JSON.stringify(booking.name)}\n` : "") +
       (voicemail ? "The provider detected that a voicemail recording began.\n" : "")
     : `Must confirm: ${vars.must_confirm}\n`;
+  const base = scored ? GOAL_ANALYSIS_SCHEMA : ANALYSIS_SCHEMA;
+  // Transcript evidence is retrospective only. It must never authorize a live action.
+  const schema = information ? {
+    ...base, required: [...base.required, "transfer_completed"],
+    properties: { ...base.properties, transfer_completed: {
+      type: ["boolean", "null"],
+      description: "True only if a new respondent actually answers after a transfer. A referral, request, routing announcement, hold or direct answer without a transfer is insufficient. False if no completed transfer, null if unclear. Independent of whether the question was answered.",
+    } },
+  } : base;
   const res = await fetchImpl("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
@@ -293,7 +302,7 @@ export async function analyzeCall({
             `Transcript:\n${text}`,
         },
       ],
-      text: { format: { type: "json_schema", name: "call_analysis", strict: true, schema: scored ? GOAL_ANALYSIS_SCHEMA : ANALYSIS_SCHEMA } },
+      text: { format: { type: "json_schema", name: "call_analysis", strict: true, schema } },
     }),
   });
   if (!res.ok) throw new Error(`analysis failed: HTTP ${res.status}`);
@@ -301,7 +310,13 @@ export async function analyzeCall({
   const raw = body.output_text
     ?? (body.output || []).flatMap((o) => o.content || []).find((c) => c.type === "output_text")?.text;
   const parsed = JSON.parse(raw);
-  if (scored) return { ...scoredCall(plan, parsed, transport), model: analysisModel, usage: body.usage };
+  const transfer = typeof parsed.transfer_completed === "boolean" ? parsed.transfer_completed : null;
+  if (scored) {
+    const score = scoredCall(plan, parsed, transport);
+    if (information) score.custom_analysis_data.transfer_completed = transfer;
+    return { ...score, model: analysisModel, usage: body.usage };
+  }
+  if (information) parsed.transfer_completed = transfer;
   const { call_successful, ...custom } = parsed;
   const outcome = resolveOutcome({ call_analysis: { custom_analysis_data: custom, call_successful } });
   return { custom_analysis_data: custom, call_successful, outcome, model: analysisModel, usage: body.usage };

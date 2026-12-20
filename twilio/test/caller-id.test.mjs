@@ -129,6 +129,49 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
   }
 
+  await t.test("SF end_call suppresses a new spoken summary while the closing audio drains", async st => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
+      const voice = channel.provider;
+      const send = st.mock.method(voice, "twilioSend", () => {});
+      const model = st.mock.method(voice, "modelSend", () => {});
+      const session = { metadata: { streamSid: "MZclose" } };
+      const emit = (type, delta) => voice.dispatchModelEvent(call_id, session, { type, delta });
+      const close = outcome => voice.handleFunctionCall(call_id, {
+        name: "end_call", call_id: outcome, arguments: JSON.stringify({ outcome }),
+      });
+      await emit("session.started");
+      await close("referred");
+      await emit("session.output_transcript.delta", "Bye.");
+      await emit("session.output_audio.delta", "AAAAAA==");
+      assert.equal(send.mock.callCount(), 1);
+      const timer = st.mock.method(globalThis, "setTimeout", () => {});
+      await close("unavailable");
+      await close("unavailable");
+      assert.equal(timer.mock.callCount(), 1);
+      const disconnect = timer.mock.calls[0].arguments[0];
+      timer.mock.restore();
+      assert.equal(JSON.parse(model.mock.calls.at(-2).arguments[1].item.output).ok, true);
+      await emit("session.input_transcript.delta", "Bye-bye.");
+      await emit("session.output_transcript.delta", "Okay, hang on just a second. They couldn't confirm whether");
+      await emit("session.output_audio.delta", "AAAAAA==");
+      assert.equal(send.mock.callCount(), 1);
+      assert.deepEqual(session.metadata.transcript.map(x => x.text), ["Bye.", "Bye-bye."]);
+      endCall.mock.mockImplementationOnce(async () => false);
+      await disconnect();
+      assert.deepEqual(endCall.mock.calls.at(-1).arguments, [call_id]);
+      const retry = st.mock.method(globalThis, "setTimeout", () => {});
+      await close("unavailable");
+      retry.mock.restore();
+      assert.equal(retry.mock.callCount(), 1);
+      await retry.mock.calls[0].arguments[0]();
+      assert.equal(endCall.mock.callCount(), 2);
+      endCall.mock.resetCalls();
+      await finishCall({ callSid: call_id });
+    } finally { await provider.fastify.close(); }
+  });
+
   await t.test("Fireline auto suppresses IVR chatter and resumes on a live greeting", async (st) => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
