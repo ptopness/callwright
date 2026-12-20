@@ -1,3 +1,5 @@
+import { ON_REQUEST_IDENTITY } from "./disclosure.mjs";
+
 // Inbound callback agent (issue #2 §3.6): a call TO the number reaches an agent
 // that takes a message. Generic: who it works for comes from config
 // (CALLWRIGHT_PRINCIPAL_NAME or config.json principal.name), never hardcoded.
@@ -8,14 +10,17 @@ export function principalLabel(name) {
   return n ? { name: n, possessive: `${n}'s`, them: n } : { name: "", possessive: "the", them: "the person you're calling for" };
 }
 
+function inboundGreeting(name) {
+  const first = principalLabel(name).name.split(/\s+/)[0];
+  return first ? `Hi, this is ${first}'s assistant. How can I help?` : "Hi, how can I help?";
+}
+
 // Sent as session.commentary.append on session.started, inbound calls only.
 // Agent Connect's welcomeInstruction is channel-wide, and outbound calls must
 // wait for the callee, so the spike sends this itself. Worded as an
 // instruction, per Agent Connect's docs (a bare greeting won't make it speak).
 export function inboundGreetingInstruction(name) {
-  const p = principalLabel(name);
-  const who = p.name ? `${p.possessive} AI assistant` : "an AI assistant";
-  return `Greet the caller right now, before they speak: say you're ${who} taking messages, and ask how you can help.`;
+  return `Greet the caller right now, before they speak. Say exactly "${inboundGreeting(name)}"`;
 }
 
 // Per-call context appended on session.started (inbound): the caller ID from
@@ -61,9 +66,10 @@ export function inboundInstructions(name, { goals = DEFAULT_INBOUND_GOALS, hando
 You are an AI assistant answering the phone ${forWhom}. They may have called this number earlier
 through an AI assistant, so the caller may be a business calling back.
 
-- Greet the caller briefly, say you are an AI assistant taking messages ${forWhom}, and ask how you can help.
+- You are taking messages ${forWhom}. Greet the caller with "${inboundGreeting(name)}"
+- ${ON_REQUEST_IDENTITY} Answer identity questions even when otherwise limited to taking messages.
 - If the caller says "hello?" (or similar) right after your greeting, they probably didn't hear it.
-  Reply briefly: "Hi, this is ${p.possessive} AI assistant — how can I help?" Don't repeat the full greeting.
+  Repeat the short greeting once: "${inboundGreeting(name)}"
 - ${task} (a joke, a recipe,
   general questions, help with a task, or information about ${them}), politely decline in one short
   sentence ("I'm just here to take messages ${forWhom}.") and offer to take a message. Do this even

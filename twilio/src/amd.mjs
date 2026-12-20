@@ -32,8 +32,8 @@ const NO_SOUND_LABELS = "Speak only words: never say sound labels such as \"[bee
 const ADDRESS_RECIPIENT = "Speak directly to the recipient. Use \"you\" and \"your\" for the recipient or their business. " +
   "Rephrase any third-person references to the recipient. Keep references to other people as written.";
 
-function leaveMessage(message, { deliver = false, callerName, callbackNumber } = {}) {
-  const intro = callerName
+function leaveMessage(message, { deliver = false, greeting, callerName, callbackNumber } = {}) {
+  const intro = greeting ? `Start with "${greeting}" and go directly to the message.` : callerName
     ? `Briefly disclose that you're an AI assistant calling for ${callerName}. Use that first name only.`
     : "Briefly disclose that you're an AI assistant.";
   const callback = callbackNumber
@@ -46,7 +46,8 @@ function leaveMessage(message, { deliver = false, callerName, callbackNumber } =
 }
 
 export function voicemailScript(message, options) {
-  return `Your first sentence must identify you as an AI assistant, even when live calls disclose only on request. ${leaveMessage(message, options)} ${NO_SOUND_LABELS}`;
+  const disclosure = options?.greeting ? "" : "Your first sentence must identify you as an AI assistant. ";
+  return `${disclosure}${leaveMessage(message, options)} ${NO_SOUND_LABELS}`;
 }
 
 export function voicemailInstruction(message, options) {

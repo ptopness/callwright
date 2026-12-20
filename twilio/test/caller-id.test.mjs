@@ -175,7 +175,9 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   await t.test("Kia: the post-menu pause cannot expire into a partial voicemail", async st => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
-      const { call_id } = await provider.placeCall({ job: inquiry, dialTo: job.target.phone_number });
+      const named = { ...inquiry, principal: { ...inquiry.principal, name: "Alex Example" },
+        scenario_details: { ...inquiry.scenario_details, opening_disclosure: "on_request" } };
+      const { call_id } = await provider.placeCall({ job: named, dialTo: job.target.phone_number });
       const voice = channel.provider;
       const send = st.mock.method(voice, "twilioSend", () => {});
       const instructions = st.mock.method(voice, "modelSend", () => {});
@@ -222,8 +224,9 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       await advance(1500);
       const messages = instructions.mock.calls.map(c => c.arguments[1].content).filter(s => s.includes("recording now"));
       assert.equal(messages.length, 1);
-      assert.match(messages[0], /first sentence.*AI assistant/i);
-      await emit("session.output_transcript.delta", "Hi, I'm an AI assistant.");
+      assert.match(messages[0], /Start from the beginning.*Hi, I'm calling on behalf of Alex Example/);
+      assert.doesNotMatch(messages[0], /AI assistant/);
+      await emit("session.output_transcript.delta", "Hi, I'm calling on behalf of Alex Example.");
       await emit("session.output_audio.delta", "AAAAAA==");
       assert.equal(send.mock.callCount(), 1);
       await finishCall({ callSid: call_id });
