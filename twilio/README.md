@@ -37,6 +37,12 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   Callwright requires one verbatim option and one digit for the stated goal.
   The selector supplies the destination and digit. Callwright checks the current
   quote, digit mapping, duplicate routes and fallback allowance before sending.
+  If GPT-Live has already spoken, a key requires a keypad-only classification
+  from the same selector. A spoken option offered earlier in that menu still
+  counts across pauses. Muted drafts do not count as speech. A new keypad
+  route or confirmed transfer clears this state. The proposal reports
+  `inputMode` and, when applicable, `afterSpeech`. A blocked second selection
+  has reason `speech_conflict`.
   Auto mode checks printed numbers across the whole option, including the
   destination. Multiple printed numbers or one that conflicts with the key block dispatch.
   New text during selection invalidates the choice unless it continues a known replay.

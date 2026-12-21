@@ -134,6 +134,26 @@ test("an exact silent inspection previews and validates the only allowed route",
   }
 });
 
+test("only auto invites spoken routing without overriding hold or voicemail", () => {
+  for (const details of [{}, { phone_menu_mode: "auto" }]) {
+    const input = { ...job, scenario_details: details };
+    const { instructions } = buildBrief(input);
+    assert.match(instructions, /Respond to an automated system only if it invites spoken input/);
+    assert.match(instructions, /brief relevant request for a free-form invitation/);
+    assert.match(instructions, /say just the requested word or number/);
+    assert.match(instructions, /If both speech and keypad are offered use speech/);
+    assert.match(instructions, /Wait silently through keypad-only menus, holds, announcements and voicemail/);
+    assert.match(instructions, /Callwright explicitly confirms voicemail is recording/);
+    assert.doesNotMatch(instructions, /Recordings cannot hear you|Never say a digit|Remain silent during recorded menus|Stay silent through keypad menus|ringing, hold and menus|press_digit/);
+    assert.match(readback(input).join("\n"), /speech when invited/);
+  }
+  for (const mode of ["off", "inquiry", "inspect", "navigate"]) {
+    const { instructions } = buildBrief({ ...job, scenario_details: { phone_menu_mode: mode } });
+    assert.doesNotMatch(instructions, /say just the requested word or number/);
+    assert.match(instructions, /Never say a digit aloud/);
+  }
+});
+
 test("automatic routing is previewed by default and respects explicit overrides", () => {
   for (const input of [job, { ...job, scenario_details: { phone_menu_mode: "auto" } }]) {
     assert.equal(outboundMenuMode(input), "auto");

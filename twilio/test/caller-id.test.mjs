@@ -471,7 +471,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
         }
         await new Promise(resolve => { resolveDecision = resolve; });
         const keys = prompt === quote ? "2" : "1";
-        return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "press", keys, quote: prompt, destination: prompt === quote ? "office hours" : "weekend hours" }) }) };
+        return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "press", keys, inputMode: "keypad", quote: prompt, destination: prompt === quote ? "office hours" : "weekend hours" }) }) };
       });
       await emit("session.started");
       await hear("Thank you for calling Example Services. How can I help you today?");
@@ -508,6 +508,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const events = provider.getOutcome(call_id).record.events;
       assert.ok(!events.some(e => e.evt === "phone_menu.monitor_result"));
       assert.equal(events.find(e => e.reason === "queued").proposal.digit, "2");
+      assert.equal(events.find(e => e.reason === "queued").proposal.afterSpeech, true);
+      assert.equal(events.find(e => e.reason === "queued").proposal.inputMode, "keypad");
       const before = fetch.mock.callCount();
       const off = { ...job, scenario_details: { phone_menu_mode: "off" } };
       const { call_id: offId } = await provider.placeCall({ job: off, dialTo: job.target.phone_number });
