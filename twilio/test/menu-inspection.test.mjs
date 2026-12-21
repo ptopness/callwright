@@ -51,6 +51,129 @@ function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective,
   };
 }
 
+for (const inputMode of ["both", "voice", "unknown", undefined, "unexpected"]) {
+  test("auto after speech blocks a second selection for " + inputMode, async t => {
+    const quote = "For the pool, press or say four.";
+    const result = Promise.withResolvers();
+    const r = replay(t, { mode: "auto", decide: () => result.promise });
+    r.hear(quote);
+    await r.tick(2000);
+    r.menu.agentAudio(false);
+    result.resolve({ action: "press", keys: "4", quote, destination: "pool", inputMode });
+    await r.tick(2200);
+    assert.deepEqual(r.frames, []);
+    const decision = r.events.findLast(e => e.evt === "phone_menu.decision_result");
+    assert.equal(decision.reason, "speech_conflict");
+    assert.equal(decision.proposal.inputMode, ["both", "voice", "unknown"].includes(inputMode) ? inputMode : undefined);
+  });
+}
+
+test("auto after speech allows one keypad-only digit and resets for the next menu", async t => {
+  const first = { action: "press", keys: "7", quote: "Para la piscina, marque siete.", destination: "piscina", inputMode: "keypad" };
+  const second = { action: "press", keys: "2", quote: "Para horarios, marque o diga dos.", destination: "horarios", inputMode: "both" };
+  const r = replay(t, { mode: "auto", decide: x => x.afterKeypress ? second : first });
+  r.hear(first.quote);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  assert.deepEqual(r.frames, ["7"]);
+  r.hear(second.quote, 3000);
+  r.menu.agentAudio(true);
+  await r.tick(5000);
+  assert.deepEqual(r.frames, ["7", "2"]);
+  assert.equal(r.requests.length, 2);
+});
+
+for (const action of ["menu", "wait"]) test("a quiet pause after " + action + " cannot erase a spoken option", async t => {
+  const intro = "You may speak or use the keypad.";
+  const quote = "For the pool, press four.";
+  const r = replay(t, { mode: "auto", decide: x => x.transcript === intro
+    ? { action, quote: action === "menu" ? intro : "", inputMode: "both" }
+    : { action: "press", keys: "4", quote, destination: "pool", inputMode: "keypad" } });
+  r.hear(intro);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  r.hear(quote, 3000);
+  await r.tick(5000);
+  assert.equal(r.requests.at(-1).transcript, quote);
+  assert.deepEqual(r.frames, []);
+  assert.equal(r.events.at(-1).reason, "speech_conflict");
+});
+
+test("continuous auto selection respects speech before preview even on repeated offers", async t => {
+  const quote = "For the pool, press or say four.";
+  const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "menu", quote }
+    : { action: "press", keys: "4", quote, destination: "pool", inputMode: "both" } });
+  r.hear("Welcome to our hotel. For reservations, press or say one. For dining, press or say two. " + quote);
+  r.menu.agentAudio(false);
+  r.menu.audio(490);
+  await r.tick(501);
+  r.menu.audio(5600);
+  await r.tick(5601);
+  assert.equal(r.requests.at(-1).continuous, true);
+  assert.deepEqual(r.frames, []);
+  assert.equal(r.events.at(-1).reason, "speech_conflict");
+});
+
+test("a late voice invitation still restricts a subsequent keypad option", async t => {
+  const intro = "You may speak or use the keypad.";
+  const quote = "For the pool, press four.";
+  const first = Promise.withResolvers();
+  const r = replay(t, { mode: "auto", decide: x => x.transcript === intro ? first.promise
+    : { action: "press", keys: "4", quote, destination: "pool", inputMode: "keypad" } });
+  r.hear(intro);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  r.hear(quote, 3000);
+  first.resolve({ action: "wait", inputMode: "both" });
+  await r.tick(3050);
+  await r.tick(5000);
+  assert.deepEqual(r.frames, []);
+  assert.equal(r.events.at(-1).reason, "speech_conflict");
+});
+
+for (const repeat of [false, true]) test("spoken routing requires a new submenu option, repeat=" + repeat, async t => {
+  const quote = "For the pool, press four.";
+  const intro = "For recreation, press or say one." + (repeat ? " " + quote : "");
+  const r = replay(t, { mode: "auto", decide: x => x.transcript === intro
+    ? { action: "menu", quote: intro, inputMode: "both" }
+    : { action: "press", keys: "4", quote, destination: "pool", inputMode: "keypad", newSubmenu: true } });
+  r.hear(intro);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  r.hear("Welcome to recreation. " + quote, 3000);
+  await r.tick(5000);
+  assert.deepEqual(r.frames, repeat ? [] : ["4"]);
+  assert.equal(r.requests.at(-1).beforeSpeech, intro);
+});
+
+for (const inputMode of ["voice", "both"]) test("a confirmed " + inputMode + " menu permits a delayed spoken reply only on that turn", async t => {
+  const quote = "Please say one of the following departments. Reservations, recreation center, or accounting.";
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "menu", quote, inputMode }) });
+  r.hear(quote);
+  await r.tick(2000);
+  assert.equal(r.menu.speechAllowed, true);
+  r.menu.agentAudio(false);
+  r.hear("Please hold.", 3000);
+  assert.equal(r.menu.speechAllowed, false);
+  assert.deepEqual(r.frames, []);
+});
+
+test("auto selector asks for advertised input mode only on actionable requests", async () => {
+  for (const flags of [{}, { continuous: true, fallbackAvailable: true, beforeSpeech: "First menu" }, { preview: true }, { readOnly: true }, { verifyRoute: true }, { mode: "navigate" }]) {
+    let schema;
+    await decideMenu({ mode: "auto", transcript: "Para la piscina, marque o diga dos.", ...flags }, {
+      model: "test", fetchImpl: async (_, opts) => {
+        schema = JSON.parse(opts.body).text.format.schema;
+        return { ok: true, json: () => ({ output_text: '{"action":"wait"}' }) };
+      },
+    });
+    const enabled = !flags.mode && !flags.readOnly && !flags.preview && !flags.verifyRoute;
+    assert.equal(schema.required.includes("inputMode"), enabled);
+    assert.equal(schema.required.includes("newSubmenu"), Boolean(flags.beforeSpeech));
+    assert.deepEqual(schema.properties.inputMode?.enum, enabled ? ["keypad", "both", "voice", "unknown"] : undefined);
+  }
+});
+
 test("automatic dispatch uses only the selector request", async t => {
   const quote = "For parts press three.";
   const r = replay(t, { mode: "auto", decide: () => ({ action: "press", keys: "3", quote, destination: "parts" }) });

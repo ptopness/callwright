@@ -1,4 +1,5 @@
 import { createKeypadSender } from "./keypad-action.mjs";
+import { MENU_INPUT_MODES } from "./menu-decision.mjs";
 import { menuReplay, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
@@ -26,6 +27,8 @@ const SPEECH_GAP_MS = 700;
 export function menuProposal({ mode, action, proposal: p }) {
   if (mode !== "auto" || action !== "press" || !p) return;
   const safe = {};
+  if (MENU_INPUT_MODES.includes(p.inputMode)) safe.inputMode = p.inputMode;
+  if (p.afterSpeech === true) safe.afterSpeech = true;
   for (const key of ["digit", "verifier_digit"]) {
     if (typeof p[key] === "string" && /^[0-9]$/.test(p[key])) safe[key] = p[key];
   }
@@ -102,9 +105,15 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let pendingLoop;
   let requestCount = 0;
   let quietUntil = 0;
+  let voiceReplyRevision;
   let previewed = false;
   let replySuppressed = false;
   let replyDelivered = false;
+  // Reply playback resets per transcript turn. A spoken selection can still
+  // count across pauses, repeated prompts and pending selector requests.
+  let spokeOnMenu = false;
+  let voiceOffered = false;
+  let speechBoundary;
   let firstMenu = "";
   let humanAt = 0;
   let voicemail = false;
@@ -143,7 +152,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     heldReply = undefined;
     draft = undefined;
     invitation = undefined;
-    if (newRoute) prepared = false;
+    if (newRoute) {
+      prepared = false;
+      spokeOnMenu = false;
+      voiceOffered = false;
+      speechBoundary = undefined;
+    }
     autoHistory = "";
     menuActive = false;
     detectedAtVersion = 0;
@@ -201,6 +215,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   }
 
   function pauseSpeech() {
+    voiceReplyRevision = undefined;
     if (quietUntil <= Date.now()) onDecision("phone_menu.speech_paused");
     quietUntil = Date.now() + 15000;
   }
@@ -370,7 +385,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (resumeHuman || checkingHandoff) return false;
       if ((prepared || voicemailVersion !== undefined) && !voicemail && !humanAt) return false;
       const exhausted = used >= MENU_REQUEST_LIMIT && !pending && !pendingLoop;
-      return (auto && (exhausted || Date.now() >= quietUntil)) || voicemail || humanAt !== 0;
+      return (auto && (exhausted || voiceReplyRevision === revision || Date.now() >= quietUntil)) || voicemail || humanAt !== 0;
     },
     markRecordingReady(answeredBy) {
       if (recordingReady || humanAt || voicemail || ended || !onVoicemail || !isActive()) return;
@@ -440,7 +455,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (muted) lastMutedSpeech = Date.now();
       if (!auto || humanAt || voicemail) return;
       if (muted) replySuppressed = true;
-      else replyDelivered = true;
+      else {
+        replyDelivered = spokeOnMenu = true;
+        speechBoundary = { text: autoHistory, chars: incomingChars };
+      }
     },
     audio(now) {
       if (humanAt || voicemail) return;
@@ -590,6 +608,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       const requestedTurn = audioTurn;
       const requestedVersion = transcriptVersion;
       const requestedChars = incomingChars;
+      const boundary = speechBoundary;
+      const beforeSpeech = auto && voiceOffered && boundary?.chars < requestedChars ? boundary.text : undefined;
       const requestedTextAt = latestText;
       const history = autoHistory;
       const tried = auto && attemptedOptions.length ? [...attemptedOptions] : undefined;
@@ -648,13 +668,19 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           } else {
             result = await ask({ confirmationQuote, objective, mode, option, sequence, phoneNumber, afterKeypress: attempts > 0,
               allowVoicemail: Boolean(onVoicemail), transcript: inputText, destinationOnly, preview, early, observe, answerOnly, readOnly, continuous: autoListen, signal: (observationController ?? earlyController)?.signal,
-              ...routeContext, attemptedOptions: tried, previousMenu: previousMenu ?? (firstMenu || undefined) });
+              ...routeContext, beforeSpeech, attemptedOptions: tried, previousMenu: previousMenu ?? (firstMenu || undefined) });
           }
           if (auto && result?.action === "press") {
             action = "press";
-            proposal = { digit: result.keys, route: result.route, verification: "not_run" };
+            proposal = { digit: result.keys, route: result.route, inputMode: result.inputMode, afterSpeech: spokeOnMenu, verification: "not_run" };
           }
           if (generation !== epoch) { reason = "stale"; return; }
+          // A menu-wide invitation can precede every relevant option. Retain
+          // it even on wait. Earlier evidence may only restrict a later key.
+          if (auto && (result?.inputMode === "both" || result?.inputMode === "voice") &&
+              (requestedVersion === transcriptVersion || autoHistory.startsWith(history))) {
+            voiceOffered = true;
+          }
           if (!preview && auto) invitation = undefined;
           if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat", "candidate", "option_repeat", "conflict", "cycle"].includes(result?.action)) action = result.action;
           if (readOnly && action === "press") {
@@ -711,6 +737,14 @@ export function createMenuInspection({ call, information = false, isActive, onTo
                 menuText(destination) === menuText(quote)) return "ungrounded";
             if (!consistentPrintedKey(quote, result.keys)) return "route_rejected";
             if (proposal.option_span) proposal.selector_destination_span = evidenceSpan(quote, destination, proposal.option_span[1]);
+            if (spokeOnMenu) {
+              if (result.inputMode !== "keypad") return "speech_conflict";
+              // A spoken selection can advance the IVR without a keypad mark.
+              // Require a fresh, distinct option after the last audible reply.
+              if (voiceOffered && !(beforeSpeech && boundary === speechBoundary && result.newSubmenu === true &&
+                  !menuText(beforeSpeech).includes(menuText(quote)) &&
+                  groundedOption(inputText.slice(boundary.chars - requestedChars), quote))) return "speech_conflict";
+            }
             return apply(result, quote, evidence, { destination, send });
           };
           if (observe) {
@@ -796,6 +830,13 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           if (auto && action === "menu" && quote && isActive() && !ended && !humanAt && !voicemail &&
               (requestedVersion === transcriptVersion || sameMenuReplay(history, autoHistory))) {
             reason = await apply(result, quote, transcript, { send });
+            // A settled speech invitation may finish classifying before Live
+            // answers. Never release a muted suffix or carry it to new audio.
+            if (["voice", "both"].includes(result.inputMode) && !listening && !stale() && !replySuppressed &&
+                !recordingReady && (!attempts || call.playedTone === attempts)) {
+              voiceReplyRevision = revision;
+              onDecision("phone_menu.speech_resumed");
+            }
             return;
           }
           if (auto && replay?.complete && ["wait", "incomplete"].includes(action) &&
@@ -899,7 +940,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         } finally {
           if (epoch === generation && auto && menuActive && isActive() && !humanAt && !voicemail && replay?.complete &&
               (history === autoHistory || sameMenuReplay(history, autoHistory)) &&
-              ["menu", "wait", "route_rejected", "duplicate", "conflict"].includes(reason)) {
+              ["menu", "wait", "route_rejected", "duplicate", "conflict", "speech_conflict"].includes(reason)) {
             pendingLoop = { text: history, audio: audioAtRequest };
           }
           if (isActive() || voicemail || reason === "send_unconfirmed") onDecision("phone_menu.decision_result", {
