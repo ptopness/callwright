@@ -19,7 +19,7 @@ async function fixture(t, create) {
   const tid = "GT" + "f".repeat(32);
   let app = Fastify();
   t.after(() => app.close());
-  let dial, starts = 0, stops = 0, failStop = false;
+  let dial, starts = 0, stops = 0, failStop = false, speechUrl;
   const transcriptions = Object.assign(sid => ({ update: async args => {
     assert.equal(sid, tid);
     assert.deepEqual(args, { status: "stopped" });
@@ -28,14 +28,16 @@ async function fixture(t, create) {
     return { status: "stopped" };
   } }), { async create(args) {
     assert.equal(args.track, "both_tracks");
+    speechUrl = args.statusCallbackUrl;
     starts++;
     return create ? create(tid) : { sid: tid };
   } });
+  const legChecks = [];
   const calls = Object.assign(id => {
     assert.equal(id, parent);
-    return { transcriptions };
+    return { transcriptions, async fetch() { legChecks.push(id); return { status: "in-progress" }; } };
   }, { async create(args) { dial = args; return { sid: parent }; } });
-  const build = app => createNotetaker({ app, config, getClient: () => ({ calls }), busy: () => false });
+  const build = app => createNotetaker({ app, config: { ...config, notesClients: ["grok"] }, getClient: () => ({ calls }), busy: () => false });
   const notes = build(app);
   const start = () => notes.start({ to, from, party: "Cathy", client: "grok" });
   const { call_id: id } = await start();
@@ -44,7 +46,7 @@ async function fixture(t, create) {
   assert.equal(dial.timeLimit, 600);
   assert.equal(dial.record, false);
   const request = async (step, body = {}, valid = true) => {
-    const url = new URL(step, dial.url).href;
+    const url = new URL(step, step === "speech" && speechUrl ? speechUrl : dial.url).href;
     const payload = { CallSid: parent, ...body };
     const sig = twilio.getExpectedTwilioSignature("test-token", url, payload);
     return app.inject({ method: "POST", url: new URL(url).pathname, payload,
@@ -58,7 +60,7 @@ async function fixture(t, create) {
     TranscriptionProviderData: JSON.stringify({ ProviderData: { start } }),
   });
   const hangup = () => request("end", { CallStatus: "completed" });
-  return { notes, start, id, request, answer, connect, speech, hangup,
+  return { notes, start, id, request, answer, connect, speech, hangup, legChecks,
     restart() {
       const fresh = Fastify();
       t.after(() => fresh.close());
@@ -84,6 +86,76 @@ test("signed human owner answer dials once, reserves the slot and accounts for b
   assert.equal(findRecentOutboundTo(to), null);
   await f.hangup();
   assert.equal(f.notes.busy(), false);
+});
+
+test("attach uses the owner leg once without redial or pre-consent speech", async t => {
+  const f = await fixture(t);
+  await f.hangup();
+  const root = "CA" + "a".repeat(32);
+  const bridge = { callSid: root, ownerSid: f.id, party: "Reception", direction: "inbound" };
+  f.notes.attach(bridge);
+  assert.equal(f.notes.read(root, "other"), null);
+  assert.equal(f.notes.read(root, "grok").can_start, true);
+  assert.deepEqual(f.counts(), [0, 0]);
+  await assert.rejects(f.notes.activate(root, "other"));
+  await Promise.all([f.notes.activate(root, "grok"), f.notes.activate(root, "grok")]);
+  assert.deepEqual(f.counts(), [1, 0]);
+  assert.equal((await f.notes.stop(root, "grok")).discarded, true);
+  await assert.rejects(f.notes.activate(root, "grok"));
+  assert.deepEqual(f.counts(), [1, 1]);
+  f.notes.detach(root);
+  assert.equal(f.notes.busy(), false);
+  assert.equal(f.notes.read(root, "grok").discarded, true);
+  assert.equal(f.notes.read(root, "other"), null);
+  f.notes.attach(bridge);
+  assert.equal(f.notes.busy(), false);
+});
+
+test("hybrid uses owner track labels and private notes survive a separate ordinary outcome", async t => {
+  const f = await fixture(t);
+  await f.hangup();
+  const root = "CA" + "c".repeat(32);
+  const { saveCall, getCall } = await import("../src/store.mjs");
+  f.notes.attach({ callSid: root, ownerSid: f.id, party: "Hotel", direction: "outbound", client: "assistant" });
+  assert.equal(f.notes.read(root, "grok"), null);
+  await assert.rejects(f.notes.activate(root, "grok"));
+  await f.notes.activate(root, "assistant");
+  await f.speech(1, "outbound", "Could you do Friday?");
+  await f.speech(2, "inbound", "Yes.");
+  saveCall({ callSid: root, transcript: ["navigation"], endedAt: new Date().toISOString() });
+  f.notes.detach(root);
+  assert.equal(f.notes.read(root, "assistant").status, "wrapping_up");
+  await f.speech(3, "inbound", "Actually, Monday.");
+  await f.request("speech", { TranscriptionEvent: "transcription-stopped", TranscriptionSid: "GT" + "f".repeat(32) });
+  assert.deepEqual(f.notes.read(root, "assistant").transcript, [
+    { speaker: "Hotel", text: "Could you do Friday?" },
+    { speaker: "Phil", text: "Yes." },
+    { speaker: "Phil", text: "Actually, Monday." },
+  ]);
+  assert.equal(f.notes.read(root, "grok"), null);
+  await f.notes.stop(root, "assistant");
+  assert.deepEqual(f.notes.read(root, "assistant").transcript, []);
+  assert.deepEqual(getCall(root).transcript, ["navigation"]);
+});
+
+test("long inbound handoff recovery checks the owner and keeps Stop & Discard live", async t => {
+  const f = await fixture(t);
+  await f.hangup();
+  const root = "CA" + "b".repeat(32);
+  f.notes.attach({ callSid: root, ownerSid: f.id, direction: "inbound", party: "Guest" });
+  await f.notes.activate(root, "grok");
+  const { privateNote, saveCall } = await import("../src/store.mjs");
+  const prior = privateNote(root, "grok");
+  saveCall({ ...prior, startedAt: new Date(Date.now() - 720000).toISOString() });
+  const fresh = f.restart();
+  await new Promise(setImmediate);
+  const state = fresh.read(root, "grok");
+  await fresh.stop(root, "grok");
+  fresh.detach(root);
+  assert.equal(state.status, "connected");
+  assert.equal(state.interrupted, true);
+  assert.deepEqual(f.legChecks, [f.id]);
+  assert.deepEqual(f.counts(), [1, 1]);
 });
 
 test("owner voicemail never dials the destination", async t => {
@@ -170,7 +242,7 @@ test("a restarted provider can stop the real stream and history contains a singl
   await f.hangup();
   const { listCalls } = await import("../src/store.mjs");
   assert.equal(listCalls({ client: "grok" }).filter(r => r.callSid === f.id).length, 1);
-  assert.equal(listCalls({ client: "other" }).length, 0);
+  assert.equal(listCalls({ client: "other" }).some(r => r.notetaker), false);
 });
 
 test("a restart while ringing permits the first human answer exactly once", async t => {

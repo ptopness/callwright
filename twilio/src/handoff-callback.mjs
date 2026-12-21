@@ -28,7 +28,7 @@ export function createHandoffRuleStore(file) {
 
 export function createCallbackHandoff({
   target, served = [], principalName, rules, redirect, warm, screenFirst = false,
-  onResult, onFinished, onCallerEnded, now = Date.now,
+  onResult, onFinished, onCallerEnded, onAccepted, onDisconnected, now = Date.now,
 }) {
   const enabled = isCanonicalE164(target) && !served.includes(target);
   const name = principalName?.trim();
@@ -253,10 +253,11 @@ export function createCallbackHandoff({
     return response.toString();
   }
 
-  function accept(token, digits) {
+  function accept(token, digits, ownerSid) {
     const response = new twilio.twiml.VoiceResponse();
     const attempt = tokens.get(token);
     if (attempt?.call.phase === "dialing" && !attempt.outcome && digits === "1" && !attempt.declined) {
+      if (!attempt.accepted && /^CA[0-9a-f]{32}$/i.test(ownerSid || "")) onAccepted?.(attempt.call, ownerSid);
       attempt.accepted = true;
     } else {
       if (attempt?.call.phase === "dialing" && !attempt.outcome && digits === "2" && !attempt.accepted) attempt.declined = true;
@@ -270,6 +271,7 @@ export function createCallbackHandoff({
     if (!attempt || attempt.call.callId !== callId) return null;
     const { call } = attempt;
     const response = new twilio.twiml.VoiceResponse();
+    if (attempt.accepted) onDisconnected?.(callId);
     if (call.phase === "complete" || attempt.outcome === "bridged") {
       response.hangup();
       return response.toString();
@@ -352,6 +354,7 @@ export function createCallbackHandoff({
     const attempt = tokens.get(token);
     const call = attempt?.call;
     if (!call || call.callId !== parentCallId || call.current !== attempt || attempt.outcome || attempt.legTimer) return;
+    if (attempt.accepted) onDisconnected?.(parentCallId);
     // A child status is weaker than the parent Dial result. Release a stranded
     // attempt if Twilio closes the leg without sending the Dial callback.
     attempt.legTimer = setTimeout(() => {
@@ -409,7 +412,7 @@ export function registerHandoffRoutes(fastify, handoff, { authToken, publicDomai
       return reply.code(204).send();
     }
     const xml = step === "screen" ? handoff.screen(token)
-      : step === "accept" ? handoff.accept(token, Digits)
+      : step === "accept" ? handoff.accept(token, Digits, CallSid)
         : step === "bridge" ? handoff.bridge(token, CallSid)
           : step === "done" ? handoff.done(token, CallSid, DialCallStatus, DialBridged === "true", Number.parseInt(DialCallDuration, 10)) : null;
     if (!xml) return reply.code(404).send("Unknown handoff");

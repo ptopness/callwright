@@ -37,6 +37,16 @@ function drive(events, extra = {}) {
   return { state, commands };
 }
 
+test("hybrid decline closes politely without inbound message taking", () => {
+  const { state, commands } = drive([
+    { type: "start", now: 1 }, { type: "owner_answered", now: 20 },
+    { type: "dtmf", digit: "2", now: 40 },
+  ], { source: "hybrid" });
+  assert.equal(state.outcome, "declined");
+  assert.match(spoken(commands), /end_call/);
+  assert.doesNotMatch(spoken(commands), /offer to take a message/);
+});
+
 function spoken(commands) {
   return commands.filter((cmd) => cmd.type === "commentary").map((cmd) => cmd.content).join("\n");
 }
@@ -838,7 +848,9 @@ test("fallback screening joins on press 1 without waiting for a playback mark", 
 
 test("a failed owner briefing offers press 1 and joins on that digit", async () => {
   const updates = [];
+  const joins = [];
   const controller = createHandoffController({
+    onConnected: (call, sid) => joins.push([call.callSid, sid]),
     enabled: true,
     principalName: "Phil",
     ownerNumber: "+15550001111",
@@ -883,12 +895,18 @@ test("a failed owner briefing offers press 1 and joins on that digit", async () 
   controller.onOwnerConferenceJoin({
     StatusCallbackEvent: "participant-join",
     CallSid: "CAowner",
+    ConferenceSid: "CF123",
   }, controller.snapshot().attempt_id);
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(updates.some((update) => update.sid === "CAcaller" && /Conference/.test(update.twiml)), true);
   assert.equal(updates.filter((update) => update.sid === "CAowner" && /Conference/.test(update.twiml)).length, 0);
   assert.equal(controller.snapshot().phase, "answered");
+  assert.deepEqual(joins, []);
+  for (const sid of ["wrong", "CF123", "CF123"]) controller.onOwnerConferenceJoin({
+    StatusCallbackEvent: "participant-join", CallSid: "CAcaller", ConferenceSid: sid,
+  }, controller.snapshot().attempt_id);
+  assert.deepEqual(joins, [["CAcaller", "CAowner"]]);
 });
 
 test("a dead realtime session asks the owner to press 1", () => {

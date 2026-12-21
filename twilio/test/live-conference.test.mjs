@@ -92,7 +92,7 @@ test("screening rings the owner in parallel and the original AI session leaves b
   t.mock.method(GPTLiveProvider.prototype, "modelSend", (_id, event) => modelEvents.push(event));
   const appProvider = await createGptLiveProvider({
     models: { live: "gpt-live-1", delegate: "gpt-5.6-terra", voice: "marin" },
-    port: 0, principalName: "Alex", handoffTarget: ownerNumber, handoffScreenFirst: true,
+    port: 0, principalName: "Alex", handoffTarget: ownerNumber, handoffScreenFirst: true, notesClients: ["grok"],
     handoffLiveAppSid: app, handoffLiveRouteKey: key,
     twilio: { authToken: secret, publicDomain: domain, callerIdOptions: [calledNumber] },
   }, { log() {}, onCallFinished: saved.resolve });
@@ -179,6 +179,10 @@ test("screening rings the owner in parallel and the original AI session leaves b
   await closed;
   assert.equal(appProvider.isBusy(), true, "the original call remains active after the AI departs");
   assert.equal(appProvider.getOutcome(caller).ready, false);
+  assert.equal(appProvider.notetaker.read(caller, "grok"), null);
+  await event("participant-leave", "agent", agent);
+  assert.equal(appProvider.notetaker.read(caller, "grok")?.can_start, true);
+  assert.equal(appProvider.notetaker.read(caller, "other"), null);
 
   await event("conference-end", null, null, new Date(joinedAt.getTime() + 8000));
   const record = await saved.promise;

@@ -37,7 +37,8 @@ import { createHangupWatcher } from "./hangup.mjs";
 import { isSpeech } from "./audio.mjs";
 import { notifyIntentFromJob } from "./outbound-sms.mjs";
 import { applyServedNumbers, isCanonicalE164 } from "./sms-allowlist.mjs";
-import { saveCall, getCall, findRecentOutboundTo, sameNumber, RESULTS_DIR } from "./store.mjs";
+import { saveCall, getCall, findRecentOutboundTo, sameNumber, RESULTS_DIR, dialHistory } from "./store.mjs";
+import { checkDial } from "./guard.mjs";
 import { createAgentRecorder, saveAgentAudio, saveBothSides, shouldRecordOtherSide } from "./agentaudio.mjs";
 import { allowedNumbers } from "./guard.mjs";
 import { countTalkOver } from "./overlap.mjs";
@@ -192,7 +193,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     } else if (type === "session.output_transcript.delta") {
       if (typeof event.delta === "string") {
         if (active) active.agentText = (active.agentText || "") + event.delta;
-        if (active?.callSid === conversationId && active.direction === "inbound") realtime.onAgentText(active, active.agentText);
+        if (active?.callSid === conversationId && (active.direction === "inbound" || active.hybrid)) realtime.onAgentText(active, active.agentText);
         if (active?.voicemailAt) active.voicemailAgentChars = (active.voicemailAgentChars || 0) + event.delta.length;
         if (active?.possibleMachineAt) {
           active.machineAgentChars = (active.machineAgentChars || 0) + event.delta.length;
@@ -423,6 +424,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     { type: "object", properties: { reason: { type: "string", description: "Why the call is ending." } }, required: [] },
     async ({ reason, outcome } = {}) => {
       const sid = active?.callSid;
+      if (active?.hybrid && realtime.holding()) return { ok: false, error: "A handoff is in progress. Stay connected." };
       if ((active?.menuObserver ?? active?.menuInspection)?.speechAllowed === false) return { ok: false, error: "Menu decision in progress." };
       if (active?.liveRoom?.ownerJoinedAt) return { ok: false, error: "The human participants are connected." };
       if (active?.information) {
@@ -441,7 +443,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const closingVoicemail = closing.voicemailAt;
       setTimeout(async () => {
         if (closingVoicemail && closing.voicemailAt !== closingVoicemail) return;
-        if (active?.callSid === sid && active.liveRoom?.ownerJoinedAt) return;
+        if (active?.callSid === sid && (active.liveRoom?.ownerJoinedAt ||
+            (active.hybrid && (realtime.holding() || active.handoff?.outcome === "bridged")))) return;
         const disconnected = await voiceChannel.endCall(sid).catch(() => false);
         if (disconnected === false && active === closing && closing.inquiryClosed) {
           closing.inquiryClosed = false;
@@ -626,6 +629,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     ));
     realtime.tick(now, { lastAgentAudioAt: probe.lastAgentAudioAt, lastCallerAt });
     publishRealtime();
+    if (active.hybrid && realtime.holding() && now - active.startedMs < MAX_CALL_MS) return;
     // Handoff timing takes precedence over ordinary dead-air prompts.
     if (handedOff || (waitingForHandoff && now - active.startedMs < MAX_CALL_MS)) return;
     const resumedAt = realtime.resumedAt();
@@ -766,12 +770,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         return;
       }
       if (call.handoffTransfer) return;  // The signed handoff status and Dial callbacks settle the bridge.
-      if (call.direction === "inbound") {
+      if (call.direction === "inbound" || call.hybrid) {
         const liveHandoff = realtime.snapshot();
         if (liveHandoff && !liveHandoff.terminal && active?.callSid === call.callSid && !call.handoffBridging) {
           realtime.onCallerLeaving();
         }
-        handoff.end(call.callSid);
+        if (!call.hybrid) handoff.end(call.callSid);
       }
       call.ended = true;
       call.finalStatus = status;
@@ -827,6 +831,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       note("handoff.stream_closed", { callSid, streamSid });
       return;
     }
+    if (call.hybrid && realtime.snapshot()?.call_id === callSid) realtime.onCallerLeaving();
     if (call.direction === "inbound") {
       const live = realtime.snapshot();
       const liveHandoff = live && live.call_id === callSid && !live.terminal;
@@ -852,6 +857,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   async function finishCall(call, transcript, gptLiveSessionId) {
     if (!call?.callSid || call.finished || finalized.has(call.callSid)) return;
     call.finished = true;
+    notetaker?.detach(call.callSid);
     finalized.add(call.callSid);
     // The media session can disappear before post-call analysis is saved.
     call.finalTranscript = transcript;
@@ -886,6 +892,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       analysis: null,
       inbound_message: null,
       handoff: call.handoff || undefined,
+      ownerAttempt: call.ownerAttempt,
       relatedCallId: call.callback?.callId || null,   // inbound callback -> the outbound call it answers
       notify: call.notify || null,   // opt-in "text me when done"; sent after this returns
     };
@@ -977,6 +984,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     getClient: () => voiceChannel.getTwilioClientInternal(),
   });
   const isBusy = () => agentBusy() || Boolean(notetaker?.busy());
+  function attachNotes(call, ownerSid) {
+    if (!call || call !== active || call.finished || call.ended || call.callerCompleted) return;
+    notetaker?.attach({ callSid: call.callSid, ownerSid, party: call.job?.business_name || "Caller",
+      direction: call.direction, client: call.placedBy });
+  }
   let threeWayTrial;
   const liveSettings = liveConferenceSettings(config.handoffLiveAppSid, config.handoffLiveRouteKey);
   if (liveSettings && isCanonicalE164(config.handoffTarget) && !config.twilio.callerIdOptions.includes(config.handoffTarget)) {
@@ -989,6 +1001,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       },
       onFallback(room) { warm.liveConferenceFailed(room.attempt); },
       onAgentDeparture: captureConferenceTranscript,
+      onConnected(room, sid) {
+        if (active?.liveRoom === room) attachNotes(active, sid);
+      },
       ownerJoined(room, at) {
         const call = active;
         if (call?.liveRoom !== room) return;
@@ -1001,6 +1016,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         warm.liveOwnerJoined(room.attempt, at);
       },
       ended(room, at) {
+        notetaker?.detach(room.parent);
         const call = active;
         if (call?.liveRoom !== room) return;
         call.ended = true;
@@ -1053,7 +1069,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     screenFirst,
     principalName: config.principalName,
     ownerNumber: config.handoffTarget,
-    fromNumber: () => active?.called || config.twilio?.callFrom || config.twilio?.phoneNumber || "",
+    fromNumber: () => (active?.hybrid ? active.from : active?.called) || config.twilio?.callFrom || config.twilio?.phoneNumber || "",
+    onConnected: attachNotes,
     publicDomain: config.twilio?.publicDomain || "",
     authToken: config.twilio?.authToken || "",
     rules: { match() { return null; }, consume(id) { handoff?.cancel?.(id); } },
@@ -1069,6 +1086,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     voice: config.models?.voice || "marin",
     onChange: () => publishRealtime(),
     onCallerCompleted: ({ callSid, status } = {}) => {
+      notetaker?.detach(callSid);
       const call = (active?.callSid === callSid && active) || pendingBySid.get(callSid);
       if (!call || call.finished) return;
       call.callerCompleted = true;
@@ -1148,6 +1166,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     target: config.handoffTarget, served: config.twilio.callerIdOptions, principalName: config.principalName,
     rules: createHandoffRuleStore(path.join(RESULTS_DIR, "callback-handoff", "rules.json")),
     warm: voiceHandoff, screenFirst,
+    onAccepted(call, ownerSid) {
+      notetaker?.attach({ callSid: call.callId, ownerSid, direction: "inbound", party: "Caller" });
+    },
+    onDisconnected: id => notetaker?.detach(id),
     onResult(result, attempt) {
       const call = active;
       if (attempt.warm && call?.callSid === result.call_id) {
@@ -1168,6 +1190,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     onFinished: finishHandoff,
   });
   function finishHandoff(call, result) {
+    notetaker?.detach(call.callId);
     if (active?.callSid === call.callId) {
       const previous = active.handoffTransfer;
       if (!previous) return;  // The current message stream will save its own record.
@@ -1351,7 +1374,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     isBusy, notetaker,
 
     // README method 4. job = Callwright place_call job; dialTo must already be allow-listed.
-    async placeCall({ job, lang = "en", speak = null, dialTo, fromNumber, ifTheyCallBack = [], placedBy = null }) {
+    async placeCall({ job, lang = "en", speak = null, dialTo, fromNumber, ifTheyCallBack = [], placedBy = null, hybrid = false }) {
       if (isBusy()) throw new Error("A call is already in progress (this provider handles one call at a time).");
       const from = resolveCallerId(config.twilio, fromNumber);
       job = withDefaultCallback(job, from);
@@ -1367,6 +1390,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const phoneNumber = navigate && job.scenario_details.phone_menu_sequence_type === "phone_number";
       const wrongNumber = job.scenario_details?.phone_menu_exit === "wrong_number";
       const { information } = brief;
+      if (hybrid) {
+        if (!notetaker || !placedBy || mode !== "auto" || wrongNumber || sameNumber(dialTo, notetaker.owner))
+          throw Error("Hybrid requires automatic routing and a configured owner.");
+        brief.instructions += "\nYour task is to reach a live person for the user. Navigate menus and hold. If a bot repeats itself, ask for a representative and politely persist if asked for more information. If uncertain, ask a brief clarifying question. When a person answers, ask them to stay on while you connect the user. Wait for call control instructions. Do not leave voicemail, book, or complete the transaction yourself.";
+      }
       const voiceConfig = information ? liveSessionConfig(config.models, brief.instructions, [inquiryEnd, transfer])
         : navigate || pin ? liveSessionConfig(config.models, MENU_NAVIGATE_INSTRUCTIONS, [])
         : wrongNumber ? sessionConfig(MENU_WRONG_NUMBER_INSTRUCTIONS)
@@ -1386,7 +1414,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         ({ callSid } = await voiceChannel.initiateOutboundConversation(request));
       } finally { dialing = false; }
       active = {
-        callSid, direction: "outbound",
+        callSid, direction: "outbound", hybrid, anonymous: job.principal?.anonymous,
         inputAudio: { inboundFrames: 0, appendAttempts: 0, socketNotOpen: 0, transcriptDeltas: 0 },
         // Non-PII job context, kept so a callback from this number can be recognised and finished.
         job: {
@@ -1405,13 +1433,24 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       };
       if (mode) {
         const call = active;
+        if (hybrid) call.onHuman = () => {
+          if (call !== active || call.ownerAttempt || call.ended || call.inquiryClosed || call.ending || call.finished || call.voicemailAt) return;
+          const to = notetaker.owner;
+          const guard = checkDial(to, { history: [...dialHistory(), { to: dialTo, startedAt: call.startedAt }] });
+          if (!guard.ok || Date.now() - call.startedMs >= MAX_CALL_MS) return endActive("handoff.blocked");
+          call.ownerAttempt = { to, startedAt: new Date().toISOString() };
+          call.handoffRule = { label: call.job.business_name, evidence: job.request.summary };
+          note("handoff.human_confirmed", {}, call);
+          realtime.begin(call, { source: "hybrid" });
+        };
         const menu = createMenuInspection({
           call,
           information, mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
           objective: [job.request.summary, job.request.opening_ask, ...(job.constraints ?? [])].filter(Boolean).join("\n"),
-          onDraft: provider => requestVoicemail(call, provider),
-          onVoicemail: (mode === "inquiry" || mode === "auto") && !wrongNumber ? (provider, prepared) => leaveOutboundVoicemail(call, provider, prepared) : undefined,
-          decide: (input) => decideMenu(input, { apiKey: config.openaiKey, model: config.models.delegate }),
+          onDraft: provider => { if (!hybrid) requestVoicemail(call, provider); },
+          onVoicemail: hybrid ? () => endActive("handoff.voicemail") :
+            (mode === "inquiry" || mode === "auto") && !wrongNumber ? (provider, prepared) => leaveOutboundVoicemail(call, provider, prepared) : undefined,
+          decide: (input) => decideMenu({ ...input, hybrid }, { apiKey: config.openaiKey, model: config.models.delegate }),
           isActive: () => call === active && !call.inquiryClosed && !call.ended && !call.ending && !call.finished && !call.voicemailAt,
           onDecision: (event, details) => note(event, { callSid, ...details }, call),
           onTone: (socket, streamSid, key) => {

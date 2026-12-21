@@ -307,6 +307,27 @@ while the call is in progress and the full saved result after completion.
 
 ## Notetaker calls
 
+For a **hybrid outbound** call, ask the assistant to navigate to a person and
+connect you. Use `place_call` with `connect_on_human: true`, automatic routing
+and the usual read-back and confirmation. The phone menu classifier must
+identify a live person and ground the latest greeting before the owner rings.
+Press 1 to accept, or hang up to decline. One owner attempt, no redial.
+The original ten-minute outbound call limit applies across the bridge.
+
+For **incoming or hybrid handoffs**, open `watch_call` (omit the ID for the
+current call). Watch navigation while the agent speaks. After connection,
+get everyone's agreement and tap **Start Notes**. An assistant can also use
+`start_notes` with the eligible call ID and `all_parties_consented: true`.
+No earlier speech is included. Only the initiating connection gets the private
+notes. Stop & Discard keeps both phones connected and preserves the separate
+pre-handoff transcript. Use `CALLWRIGHT_NOTES_CLIENTS` for a comma-separated
+list of client labels eligible to start inbound notes. Empty disables inbound
+notes. Outbound notes are limited to the placing connection. The same
+completion and discard tools work after starting. No personal phone calls
+outside Callwright are accessible.
+
+### Direct calls with prior consent
+
 Tell Grok “Connect me with the repair shop and take notes.” Give the number and
 the label for the other phone. The assistant calls `start_notetaker` with
 `phone_number` (E.164), `party`, `confirm: true` and `all_parties_consented: true`

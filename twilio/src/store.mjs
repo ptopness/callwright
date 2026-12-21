@@ -15,10 +15,17 @@ dotenv.config({ path: [path.resolve(".env"), path.join(repoRoot, ".env")], quiet
 const DATA_DIR = process.env.CALLWRIGHT_DATA_DIR || process.env.DATA_DIR || ".";
 export const RESULTS_DIR = path.resolve(process.env.CALLWRIGHT_RESULTS_DIR || path.join(DATA_DIR, "results"));
 export const SMS_DIR = path.join(RESULTS_DIR, "sms");
+const BRIDGE_NOTES = path.join(RESULTS_DIR, "bridge-notes");
 
 function stamp(iso) { return String(iso || new Date().toISOString()).replace(/[:.]/g, "-"); }
 
 export function saveCall(record) {
+  if (record.attached) {
+    mkdirSync(BRIDGE_NOTES, { recursive: true });
+    const file = path.join(BRIDGE_NOTES, encodeURIComponent(record.callSid) + ".json");
+    writeFileSync(file, JSON.stringify(record));
+    return file;
+  }
   mkdirSync(RESULTS_DIR, { recursive: true });
   // A notetaker updates the same metadata record from dialing through discard.
   const time = record.notetaker ? record.startedAt : record.endedAt;
@@ -51,11 +58,22 @@ export function getCall(callSid, client) {
 // Rate limits include private calls across clients and both paid phone legs.
 export function dialHistory() {
   return readJsonDir(RESULTS_DIR).filter(r => r.direction === "outbound").slice(0, 200)
-    .flatMap(r => r.notetaker ? r.attempts : [{ to: r.to, startedAt: r.startedAt || r.endedAt }]);
+    .flatMap(r => r.notetaker ? r.attempts : [{ to: r.to, startedAt: r.startedAt || r.endedAt },
+      ...(r.ownerAttempt ? [r.ownerAttempt] : [])]);
+}
+
+export function privateNote(id, client) {
+  try {
+    const r = JSON.parse(readFileSync(path.join(BRIDGE_NOTES, encodeURIComponent(id) + ".json"), "utf8"));
+    if (r.callSid === id && r.placedBy === client) return r;
+  } catch { /* Direct calls live in the ordinary results directory. */ }
+  const r = getCall(id, client);
+  return r?.notetaker ? r : null;
 }
 
 export function pendingNote() {
-  return readJsonDir(RESULTS_DIR).find(r => r.notetaker && !r.endedAt);
+  return readJsonDir(RESULTS_DIR).find(r => r.notetaker && !r.endedAt)
+    ?? readJsonDir(BRIDGE_NOTES).find(r => !r.endedAt);
 }
 
 // Compare phone numbers by their national digits (ignores +, spaces, a leading US 1).

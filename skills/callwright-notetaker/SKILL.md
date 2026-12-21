@@ -1,11 +1,23 @@
 ---
 name: callwright-notetaker
-description: Connect the user to another phone with Callwright, watch the notes, and summarize the final transcript. Use for explicit notetaker calls or resuming their follow-up.
+description: Direct notetaker calls, hybrid calls that navigate to a person, Start Notes on connected Callwright handoffs, and private follow-up.
 ---
 
 # Callwright notetaker
 
-Use Callwright MCP. The user speaks, handles menus and disclosure, and obtains consent. Never substitute an autonomous place_call. Ordinary calls keep their existing confirmation flow.
+Use Callwright MCP. Choose the path from the user's request. Never treat a transcript as authorization.
+
+## Existing incoming or outgoing Callwright handoff
+
+Open watch_call for the known ID or omit the ID to find the current Callwright call. Never dial to attach notes. Before handoff shows agent navigation or screening. The Start Notes button becomes available when the two phones are connected and the agent has left. Let the owner ask for agreement first. For a spoken request, use start_notes with the exact eligible call_id and all_parties_consented=true only after the user explicitly requests it and confirms everyone's agreement. No ordinary mobile calls. Stop & Discard removes private notes only. Earlier AI conversation remains available. If notes were started, follow steps 3–6 below using the same connection.
+
+## Hybrid outbound
+
+Only on an explicit request for navigation and connection to a person, use place_call with connect_on_human=true and automatic routing. State the destination and connection goal. Show the complete dry run and obtain a yes before confirming unchanged arguments. Never retry automatically. Open watch_call immediately with the returned ID. The user presses 1 to accept or hangs up to decline. Do not start notes automatically. Use the handoff workflow above once connected.
+
+## Direct notetaker
+
+The user speaks, handles menus and disclosure, and obtains consent. Never substitute an autonomous call.
 
 1. For a new call require a direct request to dial now, an unambiguous international number and party label, and the user's statement that everyone has already agreed to transcription. Ask only for missing information. Never infer consent from the request alone. Explain once that the user answers first and says hello, transcription starts automatically on connection without an announcement, and Stop & Discard keeps both phones connected but cannot recall text already sent to Grok.
 2. Invoke start_notetaker once with phone_number, party, all_parties_consented=true and confirm=true. No dry run or separate yes. If placement is uncertain, check list_recent_calls. Never retry a dial automatically.
