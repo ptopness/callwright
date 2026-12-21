@@ -67,7 +67,7 @@ test("private notetaker preserves both humans through the card, live reads, outc
   assert.equal((await invoke("stop_and_discard")).structuredContent.discarded, true);
 });
 
-test("notetaker reads back both numbers, enforces consent and policy, and never dials on preview", async t => {
+test("notetaker starts directly with consent and dial intent, rejecting legacy previews and blocked numbers", async t => {
   const previous = process.env.CALLWRIGHT_ALLOWED_NUMBERS;
   process.env.CALLWRIGHT_ALLOWED_NUMBERS = previous + ",+15550004444";
   t.after(() => { process.env.CALLWRIGHT_ALLOWED_NUMBERS = previous; });
@@ -79,18 +79,58 @@ test("notetaker reads back both numbers, enforces consent and policy, and never 
   const request = (changes = {}) => client.callTool({ name: "start_notetaker", arguments: {
     phone_number: "+15550001111", party: "Shop", ...changes,
   } });
-  const preview = parse(await request());
-  assert.equal(preview.dry_run, true);
-  assert.equal(preview.dial_allowed, true);
-  assert.match(preview.read_back, /15550004444/);
-  assert.match(preview.read_back, /15550001111/);
+  assert.ok((await request()).isError);
+  assert.ok((await request({ all_parties_consented: true })).isError);
+  assert.ok((await request({ all_parties_consented: true, confirm: false })).isError);
   assert.ok((await request({ confirm: true })).isError);
   const approved = { confirm: true, all_parties_consented: true };
   assert.ok((await request({ ...approved, phone_number: "+15550002222" })).isError);
   assert.equal(placed.length, 0);
-  await request(approved);
+  const started = parse(await request(approved));
+  assert.equal(started.placed, true);
+  assert.match(started.next, /wait_for_call_completion/);
   assert.equal(placed.length, 1);
   assert.equal(placed[0].client, "local");
+});
+
+test("wait follows the same private call through wrap-up, returning no speech", async () => {
+  const states = ["connected", "wrapping_up", "ended"];
+  const { client } = await connect({ notes: {
+    read(id, actor) {
+      assert.equal(actor, "local");
+      assert.equal(id, "CAexample");
+      return { status: states.shift(), transcript: ["private"] };
+    },
+  } });
+  const result = await client.callTool({ name: "wait_for_call_completion", arguments: { call_id: "CAexample" } });
+  assert.equal(result.isError, undefined);
+  assert.equal(parse(result).ready, true);
+  assert.equal(states.length, 0);
+  assert.doesNotMatch(JSON.stringify(result), /private/);
+});
+
+test("wait times out safely, rejects unknown calls and exits immediately on discard", async () => {
+  let discardAfter = Infinity;
+  const { client } = await connect({ notes: {
+    read: id => id === "CAknown" ? { status: "connected", discarded: --discardAfter <= 0, transcript: ["private"] } : null,
+  } });
+  const wait = (call_id, timeout_seconds = 1) => client.callTool({ name: "wait_for_call_completion", arguments: { call_id, timeout_seconds } });
+  assert.ok((await wait("other")).isError);
+  assert.ok((await wait("")).isError);
+  assert.ok((await wait("CAknown", 121)).isError);
+  const pending = parse(await wait("CAknown"));
+  assert.equal(pending.timed_out, true);
+  assert.equal(pending.ready, false);
+  assert.equal(pending.transcript, undefined);
+  discardAfter = 2;
+  const done = parse(await wait("CAknown", 5));
+  assert.equal(discardAfter, 0);
+  assert.equal(done.discarded, true);
+  assert.equal(done.ready, false);
+  assert.equal(done.timed_out, false);
+  assert.equal(done.transcript, undefined);
+  const disabled = await connect();
+  assert.ok(!(await disabled.client.listTools()).tools.some(x => x.name === "wait_for_call_completion"));
 });
 
 const job = {

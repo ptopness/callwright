@@ -236,7 +236,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         dial_policy: {
           mode: p.mode,
           explanation: p.mode === "confirm"
-            ? `Any number in ${p.countries.join(", ")} after the user confirms the dry run.`
+            ? `Any number in ${p.countries.join(", ")}. Confirm the dry run for place_call. For start_notetaker require a direct request and prior consent from everyone.`
             : "Only pre-approved numbers (CALLWRIGHT_ALLOWED_NUMBERS).",
           allowlisted_numbers: p.allowed.length,
           max_calls_per_hour: p.maxPerHour,
@@ -456,14 +456,14 @@ export function buildMcpServer({ provider, config, client = "local" }) {
   if (notes) {
     server.registerTool("start_notetaker", {
       title: "Connect a call with notes",
-      description: "Connect the owner first, then dial a person or business. Both people speak directly. The owner handles menus, disclosure and consent. Only use when everyone has agreed in advance to transcription. Always show the dry run and obtain an explicit yes before confirming. Then open watch_call with the returned call_id. Never retry automatically.",
+      description: "Dial immediately on the user's explicit request for a notetaker call with everyone’s prior consent. No preview or second confirmation. The owner answers first and handles disclosure and menus. Automatic English transcription, no audio recording or automated notice. Never redial automatically.",
       inputSchema: {
         phone_number: z.string().regex(/^\+[1-9]\d{6,14}$/),
         party: z.string().trim().min(1).max(100).describe("Label for the other phone"),
-        all_parties_consented: z.boolean().optional(),
-        confirm: z.boolean().optional(),
+        all_parties_consented: z.literal(true).describe("The user has said everyone agreed to transcription in advance."),
+        confirm: z.literal(true).describe("Set on the first request to dial now. Never use for a preview."),
       },
-    }, async ({ phone_number: to, party, all_parties_consented, confirm }) => {
+    }, async ({ phone_number: to, party }) => {
       const from = resolveCallerId(config.twilio);
       const history = dialHistory();
       const first = checkDial(notes.owner, { history });
@@ -471,17 +471,35 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       const reason = !first.ok ? first.reason : !second.ok ? second.reason :
         sameNumber(to, notes.owner) ? "Choose a destination other than the owner." :
         !from ? "No caller ID configured." : provider.isBusy() ? "A call is in progress." : null;
-      if (!confirm) return text({
-        dry_run: true, dial_allowed: !reason, dial_blocked_reason: reason || undefined,
-        read_back: "Call " + notes.owner + " first from " + from + ", then " + party + " (" + to +
-          "). Up to 10 minutes. Automatic English transcription with phone-side labels, no audio recording or automated notice. You handle disclosure and menus. Stop & Discard removes Callwright’s transcript and keeps the phones connected. It cannot retract text already delivered to your assistant.",
-        next: "Show the read-back. Confirm only after an explicit yes and confirmation that everyone has consented.",
-      });
-      if (reason || !all_parties_consented) return errText(reason || "Everyone must agree to transcription in advance.");
+      if (reason) return errText(reason);
       try {
         const result = await notes.start({ to, party, client, from });
-        return text({ ...result, placed: true, next: "Open watch_call with this call_id. Use stop_and_discard on request." });
+        return text({ ...result, placed: true, next: "Open watch_call, then wait_for_call_completion with this call_id. Use stop_and_discard on request." });
       } catch { return errText("Could not confirm call placement. Check recent calls before trying again."); }
+    });
+    server.registerTool("wait_for_call_completion", {
+      title: "Wait for notetaker notes",
+      description: "Wait for this client's notetaker call to finish saving notes. On timeout wait again with the same ID. On ready use get_call_outcome. On discard stop all follow-up. Never redial.",
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      inputSchema: {
+        call_id: z.string().trim().min(1),
+        timeout_seconds: z.number().int().min(1).max(120).default(25),
+      },
+    }, async ({ call_id, timeout_seconds }, extra) => {
+      const deadline = Date.now() + timeout_seconds * 1000;
+      while (!extra.signal.aborted) {
+        const note = notes.read(call_id, client);
+        if (!note) return errText("Unknown notetaker call for this assistant.");
+        const discarded = Boolean(note.discarded);
+        const ready = !discarded && note.status === "ended";
+        const remaining = deadline - Date.now();
+        if (ready || discarded || remaining <= 0) {
+          return text({ call_id, status: note.status, transcription: note.transcription,
+            ready, discarded, timed_out: !ready && !discarded });
+        }
+        await new Promise(resolve => setTimeout(resolve, Math.min(1000, remaining)));
+      }
+      return errText("Wait canceled.");
     });
     server.registerTool("stop_and_discard", {
       title: "Stop & Discard",
