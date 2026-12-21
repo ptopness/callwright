@@ -809,12 +809,14 @@ test("a stale invitation can prepare silence, never speech, and the beep recheck
   assert.match(r.speech.at(-1), /live person/);
 });
 
-for (const interruption of ["new turn", "silence only", "disconnect", "quick pickup", "late beep"]) {
+for (const interruption of ["new turn", "silence only", "disconnect", "quick pickup", "late beep", "pickup during recheck"]) {
   test("voicemail preparation cannot release on " + interruption, async t => {
     const quote = "Please leave a message after the tone.";
     const check = Promise.withResolvers();
+    const recheck = Promise.withResolvers();
     const r = replay(t, { mode: "auto", allowVoicemail: true, decide: x =>
-      x.preview ? { action: "wait" } : x.transcript.endsWith("hello") ? { action: "human", quote: "hello" } : check.promise });
+      x.confirmationQuote && interruption === "pickup during recheck" ? recheck.promise :
+      x.preview || x.confirmationQuote ? { action: "wait" } : x.transcript.endsWith("hello") ? { action: "human", quote: "hello" } : check.promise });
     r.hear("Your call has been forwarded to voicemail. The person you're trying to reach is not available. Please ");
     await r.tick(500);
     r.hear("leave a message after the tone.", 2800);
@@ -841,6 +843,17 @@ for (const interruption of ["new turn", "silence only", "disconnect", "quick pic
       r.hear(" hello", 4400);
     }
     r.menu.markRecordingReady(interruption === "silence only" ? "machine_end_silence" : "machine_end_beep");
+    if (interruption === "pickup during recheck") {
+      r.hear(" hang up", 3573);
+      assert.equal(r.requests.at(-1).confirmationQuote, quote);
+      r.menu.holdDraft(() => assert.fail("stale greeting released"), true, true);
+      r.hear(" hello", 4000);
+      recheck.resolve({ action: "voicemail", quote });
+      await new Promise(setImmediate);
+      await r.tick(5000);
+      assert.match(r.speech.at(-1), /live person/);
+      assert.deepEqual(r.frames, []);
+    }
     if (interruption === "quick pickup") {
       assert.equal(r.speech.at(-1), "generate privately");
       r.menu.agentAudio(true);
@@ -860,6 +873,28 @@ for (const interruption of ["new turn", "silence only", "disconnect", "quick pic
     }
   });
 }
+
+test("a held voicemail rechecks just the grounded invitation against the latest recording", async () => {
+  const quote = "Please record your message.";
+  const transcript = quote + " When finished you may hang up.";
+  let payload;
+  const confirm = (action, text = transcript) => decideMenu({
+    mode: "auto", allowVoicemail: true, objective: "Leave a test message", transcript: text, confirmationQuote: quote,
+  }, { model: "fixture", fetchImpl: async (_, opts) => {
+    payload = JSON.parse(opts.body);
+    return { ok: true, json: async () => ({ output_text: JSON.stringify({ action }) }) };
+  } });
+  assert.deepEqual(await confirm("voicemail"), { action: "voicemail", quote });
+  const input = JSON.parse(payload.input[1].content);
+  assert.equal(input.authorized_objective, "Leave a test message");
+  assert.equal(input.current_incoming_transcript, transcript);
+  assert.equal(input.invitation, quote);
+  assert.deepEqual(payload.text.format.schema.required, ["action"]);
+  assert.deepEqual(payload.text.format.schema.properties.action.enum, ["voicemail", "wait"]);
+  assert.equal((await confirm("wait", transcript + " Hello?")).action, "wait");
+  assert.equal((await confirm("press")).action, "wait");
+  assert.equal((await confirm("voicemail", "Hello?")).action, "wait");
+});
 
 test("auto requires an actual voicemail invitation and carrier signal", async (t) => {
   const quote = "Please leave a message after the tone.";

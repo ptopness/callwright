@@ -399,7 +399,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           voicemailVersion !== transcriptVersion && recordingAt - lastMutedSpeech >= SPEECH_GAP_MS &&
           recordingAt - latestAudio < SPEECH_GAP_MS && recordingAt - invitation.at < AUTO_INTERVAL_MS &&
           autoHistory.includes(invitation.quote) && !menuActive) {
-        draft = { at: recordingAt, frames: [] };
+        draft = { at: recordingAt, frames: [], quote: invitation.quote };
         lastCheck = 0;
         onDraft(transport.provider);
         onDecision("voicemail.draft_started");
@@ -477,7 +477,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       earlyController?.abort();
       transport = { provider, streamSid };
       revision++;
-      if (draft && now - draft.at >= 250 && !pending) {
+      if (draft && now - draft.at >= 150 && !pending) {
         nextCheck = 0;
         this.tick(now);
       }
@@ -618,6 +618,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         return null;
       }
       const request = ++requestCount;
+      // The invitation has already been selected. Revalidate it once with
+      // the complete text, then fall back to normal classification on doubt.
+      const confirmationQuote = autoListen ? draft?.quote : undefined;
+      if (confirmationQuote) draft.quote = undefined;
       const source = answerOnly ? "answer" : destinationOnly ? "destination" : pin ? "exact" : preview ? "preview" : autoListen ? "continuous" : observe ? "observation" : early ? "early" : "model";
       onDecision("phone_menu.decision_requested", { request, mode, source });
       pending = (async () => {
@@ -634,7 +638,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             }
             result = { action: "press", keys: pin.key, quote: pin.prompt };
           } else {
-            result = await ask({ objective, mode, option, sequence, phoneNumber, afterKeypress: attempts > 0,
+            result = await ask({ confirmationQuote, objective, mode, option, sequence, phoneNumber, afterKeypress: attempts > 0,
               allowVoicemail: Boolean(onVoicemail), transcript: inputText, destinationOnly, preview, early, observe, answerOnly, readOnly, continuous: autoListen, signal: (observationController ?? earlyController)?.signal,
               ...routeContext, attemptedOptions: tried, previousMenu: previousMenu ?? (firstMenu || undefined) });
           }
@@ -901,7 +905,18 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             ...(proposal && { proposal: menuProposal({ mode, action, proposal }) }),
           });
         }
-      })().finally(() => { finishUnknownSend = undefined; pending = undefined; earlyController = undefined; observationController = undefined; });
+      })().finally(() => {
+        finishUnknownSend = undefined;
+        pending = undefined;
+        earlyController = undefined;
+        observationController = undefined;
+        // A negative or stale confirmation can't decide who answered. Run
+        // the normal classifier once on the latest words, still muted.
+        if (confirmationQuote && epoch === generation && !voicemail && !humanAt && !ended && isActive()) {
+          nextCheck = lastCheck = 0;
+          this.tick(Date.now());
+        }
+      });
       return null;
     },
   };
