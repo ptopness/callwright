@@ -18,11 +18,21 @@
     main { padding: 16px; }
     header { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; justify-content: space-between; }
     h1, h2, p { margin: 0; }
-    h1 { font-size: 16px; }
+    h1 { font-size: 16px; text-wrap: balance; min-width: 0; overflow-wrap: anywhere; }
+    #notes { margin-top: 12px; padding: 12px 0 0; border-top: 1px solid var(--line); }
+    #hint { font-size: 13px; color: var(--muted); text-wrap: pretty; }
+    #discard {
+      color: light-dark(#a01822, #ffaba8); background: transparent; border: 1px solid currentColor;
+      border-radius: 10px; padding: 10px 16px; min-height: 44px; margin-top: 10px;
+      font: inherit; font-weight: 600; touch-action: manipulation; cursor: pointer;
+    }
+    #discard:hover, #discard:active { background: color-mix(in srgb, currentColor 9%, transparent); }
+    #discard:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+    #discard:disabled { color: var(--muted); cursor: wait; }
     h2 { font-size: 14px; }
     #status, #empty { color: var(--muted); }
     #empty, #lines { margin: 12px 0 0; }
-    #lines { list-style: none; padding: 0; max-height: 16rem; overflow-y: auto; }
+    #lines { list-style: none; padding: 0; max-height: 19rem; overflow-y: auto; }
     #lines:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
     li { padding: 7px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
     li:last-child { padding-bottom: 0; }
@@ -40,6 +50,11 @@
       <h1 id="title">Live transcript</h1>
       <p id="status" role="status">Opening transcript</p>
     </header>
+    <div id="notes" hidden>
+      <p id="hint" aria-live="polite"></p>
+      <button type="button" id="discard" aria-describedby="hint" hidden>Stop &amp; Discard</button>
+      <button type="button" id="keep" hidden>Keep Transcript</button>
+    </div>
     <p id="empty">Waiting for speech.</p>
     <ol id="lines" aria-label="Transcript" tabindex="0" hidden></ol>
     <div id="announcements" class="visually-hidden" role="log" aria-label="New transcript speech" aria-live="polite" aria-relevant="additions"></div>
@@ -58,6 +73,14 @@
     const outcome = document.getElementById("outcome");
     const result = document.getElementById("result");
     const answers = document.getElementById("answers");
+    const controls = document.getElementById("notes");
+    const hint = document.getElementById("hint");
+    const discard = document.getElementById("discard");
+    const keep = document.getElementById("keep");
+    let confirmId;
+    const blocked = new Set();
+    const stopped = new Set();
+    let stoppingId;
     const parentWindow = window.parent;
     const pending = new Map();
     const activeStates = new Set(["ringing", "connected", "wrapping_up"]);
@@ -133,7 +156,7 @@
       lines.replaceChildren(...rows);
       lines.hidden = !rows.length;
       empty.hidden = Boolean(rows.length);
-      lines.scrollTop = follow ? lines.scrollHeight : top;
+      lines.scrollTop = follow && sameCall ? lines.scrollHeight : top;
     }
 
     function updateOutcome(data) {
@@ -154,22 +177,95 @@
       answers.hidden = !entries.length;
     }
 
+    function updateControls(data) {
+      controls.hidden = !data.notetaker;
+      discard.hidden = true;
+      keep.hidden = true;
+      if (!data.notetaker) return;
+      const id = data.call_id;
+      const done = stopped.has(id);
+      const pending = stoppingId === id || data.transcription === "stopping";
+      const retry = blocked.has(id) && !pending && !done;
+      const ended = data.status === "ended" || data.status === "wrapping_up";
+      discard.hidden = done || !id;
+      discard.disabled = pending;
+      discard.textContent = pending ? "Stopping…" : retry ? "Retry Stop & Discard" :
+        ended ? "Discard Transcript" : "Stop & Discard";
+      if (blocked.has(id)) {
+        status.textContent = done ? "Stopped & discarded" : pending ? "Stopping…" : "Stop unconfirmed";
+        hint.textContent = done ? "Callwright removed the transcript." :
+          pending ? "Waiting for confirmation…" : "Retry here or ask your assistant to stop and discard.";
+        empty.hidden = true;
+        return;
+      }
+      if (data.status === "connected") status.textContent = ({
+        active: "Transcribing", failed: "Transcription unavailable", stopped: "Transcription ended",
+      })[data.transcription] || "Starting transcription…";
+      if (data.status === "wrapping_up") status.textContent = "Finalizing transcript…";
+      hint.textContent = ended ? "Discard permanently removes the saved transcript from Callwright." :
+        "Stop transcription and permanently erase Callwright’s notes. Your call stays connected.";
+      if (data.interrupted) hint.textContent = "Transcript may be incomplete after a restart. " + hint.textContent;
+      if (ended && confirmId === id) {
+        keep.hidden = false;
+        discard.textContent = "Confirm Discard";
+      }
+    }
+
+    keep.addEventListener("click", () => {
+      confirmId = null;
+      updateControls(snapshot);
+      discard.focus();
+    });
+    discard.addEventListener("click", async () => {
+      if (!snapshot?.notetaker || discard.disabled || discard.hidden) return;
+      const id = snapshot.call_id;
+      if (["ended", "wrapping_up"].includes(snapshot.status) && confirmId !== id && !blocked.has(id)) {
+        confirmId = id;
+        updateControls(snapshot);
+        return;
+      }
+      blocked.add(id);
+      stoppingId = id;
+      render(snapshot);
+      try {
+        const res = await request("tools/call", { name: "stop_and_discard", arguments: { call_id: id } });
+        if (!res.isError && res.structuredContent?.call_id === id && snapshot?.call_id === id) {
+          render(res.structuredContent);
+        }
+      } catch { /* Keep notes hidden even if the host times out. */ }
+      finally {
+        if (stoppingId === id) stoppingId = null;
+        if (snapshot?.call_id === id && !closed) updateControls(snapshot);
+      }
+    });
+
     function render(data) {
       if (!data?.status || closed) return;
+      if (data.discarded) {
+        blocked.add(data.call_id);
+        if (data.transcription === "stopped") stopped.add(data.call_id);
+      }
+      if (blocked.has(data.call_id)) {
+        data = { ...data, transcript: [] };
+        announcements.replaceChildren();
+      }
       const sameCall = Boolean(data.call_id && data.call_id === snapshot?.call_id);
+      if (!sameCall) confirmId = null;
       snapshot = data;
       title.textContent = data.party ? "Live transcript · " + data.party : "Live transcript";
       status.textContent = labels[data.status] || "Call status unavailable";
       empty.textContent = data.status === "ended" ? "No speech was captured." :
         activeStates.has(data.status) ? "Waiting for speech." : "There’s no transcript to display.";
       updateTranscript(data.transcript || [], sameCall);
-      updateOutcome(data);
+      if (data.notetaker) outcome.hidden = true;
+      else updateOutcome(data);
+      updateControls(data);
       schedule();
     }
 
     function schedule() {
       clearTimeout(timer);
-      if (connected && !polling && !closed && snapshot?.call_id && activeStates.has(snapshot.status)) {
+      if (connected && !polling && !closed && snapshot?.call_id && !stopped.has(snapshot.call_id) && activeStates.has(snapshot.status)) {
         timer = setTimeout(refresh, 2000);
       }
     }
@@ -181,9 +277,9 @@
           name: "get_live_transcript", arguments: { call_id: snapshot.call_id },
         });
         if (response.isError || !response.structuredContent) throw new Error("Transcript unavailable");
-        render(response.structuredContent);
+        if (response.structuredContent.call_id === snapshot.call_id) render(response.structuredContent);
       } catch {
-        if (!closed) status.textContent = "Reconnecting to transcript";
+        if (!closed && !blocked.has(snapshot?.call_id)) status.textContent = "Reconnecting to transcript…";
       } finally {
         polling = false;
         schedule();
@@ -236,7 +332,7 @@
 
     request("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Callwright live transcript", version: "1.0.0" },
+      appInfo: { name: "Callwright live transcript", version: "1.1.0" },
       appCapabilities: { availableDisplayModes: ["inline"] },
     }).then(({ hostContext }) => {
       if (closed) return;

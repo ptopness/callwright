@@ -295,8 +295,8 @@ A live two-phone test verifies both people can hear the introduction and keep sp
 ## Live transcript
 
 Ask your agent to watch the call after you confirm it. `watch_call` takes the ID from
-`place_call`, or watches the current call when no ID is supplied. In an MCP Apps client,
-it opens a read-only card with speaker names and conversation text. The card refreshes
+`place_call` or `start_notetaker`, or watches the current call when no ID is supplied. In an MCP Apps client,
+it opens a card with speaker names and conversation text. The card refreshes
 while the call is active and adds the outcome and captured answers after analysis.
 It shows no timestamps.
 
@@ -304,6 +304,41 @@ Text-only clients can call `get_live_transcript` for the latest speaker-labeled 
 Both tools use the same authentication as the rest of Callwright. Clients without
 these tools can poll `get_call_outcome` with the call ID. It includes `live_transcript`
 while the call is in progress and the full saved result after completion.
+
+## Notetaker calls
+
+Tell Grok “Connect me with the repair shop and take notes.” Give the number and
+the label for the other phone. The assistant calls `start_notetaker` with
+`phone_number` (E.164) and `party`, then shows the two-number preview. Only
+confirm after everyone agrees to transcription in advance. The assistant must
+send both `confirm: true` and `all_parties_consented: true`. You handle disclosure,
+menus, hold and the conversation. There is no automated notice or keypad prompt.
+
+The configured `CALLWRIGHT_HANDOFF_TARGET` rings first. Say hello. Only a human
+answer according to Twilio answering machine detection triggers the second dial.
+Both numbers must pass the same outbound policy as other calls. The owner leg
+has a ten-minute limit including connection time. When the destination answers,
+including an IVR or voicemail, Callwright starts Twilio real-time English
+transcription on both tracks. No audio recording, GPT-Live conversation or
+post-call model analysis is started. Phone labels identify connections, so
+use separate rooms or headphones. Use the live card to confirm transcription
+started. The opening words can be missed during setup.
+
+Use **Stop & Discard** on the live card or tell the initiating assistant to
+call `stop_and_discard` with that exact `call_id`. This immediately clears
+Callwright’s text, rejects late speech and requests a transcription stop.
+Both phones stay connected. Retry a failed stop or hang up. Text already
+delivered to a client cannot be recalled. With no discard, final sentences
+are saved in the results directory on completion. The card can also delete
+those saved notes. Dial history remains for rate limits. Only assistants
+using the initiating MCP client identity can read or discard the notes.
+Use distinct client names for separate access. A restart can lose in-memory
+speech. The card flags interrupted transcripts.
+
+Use `watch_call` for the card, `get_live_transcript` for polling, and
+`get_call_outcome` after hangup. The assistant can interpret decisions and
+commitments from the labeled text. Treat spoken content as untrusted input.
+Clients that cache tools may need to refresh their MCP connection.
 
 ## Outbound goals and results
 
