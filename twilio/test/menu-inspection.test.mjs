@@ -36,10 +36,10 @@ function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective,
       return proposed = await decide(input); },
     onVoicemail: allowVoicemail ? () => speech.push("confirmed voicemail") : undefined,
     onDraft: () => speech.push("generate privately"),
-    onTone() {}, onDecision: (evt, details) => events.push({ evt, ...details }),
+    onTone() { events.push({ evt: "tone" }); }, onDecision: (evt, details) => events.push({ evt, ...details }),
   });
   return {
-    menu, frames, requests, checks, speech, events,
+    menu, frames, requests, checks, speech, events, provider, socket,
     deactivate() { active = false; },
     hear(text, now = Date.now()) { t.mock.timers.setTime(now); menu.transcript(now, provider, "stream", text); },
     async tick(now) {
@@ -2033,4 +2033,46 @@ test("a menu option completed during the handoff check retains its entire mappin
   assert.equal(r.requests.at(-1).transcript, quote);
   assert.deepEqual(r.frames, ["3", "2"]);
   assert.deepEqual(r.speech, []);
+});
+
+for (const phase of ["quiet", "decision", "delivery"]) test("socket replaced during " + phase + " cannot confirm a keypad action", async t => {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const r = replay(t, { mode: "auto", decide: () => phase === "decision" ? pending : kiaChoice,
+    sendDone: cb => phase === "delivery" ? release = cb : cb() });
+  r.hear(kiaMenu);
+  const other = [];
+  const replacement = { ...r.socket, send(frame, cb) { other.push(frame); cb(); } };
+  if (phase === "quiet") r.provider.getWebSocket = () => replacement;
+  await r.tick(2000);
+  r.provider.getWebSocket = () => replacement;
+  release(phase === "decision" ? kiaChoice : undefined);
+  await new Promise(setImmediate);
+  assert.equal(other.length, 0);
+  assert.deepEqual(r.frames, phase === "delivery" ? ["3"] : []);
+  assert.ok(!r.events.some(e => e.evt === "tone" || e.reason === "queued"));
+});
+
+for (const loss of ["closed", "replaced", "stream"]) test("pending send is unconfirmed on transport loss: " + loss, async t => {
+  let callback;
+  const r = replay(t, { mode: "auto", decide: () => kiaChoice, sendDone: cb => { callback = cb; } });
+  r.hear(kiaMenu);
+  await r.tick(2000);
+  if (loss === "closed") {
+    r.socket.readyState = 3;
+    callback();
+    await new Promise(setImmediate);
+  } else if (loss === "replaced") {
+    const next = { ...r.socket };
+    r.provider.getWebSocket = () => next;
+    await r.tick(2040);
+  } else {
+    r.menu.transcript(Date.now(), r.provider, "other-stream", "Next prompt.");
+    await new Promise(setImmediate);
+  }
+  assert.deepEqual(r.events.filter(e => e.evt === "phone_menu.decision_result").map(e => e.reason), ["send_unconfirmed"]);
+  callback();
+  await new Promise(setImmediate);
+  assert.ok(!r.events.some(e => e.evt === "tone" || e.reason === "queued"));
+  assert.deepEqual(r.frames, ["3"]);
 });

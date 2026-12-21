@@ -1,4 +1,4 @@
-import { sendKeypadFrame } from "./keypad-action.mjs";
+import { createKeypadSender } from "./keypad-action.mjs";
 import { menuReplay, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
@@ -90,7 +90,6 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   const attemptedOptions = [];
   let heldReply;
   let checkingHandoff = false;
-  let finishUnknownSend;
   let used = 0;
   let routeHistory = "";
   let autoHistory = "";
@@ -121,6 +120,16 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let lastMutedSpeech = -Infinity;
   let draining = false;
   let transport;
+  const keypad = createKeypadSender({
+    automatic: auto,
+    current: () => isActive() && transport ? {
+      socket: transport.provider.getWebSocket(call.callSid), streamSid: transport.streamSid,
+    } : undefined,
+    onQueued(socket, streamSid, keys) {
+      if (navigate && !sequence) toneQueued = true;
+      onTone(socket, streamSid, keys);
+    },
+  });
 
   function ask(input) {
     used++;
@@ -205,7 +214,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     });
   }
 
-  async function apply(result, quote, transcript, destination, recovered = false) {
+  async function apply(result, quote, transcript, { destination, recovered = false, send } = {}) {
     if (auto) {
       if (result?.action === "human" && quote) {
         const reply = heldReply;
@@ -257,53 +266,40 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         if (!routeId) return "route_rejected";
         if (usedPrompts.has(routeId)) return "duplicate";
         if (attempts >= (mode === "inspect" ? 1 : MAX_NAVIGATION_ACTIONS)) return "limit";
-        const { provider, streamSid } = transport;
-        const socket = provider.getWebSocket(call.callSid);
-        if (!streamSid || !socket || socket.readyState !== socket.OPEN) return "socket_unavailable";
-        if (auto) {
-          if (result.route === "fallback") {
-            if (!information || fallback || !attempts) return "route_rejected";
-            fallback = "alternate";
-            onDecision("inquiry.alternate_selected", { reason: "unanswered_return" });
+        if (auto && result.route === "fallback" && (!information || fallback || !attempts)) return "route_rejected";
+        const status = await send(keys, () => {
+          if (auto) {
+            if (result.route === "fallback") {
+              fallback = "alternate";
+              onDecision("inquiry.alternate_selected", { reason: "unanswered_return" });
+            }
+            routeHistory = "";
+            previousMenu = transcript;
+            attemptedOptions.push(quote);
+            resetMenu(true);
+            pauseSpeech();
           }
-          routeHistory = "";
-          previousMenu = transcript;
-          attemptedOptions.push(quote);
-          resetMenu(true);
-          pauseSpeech();
-        }
-        if (mode === "inspect") firstMenu = transcript;
-        if (navigate && !sequence) {
-          toneQueued = false;
-          checkedAnswer = false;
-          previousMenu = transcript;
-          observeAfter = 0;
-          observedVersion = 0;
-          checkedRepeat = false;
-          provisional = undefined;
-        }
-        attempts++;
-        earlyThisMenu = 0;
-        if (keys.length > 1) enteredSequence = true;
-        usedPrompts.add(routeId);
-        spoken = "";
-        recordingReady = false;
-        voicemailVersion = undefined;
-        onDecision("phone_menu.key_requested");
-        return new Promise((resolve, reject) => {
-          if (auto) finishUnknownSend = () => resolve("send_unconfirmed");
-          sendKeypadFrame(socket, streamSid, keys, (error) => error ? reject(error) : resolve());
-        }).then(status => {
-          if (status === "send_unconfirmed") return status;
-          if (isActive()) {
-            if (navigate && !sequence) toneQueued = true;
-            onTone(socket, streamSid, keys);
+          if (mode === "inspect") firstMenu = transcript;
+          if (navigate && !sequence) {
+            toneQueued = false;
+            checkedAnswer = false;
+            previousMenu = transcript;
+            observeAfter = 0;
+            observedVersion = 0;
+            checkedRepeat = false;
+            provisional = undefined;
           }
-          return "queued";
-        }, () => {
-          if (isActive()) onDecision("phone_menu.tone_failed");
-          return "send_failed";
+          attempts++;
+          earlyThisMenu = 0;
+          if (keys.length > 1) enteredSequence = true;
+          usedPrompts.add(routeId);
+          spoken = "";
+          recordingReady = false;
+          voicemailVersion = undefined;
+          onDecision("phone_menu.key_requested");
         });
+        if (status === "send_failed" && isActive()) onDecision("phone_menu.tone_failed");
+        return status;
       }
       case "human":
         if (!quote || navigate) return;
@@ -337,10 +333,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     inquiry,
     // Only called after hangup. A closed socket may never acknowledge its send.
     async settleKeypadSend() {
-      if (finishUnknownSend) {
-        finishUnknownSend();
-        await pending;
-      }
+      if (keypad.disconnect()) await pending;
     },
     transfer(step) {
       if (!information || !auto || !isActive() || ended || voicemail || menuActive && !humanAt) return "unavailable";
@@ -487,7 +480,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       transcriptVersion++;
       // Release a stale streaming request promptly so the complete turn can run.
       earlyController?.abort();
-      transport = { provider, streamSid };
+      transport = { provider, streamSid, socket: provider.getWebSocket(call.callSid) };
+      keypad.checkTransport();
       revision++;
       if (draft && now - draft.at >= 150 && !pending) {
         nextCheck = 0;
@@ -495,6 +489,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
     },
     tick(now, lastAgentAudioAt = 0) {
+      keypad.checkTransport();
       if (ended) return ended;
       if (resumeHuman && now - lastMutedSpeech >= SPEECH_GAP_MS && isActive()) resumeLiveReply();
       if (draft && now - draft.at > 2500) draft = undefined;
@@ -629,6 +624,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         if (auto && menuActive && replay?.complete) pendingLoop = { text: history, audio: latestText };
         return null;
       }
+      const send = keypad.open(transport);
       const request = ++requestCount;
       // The invitation has already been selected. Revalidate it once with
       // the complete text, then fall back to normal classification on doubt.
@@ -715,7 +711,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
                 menuText(destination) === menuText(quote)) return "ungrounded";
             if (!consistentPrintedKey(quote, result.keys)) return "route_rejected";
             if (proposal.option_span) proposal.selector_destination_span = evidenceSpan(quote, destination, proposal.option_span[1]);
-            return apply(result, quote, evidence, destination);
+            return apply(result, quote, evidence, { destination, send });
           };
           if (observe) {
             if (observationController.signal.aborted || !isActive() || ended || humanAt || voicemail) {
@@ -768,7 +764,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
               if (reason === "conflict") considered = requestedVersion;
               return;
             }
-            reason = await apply({ action: "press", keys: result.keys }, quote, transcript);
+            reason = await apply({ action: "press", keys: result.keys }, quote, transcript, { send });
             return;
           }
           if (auto && (autoListen || (menuActive && requestedRevision !== revision)) && action === "press" && quote) {
@@ -799,7 +795,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           }
           if (auto && action === "menu" && quote && isActive() && !ended && !humanAt && !voicemail &&
               (requestedVersion === transcriptVersion || sameMenuReplay(history, autoHistory))) {
-            reason = await apply(result, quote, transcript);
+            reason = await apply(result, quote, transcript, { send });
             return;
           }
           if (auto && replay?.complete && ["wait", "incomplete"].includes(action) &&
@@ -892,11 +888,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             const greeting = typeof check?.quote === "string" ? check.quote.trim() : "";
             if (check?.action === "human" && /\p{L}/u.test(greeting) && greeting.length <= 240 && inputText.trimEnd().endsWith(greeting)) {
               action = "human";
-              reason = await apply(check, greeting, transcript, undefined, true);
+              reason = await apply(check, greeting, transcript, { recovered: true });
               return;
             }
           }
-          reason = await apply(result, quote, transcript) ?? (quote || action === "stop" ? action : "ungrounded");
+          reason = await apply(result, quote, transcript, { send }) ?? (quote || action === "stop" ? action : "ungrounded");
         } catch {
           if (earlyController?.signal.aborted || observationController?.signal.aborted) reason = "stale";
           else if (isActive()) onDecision("phone_menu.decision_failed");
@@ -912,7 +908,6 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           });
         }
       })().finally(() => {
-        finishUnknownSend = undefined;
         pending = undefined;
         earlyController = undefined;
         observationController = undefined;
