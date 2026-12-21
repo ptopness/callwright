@@ -47,6 +47,7 @@ test("hybrid routes one confirmed human to the owner through realtime, even afte
   }, { log() {} });
   t.after(() => provider.fastify.close());
   const job = { call_type: "general_inquiry", target: { business_name: "Hotel", phone_number: hotel },
+    scenario_details: { opening_disclosure: "on_request" },
     principal: { name: "Alex Example" }, request: { summary: "Connect me with reception.", opening_ask: "May I speak with reception?" } };
   await provider.placeCall({ job, dialTo: hotel, placedBy: "grok", hybrid: true });
   assert.equal(config.callOptions.timeLimit, 600);

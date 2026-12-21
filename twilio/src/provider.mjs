@@ -1416,7 +1416,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       } finally { dialing = false; }
       active = {
         callSid, direction: "outbound", hybrid, anonymous: job.principal?.anonymous,
-        hybridOpening: hybrid ? hybridHoldLine(job.principal, config) : undefined,
+        hybridOpening: hybrid ? hybridHoldLine(job.principal, config, brief.disclosureMode) : undefined,
         inputAudio: { inboundFrames: 0, appendAttempts: 0, socketNotOpen: 0, transcriptDeltas: 0 },
         // Non-PII job context, kept so a callback from this number can be recognised and finished.
         job: {

@@ -57,13 +57,14 @@ export function connectingLine(name) {
   return `Connecting you to ${who} now.`;
 }
 
-export function hybridHoldLine(principal, config) {
-  if (principal?.anonymous) return undefined;
-  const name = principal?.name?.trim();
+export function hybridHoldLine(principal, config, disclosureMode) {
+  const name = !principal?.anonymous && principal?.name?.trim();
+  const disclose = disclosureMode !== "on_request";
+  if (!name) return disclose ? "Hi, I'm an AI assistant. Could you hold for just a moment while I bring the person I'm calling for on the line?" : undefined;
   const owner = config.outboundName || config.principalName;
-  if (!name) return undefined;
   const pronoun = name === owner || name === config.principalName ? config.ownerObjectPronoun || "them" : "them";
-  return `Hi, I'm calling on behalf of ${name}. Could you hold for just a moment while I bring ${pronoun} on the line?`;
+  const intro = disclose ? "I'm an AI assistant calling" : "I'm calling";
+  return `Hi, ${intro} on behalf of ${name}. Could you hold for just a moment while I bring ${pronoun} on the line?`;
 }
 
 export function screeningLine(name) {

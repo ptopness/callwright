@@ -446,7 +446,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         const second = checkDial(notes.owner, { history: [...history, { to: dialTo, startedAt: new Date().toISOString() }] });
         if (!second.ok) dialError = second.reason;
         readbackLines.push("Hybrid: ring " + notes.owner + " once for a live person. Press 1 to accept or 2 to decline. No voicemail. Optional Start Notes only after everyone agrees.");
-        const opening = hybridHoldLine(job.principal, config);
+        const opening = hybridHoldLine(job.principal, config, outboundDisclosureMode(job, { lang, speak }));
         if (opening) readbackLines.push(`At human handoff: "${opening}"`);
       }
       if (!confirm) {

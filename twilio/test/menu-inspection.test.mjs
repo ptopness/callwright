@@ -59,6 +59,43 @@ for (const inputMode of ["voice", "both"]) test("Grand Hyatt hybrid can answer t
   assert.deepEqual(r.frames, []);
 });
 
+test("hybrid voice continuation stays audible across streaming menu then settled wait", async t => {
+  const quote = "How can I help?";
+  const next = "Before I connect you, is there anything I can help you with?";
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel", onHuman: assert.fail },
+    decide: x => x.transcript === quote ? { action: "menu", quote, inputMode: "voice" } :
+      x.transcript.includes(quote) ? { action: "menu", quote: next, inputMode: "both" } : { action: "wait" } });
+  r.hear(quote);
+  await r.tick(2000);
+  r.menu.agentAudio(false);
+  r.menu.audio(8300);
+  r.hear(next, 8500);
+  await r.tick(8900);
+  assert.equal(r.requests.length, 2);
+  assert.equal(r.menu.speechAllowed, true);
+  await r.tick(10500);
+  assert.equal(r.events.at(-1).reason, "wait");
+  assert.equal(r.menu.speechAllowed, true);
+});
+
+for (const repeat of [false, true]) test("hybrid speech during keypad classification, repeat=" + repeat, async t => {
+  const quote = "For the pool, press four.";
+  const intro = "For recreation, press or say one." + (repeat ? " " + quote : "");
+  const next = Promise.withResolvers();
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel", onHuman: assert.fail },
+    decide: x => x.transcript === intro ? { action: "menu", quote: intro, inputMode: "both" } : next.promise });
+  r.hear(intro);
+  await r.tick(2000);
+  r.menu.agentAudio(false);
+  r.hear("Welcome to recreation. " + quote, 3000);
+  await r.tick(5000);
+  r.menu.agentAudio(false);
+  next.resolve({ action: "press", keys: "4", quote, destination: "pool", inputMode: "keypad", newSubmenu: true });
+  await r.tick(5100);
+  assert.deepEqual(r.frames, repeat ? [] : ["4"]);
+  assert.equal(r.requests.at(-1).beforeSpeech, intro);
+});
+
 test("Grand Hyatt hybrid reply can precede the settled voice classification", async t => {
   const quote = "How may I assist you today?";
   const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel", onHuman: assert.fail },

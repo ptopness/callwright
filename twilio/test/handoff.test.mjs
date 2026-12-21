@@ -37,11 +37,16 @@ function drive(events, extra = {}) {
   return { state, commands };
 }
 
+for (const mode of ["short", "original"]) test("hybrid retains upfront disclosure for " + mode, () => {
+  assert.match(hybridHoldLine({ name: "Alex" }, {}, mode), /I'm an AI assistant calling on behalf of Alex/);
+  assert.match(hybridHoldLine({ anonymous: true, name: "Alex" }, {}, mode), /I'm an AI assistant\. Could/);
+});
+
 test("hybrid handoff respects a shortened or omitted caller identity", () => {
   const config = { principalName: "Alex", outboundName: "Alex Example", ownerObjectPronoun: "him" };
-  assert.match(hybridHoldLine({ name: "Alex" }, config), /behalf of Alex\. Could/);
-  assert.equal(hybridHoldLine({}, config), undefined);
-  assert.equal(hybridHoldLine({ anonymous: true }, config), undefined);
+  assert.match(hybridHoldLine({ name: "Alex" }, config, "on_request"), /behalf of Alex\. Could/);
+  assert.equal(hybridHoldLine({}, config, "on_request"), undefined);
+  assert.equal(hybridHoldLine({ anonymous: true }, config, "on_request"), undefined);
 });
 
 test("only a named hybrid handoff uses the approved hold request, once", () => {

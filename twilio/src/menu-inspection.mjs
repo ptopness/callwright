@@ -115,6 +115,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let spokeOnMenu = false;
   let voiceOffered = false;
   let speechBoundary;
+  let unclassifiedSpeech;
   let firstMenu = "";
   let humanAt = 0;
   let voicemail = false;
@@ -152,6 +153,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
 
   function resetMenu(newRoute = false) {
     hybridVoiceConversation = false;
+    unclassifiedSpeech = undefined;
     heldReply = undefined;
     draft = undefined;
     invitation = undefined;
@@ -227,6 +229,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
 
   function pauseSpeech() {
     hybridVoiceConversation = false;
+    unclassifiedSpeech = undefined;
     voiceReplyRevision = undefined;
     if (quietUntil <= Date.now()) onDecision("phone_menu.speech_paused");
     quietUntil = Date.now() + 15000;
@@ -285,6 +288,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         return "human";
       }
       if (result?.action === "menu" && quote) {
+        if (hybridVoiceConversation && ["voice", "both"].includes(result.inputMode) && !recordingReady) return "menu";
         confirmMenu(transcriptVersion);
         return "menu";
       }
@@ -486,7 +490,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       else {
         replyDelivered = spokeOnMenu = true;
         trackVoiceConversation();
-        speechBoundary = { text: autoHistory, chars: incomingChars };
+        const boundary = { text: autoHistory, chars: incomingChars };
+        // Until this follow-up is classified, keep the preceding spoken
+        // selection as the reference for a possible keypad-only submenu.
+        if (hybridVoiceConversation && voiceReplyRevision !== revision) unclassifiedSpeech = boundary;
+        else speechBoundary = boundary;
       }
     },
     audio(now) {
@@ -711,6 +719,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           if (auto && (result?.inputMode === "both" || result?.inputMode === "voice") &&
               (requestedVersion === transcriptVersion || autoHistory.startsWith(history))) {
             voiceOffered = true;
+            if (unclassifiedSpeech) {
+              speechBoundary = unclassifiedSpeech;
+              unclassifiedSpeech = undefined;
+            }
           }
           if (!preview && auto) invitation = undefined;
           if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat", "candidate", "option_repeat", "conflict", "cycle"].includes(result?.action)) action = result.action;
