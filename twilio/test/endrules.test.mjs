@@ -1,7 +1,7 @@
 // End-of-call rules and inbound message clean-up. Pure; no network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endReason, outboundHelloDue, inboundSilenceStep, DEFAULT_LIMITS as L } from "../src/endrules.mjs";
+import { createOpeningAudio, endReason, outboundHelloDue, inboundSilenceStep, DEFAULT_LIMITS as L } from "../src/endrules.mjs";
 import { finalizeInboundMessage } from "../src/analyze.mjs";
 
 const base = { now: 100000, direction: "outbound", connected: true, startedMs: 90000, goodbyeSilenceDue: false };
@@ -73,6 +73,32 @@ test("outbound dead air (Fairmont call): Hello? at 4 s, hang up at 20 s if they 
   assert.equal(endReason({ ...call, now: 120000, voicemailAt: 106000, voicemailAgentChars: 0 }), null);
   assert.equal(L.outboundHelloMs, 4000);
   assert.equal(L.outboundSilentMs, 20000);
+});
+
+test("isolated clicks and silent frames cannot qualify as sustained sound", () => {
+  const audio = createOpeningAudio();
+  for (let t = 0; t < 20000; t += 20) audio.add(t, t % 200 === 0 ? 20 : 0);
+  assert.equal(audio.sustainedAt, undefined);
+  assert.equal(audio.lastInputAudioAt, 19800);
+  for (let t = 22000; t < 22980; t += 20) audio.add(t, 20);
+  assert.equal(audio.sustainedAt, undefined);
+  audio.add(22980, 20);
+  assert.equal(audio.sustainedAt, 22980);
+  audio.add(30000, 20);
+  assert.equal(audio.sustainedAt, 22980);
+});
+
+test("initial sustained sound buys time only until 20 s of dead air or 90 s from answer", () => {
+  const call = { ...base, connectedAt: 100000, lastCallerSpeechAt: null };
+  assert.equal(endReason({ ...call, now: 120000, sustainedAt: 119980 }), null);
+  assert.equal(endReason({ ...call, now: 139980, sustainedAt: 119980 }).reason, "hangup.outbound_silent");
+  assert.equal(endReason({ ...call, now: 189999, sustainedAt: 189990 }), null);
+  assert.equal(endReason({ ...call, now: 190000, sustainedAt: 190000 }).reason, "hangup.outbound_audio_timeout");
+  assert.equal(endReason({ ...call, now: 190000, sustainedAt: 189980, lastCallerSpeechAt: 189999 }), null);
+  assert.equal(endReason({ ...call, now: 190000, sustainedAt: 189980, voicemailAt: 189900 }), null);
+  assert.equal(endReason({ ...call, now: 690000, lastCallerSpeechAt: 689999 }).reason, "hangup.max_duration");
+  assert.equal(outboundHelloDue({ ...call, now: 104000, lastInputAudioAt: 103980 }), false);
+  assert.equal(outboundHelloDue({ ...call, now: 106000, lastInputAudioAt: 103980 }), true);
 });
 
 test("inbound silence (red-team call 2): check in at 10 s, goodbye 6 s later, before the 20 s cut-off", () => {

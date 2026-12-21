@@ -48,6 +48,7 @@ export function createAudioTalkOver({ startMs, agentRms = 300, callerRms = 500, 
       const rms = mulawRms(base64);
       if (callerLevels.length < 30000) callerLevels.push(rms);   // ~10 min of 20 ms chunks
       caller.add(now - dur - startMs, dur, rms >= callerRms);
+      return rms >= callerRms ? dur : 0;
     },
     result() {
       return { ...computeOverlaps(agent.segments, caller.segments), callerRmsThreshold: callerRms, callerLevels: levels(callerLevels) };

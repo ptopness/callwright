@@ -46,7 +46,7 @@ import { withDefaultCallback } from "./callback.mjs";
 import { resolveCallerId } from "./caller-id.mjs";
 import { scoreGoals, unresolvedGoalItems } from "./goals.mjs";
 import {
-  endReason, outboundHelloDue, OUTBOUND_HELLO, inboundSilenceStep, INBOUND_CHECK_IN, INBOUND_SILENT_GOODBYE,
+  createOpeningAudio, openingTimeout, endReason, outboundHelloDue, OUTBOUND_HELLO, inboundSilenceStep, INBOUND_CHECK_IN, INBOUND_SILENT_GOODBYE,
   DEFAULT_LIMITS,
 } from "./endrules.mjs";
 import { classifyAmd, outboundAudioWarning, voicemailInstruction, menuInstruction } from "./amd.mjs";
@@ -354,6 +354,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const ws = provider.calls?.get?.(conversationId)?.twilioWs;
     if (!ws) { note("talkover_audio.unavailable"); return; }
     call.audioTalk = createAudioTalkOver({ startMs: now, callerRms: CALLER_SPEECH_RMS });
+    if (call.direction === "outbound") call.openingAudio = createOpeningAudio();
     if (shouldRecordOtherSide(call, { enabled: RECORD_OWNER_CALLS, allowed: allowedNumbers() })) {
       call.callerRecorder = createAgentRecorder({ startMs: now });
       if (!call.recorder) call.recorder = createAgentRecorder({ startMs: now });   // need both channels
@@ -367,7 +368,14 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (track && track !== "inbound") return;
       if (call.inputAudio && msg.media?.payload) call.inputAudio.inboundFrames++;
       const t = Date.now();
-      call.audioTalk.callerChunk(msg.media?.payload, t);
+      const loudMs = call.audioTalk.callerChunk(msg.media?.payload, t);
+      if (loudMs && call.openingAudio && !call.callerSpokeAt && !call.voicemailAt) {
+        const first = call.openingAudio.sustainedAt === undefined;
+        call.openingAudio.add(t, loudMs);
+        if (first && call.openingAudio.sustainedAt !== undefined) {
+          note("outbound.sustained_audio", { afterMs: t - call.connectedAt }, call);
+        }
+      }
       if (call.voicemailSpeechAt && isSpeech(msg.media?.payload, CALLER_SPEECH_RMS)) {
         if (!call.pickupAudioAt || t - call.pickupAudioAt > 180) call.pickupStart = t;
         call.pickupAudioAt = t;
@@ -582,7 +590,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   const LIMITS = {
     goodbyeSilenceMs: HANGUP_SILENCE_MS, voicemailDoneSilenceMs: VOICEMAIL_DONE_SILENCE_MS,
     voicemailMaxMs: VOICEMAIL_MAX_MS, inboundIdleMs: INBOUND_IDLE_MS, maxCallMs: MAX_CALL_MS,
-    outboundHelloMs: OUTBOUND_HELLO_MS, outboundSilentMs: OUTBOUND_SILENT_MS, menuMessageDoneSilenceMs: 5000,
+    outboundHelloMs: OUTBOUND_HELLO_MS, outboundSilentMs: OUTBOUND_SILENT_MS, outboundAudioMs: DEFAULT_LIMITS.outboundAudioMs, menuMessageDoneSilenceMs: 5000,
     inboundCheckInMs: DEFAULT_LIMITS.inboundCheckInMs, inboundGoodbyeAfterMs: DEFAULT_LIMITS.inboundGoodbyeAfterMs,
   };
   setInterval(() => {
@@ -640,9 +648,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
       return;
     }
+    const opening = { now, direction: active.direction, connectedAt: active.connectedAt, voicemailAt: active.voicemailAt,
+      lastCallerSpeechAt: probe.lastUserAt, sustainedAt: active.openingAudio?.sustainedAt };
     if (active.menuInspection && active.connectedAt && !active.menuInspection.continueConversation) {
       if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
-      if (active.menuInspection.inquiry && !probe.lastUserAt && now - active.connectedAt >= LIMITS.outboundSilentMs) return endActive("hangup.outbound_silent");
+      const timeout = active.menuInspection.inquiry && openingTimeout(opening, LIMITS);
+      if (timeout) return endActive(timeout.reason, timeout.data);
       // Only a carrier-identified human on a silent line can open the usual Hello prompt.
       if (!(classifyAmd(active.answeredBy) === "human" && now - active.connectedAt >= LIMITS.outboundHelloMs && active.menuInspection.authorizeSilentHuman())) {
         const reason = active.menuInspection.tick(now, probe.lastAgentAudioAt);
@@ -651,12 +662,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       }
     }
     const r = endReason({
-      now, direction: active.direction, connected: active.connected, startedMs: active.startedMs,
-      goodbyeSilenceDue: hangup.shouldHangUp(now), voicemailAt: active.voicemailAt,
+      ...opening, connected: active.connected, startedMs: active.startedMs,
+      goodbyeSilenceDue: hangup.shouldHangUp(now),
       voicemailAgentChars: active.voicemailAgentChars,
       voicemailMinChars: Math.min(60, Math.max(20, Math.floor((active.brief?.vars?.voicemail_message || "").length * 0.5))),
-      lastAgentSpeechAt: handoffIdleAnchor(probe.lastAgentAudioAt, realtime.resumedAt()), lastCallerSpeechAt: probe.lastUserAt,
-      connectedAt: active.connectedAt,
+      lastAgentSpeechAt: handoffIdleAnchor(probe.lastAgentAudioAt, realtime.resumedAt()),
       possibleMachineAt: active.possibleMachineAt, machineAgentChars: active.machineAgentChars,
       agentSpokeAfterMachineAt: active.agentSpokeAfterMachineAt,
     }, LIMITS);
@@ -684,6 +694,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
     // Outbound dead air: one "Hello?" if nobody has spoken a few seconds after answer.
     if (liveProvider && outboundHelloDue({
+      lastInputAudioAt: active.openingAudio?.lastInputAudioAt,
       direction: active.direction, connectedAt: active.connectedAt, callerSpokeAt: active.callerSpokeAt,
       firstAgentSpeechAt: active.firstAgentSpeechAt, nudged: active.helloNudged, voicemailAt: active.voicemailAt, now,
     }, LIMITS)) {

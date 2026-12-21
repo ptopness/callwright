@@ -20,9 +20,39 @@ export const DEFAULT_LIMITS = {
   inboundCheckInMs: 10000,       // inbound, both quiet this long: "Are you still there?"
   inboundGoodbyeAfterMs: 6000,   // ...still quiet this long after the check-in: say goodbye
   outboundHelloMs: 4000,     // outbound, nobody has spoken this long after answer: agent says "Hello?"
-  outboundSilentMs: 20000,   // outbound, the callee still hasn't said anything: hang up
+  outboundSilentMs: 20000,
+  outboundAudioMs: 90000,   // initial audio without a transcript, measured from connection
   maxCallMs: 600000,
 };
+
+// Count actual above-threshold media duration, not the time between clicks.
+// Keep timestamps and lengths only. No sound can substitute for a transcript.
+export function createOpeningAudio() {
+  const frames = [];
+  let total = 0;
+  return {
+    add(now, duration) {
+      if (!(duration > 0)) return;
+      this.lastInputAudioAt = now;
+      while (frames.length && frames[0].at <= now - 2000) total -= frames.shift().duration;
+      frames.push({ at: now, duration });
+      total += duration;
+      if (total >= 1000) this.sustainedAt = now;
+    },
+  };
+}
+
+export function openingTimeout(s, limits = DEFAULT_LIMITS) {
+  if (s.direction !== "outbound" || s.voicemailAt || s.lastCallerSpeechAt || !Number.isFinite(s.connectedAt)) return null;
+  const since = Math.max(s.connectedAt, s.sustainedAt ?? s.connectedAt);
+  if (s.now - since >= limits.outboundSilentMs) {
+    return { reason: "hangup.outbound_silent", data: { silentMs: limits.outboundSilentMs } };
+  }
+  if (s.sustainedAt >= s.connectedAt && s.now - s.connectedAt >= limits.outboundAudioMs) {
+    return { reason: "hangup.outbound_audio_timeout", data: { audioLimitMs: limits.outboundAudioMs } };
+  }
+  return null;
+}
 
 export function endReason(s, limits = DEFAULT_LIMITS) {
   if (!s.connected) return null;
@@ -50,12 +80,8 @@ export function endReason(s, limits = DEFAULT_LIMITS) {
       return { reason: "hangup.message_left_after_menu", data: { agentChars: s.machineAgentChars } };
     }
   }
-  // Outbound dead air: answered, but the callee never said a word (a silent phone system or a
-  // dropped transfer). Holds AFTER they've spoken are fine, so this needs no caller speech at all.
-  if (s.direction === "outbound" && !s.voicemailAt && !s.lastCallerSpeechAt && Number.isFinite(s.connectedAt)
-      && s.now - s.connectedAt >= limits.outboundSilentMs) {
-    return { reason: "hangup.outbound_silent", data: { silentMs: limits.outboundSilentMs } };
-  }
+  const opening = openingTimeout(s, limits);
+  if (opening) return opening;
   if (Number.isFinite(s.startedMs) && s.now - s.startedMs >= limits.maxCallMs) return { reason: "hangup.max_duration", data: { maxMs: limits.maxCallMs } };
   return null;
 }
@@ -84,6 +110,7 @@ export const INBOUND_SILENT_GOODBYE =
 export function outboundHelloDue(s, limits = DEFAULT_LIMITS) {
   if (s.direction !== "outbound" || !Number.isFinite(s.connectedAt) || s.nudged || s.voicemailAt) return false;
   if (s.callerSpokeAt || s.firstAgentSpeechAt) return false;   // the conversation has started
+  if (s.now - s.lastInputAudioAt < 1500) return false;
   return s.now - s.connectedAt >= limits.outboundHelloMs;
 }
 
