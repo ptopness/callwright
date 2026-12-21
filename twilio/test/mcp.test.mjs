@@ -273,11 +273,16 @@ test("navigation reports only single route digits and matches each playback by o
       { evt: "phone_menu.tone_queued", tone: 1, digit: "2" },
       { evt: "phone_menu.tone_queued", tone: 2, digit: "1234567" },
       { evt: "phone_menu.tone_queued", tone: 3, digit: "1" },
+      { evt: "phone_menu.tone_queued", tone: 4, digit: "0" },
+      { evt: "phone_menu.tone_queued", tone: 5, digit: "00" },
+      { evt: "phone_menu.tone_queued", tone: 6, digit: "#" },
+      { evt: "phone_menu.playback_mark", tone: 4, afterMs: 480 },
       { evt: "phone_menu.playback_mark", tone: 3, afterMs: 387 },
     ] } });
   const result = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAnav" } }));
   assert.deepEqual(result.navigation_digits, [
     { tone: 1, digit: "2", playback_ms: null }, { tone: 3, digit: "1", playback_ms: 387 },
+    { tone: 4, digit: "0", playback_ms: 480 },
   ]);
   assert.doesNotMatch(JSON.stringify(result), /1234567/);
 });

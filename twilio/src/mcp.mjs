@@ -143,7 +143,7 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     inquiry_events: events.filter(e => e.evt?.startsWith("inquiry."))
       .map(({ evt, status, reason }) => ({ evt, status, reason })),
     navigation_digits: events.filter(e => e.evt === "phone_menu.tone_queued" && Number.isInteger(e.tone)
-        && typeof e.digit === "string" && /^[1-9]$/.test(e.digit))
+        && typeof e.digit === "string" && /^[0-9]$/.test(e.digit))
       .map(({ tone, digit }) => ({ tone, digit, playback_ms: playback.get(tone) ?? null })),
     menu_budget: Number.isInteger(used) ? { used, limit: MENU_REQUEST_LIMIT, exhausted: used >= MENU_REQUEST_LIMIT } : undefined,
     menu_loop_ended: events.some(e => e.evt === "hangup.phone_menu_loop") || undefined,

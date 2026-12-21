@@ -58,7 +58,13 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   flags an unproductive loop hangup with `menu_loop_ended`. For automatic key suggestions,
   `proposal.digit` records the selected digit, including zero. Only
   `navigation_digits` and playback marks describe actual tone activity. The existing
-  playback summary identifies digits 1–9 only. A zero proposal alone cannot confirm playback.
+  playback summary identifies single digits 0–9. A zero proposal alone cannot confirm playback.
+  The stored outbound record's `inputAudio` counts incoming media frames observed
+  after session start, SDK audio append attempts, attempts without an open model
+  socket, and incoming transcript deltas. The SDK may forward buffered frames
+  from before the media observer attached. These counts cannot establish packet
+  loss, model receipt or whether the sound was speech. The outbound silence
+  timeout measures absence of transcript activity, regardless of audio levels.
   Historical calls can still include advisory verifier details. New automatic
   decisions report `verification: not_run`. Optional `option_span` and
   `selector_destination_span` are half-open UTF-16 offsets into the concatenated
