@@ -15,7 +15,7 @@ import { registerMcpRoute, toOutcome } from "./mcp.mjs";
 import { notifyCallFinished } from "./outbound-sms.mjs";
 import { createWebhookSender, callEvent, smsEvent } from "./webhook.mjs";
 import { assertDialAllowed } from "./guard.mjs";
-import { SMS_DIR, listCalls } from "./store.mjs";
+import { SMS_DIR, dialHistory } from "./store.mjs";
 
 const missing = missingEnv();
 if (missing.length) {
@@ -74,7 +74,7 @@ const { values: args } = parseArgs({
   options: { call: { type: "string" }, to: { type: "string" }, lang: { type: "string", default: "en" } },
 });
 if (args.call) {
-  assertDialAllowed(args.to, { history: listCalls({ limit: 200, direction: "outbound" }).map((r) => ({ to: r.to, startedAt: r.startedAt })) });
+  assertDialAllowed(args.to, { history: dialHistory() });
   const job = JSON.parse(readFileSync(path.resolve(args.call), "utf8"));
   const { call_id } = await provider.placeCall({ job, lang: args.lang, dialTo: args.to });
   console.log(`[callwright] placed ${call_id}`);

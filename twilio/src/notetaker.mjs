@@ -1,0 +1,276 @@
+import { randomUUID } from "node:crypto";
+import twilio from "twilio";
+import { getCall, pendingNote, saveCall } from "./store.mjs";
+import { isCanonicalE164 } from "./sms-allowlist.mjs";
+
+const LIMIT = 600;
+const terminal = new Set(["completed", "failed", "busy", "no-answer", "canceled"]);
+const hangup = "<Response><Hangup/></Response>";
+
+// Sequences are ordered within a track. A late final on one track can precede
+// a partial on the other. Use the shared audio clock for cross-track ordering.
+function receive(session, event) {
+  const track = event.Track;
+  if (!["inbound_track", "outbound_track"].includes(track)) return;
+  const seq = Number(event.SequenceId);
+  if (!Number.isSafeInteger(seq) || session.finals.has(seq)) return;
+  let data;
+  try {
+    data = JSON.parse(event.TranscriptionData);
+  } catch { return; }
+  if (typeof data?.transcript !== "string") return;
+  let at = Date.parse(event.Timestamp);
+  try {
+    const timing = JSON.parse(event.TranscriptionProviderData || "{}");
+    const start = timing?.ProviderData?.start;
+    const origin = Date.parse(timing?.ProviderConnectTime);
+    if (Number.isFinite(start)) at = (Number.isFinite(origin) ? origin : session.origin) + start * 1000;
+  } catch { /* Missing optional timing must not drop a sentence. */ }
+  const previous = session.latest.get(track) ?? -1;
+  const final = String(event.Final) === "true";
+  if (!final && seq <= previous) return;
+  const line = {
+    seq, at: Number.isFinite(at) ? at : Date.now(),
+    speaker: track === "inbound_track" ? session.ownerLabel : session.record.party,
+    text: data.transcript.trim(),
+  };
+  if (seq >= previous) {
+    session.latest.set(track, seq);
+    if (final) session.partial.delete(track);
+    else session.partial.set(track, line);
+  }
+  if (final && line.text) session.finals.set(seq, line);
+}
+
+function lines(session, live) {
+  return [...session.finals.values(), ...(live ? session.partial.values() : [])]
+    .sort((a, b) => a.at - b.at || a.seq - b.seq)
+    .map(({ speaker, text }) => ({ speaker, text }));
+}
+
+function snapshot(r, transcript = r.transcript) {
+  return {
+    call_id: r.callSid, notetaker: true, party: r.party, status: r.finalStatus,
+    transcription: r.transcription, discarded: r.discarded, interrupted: r.interrupted,
+    transcript: r.discarded ? [] : transcript,
+  };
+}
+
+export function createNotetaker({ app, config, getClient, busy }) {
+  const { authToken, publicDomain, callerIdOptions = [] } = config.twilio;
+  const owner = config.handoffTarget;
+  if (!authToken || !publicDomain || !isCanonicalE164(owner) || callerIdOptions.includes(owner)) return null;
+  let current;
+  const closing = new Map();
+  const endpoint = (s, step) => "https://" + publicDomain + "/notes/" + s.token + "/" + step;
+
+  function session(record) {
+    return {
+      record, token: record.route, bound: Promise.withResolvers(),
+      ownerLabel: config.principalName || "Owner", finals: new Map(), partial: new Map(), latest: new Map(),
+    };
+  }
+
+  // Only call metadata is durable during a call. Restore the signed route and
+  // stop handle after a restart, never infer that the surviving text is complete.
+  const prior = pendingNote();
+  if (prior) {
+    const remaining = Date.parse(prior.startedAt) + (LIMIT + 60) * 1000 - Date.now();
+    const s = current = session(prior);
+    s.bound.resolve();
+    s.dialed = prior.attempts.length > 1;
+    s.answered = s.dialed;
+    s.connected = s.started = prior.finalStatus === "connected";
+    s.stopped = prior.transcription === "stopped";
+    s.tid = prior.transcriptionSid;
+    s.origin = prior.origin;
+    prior.interrupted = true;
+    if (remaining <= 0) end(s);
+    else {
+      s.timer = setTimeout(() => end(s), remaining).unref();
+      if (prior.discarded && !s.stopped) void stopStream(s);
+    }
+  }
+
+  function finish(s) {
+    clearTimeout(s.timer);
+    closing.delete(s.token);
+    const r = s.record;
+    r.finalStatus = "ended";
+    delete r.route;
+    delete r.transcriptionSid;
+    if (r.transcription !== "failed") r.transcription = "stopped";
+    r.transcript = r.discarded ? [] : lines(s, false);
+    saveCall(r);
+  }
+
+  function end(s) {
+    if (s !== current) return;
+    current = null;
+    clearTimeout(s.timer);
+    s.record.endedAt = new Date().toISOString();
+    if (!s.started || s.stopped || s.record.discarded) return finish(s);
+    // The parent completion webhook can beat the last sentence.
+    closing.set(s.token, s);
+    s.record.finalStatus = "wrapping_up";
+    saveCall({ ...s.record, finalStatus: "ended", transcription: "stopped", transcript: lines(s, false) });
+    s.timer = setTimeout(() => finish(s), 5000).unref();
+  }
+
+  async function stopStream(s) {
+    const r = s.record;
+    if (s.stopped || !s.started || r.endedAt) {
+      r.transcription = "stopped";
+    } else if (!s.tid) {
+      r.transcription = s.creating ? "stopping" : "stop_failed";
+    } else if (!s.stopping) {
+      s.stopping = true;
+      try {
+        const result = await getClient().calls(r.callSid).transcriptions(s.tid).update({ status: "stopped" });
+        if (result.status === "stopped") s.stopped = true;
+      } catch { /* Let the initiating client retry without restoring any text. */ }
+      s.stopping = false;
+      r.transcription = s.stopped || r.endedAt ? "stopped" : "stop_failed";
+    }
+  }
+
+  async function connected(s, body) {
+    const r = s.record;
+    if (!s.dialed || body.ParentCallSid !== r.callSid || body.CallStatus !== "in-progress" || s.connected) return;
+    s.connected = true;
+    r.finalStatus = "connected";
+    if (r.discarded) { saveCall(r); return; }
+    s.started = true;
+    s.creating = true;
+    r.origin = s.origin = Date.now();
+    r.transcription = "starting";
+    saveCall(r);
+    try {
+      const tx = await getClient().calls(r.callSid).transcriptions.create({
+        name: "notetaker", track: "both_tracks", partialResults: true, enableProviderData: true,
+        transcriptionEngine: "deepgram", languageCode: "en-US", statusCallbackUrl: endpoint(s, "speech"),
+      });
+      s.tid = tx.sid;
+      if (!r.endedAt) r.transcriptionSid = tx.sid;
+      if (r.discarded) await stopStream(s);
+      else if (!s.stopped && !r.endedAt && r.transcription === "starting") r.transcription = "active";
+    } catch {
+      if (!s.stopped && !r.endedAt) r.transcription = r.discarded ? "stop_failed" : "failed";
+    } finally {
+      s.creating = false;
+      if (!r.endedAt) saveCall(r);
+    }
+  }
+
+  function speech(s, body) {
+    const r = s.record;
+    if (!s.started || s.stopped || (s.tid && body.TranscriptionSid !== s.tid)) return;
+    const learnedSid = !s.tid && body.TranscriptionSid;
+    if (learnedSid) {
+      s.tid = r.transcriptionSid = body.TranscriptionSid;
+      saveCall(r);
+    }
+    const type = body.TranscriptionEvent;
+    if (type === "transcription-stopped") {
+      s.stopped = true;
+      r.transcription = "stopped";
+      s.partial.clear();
+      if (closing.has(s.token)) finish(s);
+    } else if (r.discarded) {
+      if (learnedSid || type === "transcription-started") return stopStream(s);
+    } else {
+      if (type === "transcription-error") r.transcription = "failed";
+      if (type === "transcription-started" || type === "transcription-content") r.transcription = "active";
+      if (type === "transcription-content") receive(s, body);
+    }
+  }
+
+  app.post("/notes/:token/:step", async (req, reply) => {
+    const sig = req.headers["x-twilio-signature"];
+    const body = req.body ?? {};
+    if (typeof sig !== "string" || !twilio.validateRequest(authToken, sig, "https://" + publicDomain + req.url, body))
+      return reply.code(403).send();
+    const { token, step } = req.params;
+    const s = current?.token === token ? current : closing.get(token);
+    if (!s) return reply.code(404).send();
+    // Twilio may deliver an answer before its create response reaches us.
+    await s.bound.promise;
+    const r = s.record;
+    if (!r.callSid || (step !== "leg" && body.CallSid !== r.callSid)) return reply.code(404).send();
+    if (step === "owner") {
+      reply.type("text/xml");
+      if (s !== current || s.answered) return reply.send(hangup);
+      s.answered = true;
+      if (body.AnsweredBy !== "human") return reply.send(hangup);
+      s.dialed = true;
+      r.attempts.push({ to: r.to, startedAt: new Date().toISOString() });
+      saveCall(r);
+      const xml = new twilio.twiml.VoiceResponse();
+      xml.dial({ callerId: r.from, timeout: 25, timeLimit: LIMIT, record: "do-not-record" })
+        .number({ statusCallback: endpoint(s, "leg"), statusCallbackEvent: ["answered"] }, r.to);
+      xml.hangup();
+      return reply.send(xml.toString());
+    }
+    if (step === "leg" && s === current) await connected(s, body);
+    if (step === "speech") await speech(s, body);
+    if (step === "end" && terminal.has(body.CallStatus)) end(s);
+    return reply.code(204).send();
+  });
+
+  function lookup(id, client) {
+    const s = !id || id === current?.record.callSid ? current :
+      [...closing.values()].find(item => item.record.callSid === id);
+    return s?.record.placedBy === client ? s : null;
+  }
+
+  return {
+    owner,
+    busy: () => !!current,
+    async start({ to, from, party, client }) {
+      if (current || busy()) throw Error("Call in progress");
+      const startedAt = new Date().toISOString();
+      const record = {
+        direction: "outbound", notetaker: true, placedBy: client, to, from, party, startedAt,
+        attempts: [{ to: owner, startedAt }], finalStatus: "ringing", transcription: "waiting",
+        transcript: [], discarded: false, route: randomUUID(),
+      };
+      const s = current = session(record);
+      try {
+        const call = await getClient().calls.create({
+          to: owner, from, url: endpoint(s, "owner"), statusCallback: endpoint(s, "end"),
+          statusCallbackEvent: ["completed"], machineDetection: "Enable", machineDetectionTimeout: 8,
+          timeout: 22, timeLimit: LIMIT, record: false,
+        });
+        record.callSid = call.sid;
+        s.timer = setTimeout(() => end(s), (LIMIT + 60) * 1000).unref();
+        saveCall(record);
+        return { call_id: call.sid };
+      } catch (err) {
+        current = null;
+        throw err;
+      } finally { s.bound.resolve(); }
+    },
+    read(id, client) {
+      const s = lookup(id, client);
+      if (s) return snapshot(s.record, lines(s, true));
+      const r = id && getCall(id, client);
+      return r?.notetaker ? snapshot(r) : null;
+    },
+    async stop(id, client) {
+      const s = id && lookup(id, client);
+      const r = s?.record ?? (id && getCall(id, client));
+      if (!r?.notetaker) throw Error("Unknown notetaker call");
+      r.discarded = true;
+      r.transcript = [];
+      if (s) {
+        s.finals.clear();
+        s.partial.clear();
+        r.transcription = "stopping";
+        saveCall(r);
+        await stopStream(s);
+      } else if (r.endedAt) r.transcription = "stopped";
+      saveCall(r);
+      return snapshot(r);
+    },
+  };
+}

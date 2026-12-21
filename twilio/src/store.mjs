@@ -20,7 +20,9 @@ function stamp(iso) { return String(iso || new Date().toISOString()).replace(/[:
 
 export function saveCall(record) {
   mkdirSync(RESULTS_DIR, { recursive: true });
-  const file = path.join(RESULTS_DIR, `${stamp(record.endedAt)}_${record.callSid}.json`);
+  // A notetaker updates the same metadata record from dialing through discard.
+  const time = record.notetaker ? record.startedAt : record.endedAt;
+  const file = path.join(RESULTS_DIR, `${stamp(time)}_${record.callSid}.json`);
   writeFileSync(file, JSON.stringify(record, null, 2));
   return file;
 }
@@ -35,14 +37,25 @@ function readJsonDir(dir) {
     .filter(Boolean);
 }
 
-export function listCalls({ limit = 10, direction } = {}) {
+export function listCalls({ limit = 10, direction, client } = {}) {
   return readJsonDir(RESULTS_DIR)
     .filter((r) => r.callSid && (!direction || r.direction === direction))
+    .filter((r) => !r.notetaker || client === r.placedBy)
     .slice(0, limit);
 }
 
-export function getCall(callSid) {
-  return readJsonDir(RESULTS_DIR).find((r) => r.callSid === callSid) || null;
+export function getCall(callSid, client) {
+  return readJsonDir(RESULTS_DIR).find((r) => r.callSid === callSid && (!r.notetaker || client === r.placedBy)) || null;
+}
+
+// Rate limits include private calls across clients and both paid phone legs.
+export function dialHistory() {
+  return readJsonDir(RESULTS_DIR).filter(r => r.direction === "outbound").slice(0, 200)
+    .flatMap(r => r.notetaker ? r.attempts : [{ to: r.to, startedAt: r.startedAt || r.endedAt }]);
+}
+
+export function pendingNote() {
+  return readJsonDir(RESULTS_DIR).find(r => r.notetaker && !r.endedAt);
 }
 
 // Compare phone numbers by their national digits (ignores +, spaces, a leading US 1).
@@ -59,7 +72,7 @@ export function findRecentOutboundTo(number, { days = 14, now = Date.now() } = {
   if (!number) return null;
   const cutoff = now - days * 86400000;
   return readJsonDir(RESULTS_DIR).find((r) =>
-    r.direction === "outbound" && !r.testCall && sameNumber(r.to, number) && Date.parse(r.startedAt || r.endedAt) >= cutoff,
+    r.direction === "outbound" && !r.notetaker && !r.testCall && sameNumber(r.to, number) && Date.parse(r.startedAt || r.endedAt) >= cutoff,
   ) || null;
 }
 

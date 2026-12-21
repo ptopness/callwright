@@ -35,8 +35,9 @@ function fakeProvider() {
   };
 }
 
-async function connect({ smsReadEnabled = false, callFrom, outboundName } = {}) {
+async function connect({ smsReadEnabled = false, callFrom, outboundName, notes } = {}) {
   const provider = fakeProvider();
+  if (notes) provider.notetaker = notes;
   const twilio = callerIdConfig({ ...numberEnv, TWILIO_CALL_FROM: callFrom });
   const server = buildMcpServer({ provider, config: { principalName: "Alex", outboundName, timezone: "America/New_York", smsReadEnabled, twilio } });
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -45,6 +46,52 @@ async function connect({ smsReadEnabled = false, callFrom, outboundName } = {}) 
   return { client, provider };
 }
 const parse = (res) => JSON.parse(res.content[0].text);
+
+test("private notetaker preserves both humans through the card, live reads, outcome and discard", async () => {
+  const id = "CA" + "1".repeat(32);
+  const transcript = [{ speaker: "Alex", text: "Wednesday at ten." }, { speaker: "Shop", text: "I'll call." }];
+  const snapshot = { call_id: id, notetaker: true, status: "connected", transcription: "active", transcript };
+  const { client } = await connect({ notes: {
+    owner: "+15550004444",
+    read(key, actor) { assert.equal(actor, "local"); return key === id ? snapshot : null; },
+    async stop(key, actor) {
+      assert.equal(actor, "local"); assert.equal(key, id);
+      return { ...snapshot, transcript: [], transcription: "stopped", discarded: true };
+    },
+  } });
+  const invoke = name => client.callTool({ name, arguments: { call_id: id } });
+  for (const name of ["watch_call", "get_live_transcript"]) assert.deepEqual((await invoke(name)).structuredContent.transcript, transcript);
+  assert.deepEqual(parse(await invoke("get_call_outcome")).live_transcript, transcript);
+  snapshot.status = "ended";
+  assert.deepEqual(parse(await invoke("get_call_outcome")).transcript, transcript);
+  assert.equal((await invoke("stop_and_discard")).structuredContent.discarded, true);
+});
+
+test("notetaker reads back both numbers, enforces consent and policy, and never dials on preview", async t => {
+  const previous = process.env.CALLWRIGHT_ALLOWED_NUMBERS;
+  process.env.CALLWRIGHT_ALLOWED_NUMBERS = previous + ",+15550004444";
+  t.after(() => { process.env.CALLWRIGHT_ALLOWED_NUMBERS = previous; });
+  const placed = [];
+  const { client } = await connect({ notes: {
+    owner: "+15550004444",
+    async start(args) { placed.push(args); return { call_id: "CAexample" }; },
+  } });
+  const request = (changes = {}) => client.callTool({ name: "start_notetaker", arguments: {
+    phone_number: "+15550001111", party: "Shop", ...changes,
+  } });
+  const preview = parse(await request());
+  assert.equal(preview.dry_run, true);
+  assert.equal(preview.dial_allowed, true);
+  assert.match(preview.read_back, /15550004444/);
+  assert.match(preview.read_back, /15550001111/);
+  assert.ok((await request({ confirm: true })).isError);
+  const approved = { confirm: true, all_parties_consented: true };
+  assert.ok((await request({ ...approved, phone_number: "+15550002222" })).isError);
+  assert.equal(placed.length, 0);
+  await request(approved);
+  assert.equal(placed.length, 1);
+  assert.equal(placed[0].client, "local");
+});
 
 const job = {
   call_type: "general_inquiry",

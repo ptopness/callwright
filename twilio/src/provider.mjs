@@ -24,6 +24,7 @@ import { createHandoffController } from "./handoff-controller.mjs";
 import { handoffIdleAnchor } from "./handoff.mjs";
 import { createWarmHandoff } from "./warm-handoff.mjs";
 import { createLiveConference, liveConferenceSettings } from "./live-conference.mjs";
+import { createNotetaker } from "./notetaker.mjs";
 
 import { buildBrief, speakReminder, voicemailOptions } from "./brief.mjs";
 import { analyzeCall, analyzeInbound } from "./analyze.mjs";
@@ -969,6 +970,13 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
 
   tac.registerChannel(voiceChannel);
   const server = new TACServer(tac, { port: config.port });
+  let dialing = false;
+  const agentBusy = () => dialing || Boolean(active && !active.finished);
+  const notetaker = createNotetaker({
+    app: server.fastify, config, busy: agentBusy,
+    getClient: () => voiceChannel.getTwilioClientInternal(),
+  });
+  const isBusy = () => agentBusy() || Boolean(notetaker?.busy());
   let threeWayTrial;
   const liveSettings = liveConferenceSettings(config.handoffLiveAppSid, config.handoffLiveRouteKey);
   if (liveSettings && isCanonicalE164(config.handoffTarget) && !config.twilio.callerIdOptions.includes(config.handoffTarget)) {
@@ -1201,6 +1209,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   // and a hang-up, instead of being bridged into the same (single-call) agent.
   server.fastify.addHook("preHandler", async (req, reply) => {
     if (req.method !== "POST" || req.url.split("?")[0] !== "/twiml") return;
+    if (notetaker?.busy()) {
+      bridgedRequests.add(req);
+      return reply.type("text/xml").send("<Response><Reject reason=\"busy\"/></Response>");
+    }
     const fallback = req.query?.handoff_fallback === "1";
     const wantsLiveFallback = req.query?.live_handoff_fallback === "1";
     const callId = req.body?.CallSid;
@@ -1336,11 +1348,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return server.start();
     },
     realtimeHandoff: realtime,
-    isBusy: () => Boolean(active && !active.finished),
+    isBusy, notetaker,
 
     // README method 4. job = Callwright place_call job; dialTo must already be allow-listed.
     async placeCall({ job, lang = "en", speak = null, dialTo, fromNumber, ifTheyCallBack = [], placedBy = null }) {
-      if (active && !active.finished) throw new Error("A call is already in progress (this provider handles one call at a time).");
+      if (isBusy()) throw new Error("A call is already in progress (this provider handles one call at a time).");
       const from = resolveCallerId(config.twilio, fromNumber);
       job = withDefaultCallback(job, from);
       const brief = buildBrief(job, { lang, speak });
@@ -1360,14 +1372,19 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         : wrongNumber ? sessionConfig(MENU_WRONG_NUMBER_INSTRUCTIONS)
           : inspect ? sessionConfig(MENU_INSPECT_INSTRUCTIONS)
             : sessionConfig(mode === "inquiry" ? `${MENU_INQUIRY_INSTRUCTIONS}\n\n${brief.instructions}` : brief.instructions, { listenOnly });
-      const { callSid } = await voiceChannel.initiateOutboundConversation({
+      const request = {
         to: dialTo,
         from,
         sessionConfig: voiceConfig,
         // DetectMessageEnd: Twilio reports a machine only after the greeting/beep, so
         // the voicemail message is left at the right moment (not over the greeting).
         callOptions: { machineDetection: "DetectMessageEnd", asyncAmd: true, timeLimit: navigate ? 225 : listenOnly || inspect ? 75 : 600, timeout: 30 },
-      });
+      };
+      let callSid;
+      dialing = true;
+      try {
+        ({ callSid } = await voiceChannel.initiateOutboundConversation(request));
+      } finally { dialing = false; }
       active = {
         callSid, direction: "outbound",
         inputAudio: { inboundFrames: 0, appendAttempts: 0, socketNotOpen: 0, transcriptDeltas: 0 },
