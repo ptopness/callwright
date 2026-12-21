@@ -7,7 +7,70 @@ import { decideMenu } from "../src/menu-decision.mjs";
 import { seattle, returnedMenu, parking, concierge, hotels, objective as hotelGoal } from "./fixtures/hotels.mjs";
 import { first, second, hours, goal, retest, general, generalGoal, spokenMenu, libraryAnswer, recordedPass, capturedRecording, sharedServiceMenu } from "./fixtures/longmont.mjs";
 
-import { hyatt, pickup } from "./fixtures/hyatt.mjs";
+import { hyatt, pickup, followUp, operatorTransfer, operatorMenu } from "./fixtures/hyatt.mjs";
+
+for (const continuous of [true, false]) test("Hyatt operator is a direct hybrid route before the first key, continuous=" + continuous, async () => {
+  const transcript = operatorTransfer + operatorMenu;
+  for (const hybrid of [false, true]) {
+    let body;
+    await decideMenu({ hybrid, mode: "auto", continuous, afterKeypress: false, transcript,
+      beforeSpeech: followUp, objective: "Connect me with a human at the front desk." }, {
+      model: "test", fetchImpl: async (_, opts) => {
+        body = JSON.parse(opts.body);
+        return { ok: true, json: () => ({ output_text: '{"action":"wait"}' }) };
+      },
+    });
+    const policy = body.input[0].content;
+    assert.equal(JSON.parse(body.input[1].content).current_incoming_transcript, transcript);
+    assert.equal(policy.includes("Do not select operator"), !hybrid);
+    if (hybrid) {
+      assert.match(policy, /operator.*direct route/);
+      assert.match(policy, /new keypad menu.*transfer/i);
+      assert.match(policy, /newSubmenu true.*voice.*keypad/i);
+      assert.match(policy, /destination.*contiguous/i);
+      assert.doesNotMatch(policy, /Hyatt|press zero/i);
+    }
+  }
+});
+
+test("a second spoken selection on a mixed menu still blocks the repeated digit", async t => {
+  const quote = "For the operator press zero.";
+  const mixed = "You can speak or use the keypad. " + quote;
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel", onHuman: assert.fail },
+    decide: x => x.transcript === quote
+      ? { action: "press", quote, destination: "operator", keys: "0", inputMode: "keypad", newSubmenu: true }
+      : { action: "wait", inputMode: "both" } });
+  r.hear("Whom would you like?");
+  await r.tick(2000);
+  r.menu.agentAudio(false);
+  r.hear(mixed, 3000);
+  await r.tick(5000);
+  r.menu.agentAudio(false);
+  r.hear(quote, 6000);
+  await r.tick(8000);
+  assert.deepEqual(r.frames, []);
+  assert.ok(r.requests.at(-1).beforeSpeech.endsWith(mixed));
+});
+
+for (const newSubmenu of [true, false]) test("Hyatt voice, hold, keypad and overlapping speech, newSubmenu=" + newSubmenu, async t => {
+  const quote = "For all other inquiries, press zero to be transferred to the hotel operator";
+  const answer = Promise.withResolvers();
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel", onHuman: assert.fail },
+    decide: x => x.transcript.includes(quote) ? answer.promise : { action: "wait", inputMode: "voice" } });
+  r.hear(followUp);
+  await r.tick(2000);
+  r.menu.agentAudio(false);
+  r.hear(operatorTransfer, 4500);
+  await r.tick(6500);
+  r.hear(operatorMenu, 40000);
+  await r.tick(42000);
+  assert.equal(r.requests.at(-1).beforeSpeech, followUp);
+  r.menu.agentAudio(false); // "Hotel operator, please" before the decision arrives.
+  answer.resolve({ action: "press", keys: "0", quote, destination: "hotel operator", inputMode: "keypad", newSubmenu });
+  await r.tick(42500);
+  await r.tick(44000);
+  assert.deepEqual(r.frames, newSubmenu ? ["0"] : []);
+});
 
 for (const [name, human, hybrid] of [["bot only", false, true], ["synthetic pickup", true, true], ["ordinary", true, false]]) {
   test("Grand Hyatt " + name, async t => {

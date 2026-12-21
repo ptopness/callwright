@@ -62,3 +62,8 @@ export const hyatt = [
  ]
 ];
 export const pickup = "Good afternoon, front desk, this is Sarah. How can I help you?";
+
+// Dec 21 hybrid retest. The voice assistant transferred to a keypad menu.
+export const followUp = " I'm happy to answer questions about parking, our restaurant, or any other amenity and policy. Before I connect you, is there anything I can help you with";
+export const operatorTransfer = " Please hold on the line while I connect you to the operator ";
+export const operatorMenu = "Thank you for calling the Grand Hyatt San Francisco. To more effectively route your call, please select from the following four options. Or if you know your party's extension, you may dial it at any time. We look forward to being at your service. To speak with a reservation agent to make, change or cancel a reservation, press one. For the sales and events department, press two. For the finance department, press three. For all other inquiries, press zero to be transferred to the hotel operator";
