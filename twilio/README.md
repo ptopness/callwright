@@ -63,8 +63,12 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   after session start, SDK audio append attempts, attempts without an open model
   socket, and incoming transcript deltas. The SDK may forward buffered frames
   from before the media observer attached. These counts cannot establish packet
-  loss, model receipt or whether the sound was speech. The outbound silence
-  timeout measures absence of transcript activity, regardless of audio levels.
+  loss, model receipt or whether the sound was speech.
+  Before the first incoming transcript, one second of incoming audio above
+  the caller RMS threshold within two seconds qualifies as sustained sound.
+  This logs `outbound.sustained_audio` once and allows up to 90 seconds from
+  answer, ending sooner after 20 seconds without further sustained sound.
+  A transcript ends the initial timer. The overall call cap still applies.
   Historical calls can still include advisory verifier details. New automatic
   decisions report `verification: not_run`. Optional `option_span` and
   `selector_destination_span` are half-open UTF-16 offsets into the concatenated
@@ -400,8 +404,8 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_HANGUP_SILENCE_MS` | `3000` | quiet after a goodbye before hanging up |
 | `CALLWRIGHT_INBOUND_IDLE_MS` | `20000` | inbound dead air before hanging up |
 | `CALLWRIGHT_INBOUND_GREET_DELAY_MS` | `1000` | inbound: pause after the line connects before greeting (skipped if the caller speaks first) |
-| `CALLWRIGHT_OUTBOUND_HELLO_MS` | `4000` | outbound: nobody has spoken this long after answer, the agent says "Hello?" once |
-| `CALLWRIGHT_OUTBOUND_SILENT_MS` | `20000` | outbound: hang up if the callee still hasn't said anything this long after answer (holds after they speak are fine) |
+| `CALLWRIGHT_OUTBOUND_HELLO_MS` | `4000` | Earliest automatic "Hello?" on a quiet outbound call. Wait for 1.5 s without above-threshold audio. |
+| `CALLWRIGHT_OUTBOUND_SILENT_MS` | `20000` | Initial outbound silence limit from answer or the last sustained sound, before the first transcript. |
 | `CALLWRIGHT_MAX_CALL_MS` | `600000` | hard cap on any call |
 | `CALLWRIGHT_RECORD_OWNER_CALLS` | off | `1` also records the other side, but ONLY when it is a number in `CALLWRIGHT_ALLOWED_NUMBERS` (your own test phone), as `results/audio/<call_id>.both.wav` (left agent, right caller) |
 | `CALLWRIGHT_CALLER_SPEECH_RMS` | `500` | caller loudness counted as speech for the audio talk-over measure (`talkOverAudio`; each record logs the caller's loudness spread) |

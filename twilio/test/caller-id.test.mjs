@@ -172,6 +172,30 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     } finally { await provider.fastify.close(); }
   });
 
+  for (const mode of ["auto", "inquiry"]) await t.test("Palace music suppresses Hello and respects the shorter call cap in " + mode, async () => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      const job = { ...inquiry, scenario_details: { phone_menu_mode: mode } };
+      const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
+      const voice = channel.provider;
+      const ws = new EventEmitter();
+      const sent = [];
+      voice.calls.set(call_id, { twilioWs: ws, modelWs: { readyState: 1, send: data => sent.push(JSON.parse(data)) } });
+      await voice.dispatchModelEvent(call_id, { metadata: { streamSid: "MZhold" } }, { type: "session.started" });
+      const frame = JSON.stringify({ event: "media", media: { track: "inbound", payload: Buffer.alloc(160, 52).toString("base64") } });
+      for (let elapsed = 0; elapsed < 70000; elapsed += 20) {
+        ws.emit("message", frame);
+        t.mock.timers.tick(20);
+      }
+      await finishCall({ callSid: call_id });
+      const { events } = provider.getOutcome(call_id).record;
+      assert.ok(!events.some(e => e.evt === "outbound.hello_nudged"));
+      assert.equal(events.filter(e => e.evt === "outbound.sustained_audio").length, 1);
+      assert.ok(!sent.some(e => e.content?.includes("Hello?")));
+      assert.equal(events.find(e => e.evt.startsWith("hangup."))?.evt, "hangup.max_duration");
+    } finally { endCall.mock.resetCalls(); await provider.fastify.close(); }
+  });
+
   await t.test("Palace timeout distinguishes incoming media and attempted model writes from text", async st => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
@@ -186,12 +210,14 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
         ws.emit("message", JSON.stringify({ event: "media", media: { track, payload } }));
       }
       voice.modelSend(call_id, { type: "session.input_audio.append", audio: payload });
-      t.mock.timers.tick(20000);
+      t.mock.timers.tick(4000);
+      t.mock.timers.tick(16000);
       assert.ok(sent.includes("session.input_audio.append"));
       await finishCall({ callSid: call_id });
       endCall.mock.resetCalls();
       const { record } = provider.getOutcome(call_id);
       const timeout = record.events.find(e => e.evt === "hangup.outbound_silent");
+      assert.equal(record.events.filter(e => e.evt === "outbound.hello_nudged").length, 1);
       assert.equal(timeout.silentMs, 20000);
       assert.deepEqual(record.inputAudio, { inboundFrames: 2, appendAttempts: 1, socketNotOpen: 0, transcriptDeltas: 0 });
     } finally { await provider.fastify.close(); }
