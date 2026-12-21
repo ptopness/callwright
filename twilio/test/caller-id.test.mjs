@@ -172,6 +172,31 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     } finally { await provider.fastify.close(); }
   });
 
+  await t.test("Palace timeout distinguishes incoming media and attempted model writes from text", async st => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      const { call_id } = await provider.placeCall({ job: inquiry, dialTo: job.target.phone_number });
+      const voice = channel.provider;
+      const ws = new EventEmitter();
+      const sent = [];
+      voice.calls.set(call_id, { twilioWs: ws, modelWs: { readyState: 1, send: data => sent.push(JSON.parse(data).type) } });
+      await voice.dispatchModelEvent(call_id, { metadata: { streamSid: "MZtest" } }, { type: "session.started" });
+      const payload = "AAAAAA==";
+      for (const track of ["inbound", "outbound", "inbound"]) {
+        ws.emit("message", JSON.stringify({ event: "media", media: { track, payload } }));
+      }
+      voice.modelSend(call_id, { type: "session.input_audio.append", audio: payload });
+      t.mock.timers.tick(20000);
+      assert.ok(sent.includes("session.input_audio.append"));
+      await finishCall({ callSid: call_id });
+      endCall.mock.resetCalls();
+      const { record } = provider.getOutcome(call_id);
+      const timeout = record.events.find(e => e.evt === "hangup.outbound_silent");
+      assert.equal(timeout.silentMs, 20000);
+      assert.deepEqual(record.inputAudio, { inboundFrames: 2, appendAttempts: 1, socketNotOpen: 0, transcriptDeltas: 0 });
+    } finally { await provider.fastify.close(); }
+  });
+
   // Two owner recordings. Offsets from carrier beep and speech spans in ms
   // extracted from outbound 20 ms frames. No personal audio or names stored.
   for (const sample of [
@@ -394,6 +419,12 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.ok(!instructions.mock.calls.some(c => c.arguments[1].content?.includes("Respond now")));
       assert.equal(session.metadata.transcript.some(x => x.role === "assistant"), human);
       await finishCall({ callSid: call_id });
+      const { events } = provider.getOutcome(call_id).record;
+      const queued = events.find(e => e.evt === "phone_menu.tone_queued");
+      assert.equal(queued.digit, "0");
+      assert.equal(queued.key, undefined);
+      assert.equal(queued.tone, 1);
+      assert.equal(events.find(e => e.evt === "phone_menu.playback_mark").tone, queued.tone);
     } finally {
       await provider.fastify.close();
     }

@@ -161,6 +161,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return;
     }
     if (type === "session.input_transcript.delta") {
+      if (thisCall?.inputAudio) thisCall.inputAudio.transcriptDeltas++;
       probe.lastUserAt = now;
       if (active && !active.callerSpokeAt) active.callerSpokeAt = now;
       if (typeof event.delta === "string") hangup.onUserText(event.delta, now);
@@ -364,6 +365,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (msg?.event !== "media") return;
       const track = msg.media?.track;
       if (track && track !== "inbound") return;
+      if (call.inputAudio && msg.media?.payload) call.inputAudio.inboundFrames++;
       const t = Date.now();
       call.audioTalk.callerChunk(msg.media?.payload, t);
       if (call.voicemailSpeechAt && isSpeech(msg.media?.payload, CALLER_SPEECH_RMS)) {
@@ -551,6 +553,18 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     // No welcomeInstruction: it is channel-wide and outbound must wait for "hello".
     defaultSessionConfig: inboundSession,
   }));
+
+  // The SDK returns no acknowledgement. Count attempts separately from
+  // media observed on Twilio and never retain payloads in this probe.
+  const model = voiceChannel.provider;
+  const sendToModel = model.modelSend;
+  model.modelSend = function (id, payload) {
+    if (active?.inputAudio && active.callSid === id && payload?.type === "session.input_audio.append") {
+      active.inputAudio.appendAttempts++;
+      if (this.calls?.get(id)?.modelWs?.readyState !== 1) active.inputAudio.socketNotOpen++;
+    }
+    return sendToModel.call(this, id, payload);
+  };
 
   function endActive(reason, data = {}) {
     if (!active?.callSid || active.ended || active.ending) return;
@@ -848,6 +862,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       models: config.models,
       events: call.events,
       latency: summarizeLatency(),
+      inputAudio: call.inputAudio && { ...call.inputAudio },
       listenOnly: call.listenOnly || (call.menuInspection && !call.menuInspection.inquiry) || undefined,
       hangupAtEnd: (() => {
         const s = hangup.state();
@@ -1344,6 +1359,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       });
       active = {
         callSid, direction: "outbound",
+        inputAudio: { inboundFrames: 0, appendAttempts: 0, socketNotOpen: 0, transcriptDeltas: 0 },
         // Non-PII job context, kept so a callback from this number can be recognised and finished.
         job: {
           call_type: job.call_type,
@@ -1372,7 +1388,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           onDecision: (event, details) => note(event, { callSid, ...details }, call),
           onTone: (socket, streamSid, key) => {
             const tone = (call.keypadMarkCount ?? 0) + 1;
-            const digit = (navigate || mode === "auto") && /^[1-9]$/.test(key) ? key : undefined;
+            const digit = (navigate || mode === "auto") && typeof key === "string" && /^[0-9]$/.test(key) ? key : undefined;
             note("phone_menu.tone_queued", { callSid, tone, digit, key: navigate || mode === "auto" ? undefined : key });
             trackKeypadPlayback(socket, streamSid, call);
           },
