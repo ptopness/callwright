@@ -312,6 +312,10 @@ connect you. Use `place_call` with `connect_on_human: true`, automatic routing
 and the usual read-back and confirmation. The phone menu classifier must
 identify a live person and ground the latest greeting before the owner rings.
 Press 1 to accept, or hang up to decline. One owner attempt, no redial.
+The preview includes the named hold request. It uses the public outbound name
+for the owner and `CALLWRIGHT_OWNER_OBJECT_PRONOUN` (default `them`).
+Anonymous calls omit the name. After an audible response to a confirmed
+voice menu, hybrid calls can answer follow-up questions on that route.
 The original ten-minute outbound call limit applies across the bridge.
 
 For **incoming or hybrid handoffs**, open `watch_call` (omit the ID for the

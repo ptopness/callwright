@@ -15,6 +15,7 @@ import { outboundDisclosureMode, readback, validate } from "./brief.mjs";
 import { outboundAudioWarning } from "./amd.mjs";
 import { checkDial, dialPolicy } from "./guard.mjs";
 import { outboundMenuMode } from "./phone-menu.mjs";
+import { hybridHoldLine } from "./handoff.mjs";
 import { dialHistory, listCalls, listSms, listCallbacksFor, listTextsFor, maskNumber, extractCode, sameNumber, RESULTS_DIR } from "./store.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import { resolveCallerId } from "./caller-id.mjs";
@@ -113,6 +114,7 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     direction: r.direction,
     from: r.direction === "outbound" ? r.from : undefined,
     placed_by: r.placedBy || undefined,
+    connect_on_human: r.hybrid || undefined,
     status: r.finalStatus,
     answered_by: r.answeredBy,
     audio_warning: outboundAudioWarning(r, analysis),
@@ -444,6 +446,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         const second = checkDial(notes.owner, { history: [...history, { to: dialTo, startedAt: new Date().toISOString() }] });
         if (!second.ok) dialError = second.reason;
         readbackLines.push("Hybrid: ring " + notes.owner + " once for a live person. Press 1 to accept or 2 to decline. No voicemail. Optional Start Notes only after everyone agrees.");
+        const opening = hybridHoldLine(job.principal, config);
+        if (opening) readbackLines.push(`At human handoff: "${opening}"`);
       }
       if (!confirm) {
         return text({

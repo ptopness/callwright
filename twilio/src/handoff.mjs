@@ -57,6 +57,15 @@ export function connectingLine(name) {
   return `Connecting you to ${who} now.`;
 }
 
+export function hybridHoldLine(principal, config) {
+  if (principal?.anonymous) return undefined;
+  const name = principal?.name?.trim();
+  const owner = config.outboundName || config.principalName;
+  if (!name) return undefined;
+  const pronoun = name === owner || name === config.principalName ? config.ownerObjectPronoun || "them" : "them";
+  return `Hi, I'm calling on behalf of ${name}. Could you hold for just a moment while I bring ${pronoun} on the line?`;
+}
+
 export function screeningLine(name) {
   const who = String(name || "").trim() || "there";
   return `Hi ${who}, I have a caller holding for you. Press 1 to accept.`;
@@ -335,7 +344,8 @@ export function reduceHandoff(state, event) {
     };
     const commands = [];
     if (!event.alreadySpoken) {
-      const spoken = speak(next, connectingLine(state.principalName));
+      const line = state.source === "hybrid" && event.hybridOpening;
+      const spoken = speak(next, line || connectingLine(state.principalName));
       next = spoken.state;
       commands.push(...spoken.commands);
     }

@@ -12,6 +12,7 @@ primary_region = 'iad'   # pick a region near you / your callers
   CALLWRIGHT_RESULTS_DIR = '/data/results'
   CALLWRIGHT_DISCLOSURE = 'on_request'
   CALLWRIGHT_NOTES_CLIENTS = 'default,grok'
+  CALLWRIGHT_OWNER_OBJECT_PRONOUN = 'him'
   # Agent's own voice only (never the other party), to /data/results/audio/<call_id>.wav.
   CALLWRIGHT_RECORD_AGENT_AUDIO = '1'
   # Both sides, but only on calls with a number in CALLWRIGHT_ALLOWED_NUMBERS (the owner's test phone).

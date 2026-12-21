@@ -41,12 +41,13 @@ test("hybrid routes one confirmed human to the owner through realtime, even afte
   });
   const provider = await createGptLiveProvider({
     models: { live: "gpt-live-1", delegate: "test", voice: "marin" },
-    port: 0, principalName: "Alex", handoffTarget: owner, handoffScreenFirst: true,
+    port: 0, principalName: "Alex", outboundName: "Alex Example", ownerObjectPronoun: "him",
+    handoffTarget: owner, handoffScreenFirst: true,
     twilio: { authToken: secret, publicDomain: domain, callerIdOptions: [from], callFrom: from },
   }, { log() {} });
   t.after(() => provider.fastify.close());
   const job = { call_type: "general_inquiry", target: { business_name: "Hotel", phone_number: hotel },
-    principal: { name: "Alex" }, request: { summary: "Connect me with reception.", opening_ask: "May I speak with reception?" } };
+    principal: { name: "Alex Example" }, request: { summary: "Connect me with reception.", opening_ask: "May I speak with reception?" } };
   await provider.placeCall({ job, dialTo: hotel, placedBy: "grok", hybrid: true });
   assert.equal(config.callOptions.timeLimit, 600);
   assert.match(config.sessionConfig.instructions, /live person/);
@@ -61,6 +62,10 @@ test("hybrid routes one confirmed human to the owner through realtime, even afte
   await wait(2200);
   assert.deepEqual(dials.map(x => [x.from, x.to]), [[from, owner]]);
   assert.equal(provider.realtimeHandoff.snapshot().source, "hybrid");
+  const hold = "Hi, I'm calling on behalf of Alex Example. Could you hold for just a moment while I bring him on the line?";
+  assert.equal(messages.filter(msg => msg?.includes(hold)).length, 1);
+  assert.doesNotMatch(messages.join(" "), /Connecting you to/);
+  assert.doesNotMatch(config.sessionConfig.instructions, /ask them to stay on while you connect/);
   provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "no-answer" }, provider.realtimeHandoff.snapshot().attempt_id);
   assert.equal(provider.realtimeHandoff.snapshot().resumed_message_taking, false);
   assert.ok(messages.some(msg => msg?.includes("end_call")));

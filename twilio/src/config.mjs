@@ -38,6 +38,7 @@ const env = process.env;
 export const config = {
   // Who the agent works for. Used by the inbound message-taker ("taking messages for X").
   outboundName: env.CALLWRIGHT_OUTBOUND_NAME?.trim(),
+  ownerObjectPronoun: env.CALLWRIGHT_OWNER_OBJECT_PRONOUN?.trim(),
   principalName: (env.CALLWRIGHT_PRINCIPAL_NAME || cfg.principal?.name || "").trim(),
   // Inbound message goals (config.json `inbound.goals`), else the built-in defaults.
   inboundGoals: Array.isArray(cfg.inbound?.goals) ? cfg.inbound.goals.filter((g) => typeof g === "string" && g.trim()) : null,
