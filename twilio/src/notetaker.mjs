@@ -87,11 +87,29 @@ export function createNotetaker({ app, config, getClient, busy }) {
     s.tid = prior.transcriptionSid;
     s.origin = prior.origin;
     prior.interrupted = true;
-    if (remaining <= 0) end(s);
-    else {
-      s.timer = setTimeout(() => end(s), remaining).unref();
-      if (prior.discarded && !s.stopped) void stopStream(s);
-    }
+    if (prior.attached) {
+      attached.add(prior.callSid);
+      void checkOwner(s);
+    } else if (remaining <= 0) end(s);
+    else s.timer = setTimeout(() => end(s), remaining).unref();
+    if (prior.discarded && !s.stopped && current === s) void stopStream(s);
+  }
+
+  // Attached calls can outlive the direct dial limit. After a restart the
+  // conference controller may no longer have its original callback state.
+  async function checkOwner(s) {
+    try {
+      const leg = await getClient().calls(s.record.ownerSid).fetch();
+      if (s === current && terminal.has(leg.status)) return detach(s.record.callSid);
+    } catch { /* A temporary carrier failure does not imply disconnect. */ }
+    if (s === current) s.timer = setTimeout(() => checkOwner(s), 60000).unref();
+  }
+
+  function detach(id) {
+    if (!current?.record.attached || current.record.callSid !== id) return;
+    clearTimeout(current.timer);
+    if (!current.started) current = null;
+    else end(current);
   }
 
   function finish(s) {
@@ -248,24 +266,11 @@ export function createNotetaker({ app, config, getClient, busy }) {
         transcription: "off", discarded: false, transcript: [],
       });
       s.eligible = eligible;
-      // Recover a missing disconnect callback without interrupting a long live call.
-      const check = async () => {
-        try {
-          const leg = await getClient().calls(ownerSid).fetch();
-          if (s === current && terminal.has(leg.status)) return this.detach(callSid);
-        } catch { /* A temporary carrier failure does not imply disconnect. */ }
-        if (s === current) s.timer = setTimeout(check, 60000).unref();
-      };
-      s.timer = setTimeout(check, (LIMIT + 60) * 1000).unref();
+      s.timer = setTimeout(() => checkOwner(s), (LIMIT + 60) * 1000).unref();
       s.connected = true;
       s.bound.resolve();
     },
-    detach(id) {
-      if (!current?.record.attached || current.record.callSid !== id) return;
-      clearTimeout(current.timer);
-      if (!current.started) current = null;
-      else end(current);
-    },
+    detach,
     async activate(id, client) {
       const s = id && lookup(id, client);
       if (!s || s !== current || !s.record.attached || s.record.discarded) throw Error("No eligible handoff");
