@@ -2052,3 +2052,27 @@ for (const phase of ["quiet", "decision", "delivery"]) test("socket replaced dur
   assert.deepEqual(r.frames, phase === "delivery" ? ["3"] : []);
   assert.ok(!r.events.some(e => e.evt === "tone" || e.reason === "queued"));
 });
+
+for (const loss of ["closed", "replaced", "stream"]) test("pending send is unconfirmed on transport loss: " + loss, async t => {
+  let callback;
+  const r = replay(t, { mode: "auto", decide: () => kiaChoice, sendDone: cb => { callback = cb; } });
+  r.hear(kiaMenu);
+  await r.tick(2000);
+  if (loss === "closed") {
+    r.socket.readyState = 3;
+    callback();
+    await new Promise(setImmediate);
+  } else if (loss === "replaced") {
+    const next = { ...r.socket };
+    r.provider.getWebSocket = () => next;
+    await r.tick(2040);
+  } else {
+    r.menu.transcript(Date.now(), r.provider, "other-stream", "Next prompt.");
+    await new Promise(setImmediate);
+  }
+  assert.deepEqual(r.events.filter(e => e.evt === "phone_menu.decision_result").map(e => e.reason), ["send_unconfirmed"]);
+  callback();
+  await new Promise(setImmediate);
+  assert.ok(!r.events.some(e => e.evt === "tone" || e.reason === "queued"));
+  assert.deepEqual(r.frames, ["3"]);
+});

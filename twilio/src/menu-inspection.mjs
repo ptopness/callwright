@@ -481,6 +481,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       // Release a stale streaming request promptly so the complete turn can run.
       earlyController?.abort();
       transport = { provider, streamSid, socket: provider.getWebSocket(call.callSid) };
+      keypad.checkTransport();
       revision++;
       if (draft && now - draft.at >= 150 && !pending) {
         nextCheck = 0;
@@ -488,6 +489,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
     },
     tick(now, lastAgentAudioAt = 0) {
+      keypad.checkTransport();
       if (ended) return ended;
       if (resumeHuman && now - lastMutedSpeech >= SPEECH_GAP_MS && isActive()) resumeLiveReply();
       if (draft && now - draft.at > 2500) draft = undefined;

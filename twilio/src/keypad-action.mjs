@@ -60,23 +60,28 @@ export function createKeypadSender({ current, automatic, onQueued }) {
         if (!streamSid || !socket || socket.readyState !== socket.OPEN) return "socket_unavailable";
         window = undefined;
         const delivery = Promise.withResolvers();
-        pending = delivery;
+        const available = () => connected() && socket.readyState === socket.OPEN;
+        pending = { available, resolve: delivery.resolve };
         try {
           beforeSend?.();
-          if (!connected()) return "stale";
+          if (!available()) return "stale";
           try {
             sendKeypadFrame(socket, streamSid, keys, error => delivery.resolve(error ? "send_failed" : "queued"));
           } catch {
             delivery.resolve("send_failed");
           }
           const status = await delivery.promise;
-          if (!connected()) return "send_unconfirmed";
+          if (!available()) return "send_unconfirmed";
           if (status === "queued") onQueued?.(socket, streamSid, keys);
           return status;
         } finally {
           pending = undefined;
         }
       };
+    },
+    // A replaced socket may never run its original write callback.
+    checkTransport() {
+      if (pending && !pending.available()) pending.resolve("send_unconfirmed");
     },
     disconnect() {
       closed = true;
