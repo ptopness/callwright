@@ -1991,3 +1991,46 @@ test("Hilton silence before a reply does not age its opening or release it mid-c
   assert.equal(r.menu.speechAllowed, true);
   assert.deepEqual(r.speech, []);
 });
+
+test("Hilton holds the opening before the playback mark but only releases after confirmation", async t => {
+  const call = { connectedAt: 1, callSid: "this-call" };
+  const quote = "Hello, how may I help you?";
+  const r = replay(t, { mode: "auto", call, decide: input => input.humanOnly
+    ? { action: "human", quote } : input.afterKeypress ? { action: "incomplete" } : kiaChoice });
+  r.hear(kiaMenu);
+  await r.tick(2000);
+  r.hear("To reserve between one and " + quote, 2200);
+  const audio = [];
+  r.menu.holdReply(() => audio.push("opening"), true, true);
+  assert.deepEqual(audio, []);
+  call.playedTone = 1;
+  r.menu.holdReply(() => audio.push("tail"), true, true);
+  await r.tick(4200);
+  assert.deepEqual(audio, ["opening", "tail"]);
+  assert.deepEqual(r.speech, []);
+});
+
+test("a menu option completed during the handoff check retains its entire mapping", async t => {
+  const call = { connectedAt: 1, callSid: "this-call" };
+  const check = Promise.withResolvers();
+  const quote = "For reservations, press two.";
+  const r = replay(t, { mode: "auto", call, decide: input => {
+    if (input.humanOnly) return check.promise;
+    if (!input.afterKeypress) return kiaChoice;
+    if (input.transcript === quote) return { action: "press", quote, destination: "reservations", keys: "2" };
+    return { action: "incomplete" };
+  } });
+  r.hear(kiaMenu);
+  await r.tick(2000);
+  call.playedTone = 1;
+  r.hear("For reservations, press", 2500);
+  await r.tick(4500);
+  assert.equal(r.requests.at(-1).humanOnly, true);
+  r.hear(" two.", 4600);
+  check.resolve({ action: "human", quote: "press" });
+  await new Promise(setImmediate);
+  await r.tick(6600);
+  assert.equal(r.requests.at(-1).transcript, quote);
+  assert.deepEqual(r.frames, ["3", "2"]);
+  assert.deepEqual(r.speech, []);
+});

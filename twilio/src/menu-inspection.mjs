@@ -409,7 +409,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     // Keep the opening of a muted post-key reply only for this incoming turn.
     // An expired opening cannot be replaced with the tail of the same reply.
     holdReply(replay, speech, audio) {
-      if (!auto || !attempts || call.playedTone !== attempts || humanAt || voicemail || prepared || recordingReady || !autoHistory || replyDelivered) return;
+      // Playback confirmation gates release, never capture of the opening.
+      if (!auto || !attempts || humanAt || voicemail || prepared || recordingReady || !autoHistory || replyDelivered) return;
       if (!heldReply?.started && heldReply?.version !== transcriptVersion) {
         heldReply = { version: transcriptVersion, frames: [], started: false };
       }
@@ -874,6 +875,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           // delta. Recheck only a settled post-key turn, without keypad authority.
           if (auto && !listening && action === "incomplete" && attempts && call.playedTone === attempts && quietUntil > Date.now() &&
               !recordingReady && !prepared && !invitation && used < MENU_REQUEST_LIMIT) {
+            // Quiet checks consumed spoken. Preserve its prefix while the model
+            // listens for a greeting so a continuation can complete the option.
+            spoken = transcript;
             checkingHandoff = true;
             let check;
             try {
