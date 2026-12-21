@@ -114,6 +114,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   // count across pauses, repeated prompts and pending selector requests.
   let spokeOnMenu = false;
   let voiceOffered = false;
+  let voiceInputVersion;
   let speechBoundary;
   let unclassifiedSpeech;
   let firstMenu = "";
@@ -493,7 +494,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         const boundary = { text: autoHistory, chars: incomingChars };
         // Until this follow-up is classified, keep the preceding spoken
         // selection as the reference for a possible keypad-only submenu.
-        if (hybridVoiceConversation && voiceReplyRevision !== revision) unclassifiedSpeech = boundary;
+        // A wait decision can recognize voice input without opening a
+        // conversation. A long hold clears that opening, not the selection.
+        const afterVoice = call.onHuman && voiceOffered && speechBoundary?.chars < incomingChars;
+        if ((hybridVoiceConversation || afterVoice) && voiceInputVersion !== transcriptVersion) unclassifiedSpeech = boundary;
         else speechBoundary = boundary;
       }
     },
@@ -719,6 +723,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           if (auto && (result?.inputMode === "both" || result?.inputMode === "voice") &&
               (requestedVersion === transcriptVersion || autoHistory.startsWith(history))) {
             voiceOffered = true;
+            if (requestedVersion === transcriptVersion) voiceInputVersion = requestedVersion;
             if (unclassifiedSpeech) {
               speechBoundary = unclassifiedSpeech;
               unclassifiedSpeech = undefined;
