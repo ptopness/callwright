@@ -38,3 +38,50 @@ export function defineKeypadTool(implementation) {
     implementation,
   );
 }
+
+// One capability per decision. Classification and route policy stay upstream.
+// A successful write still requires a separate provider playback mark.
+export function createKeypadSender({ current, automatic, onQueued }) {
+  let window;
+  let pending;
+  let closed = false;
+  return {
+    open(origin = current()) {
+      if (closed || pending) return async () => "stale";
+      const token = window = Symbol();
+      const { socket, streamSid } = origin ?? {};
+      const connected = () => {
+        const now = current();
+        return !closed && now?.socket === socket && now?.streamSid === streamSid;
+      };
+      return async (keys, beforeSend) => {
+        if (token !== window || !connected()) return "stale";
+        if (automatic && (typeof keys !== "string" || !/^[0-9]$/.test(keys))) return "invalid_key";
+        if (!streamSid || !socket || socket.readyState !== socket.OPEN) return "socket_unavailable";
+        window = undefined;
+        const delivery = Promise.withResolvers();
+        pending = delivery;
+        try {
+          beforeSend?.();
+          if (!connected()) return "stale";
+          try {
+            sendKeypadFrame(socket, streamSid, keys, error => delivery.resolve(error ? "send_failed" : "queued"));
+          } catch {
+            delivery.resolve("send_failed");
+          }
+          const status = await delivery.promise;
+          if (!connected()) return "send_unconfirmed";
+          if (status === "queued") onQueued?.(socket, streamSid, keys);
+          return status;
+        } finally {
+          pending = undefined;
+        }
+      };
+    },
+    disconnect() {
+      closed = true;
+      pending?.resolve("send_unconfirmed");
+      return Boolean(pending);
+    },
+  };
+}
