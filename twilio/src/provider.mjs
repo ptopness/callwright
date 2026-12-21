@@ -148,6 +148,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     // Ignore generated speech on exact-prompt tests so it cannot interrupt the
     // recording or divide the incoming transcript.
     if (muteAgent && (type === "session.output_audio.delta" || type === "session.output_transcript.delta")) {
+      menu?.holdReply(() => {
+        if (active === thisCall && !thisCall.ending && !thisCall.ended && !thisCall.finished && !thisCall.voicemailAt) {
+          this.dispatchModelEvent(conversationId, session, event).catch(() => note("phone_menu.reply_playback_failed"));
+        }
+      }, speech, type === "session.output_audio.delta");
       menu?.holdDraft(() => {
         if (active === thisCall && thisCall.voicemailAt && !thisCall.ending && !thisCall.ended) {
           this.dispatchModelEvent(conversationId, session, event).catch(() => note("voicemail.playback_failed"));
@@ -513,6 +518,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (event.event !== "mark" || event.streamSid !== streamSid || event.mark?.name !== name) return;
       cleanup();
       if (call === active && !call.finished) {
+        call.playedTone = Math.max(call.playedTone ?? 0, tone);
         call.keypadMarkAt = Date.now();
         note("phone_menu.playback_mark", { callSid: call.callSid, tone, afterMs: call.keypadMarkAt - sentAt });
       }
@@ -888,7 +894,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         record.analysis.goals = scoreGoals(call.brief.plan);
       }
     }
-    if (call.menuObserver) await call.menuObserver.drainMonitors();
+    if (call.menuObserver) await call.menuObserver.settleKeypadSend();
     const file = saveCall(record);
     log(`[callwright] result written: ${file}`);
     if (onCallFinished) { try { onCallFinished(record); } catch { /* never affect call handling */ } }

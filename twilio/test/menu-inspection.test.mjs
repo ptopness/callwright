@@ -12,7 +12,7 @@ function classified(choice, destination = choice.quote?.split(/[ ,]/u)[0]) {
   return { ...choice, action: "public_information", destination };
 }
 
-function replay(t, { objective, decide, verify, sendDone = cb => cb(), information = false, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
+function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective, decide, verify, sendDone = cb => cb(), information = false, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
   const frames = [];
   const requests = [];
@@ -24,7 +24,7 @@ function replay(t, { objective, decide, verify, sendDone = cb => cb(), informati
   let active = true;
   let proposed;
   const menu = createMenuInspection({
-    call: { connectedAt: 1, callSid: "this-call" }, isActive: () => active, information, objective, mode, pin, phoneNumber, sequence, wrongNumber,
+    call, isActive: () => active, information, objective, mode, pin, phoneNumber, sequence, wrongNumber,
     async decide(input) {
       // Existing timing replays simulate agreement unless testing a veto.
       if (input.verifyRoute) {
@@ -50,6 +50,16 @@ function replay(t, { objective, decide, verify, sendDone = cb => cb(), informati
     },
   };
 }
+
+test("automatic dispatch uses only the selector request", async t => {
+  const quote = "For parts press three.";
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "press", keys: "3", quote, destination: "parts" }) });
+  r.hear(quote);
+  await r.tick(2000);
+  assert.deepEqual(r.frames, ["3"]);
+  assert.equal(r.checks.length, 0);
+  assert.equal(r.events.filter(e => e.evt === "phone_menu.request").length, 1);
+});
 
 test("Fireline inspection sends only the approved 2, stays silent and waits for a different menu", async (t) => {
   const r = replay(t, { destination: "menu", pin: { key: "2", prompt: option } });
@@ -91,7 +101,6 @@ test("a conflicting key assignment before a pause blocks the later pin", async (
 
 for (const { name, intro, menu: pass, quote, keys, destination } of hotels) {
   const proposal = { action: "press", destination, keys, quote };
-  const choice = { ...proposal, action: "department", destination };
   const detected = { action: "menu", quote };
   const start = intro + pass.slice(0, pass.indexOf(quote) + quote.length);
   const rest = pass.slice(pass.indexOf(quote) + quote.length);
@@ -99,8 +108,7 @@ for (const { name, intro, menu: pass, quote, keys, destination } of hotels) {
   test(name + " progresses during uninterrupted deltas, including a stale preview", async t => {
     let finish;
     const r = replay(t, { mode: "auto", objective: hotelGoal,
-      decide: x => new Promise(done => { finish = () => done(x.preview ? detected : proposal); }),
-      verify: () => new Promise(done => { finish = () => done(choice); }) });
+      decide: x => new Promise(done => { finish = () => done(x.preview ? detected : proposal); }) });
     const recording = intro + pass + " " + pass + " " + pass;
     const chunks = recording.match(/.{1,20}/gu);
     for (let i = 0; i < chunks.length && !r.frames.length; i++) {
@@ -113,17 +121,17 @@ for (const { name, intro, menu: pass, quote, keys, destination } of hotels) {
       await r.tick(now + 500);
     }
     assert.deepEqual(r.frames, [keys]);
-    assert.ok(r.checks.length > 0);
+    assert.equal(r.checks.length, 0);
     assert.equal(r.menu.speechAllowed, false);
   });
 
-  test(name + " auto verifies continuing options on the first pass then releases a human", async t => {
+  test(name + " auto considers continuing options on the first pass then releases a human", async t => {
     let resolve;
     const r = replay(t, { mode: "auto", objective: hotelGoal, decide: input => {
       if (input.preview) return detected;
       if (input.afterKeypress) return { action: "human", quote: "Guest services, hello?" };
       return new Promise(done => { resolve = done; });
-    }, verify: () => choice });
+    } });
     r.hear(start);
     r.menu.audio(490);
     await r.tick(501);
@@ -139,7 +147,7 @@ for (const { name, intro, menu: pass, quote, keys, destination } of hotels) {
     await r.tick(8000);
     resolve(proposal);
     await r.tick(8100);
-    assert.equal(r.checks[0].transcript, intro + pass);
+    assert.equal(r.requests.at(-1).transcript, intro + pass);
     assert.deepEqual(r.frames, [keys]);
     r.menu.agentAudio(true);
     r.hear("Guest services, hello?", 9000);
@@ -150,20 +158,17 @@ for (const { name, intro, menu: pass, quote, keys, destination } of hotels) {
   });
 
   for (const tail of ["replay", "human", "correction", "disconnect"]) {
-    test(name + " while verifying a loop with " + tail, async t => {
-      let resolve;
-      const r = replay(t, { mode: "auto", objective: hotelGoal, decide: x => x.preview ? detected : proposal,
-        verify: () => new Promise(done => { resolve = done; }) });
+    test(name + " after dispatch during a loop with " + tail, async t => {
+      const r = replay(t, { mode: "auto", objective: hotelGoal, decide: x => x.preview ? detected : proposal });
       r.hear(intro + pass);
       await r.tick(501);
       r.hear(" " + pass.split(". ")[0] + ".", 6000);
       r.menu.audio(6500);
       await r.tick(6501);
-      assert.equal(r.checks.length, 1);
+      assert.deepEqual(r.frames, [keys]);
       if (tail === "disconnect") r.deactivate();
       else r.hear(tail === "human" ? " Hello, front desk." : tail === "correction" ? " Correction, use 8." :
         pass.slice(pass.indexOf(". ") + 1, pass.indexOf(". ") + 35), 7000);
-      resolve(choice);
       await r.tick(7500);
       assert.deepEqual(r.frames, [keys]);
     });
@@ -265,11 +270,11 @@ for (const transferred of [true, false]) test("loop hangup waits for fresh audio
   if (transferred) assert.equal(r.menu.speechAllowed, true);
 });
 
-for (const streaming of [false, true]) test("grounded choice mutes before audit, streaming " + streaming, async t => {
+for (const streaming of [false, true]) test("grounded choice mutes on dispatch, streaming " + streaming, async t => {
   const { quote, keys, menu } = hotels[0];
-  let propose, verify;
+  let propose;
   const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "wait" }
-    : new Promise(done => { propose = done; }), verify: () => new Promise(done => { verify = done; }) });
+    : new Promise(done => { propose = done; }) });
   r.hear(menu);
   if (streaming) {
     await r.tick(501);
@@ -278,28 +283,22 @@ for (const streaming of [false, true]) test("grounded choice mutes before audit,
   } else await r.tick(2000);
   propose({ action: "press", destination: hotels[0].destination, quote, keys });
   await new Promise(setImmediate);
-  assert.equal(r.checks.length, 1);
-  assert.equal(r.menu.speechAllowed, false);
-  assert.deepEqual(r.frames, [keys]);
-  verify({ action: "wait" });
-  await new Promise(setImmediate);
+  assert.equal(r.checks.length, 0);
   assert.equal(r.menu.speechAllowed, false);
   assert.deepEqual(r.frames, [keys]);
 });
 
-test("MGM pauses speech for a grounded choice before the secondary check finishes", async t => {
+test("MGM pauses speech for a grounded choice while more options arrive", async t => {
   const quote = concierge.slice(concierge.indexOf("To book"));
-  let resolve;
   const r = replay(t, { mode: "auto", objective: hotelGoal,
     decide: x => x.preview ? { action: "wait" } : { action: "press", destination: "concierge related requests", quote, keys: "3" },
-    verify: () => new Promise(done => { resolve = done; }) });
+  });
   r.hear(concierge.slice(0, 110));
   await r.tick(501);
   r.hear(concierge.slice(110), 6000);
   await r.tick(6001);
   assert.equal(r.menu.speechAllowed, false);
   r.hear(" Additional options.", 6400);
-  resolve(classified({ quote, keys: "3" }, "concierge related requests"));
   await r.tick(6500);
   assert.deepEqual(r.frames, ["3"]);
   assert.equal(r.menu.speechAllowed, false);
@@ -359,14 +358,14 @@ for (const alternate of [true, false]) test("Fairmont returns from parking with 
   }
 });
 
-test("auto counts verification, warns once at 96 and caps at 120", async t => {
+test("auto counts selector calls, warns once at 96 and caps at 120", async t => {
   const r = replay(t, { mode: "auto", decide: ({ transcript }) =>
     ({ action: "press", keys: "2", quote: transcript, destination: transcript.split(" ")[2] }), verify: () => ({ action: "wait" }) });
   for (let n = 1; n <= 125; n++) {
     r.hear("For service " + "x".repeat(n) + " press two.", 2100 * n);
     await r.tick(2100 * n + 1800);
   }
-  assert.equal(r.checks.length, 8);
+  assert.equal(r.checks.length, 0);
   assert.equal(r.requests.length + r.checks.length, 120);
   assert.deepEqual(r.events.filter(e => e.evt === "phone_menu.budget_warning").map(e => e.used), [96]);
   assert.deepEqual(r.events.filter(e => e.evt === "phone_menu.budget_exhausted").map(e => e.used), [120]);
@@ -390,17 +389,16 @@ test("auto records bounded decision reasons without raw quotes, sequences or mod
   assert.equal(results[1].proposal.verification, "not_run");
   assert.doesNotMatch(JSON.stringify(results), /Encore|Press one|private detail|"keys"/);
 });
-
-for (const agree of [true, false]) test("auto checks a non-Latin route independently, agreement " + agree, async t => {
+test("auto sends a non-Latin route without a second request", async t => {
   const quote = "部品のお問い合わせは二番を押してください。";
-  const r = replay(t, { mode: "auto", verify: () => classified({ keys: agree ? "2" : "3", quote }, "部品"), decide: () => ({
+  const r = replay(t, { mode: "auto", decide: () => ({
     action: "press", destination: "部品", keys: "2", quote,
   }) });
   r.hear(quote);
   await r.tick(2000);
   assert.deepEqual(r.frames, ["2"]);
-  assert.equal(r.checks[0].verifyRoute, true);
-  if (agree) assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.checks.length, 0);
+  assert.equal(r.menu.speechAllowed, false);
 });
 
 test("a reply delivered after the pause needs no recovery", async t => {
@@ -445,19 +443,6 @@ test("an incomplete classification preserves a continuation that arrived in flig
   assert.deepEqual(r.frames, ["2"]);
 });
 
-for (const label of ["press", "restricted", "wait", "conflict", "missing destination"]) {
-  test("a verifier cannot veto an auto choice, even a selector mistake: " + label, async t => {
-    const quote = "Press 4 for emergency dispatch.";
-    const proposal = { action: "press", destination: "emergency dispatch", keys: "4", quote };
-    const r = replay(t, { mode: "auto", decide: () => proposal,
-      verify: () => ({ ...proposal, action: label === "missing destination" ? "public_information" : label,
-        destination: label === "missing destination" ? "" : "emergency dispatch" }) });
-    r.hear(quote);
-    await r.tick(2000);
-    assert.equal(r.checks.length, 1);
-    assert.deepEqual(r.frames, ["4"]);
-  });
-}
 
 for (const mode of ["auto", "navigate"]) {
   for (const [mapping, allowed] of [["2", true], ["two", true], ["3", false], ["٢٣", false], ["2 3", false]]) {
@@ -640,7 +625,7 @@ test("auto routes each fresh submenu once, including fragmented Spanish prompts"
   await r.tick(7100);
   assert.deepEqual(r.frames, ["2", "3"]);
   assert.equal(r.requests.length, 3);
-  assert.equal(r.checks.length, 2);
+  assert.equal(r.checks.length, 0);
   assert.equal(r.requests[1].afterKeypress, true);
   assert.equal(r.requests[2].afterKeypress, true);
 });
@@ -743,7 +728,7 @@ test("auto allows fresh repetitions after errors or interruptions within the req
     r.hear("For service press one.", 6500 + 2000*i);
     await r.tick(8400 + 2000*i);
   }
-  assert.equal(r.requests.length + r.checks.length, 14);
+  assert.equal(r.requests.length, 13);
 });
 
 test("auto separates emergency options from adjacent safe choices", async (t) => {
@@ -1362,7 +1347,8 @@ for (const tail of ["known", "new words", "different key", "no quote", "candidat
   });
 }
 
-for (const mode of ["auto", "navigate"]) for (const streaming of mode === "auto" ? [false] : [false, true]) {
+for (const streaming of [false, true]) {
+  const mode = "navigate";
   for (const outcome of ["agree", "reject", "changed", "disconnect", "wrong quote"]) {
     test(`independent route check ${mode} streaming=${streaming} ${outcome}`, async t => {
       const quote = outcome === "agree" ? "部品のお問い合わせは二番を押してください。" : "For parts, press two.";
@@ -1381,7 +1367,7 @@ for (const mode of ["auto", "navigate"]) for (const streaming of mode === "auto"
       if (streaming) r.menu.audio(490);
       await r.tick(streaming ? 501 : 2000);
       assert.equal(checks, 1);
-      assert.deepEqual(r.frames, mode === "auto" || outcome === "agree" ? ["2"] : []);
+      assert.deepEqual(r.frames, outcome === "agree" ? ["2"] : []);
     });
   }
 }
@@ -1806,12 +1792,12 @@ test("Seattle referral stays unresolved and only confirmed transfer rearms liste
   assert.equal(r.events.filter(e => e.evt === "inquiry.transfer_completed").length, 1);
 });
 
-for (const agree of [true, false]) test("SF parking return records alternate agreement " + agree, async t => {
+test("SF parking return selects the operator without a second request", async t => {
   const first = { action: "press", destination: "general hotel information", keys: "1", quote: "For general hotel information and valet inquiries, please press one." };
   const other = { action: "press", destination: "hotel operator", keys: "9", quote: "For the hotel operator, please press nine." };
   const r = replay(t, { mode: "auto", information: true, objective: hotelGoal,
     decide: x => x.transcript.includes(returnedMenu) ? x.afterKeypress ? { ...other, route: "fallback" } : first : { action: "wait" },
-    verify: x => x.afterKeypress ? { ...classified(other, "hotel operator"), route: agree ? "fallback" : "direct" } : classified(first, "general hotel information") });
+  });
   r.hear(returnedMenu);
   await r.tick(2000);
   r.hear(parking, 3000);
@@ -1819,13 +1805,11 @@ for (const agree of [true, false]) test("SF parking return records alternate agr
   r.hear(returnedMenu, 6000);
   await r.tick(8000);
   assert.equal(r.requests.at(-1).priorContext, parking);
-  assert.equal(r.checks.at(-1).priorContext, parking);
+  assert.equal(r.checks.length, 0);
   assert.deepEqual(r.frames, ["1","9"]);
-  const { proposal } = r.events.findLast(e => e.evt === "phone_menu.monitor_result");
+  const { proposal } = r.events.findLast(e => e.evt === "phone_menu.decision_result");
   assert.equal(proposal.route, "fallback");
-  assert.equal(proposal.verifier_route, agree ? "fallback" : "direct");
-  assert.equal(proposal.verification, agree ? "accepted" : "route_mismatch");
-  assert.equal((returnedMenu + parking + returnedMenu).slice(...proposal.destination_span), "hotel operator");
+  assert.equal((returnedMenu + parking + returnedMenu).slice(...proposal.selector_destination_span), "hotel operator");
   assert.equal(r.events.filter(e => e.evt === "inquiry.alternate_selected").length, 1);
   assert.equal(r.menu.transfer("request"), "exhausted");
 });
@@ -1880,65 +1864,12 @@ for (const gap of [false, true]) test("prior route cannot supply a key on menu r
 const kiaSentence = "Press two for sales or press three for parts.";
 const kiaMenu = "Thank you for calling Orisman Chantilly Kia. Please press one for service. " + kiaSentence + " If you need further assistance, please press zero. Thank you";
 const kiaChoice = { action: "press", destination: "parts", keys: "3", quote: kiaSentence };
-const kiaAudit = { action: "department", keys: "3", destination: "parts", quote: kiaSentence };
 
-for (const [patch, expected] of [
-  [{ quote: "Press three for parts." }, "quote_mismatch"],
-  [{ quote: "press three for parts." }, "quote_mismatch"],
-  [{ keys: "2", destination: "sales" }, "digit_mismatch"],
-  [{ action: "wait", keys: "", quote: "", destination: "" }, "verifier_declined"],
-  [{ action: "restricted", keys: "123456", quote: "private", destination: "secret" }, "verifier_declined"],
-  [{ destination: "secret" }, "invalid_destination"],
-  [{}, "accepted"],
-]) test("Kia auto diagnostics: " + expected + " " + (patch.quote || patch.keys || ""), async t => {
-  const r = replay(t, { mode: "auto", objective: "private", decide: () => kiaChoice,
-    verify: () => ({ ...kiaAudit, ...patch }) });
-  r.hear(kiaMenu);
-  await r.tick(2000);
-  assert.deepEqual(r.frames, ["3"]);
-  assert.equal(r.requests.length, 1);
-  assert.equal(r.checks.length, 1);
-  const event = r.events.find(e => e.evt === "phone_menu.decision_result");
-  assert.equal(event.reason, "queued");
-  const p = r.events.find(e => e.evt === "phone_menu.monitor_result").proposal;
-  assert.equal(p.digit, "3");
-  assert.equal(p.verification, expected);
-  assert.equal(p.verifier_action, patch.action ?? "department");
-  if (expected === "quote_mismatch") {
-    assert.equal(p.monitor, true);
-    assert.equal(p.verifier_digit, "3");
-    assert.equal(p.quote_relation, "selector_longer");
-    assert.equal(p.verifier_quote_verbatim, kiaMenu.includes(patch.quote));
-    if (p.verifier_quote_verbatim) assert.equal(kiaMenu.slice(...p.verifier_span), patch.quote);
-    else assert.equal(p.verifier_span, undefined);
-    assert.equal(kiaMenu.slice(...p.option_span), kiaSentence);
-    assert.equal(kiaMenu.slice(...p.destination_span), "parts");
-  }
-  if (expected === "digit_mismatch") assert.equal(p.verifier_digit, "2");
-  assert.doesNotMatch(JSON.stringify(r.events), /123456|private|secret|parts|sales|Chantilly/);
-});
-
-test("later audio during monitor cannot undo or repeat the sent digit", async t => {
-  const r = replay(t, { mode: "auto", decide: () => kiaChoice, verify: () => {
-    r.menu.audio(2010);
-    return kiaAudit;
-  } });
-  r.hear(kiaMenu);
-  await r.tick(2000);
-  const event = r.events.find(e => e.evt === "phone_menu.decision_result");
-  assert.equal(event.reason, "queued");
-  const monitor = r.events.find(e => e.evt === "phone_menu.monitor_result");
-  assert.equal(monitor.proposal.verification, "accepted");
-  assert.equal(monitor.proposal.verifier_digit, "3");
-  assert.deepEqual(r.frames, ["3"]);
-});
-
-for (const streaming of [false, true]) test("Kia presses before monitor resolves and keeps listening, streaming " + streaming, async t => {
-  let finish;
+for (const streaming of [false, true]) test("Kia queues once and keeps listening without a monitor, streaming " + streaming, async t => {
   const r = replay(t, { mode: "auto",
     decide: input => input.preview ? { action: "menu", quote: kiaSentence }
       : input.afterKeypress ? { action: "human", quote: "Hello, parts." } : { ...kiaChoice, destination: "parts" },
-    verify: () => new Promise(resolve => { finish = resolve; }) });
+  });
   r.hear(kiaMenu);
   if (streaming) {
     await r.tick(501);
@@ -1947,36 +1878,17 @@ for (const streaming of [false, true]) test("Kia presses before monitor resolves
   await r.tick(streaming ? 6001 : 2000);
   assert.deepEqual(r.frames, ["3"]);
   assert.equal(r.menu.speechAllowed, false);
-  assert.equal(r.checks.length, 1);
-  assert.equal(r.checks[0].afterKeypress, false);
-  assert.equal(r.checks[0].previousMenu, undefined);
+  assert.equal(r.checks.length, 0);
   r.hear("Hello, parts.", 7100);
   await r.tick(9200);
   assert.equal(r.menu.speechAllowed, true);
-  r.deactivate();
-  finish({ ...kiaAudit, quote: "Press three for parts." });
-  await r.menu.drainMonitors();
   const result = r.events.find(e => e.evt === "phone_menu.decision_result" && e.action === "press");
-  const monitor = r.events.find(e => e.evt === "phone_menu.monitor_result");
-  assert.equal(monitor.request, result.request);
-  assert.equal(monitor.proposal.verification, "quote_mismatch");
+  assert.equal(result.proposal.digit, "3");
+  assert.equal(kiaMenu.slice(...result.proposal.option_span), kiaSentence);
+  assert.equal(kiaMenu.slice(...result.proposal.selector_destination_span), "parts");
+  assert.ok(!r.events.some(e => e.evt === "phone_menu.monitor_result"));
   assert.equal(result.reason, "queued");
   assert.deepEqual(r.frames, ["3"]);
-});
-
-test("monitor outage after hangup cannot fail or repeat a selection", async t => {
-  let reject;
-  const r = replay(t, { mode: "auto", decide: () => kiaChoice,
-    verify: () => new Promise((_, fail) => { reject = fail; }) });
-  r.hear(kiaMenu);
-  await r.tick(2000);
-  r.deactivate();
-  const drain = r.menu.drainMonitors();
-  reject(Error("private"));
-  await drain;
-  assert.deepEqual(r.frames, ["3"]);
-  assert.equal(r.events.find(e => e.evt === "phone_menu.monitor_result").proposal.verification, "error");
-  assert.doesNotMatch(JSON.stringify(r.events), /private/);
 });
 
 test("new text during an automatic selection cannot authorize an outdated press", async t => {
@@ -1995,17 +1907,17 @@ test("new text during an automatic selection cannot authorize an outdated press"
   assert.deepEqual(r.checks, []);
 });
 
-test("disconnect while a keypad send is pending preserves the monitor without claiming playback", async t => {
+test("disconnect while a keypad send is pending preserves the proposal without claiming playback", async t => {
   let callback;
-  const r = replay(t, { mode: "auto", decide: () => kiaChoice, verify: () => kiaAudit,
+  const r = replay(t, { mode: "auto", decide: () => kiaChoice,
     sendDone: cb => { callback = cb; } });
   r.hear(kiaMenu);
   await r.tick(2000);
   r.deactivate();
-  await r.menu.drainMonitors();
+  await r.menu.settleKeypadSend();
   const result = r.events.find(e => e.evt === "phone_menu.decision_result");
   assert.equal(result?.reason, "send_unconfirmed");
-  assert.equal(r.events.find(e => e.evt === "phone_menu.monitor_result").request, result.request);
+  assert.equal(result.proposal.digit, "3");
   callback();
   await new Promise(setImmediate);
   assert.equal(r.events.filter(e => e.evt === "phone_menu.decision_result").length, 1);
@@ -2022,4 +1934,103 @@ for (const [quote, destination] of [
   await r.tick(2000);
   assert.deepEqual(r.frames, []);
   assert.deepEqual(r.checks, []);
+});
+
+for (const race of ["missing mark", "new audio", "new text", "voicemail", "hangup", "invalid quote", "late reply", "unrelated audio"]) {
+  test("Hilton fallback protects the current handoff: " + race, async t => {
+    const greeting = "Hello, front desk speaking.";
+    const check = Promise.withResolvers();
+    const call = { connectedAt: 1, callSid: "this-call" };
+    const r = replay(t, { mode: "auto", call, allowVoicemail: true, decide: input =>
+      input.humanOnly ? check.promise : input.afterKeypress ? { action: "incomplete" } : kiaChoice });
+    r.hear(kiaMenu);
+    await r.tick(2000);
+    if (race !== "missing mark") call.playedTone = 1;
+    let played = 0;
+    if (race === "unrelated audio") {
+      r.hear("Press one to", 2100);
+      r.menu.holdReply(() => played++, true, true);
+    }
+    r.hear("For reservations " + greeting, 2400);
+    if (race !== "unrelated audio") r.menu.holdReply(() => played++, true, true);
+    await r.tick(4400);
+    assert.equal(r.requests.filter(x => x.humanOnly).length, race === "missing mark" ? 0 : 1);
+    if (race === "new audio") r.menu.audio(4500);
+    if (race === "new text") r.hear(" Leave a message.", 4500);
+    if (race === "voicemail") r.menu.markRecordingReady("machine_end_beep");
+    if (race === "hangup") r.deactivate();
+    if (race === "late reply") await r.tick(9000);
+    check.resolve({ action: "human", quote: race === "invalid quote" ? "Hello" : greeting });
+    await new Promise(setImmediate);
+    assert.equal(played, 0);
+    assert.deepEqual(r.frames, ["3"]);
+    assert.equal(r.menu.speechAllowed, ["late reply", "unrelated audio"].includes(race));
+  });
+}
+
+test("Hilton silence before a reply does not age its opening or release it mid-check", async t => {
+  const call = { connectedAt: 1, callSid: "this-call" };
+  const check = Promise.withResolvers();
+  const r = replay(t, { mode: "auto", call, decide: input =>
+    input.humanOnly ? check.promise : input.afterKeypress ? { action: "incomplete" } : kiaChoice });
+  r.hear(kiaMenu);
+  await r.tick(2000);
+  call.playedTone = 1;
+  const tail = "Bonjour, comment puis-je vous aider ?";
+  r.hear("Pour les réservations " + tail, 2400);
+  const audio = [];
+  for (let i = 0; i < 300; ++i) r.menu.holdReply(() => audio.push("quiet"), false, true);
+  t.mock.timers.setTime(7400);
+  r.menu.holdReply(() => audio.push("opening"), true, true);
+  await r.tick(7401);
+  await r.tick(9500);
+  assert.equal(r.menu.speechAllowed, false);
+  check.resolve({ action: "human", quote: tail });
+  await new Promise(setImmediate);
+  assert.deepEqual(audio, ["quiet", "quiet", "opening"]);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.deepEqual(r.speech, []);
+});
+
+test("Hilton holds the opening before the playback mark but only releases after confirmation", async t => {
+  const call = { connectedAt: 1, callSid: "this-call" };
+  const quote = "Hello, how may I help you?";
+  const r = replay(t, { mode: "auto", call, decide: input => input.humanOnly
+    ? { action: "human", quote } : input.afterKeypress ? { action: "incomplete" } : kiaChoice });
+  r.hear(kiaMenu);
+  await r.tick(2000);
+  r.hear("To reserve between one and " + quote, 2200);
+  const audio = [];
+  r.menu.holdReply(() => audio.push("opening"), true, true);
+  assert.deepEqual(audio, []);
+  call.playedTone = 1;
+  r.menu.holdReply(() => audio.push("tail"), true, true);
+  await r.tick(4200);
+  assert.deepEqual(audio, ["opening", "tail"]);
+  assert.deepEqual(r.speech, []);
+});
+
+test("a menu option completed during the handoff check retains its entire mapping", async t => {
+  const call = { connectedAt: 1, callSid: "this-call" };
+  const check = Promise.withResolvers();
+  const quote = "For reservations, press two.";
+  const r = replay(t, { mode: "auto", call, decide: input => {
+    if (input.humanOnly) return check.promise;
+    if (!input.afterKeypress) return kiaChoice;
+    if (input.transcript === quote) return { action: "press", quote, destination: "reservations", keys: "2" };
+    return { action: "incomplete" };
+  } });
+  r.hear(kiaMenu);
+  await r.tick(2000);
+  call.playedTone = 1;
+  r.hear("For reservations, press", 2500);
+  await r.tick(4500);
+  assert.equal(r.requests.at(-1).humanOnly, true);
+  r.hear(" two.", 4600);
+  check.resolve({ action: "human", quote: "press" });
+  await new Promise(setImmediate);
+  await r.tick(6600);
+  assert.equal(r.requests.at(-1).transcript, quote);
+  assert.deepEqual(r.frames, ["3", "2"]);
+  assert.deepEqual(r.speech, []);
 });
