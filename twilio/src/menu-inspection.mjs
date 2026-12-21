@@ -113,6 +113,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   // count across pauses, repeated prompts and pending selector requests.
   let spokeOnMenu = false;
   let voiceOffered = false;
+  let speechBoundary;
   let firstMenu = "";
   let humanAt = 0;
   let voicemail = false;
@@ -155,6 +156,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       prepared = false;
       spokeOnMenu = false;
       voiceOffered = false;
+      speechBoundary = undefined;
     }
     autoHistory = "";
     menuActive = false;
@@ -453,7 +455,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (muted) lastMutedSpeech = Date.now();
       if (!auto || humanAt || voicemail) return;
       if (muted) replySuppressed = true;
-      else replyDelivered = spokeOnMenu = true;
+      else {
+        replyDelivered = spokeOnMenu = true;
+        speechBoundary = { text: autoHistory, chars: incomingChars };
+      }
     },
     audio(now) {
       if (humanAt || voicemail) return;
@@ -603,6 +608,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       const requestedTurn = audioTurn;
       const requestedVersion = transcriptVersion;
       const requestedChars = incomingChars;
+      const boundary = speechBoundary;
+      const beforeSpeech = auto && voiceOffered && boundary?.chars < requestedChars ? boundary.text : undefined;
       const requestedTextAt = latestText;
       const history = autoHistory;
       const tried = auto && attemptedOptions.length ? [...attemptedOptions] : undefined;
@@ -661,7 +668,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           } else {
             result = await ask({ confirmationQuote, objective, mode, option, sequence, phoneNumber, afterKeypress: attempts > 0,
               allowVoicemail: Boolean(onVoicemail), transcript: inputText, destinationOnly, preview, early, observe, answerOnly, readOnly, continuous: autoListen, signal: (observationController ?? earlyController)?.signal,
-              ...routeContext, attemptedOptions: tried, previousMenu: previousMenu ?? (firstMenu || undefined) });
+              ...routeContext, beforeSpeech, attemptedOptions: tried, previousMenu: previousMenu ?? (firstMenu || undefined) });
           }
           if (auto && result?.action === "press") {
             action = "press";
@@ -671,7 +678,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           // A menu-wide invitation can precede every relevant option. Retain
           // it even on wait. Earlier evidence may only restrict a later key.
           if (auto && (result?.inputMode === "both" || result?.inputMode === "voice") &&
-              (requestedVersion === transcriptVersion || sameMenuReplay(history, autoHistory))) {
+              (requestedVersion === transcriptVersion || autoHistory.startsWith(history))) {
             voiceOffered = true;
           }
           if (!preview && auto) invitation = undefined;
@@ -730,7 +737,14 @@ export function createMenuInspection({ call, information = false, isActive, onTo
                 menuText(destination) === menuText(quote)) return "ungrounded";
             if (!consistentPrintedKey(quote, result.keys)) return "route_rejected";
             if (proposal.option_span) proposal.selector_destination_span = evidenceSpan(quote, destination, proposal.option_span[1]);
-            if (spokeOnMenu && (voiceOffered || result.inputMode !== "keypad")) return "speech_conflict";
+            if (spokeOnMenu) {
+              if (result.inputMode !== "keypad") return "speech_conflict";
+              // A spoken selection can advance the IVR without a keypad mark.
+              // Require a fresh, distinct option after the last audible reply.
+              if (voiceOffered && !(beforeSpeech && boundary === speechBoundary && result.newSubmenu === true &&
+                  !menuText(beforeSpeech).includes(menuText(quote)) &&
+                  groundedOption(inputText.slice(boundary.chars - requestedChars), quote))) return "speech_conflict";
+            }
             return apply(result, quote, evidence, { destination, send });
           };
           if (observe) {
@@ -818,7 +832,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             reason = await apply(result, quote, transcript, { send });
             // A settled speech invitation may finish classifying before Live
             // answers. Never release a muted suffix or carry it to new audio.
-            if (result.inputMode === "voice" && !listening && !stale() && !replySuppressed &&
+            if (["voice", "both"].includes(result.inputMode) && !listening && !stale() && !replySuppressed &&
                 !recordingReady && (!attempts || call.playedTone === attempts)) {
               voiceReplyRevision = revision;
               onDecision("phone_menu.speech_resumed");

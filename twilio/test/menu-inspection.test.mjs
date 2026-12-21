@@ -114,9 +114,41 @@ test("continuous auto selection respects speech before preview even on repeated 
   assert.equal(r.events.at(-1).reason, "speech_conflict");
 });
 
-test("a confirmed voice menu permits a delayed spoken reply only on that turn", async t => {
+test("a late voice invitation still restricts a subsequent keypad option", async t => {
+  const intro = "You may speak or use the keypad.";
+  const quote = "For the pool, press four.";
+  const first = Promise.withResolvers();
+  const r = replay(t, { mode: "auto", decide: x => x.transcript === intro ? first.promise
+    : { action: "press", keys: "4", quote, destination: "pool", inputMode: "keypad" } });
+  r.hear(intro);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  r.hear(quote, 3000);
+  first.resolve({ action: "wait", inputMode: "both" });
+  await r.tick(3050);
+  await r.tick(5000);
+  assert.deepEqual(r.frames, []);
+  assert.equal(r.events.at(-1).reason, "speech_conflict");
+});
+
+for (const repeat of [false, true]) test("spoken routing requires a new submenu option, repeat=" + repeat, async t => {
+  const quote = "For the pool, press four.";
+  const intro = "For recreation, press or say one." + (repeat ? " " + quote : "");
+  const r = replay(t, { mode: "auto", decide: x => x.transcript === intro
+    ? { action: "menu", quote: intro, inputMode: "both" }
+    : { action: "press", keys: "4", quote, destination: "pool", inputMode: "keypad", newSubmenu: true } });
+  r.hear(intro);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  r.hear("Welcome to recreation. " + quote, 3000);
+  await r.tick(5000);
+  assert.deepEqual(r.frames, repeat ? [] : ["4"]);
+  assert.equal(r.requests.at(-1).beforeSpeech, intro);
+});
+
+for (const inputMode of ["voice", "both"]) test("a confirmed " + inputMode + " menu permits a delayed spoken reply only on that turn", async t => {
   const quote = "Please say one of the following departments. Reservations, recreation center, or accounting.";
-  const r = replay(t, { mode: "auto", decide: () => ({ action: "menu", quote, inputMode: "voice" }) });
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "menu", quote, inputMode }) });
   r.hear(quote);
   await r.tick(2000);
   assert.equal(r.menu.speechAllowed, true);
@@ -127,7 +159,7 @@ test("a confirmed voice menu permits a delayed spoken reply only on that turn", 
 });
 
 test("auto selector asks for advertised input mode only on actionable requests", async () => {
-  for (const flags of [{}, { continuous: true, fallbackAvailable: true }, { preview: true }, { readOnly: true }, { verifyRoute: true }, { mode: "navigate" }]) {
+  for (const flags of [{}, { continuous: true, fallbackAvailable: true, beforeSpeech: "First menu" }, { preview: true }, { readOnly: true }, { verifyRoute: true }, { mode: "navigate" }]) {
     let schema;
     await decideMenu({ mode: "auto", transcript: "Para la piscina, marque o diga dos.", ...flags }, {
       model: "test", fetchImpl: async (_, opts) => {
@@ -137,6 +169,7 @@ test("auto selector asks for advertised input mode only on actionable requests",
     });
     const enabled = !flags.mode && !flags.readOnly && !flags.preview && !flags.verifyRoute;
     assert.equal(schema.required.includes("inputMode"), enabled);
+    assert.equal(schema.required.includes("newSubmenu"), Boolean(flags.beforeSpeech));
     assert.deepEqual(schema.properties.inputMode?.enum, enabled ? ["keypad", "both", "voice", "unknown"] : undefined);
   }
 });

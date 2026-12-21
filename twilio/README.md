@@ -39,7 +39,9 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   quote, digit mapping, duplicate routes and fallback allowance before sending.
   If GPT-Live has already spoken, a key requires a keypad-only classification
   from the same selector. A spoken option offered earlier in that menu still
-  counts across pauses. Muted drafts do not count as speech. A new keypad
+  counts across pauses. After a spoken selection, a keypad-only submenu needs
+  both a confirmed transition and a new option heard after the reply.
+  Muted drafts do not count as speech. A new keypad
   route or confirmed transfer clears this state. The proposal reports
   `inputMode` and, when applicable, `afterSpeech`. A blocked second selection
   has reason `speech_conflict`.
