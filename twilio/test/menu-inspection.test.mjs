@@ -7,6 +7,60 @@ import { decideMenu } from "../src/menu-decision.mjs";
 import { seattle, returnedMenu, parking, concierge, hotels, objective as hotelGoal } from "./fixtures/hotels.mjs";
 import { first, second, hours, goal, retest, general, generalGoal, spokenMenu, libraryAnswer, recordedPass, capturedRecording, sharedServiceMenu } from "./fixtures/longmont.mjs";
 
+import { hyatt, pickup } from "./fixtures/hyatt.mjs";
+
+for (const [name, human, hybrid] of [["bot only", false, true], ["synthetic pickup", true, true], ["ordinary", true, false]]) {
+  test("Grand Hyatt " + name, async t => {
+    let rings = 0;
+    const call = { callSid: "hotel", connectedAt: 1 };
+    if (hybrid) call.onHuman = () => rings++;
+    const r = replay(t, { call, mode: "auto", decide: ({ transcript }) => {
+      if (transcript.endsWith(pickup)) return { action: "human", quote: pickup, livePerson: true };
+      // Even an exact quotation of the automated invitation isn't enough.
+      return { action: "human", quote: transcript.trim(), livePerson: false };
+    } });
+    let clock = 1;
+    for (const [role, text] of hyatt) {
+      if (role === "assistant") r.menu.agentAudio(false);
+      else { r.hear(text, clock); await r.tick(clock += 2100); }
+      assert.equal(rings, 0);
+    }
+    if (human) {
+      r.hear(pickup, clock);
+      await r.tick(clock += 2100);
+      r.hear(pickup, clock);
+      await r.tick(clock += 2100);
+    }
+    assert.equal(rings, human && hybrid ? 1 : 0);
+    assert.deepEqual(r.frames, []);
+  });
+}
+
+test("hybrid ignores a greeting decision overtaken by a voicemail beep", async t => {
+  const decision = Promise.withResolvers();
+  let rings = 0;
+  const r = replay(t, { mode: "auto", allowVoicemail: true, call: {
+    connectedAt: 1, callSid: "hotel", onHuman: () => rings++,
+  }, decide: () => decision.promise });
+  r.hear(pickup);
+  await r.tick(2000);
+  r.menu.markRecordingReady("machine_end_beep");
+  decision.resolve({ action: "human", quote: pickup, livePerson: true });
+  await r.tick(2100);
+  assert.equal(rings, 0);
+});
+
+test("hybrid passes previous bot answers as context without extending evidence", async t => {
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel", onHuman: assert.fail },
+    decide: () => ({ action: "wait" }) });
+  r.hear("Gym hours.");
+  await r.tick(2000);
+  r.hear("Can I help?", 3000);
+  await r.tick(5000);
+  assert.equal(r.requests.at(-1).transcript, "Can I help?");
+  assert.match(r.requests.at(-1).handoffContext, /Gym hours/);
+});
+
 // Simulated verifier for timing tests. Safety tests supply their own classification.
 function classified(choice, destination = choice.quote?.split(/[ ,]/u)[0]) {
   return { ...choice, action: "public_information", destination };

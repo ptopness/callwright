@@ -30,6 +30,25 @@ function card() {
   return { nodes, messages, render, reply, poll: () => vm.runInContext("refresh()", context) };
 }
 
+test("Start Notes uses the connected call and avoids double starts", async () => {
+  const { nodes, render, reply, messages } = card();
+  const ready = { call_id: "bridge", status: "connected", notetaker: true, can_start: true, transcript: [] };
+  render(ready);
+  assert.equal(nodes.start.hidden, false);
+  assert.equal(nodes.discard.hidden, true);
+  const click = nodes.start.click();
+  const msg = messages.at(-1);
+  assert.equal(msg.params.name, "start_notes");
+  assert.equal(msg.params.arguments.call_id, "bridge");
+  assert.equal(msg.params.arguments.all_parties_consented, true);
+  await nodes.start.click();
+  assert.equal(messages.at(-1), msg);
+  reply(msg, { ...ready, can_start: false, transcription: "active" });
+  await click;
+  assert.equal(nodes.start.hidden, true);
+  assert.equal(nodes.discard.hidden, false);
+});
+
 test("Stop & Discard targets only this note, clears accessible speech and ignores a stale poll", async () => {
   const { nodes, render, messages, reply, poll } = card();
   const active = { call_id: "CA1", notetaker: true, status: "connected", transcription: "active",

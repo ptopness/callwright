@@ -118,6 +118,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let humanAt = 0;
   let voicemail = false;
   let recordingReady = false;
+  let beepVersion = -1;
   let prepared = false;
   let audioTurn = 0;
   let invitation;
@@ -232,6 +233,13 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   async function apply(result, quote, transcript, { destination, recovered = false, send } = {}) {
     if (auto) {
       if (result?.action === "human" && quote) {
+        if (call.onHuman) {
+          if (beepVersion === transcriptVersion || result.livePerson !== true || !transcript.trimEnd().endsWith(quote.trim())) {
+            onDecision("handoff.human_unconfirmed");
+            return "unconfirmed";
+          }
+          call.onHuman();
+        }
         const reply = heldReply;
         heldReply = undefined;
         const replay = recovered && reply?.started && reply.frames && reply.version === transcriptVersion &&
@@ -391,6 +399,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (recordingReady || humanAt || voicemail || ended || !onVoicemail || !isActive()) return;
       heldReply = undefined;
       recordingReady = true;
+      if (answeredBy === "machine_end_beep") beepVersion = transcriptVersion;
       const recordingAt = Date.now();
       // A beep during an invitation can start generation, never playback.
       // A changed transcript still requires a fresh, grounded decision.
@@ -629,6 +638,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         : undefined;
       const pass = observe && !previousMenu && repeatedPass(transcript);
       const inputText = pass ? pass.trim() : transcript;
+      const handoffContext = call.onHuman && history.endsWith(inputText)
+        ? (routeHistory + history.slice(0, -inputText.length)).slice(-4000) : undefined;
       if (auto) {
         previewed = listening;
         lastCheck = requestedVersion;
@@ -666,7 +677,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             }
             result = { action: "press", keys: pin.key, quote: pin.prompt };
           } else {
-            result = await ask({ confirmationQuote, objective, mode, option, sequence, phoneNumber, afterKeypress: attempts > 0,
+            result = await ask({ confirmationQuote, objective, mode, option, sequence, phoneNumber, handoffContext, afterKeypress: attempts > 0,
               allowVoicemail: Boolean(onVoicemail), transcript: inputText, destinationOnly, preview, early, observe, answerOnly, readOnly, continuous: autoListen, signal: (observationController ?? earlyController)?.signal,
               ...routeContext, beforeSpeech, attemptedOptions: tried, previousMenu: previousMenu ?? (firstMenu || undefined) });
           }
@@ -918,7 +929,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             checkingHandoff = true;
             let check;
             try {
-              check = await ask({ mode, humanOnly: true, transcript: inputText });
+              check = await ask({ mode, humanOnly: true, transcript: inputText, handoffContext });
             } finally {
               checkingHandoff = false;
             }

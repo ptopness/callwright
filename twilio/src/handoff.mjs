@@ -188,7 +188,9 @@ function resume(state, now, outcome, why, phase = "resumed") {
   const next = freeze({ ...state, phase, outcome }, now);
   const commands = [{ type: "hangup_owner" }];
   const line = `${state.principalName || "They"} ${why}.`;
-  if (state.realtimeAlive && !state.callerOffStream) commands.push({ type: "commentary", content: resumeInstruction(state.principalName, why) });
+  if (state.realtimeAlive && !state.callerOffStream) commands.push({ type: "commentary", content: state.source === "hybrid"
+    ? "The connection was unsuccessful. Thank the person briefly and use end_call now. Do not offer a message, another call or a retry."
+    : resumeInstruction(state.principalName, why) });
   else commands.push({ type: "caller_twiml", fallback: true, twiml: fallbackEndTwiml(line), line });
   return { state: next, commands };
 }
@@ -207,13 +209,13 @@ function bridge(state, now, { sayLine, awaitOwnerJoin = false } = {}) {
   const name = conferenceName(state.attemptId);
   // The Gather response is the owner's only redirect. Its join callback confirms
   // that leg before the caller is moved and the rule is consumed.
-  const statusCallback = awaitOwnerJoin ? conferenceStatusUrl(state) : "";
+  const statusCallback = conferenceStatusUrl(state);
   const ownerTwiml = sayLine
     ? fallbackSayTwiml(sayLine, { conferenceName: name, statusCallback })
     : conferenceTwiml(name, { statusCallback });
   const callerTwiml = sayLine
-    ? fallbackSayTwiml(sayLine, { conferenceName: name })
-    : conferenceTwiml(name);
+    ? fallbackSayTwiml(sayLine, { conferenceName: name, statusCallback })
+    : conferenceTwiml(name, { statusCallback });
   return {
     state: { ...state, phase: "bridging", awaitOwnerJoin, bridgeStartedAt: now, ownerJoined: false },
     commands: [
@@ -290,7 +292,7 @@ export function handoffSnapshot(state, now = Date.now()) {
     source: state.source,
     outcome,
     duration_seconds: duration,
-    resumed_message_taking: state.phase === "resumed" || state.phase === "failed",
+    resumed_message_taking: state.source !== "hybrid" && (state.phase === "resumed" || state.phase === "failed"),
     retryable: state.phase === "failed",
     terminal,
   };
@@ -446,6 +448,9 @@ export function reduceHandoff(state, event) {
   }
 
   if (event.type === "dtmf") {
+    if (event.digit === "2" && state.source === "hybrid" && state.phase === "screening") {
+      return resume(state, now, "declined", "is unavailable");
+    }
     if (event.digit !== "1" || state.phase !== "screening") return { state, commands: [] };
     // The Gather fallback has no briefing audio and no playback mark. Press 1 joins now.
     if (state.fallbackScreen) {

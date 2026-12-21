@@ -24,7 +24,8 @@ function setup(options = {}) {
 }
 
 test("a pre-saved caller gets the same bridge and completion only once", () => {
-  const { controller, finished } = setup();
+  const connected = [];
+  const { controller, finished } = setup({ onAccepted: (call, sid) => connected.push([call.callId, sid]) });
   const call = inbound(1);
   controller.arm({ caller, destination: target });
   const state = controller.begin(call);
@@ -34,7 +35,9 @@ test("a pre-saved caller gets the same bridge and completion only once", () => {
   assert.match(controller.voiceResponse(state), /answerOnBridge="true"/);
   assert.match(controller.voiceResponse(state), /\+12025550111/);
   assert.match(controller.screen(state.token), /Press one to accept/);
-  assert.doesNotMatch(controller.accept(state.token, "1"), /Hangup/);
+  assert.doesNotMatch(controller.accept(state.token, "1", callId(2)), /Hangup/);
+  controller.accept(state.token, "1", callId(2));
+  assert.deepEqual(connected, [[callId(1), callId(2)]]);
   assert.equal(controller.done(state.token, callId(99), "completed"), null);
   assert.match(controller.done(state.token, call.callId, "completed", true, 25), /Hangup/);
   controller.done(state.token, call.callId, "completed", true, 25);

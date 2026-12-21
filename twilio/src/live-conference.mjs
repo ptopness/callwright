@@ -47,7 +47,7 @@ function mediaAsCaller(socket, room, onClose, onMark) {
 }
 
 export function createLiveConference({
-  settings, domain, authToken, principalName, client, connectMedia, instruct, ownerJoined, ended, onFallback, onAgentDeparture, log,
+  settings, domain, authToken, principalName, client, connectMedia, instruct, ownerJoined, ended, onFallback, onAgentDeparture, onConnected, log,
 }) {
   let current;
   const path = "/handoff/live";
@@ -246,6 +246,11 @@ export function createLiveConference({
         } else if (room.sid && body.ParticipantLabel === "owner") {
           joinOwner(room, body, timestamp);
         }
+      } else if (body.StatusCallbackEvent === "participant-leave" && room.sid && room.ownerJoinedAt &&
+          body.ParticipantLabel === "agent" && !room.agentLeft) {
+        // The conference participant and the TwiML app's stream are different legs.
+        room.agentLeft = true;
+        onConnected?.(room, room.attempt.warm.targetSid);
       } else if (body.StatusCallbackEvent === "conference-end" && room.sid) {
         finish(room, timestamp);
       }

@@ -35,7 +35,7 @@ async function fixture(t, create) {
     assert.equal(id, parent);
     return { transcriptions };
   }, { async create(args) { dial = args; return { sid: parent }; } });
-  const build = app => createNotetaker({ app, config, getClient: () => ({ calls }), busy: () => false });
+  const build = app => createNotetaker({ app, config: { ...config, notesClients: ["grok"] }, getClient: () => ({ calls }), busy: () => false });
   const notes = build(app);
   const start = () => notes.start({ to, from, party: "Cathy", client: "grok" });
   const { call_id: id } = await start();
@@ -83,6 +83,29 @@ test("signed human owner answer dials once, reserves the slot and accounts for b
   assert.ok(dialHistory().some(x => x.to === to));
   assert.equal(findRecentOutboundTo(to), null);
   await f.hangup();
+  assert.equal(f.notes.busy(), false);
+});
+
+test("attach uses the owner leg once without redial or pre-consent speech", async t => {
+  const f = await fixture(t);
+  await f.hangup();
+  const root = "CA" + "a".repeat(32);
+  const bridge = { callSid: root, ownerSid: f.id, party: "Reception", direction: "inbound" };
+  f.notes.attach(bridge);
+  assert.equal(f.notes.read(root, "other"), null);
+  assert.equal(f.notes.read(root, "grok").can_start, true);
+  assert.deepEqual(f.counts(), [0, 0]);
+  await assert.rejects(f.notes.activate(root, "other"));
+  await Promise.all([f.notes.activate(root, "grok"), f.notes.activate(root, "grok")]);
+  assert.deepEqual(f.counts(), [1, 0]);
+  assert.equal((await f.notes.stop(root, "grok")).discarded, true);
+  await assert.rejects(f.notes.activate(root, "grok"));
+  assert.deepEqual(f.counts(), [1, 1]);
+  f.notes.detach(root);
+  assert.equal(f.notes.busy(), false);
+  assert.equal(f.notes.read(root, "grok").discarded, true);
+  assert.equal(f.notes.read(root, "other"), null);
+  f.notes.attach(bridge);
   assert.equal(f.notes.busy(), false);
 });
 

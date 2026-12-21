@@ -69,6 +69,7 @@ export const config = {
   // by removing it). CALLWRIGHT_MCP_TOKEN still works as a single token named "default".
   // None set = only direct loopback clients (requests via ngrok/proxies are refused).
   mcpTokens: parseMcpTokens(env),
+  notesClients: (env.CALLWRIGHT_NOTES_CLIENTS || "").split(",").map(x => x.trim()).filter(Boolean),
   // Reading stored texts (may contain one-time codes) is a separate, opt-in permission.
   smsReadEnabled: env.CALLWRIGHT_ENABLE_SMS_READ === "1",
   // Sending texts is off until this is "1". A send also needs either

@@ -56,6 +56,7 @@ export function createHandoffController({
   model = "",
   voice = "marin",
   onCallerCompleted = null,
+  onConnected = null,
   onChange = null,
   screenFirst = false,
   timing = {},
@@ -64,6 +65,13 @@ export function createHandoffController({
   const holdUrl = publicDomain ? `https://${publicDomain}${CALLER_HOLD_PATH}` : "";
   let state = null;
   let ownerSid = null;
+  let room;
+  function notifyConnected() {
+    if (!room || room.connected || state?.phase !== "bridged" || !ownerSid ||
+        !room.legs.has(ownerSid) || !room.legs.has(state.callSid)) return;
+    room.connected = true;
+    onConnected?.(callRef, ownerSid);
+  }
   let ownerSocket = null;
   let streamSid = null;
   let callRef = null;
@@ -390,6 +398,7 @@ export function createHandoffController({
     const before = state.phase;
     const result = reduceHandoff(state, event);
     state = result.state;
+    notifyConnected();
     if (before === "bridging" && state.phase !== "bridging") {
       bridgeToken += 1;
       pendingCallerBridge = null;
@@ -462,10 +471,11 @@ export function createHandoffController({
     callerStatusAttempts.add(attemptId);
     callRef = call;
     resumedAtMs = 0;
+    room = null;
     ownerSid = null;
     streamSid = null;
     state = initialHandoffState({
-      attemptId, callSid: call.callSid, principalName, source, ruleId,
+      attemptId, callSid: call.callSid, principalName: call.hybrid && call.anonymous ? "the person I'm calling for" : principalName, source, ruleId,
       rule: call.handoffRule || null, realtimeAlive: true, holdUrl, timing,
     });
     apply(step({ type: "start", now: Date.now(), alreadySpoken }).commands);
@@ -512,7 +522,7 @@ export function createHandoffController({
       }, 1500);
     },
     onAgentText(call, text) {
-      if (!enabled || call?.direction !== "inbound") return;
+      if (!enabled || (call?.direction !== "inbound" && !call?.hybrid)) return;
       if (!callRef || callRef.callSid === call.callSid) callRef = call;
       if (state?.callSid === call.callSid && state.phase === "screening") {
         // The caller's own session can mention the press-1 line. Only the private briefing counts.
@@ -529,7 +539,7 @@ export function createHandoffController({
       }
       if (state?.callSid === call.callSid && inProgress()) return;
       // Screen-first rings only after the screened tool. A spoken connecting line must not dial.
-      if (screenFirst) return;
+      if (screenFirst || call.hybrid) return;
       // The cumulative transcript still contains the first connecting line after a miss.
       // Another try has to come through an explicit request, not that leftover sentence.
       if (state?.callSid === call.callSid) return;
@@ -597,6 +607,14 @@ export function createHandoffController({
       return owner?.twiml || null;
     },
     onOwnerConferenceJoin(params = {}, attemptId = "") {
+      if (attemptId !== state?.attemptId || !["bridging", "bridged"].includes(state.phase)) return;
+      if (params.StatusCallbackEvent === "participant-join" && params.ConferenceSid &&
+          (params.CallSid === ownerSid || params.CallSid === state.callSid)) {
+        room ??= { sid: params.ConferenceSid, legs: new Set() };
+        if (room.sid !== params.ConferenceSid) return;
+        room.legs.add(params.CallSid);
+        notifyConnected();
+      }
       const pending = pendingCallerBridge;
       if (!pending || pending.attemptId !== attemptId) return;
       if (String(params.StatusCallbackEvent || "") !== "participant-join") return;
@@ -745,6 +763,10 @@ export function createHandoffController({
         const valid = typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params);
         if (!valid || !attemptId || attemptId !== state?.attemptId) return reply.code(403).type("text/plain").send("Forbidden");
         if (params.CallSid && ownerSid && params.CallSid !== ownerSid) return reply.code(403).type("text/plain").send("Forbidden");
+        if (params.Digits === "2" && state.source === "hybrid" && state.phase === "screening") {
+          apply(step({ type: "dtmf", digit: "2", now: Date.now() }).commands);
+          return reply.type("text/xml").send("<Response><Hangup/></Response>");
+        }
         if (String(params.Digits || "") === "1") {
           const twiml = this.acceptFromGather();
           if (twiml) return reply.type("text/xml").send(twiml);

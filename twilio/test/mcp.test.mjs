@@ -140,6 +140,40 @@ const job = {
   request: { summary: "Ask Sunday hours", opening_ask: "I'm calling to check whether you're open next Sunday.", preferred: { date: "2026-12-06", time: "12:00" } },
 };
 
+test("hybrid card preserves navigation separately across join and discard", async () => {
+  let note;
+  const { client, provider } = await connect({ notes: { read: () => note } });
+  provider.getLiveTranscript = () => ({ call_id: "CAx", status: "in_progress", party: "Hotel",
+    transcript: [{ role: "user", text: "Front desk." }] });
+  const watch = async () => (await client.callTool({ name: "watch_call", arguments: { call_id: "CAx" } })).structuredContent;
+  const before = await watch();
+  assert.equal(before.transcript[0].text, "Front desk.");
+  note = { call_id: "CAx", status: "connected", attached: true, can_start: true, notetaker: true, transcript: [] };
+  assert.deepEqual((await watch()).before_handoff, before.transcript);
+  note = { ...note, discarded: true, can_start: false };
+  assert.deepEqual((await watch()).before_handoff, before.transcript);
+  assert.deepEqual((await watch()).transcript, []);
+});
+
+test("hybrid readback and confirmation are explicit, Start Notes needs prior consent", async t => {
+  const previous = process.env.CALLWRIGHT_ALLOWED_NUMBERS;
+  process.env.CALLWRIGHT_ALLOWED_NUMBERS = previous + ",+15550004444";
+  t.after(() => { process.env.CALLWRIGHT_ALLOWED_NUMBERS = previous; });
+  const { client, provider } = await connect({ notes: { owner: "+15550004444", activate: async (id, actor) => {
+    assert.equal(actor, "local");
+    return { call_id: id, transcription: "active" };
+  } } });
+  const args = { ...job, target: { ...job.target, phone_number: "+15550001111" }, connect_on_human: true };
+  const place = confirm => client.callTool({ name: "place_call", arguments: { ...args, confirm } });
+  assert.match(parse(await place(false)).read_back, /15550004444/);
+  assert.equal(provider.placed.length, 0);
+  assert.equal(parse(await place(true)).placed, true);
+  assert.equal(provider.placed[0].hybrid, true);
+  const start = consent => client.callTool({ name: "start_notes", arguments: { call_id: "CAx", all_parties_consented: consent } });
+  assert.ok((await start(false)).isError);
+  assert.equal(parse(await start(true)).transcription, "active");
+});
+
 test("auth: token required when set; proxied requests refused without one", () => {
   const direct = { headers: {}, ip: "127.0.0.1" };
   const viaNgrok = { headers: { "x-forwarded-for": "203.0.113.9" }, ip: "127.0.0.1" };

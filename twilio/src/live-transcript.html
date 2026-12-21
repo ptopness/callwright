@@ -21,17 +21,21 @@
     h1 { font-size: 16px; text-wrap: balance; min-width: 0; overflow-wrap: anywhere; }
     #notes { margin-top: 12px; padding: 12px 0 0; border-top: 1px solid var(--line); }
     #hint { font-size: 13px; color: var(--muted); text-wrap: pretty; }
-    #discard {
+    #start, #discard {
       color: light-dark(#a01822, #ffaba8); background: transparent; border: 1px solid currentColor;
       border-radius: 10px; padding: 10px 16px; min-height: 44px; margin-top: 10px;
       font: inherit; font-weight: 600; touch-action: manipulation; cursor: pointer;
     }
-    #discard:hover, #discard:active { background: color-mix(in srgb, currentColor 9%, transparent); }
-    #discard:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
-    #discard:disabled { color: var(--muted); cursor: wait; }
+    #start { color: light-dark(#135d51, #89ead0); }
+    #notes button:hover, #notes button:active { background: color-mix(in srgb, currentColor 9%, transparent); }
+    #notes button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+    #notes button:disabled { color: var(--muted); cursor: wait; }
     h2 { font-size: 14px; }
     #status, #empty { color: var(--muted); }
     #empty, #lines { margin: 12px 0 0; }
+    #prior { margin-top: 12px; overflow-wrap: anywhere; }
+    #prior summary { cursor: pointer; font-weight: 600; }
+    #prior div { max-height: 9rem; overflow-y: auto; }
     #lines { list-style: none; padding: 0; max-height: 19rem; overflow-y: auto; }
     #lines:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
     li { padding: 7px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
@@ -50,8 +54,10 @@
       <h1 id="title">Live transcript</h1>
       <p id="status" role="status">Opening transcript</p>
     </header>
+    <details id="prior" hidden open><summary id="priorTitle">Before handoff</summary><div id="navigation" role="region" aria-labelledby="priorTitle" tabindex="0"></div></details>
     <div id="notes" hidden>
       <p id="hint" aria-live="polite"></p>
+      <button type="button" id="start" aria-describedby="hint" hidden>Start Notes</button>
       <button type="button" id="discard" aria-describedby="hint" hidden>Stop &amp; Discard</button>
       <button type="button" id="keep" hidden>Keep Transcript</button>
     </div>
@@ -76,6 +82,12 @@
     const controls = document.getElementById("notes");
     const hint = document.getElementById("hint");
     const discard = document.getElementById("discard");
+    const start = document.getElementById("start");
+    const started = new Set();
+    const prior = document.getElementById("prior");
+    const navigation = document.getElementById("navigation");
+    let previousTurns = "";
+    let startingId, startError;
     const keep = document.getElementById("keep");
     let confirmId;
     const blocked = new Set();
@@ -179,10 +191,21 @@
 
     function updateControls(data) {
       controls.hidden = !data.notetaker;
+      start.hidden = true;
       discard.hidden = true;
       keep.hidden = true;
       if (!data.notetaker) return;
       const id = data.call_id;
+      if (id && data.can_start && data.status === "connected" && !blocked.has(id)) {
+        start.hidden = false;
+        start.disabled = startingId === id;
+        start.textContent = start.disabled ? "Starting…" : "Start Notes";
+        status.textContent = "Connected · Notes off";
+        empty.hidden = true;
+        hint.textContent = startError === id ? "Start unconfirmed. Check the call status or ask your assistant." :
+          "Start only when everyone agrees to transcription. Earlier speech won’t be included.";
+        return;
+      }
       const done = stopped.has(id);
       const pending = stoppingId === id || data.transcription === "stopping";
       const retry = blocked.has(id) && !pending && !done;
@@ -193,7 +216,7 @@
         ended ? "Discard Transcript" : "Stop & Discard";
       if (blocked.has(id)) {
         status.textContent = done ? "Stopped & discarded" : pending ? "Stopping…" : "Stop unconfirmed";
-        hint.textContent = done ? "Callwright removed the transcript." :
+        hint.textContent = done ? (data.attached ? "Private notes removed. The earlier transcript is unchanged." : "Callwright removed the transcript.") :
           pending ? "Waiting for confirmation…" : "Retry here or ask your assistant to stop and discard.";
         empty.hidden = true;
         return;
@@ -204,12 +227,30 @@
       if (data.status === "wrapping_up") status.textContent = "Finalizing transcript…";
       hint.textContent = ended ? "Discard permanently removes the saved transcript from Callwright." :
         "Stop transcription and permanently erase Callwright’s notes. Your call stays connected.";
+      if (data.attached) hint.textContent = "Discard erases only your private notes. The earlier transcript stays available." +
+        (ended ? "" : " Your call stays connected.");
       if (data.interrupted) hint.textContent = "Transcript may be incomplete after a restart. " + hint.textContent;
       if (ended && confirmId === id) {
         keep.hidden = false;
         discard.textContent = "Confirm Discard";
       }
     }
+
+    start.addEventListener("click", async () => {
+      if (!snapshot?.can_start || start.hidden || start.disabled) return;
+      const id = startingId = snapshot.call_id;
+      startError = null;
+      updateControls(snapshot);
+      try {
+        const res = await request("tools/call", { name: "start_notes", arguments: { call_id: id, all_parties_consented: true } });
+        if (res.isError || res.structuredContent?.call_id !== id) throw Error("Start unconfirmed");
+        if (snapshot?.call_id === id && snapshot.can_start) render(res.structuredContent);
+      } catch { startError = id; }
+      finally {
+        if (startingId === id) startingId = null;
+        if (!closed && snapshot?.call_id === id) updateControls(snapshot);
+      }
+    });
 
     keep.addEventListener("click", () => {
       confirmId = null;
@@ -241,6 +282,8 @@
 
     function render(data) {
       if (!data?.status || closed) return;
+      if (data.can_start && started.has(data.call_id)) return;
+      if (data.notetaker && !data.can_start) started.add(data.call_id);
       if (data.discarded) {
         blocked.add(data.call_id);
         if (data.transcription === "stopped") stopped.add(data.call_id);
@@ -250,6 +293,16 @@
         announcements.replaceChildren();
       }
       const sameCall = Boolean(data.call_id && data.call_id === snapshot?.call_id);
+      if (!sameCall || (data.before_handoff && previousTurns !== JSON.stringify(data.before_handoff))) {
+        const turns = data.before_handoff || [];
+        previousTurns = JSON.stringify(turns);
+        prior.hidden = !turns.length;
+        navigation.replaceChildren(...turns.map(turn => {
+          const p = document.createElement("p");
+          p.textContent = turn.speaker + " — " + turn.text;
+          return p;
+        }));
+      }
       if (!sameCall) confirmId = null;
       snapshot = data;
       title.textContent = data.party ? "Live transcript · " + data.party : "Live transcript";

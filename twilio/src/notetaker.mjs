@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import twilio from "twilio";
-import { getCall, pendingNote, saveCall } from "./store.mjs";
+import { privateNote, pendingNote, saveCall } from "./store.mjs";
 import { isCanonicalE164 } from "./sms-allowlist.mjs";
 
 const LIMIT = 600;
@@ -51,6 +51,7 @@ function lines(session, live) {
 function snapshot(r, transcript = r.transcript) {
   return {
     call_id: r.callSid, notetaker: true, party: r.party, status: r.finalStatus,
+    ...(r.attached && { attached: true, can_start: !r.placedBy && !r.endedAt }),
     transcription: r.transcription, discarded: r.discarded, interrupted: r.interrupted,
     transcript: r.discarded ? [] : transcript,
   };
@@ -62,6 +63,7 @@ export function createNotetaker({ app, config, getClient, busy }) {
   if (!authToken || !publicDomain || !isCanonicalE164(owner) || callerIdOptions.includes(owner)) return null;
   let current;
   const closing = new Map();
+  const attached = new Set();
   const endpoint = (s, step) => "https://" + publicDomain + "/notes/" + s.token + "/" + step;
 
   function session(record) {
@@ -78,7 +80,7 @@ export function createNotetaker({ app, config, getClient, busy }) {
     const remaining = Date.parse(prior.startedAt) + (LIMIT + 60) * 1000 - Date.now();
     const s = current = session(prior);
     s.bound.resolve();
-    s.dialed = prior.attempts.length > 1;
+    s.dialed = !prior.attached && prior.attempts.length > 1;
     s.answered = s.dialed;
     s.connected = s.started = prior.finalStatus === "connected";
     s.stopped = prior.transcription === "stopped";
@@ -126,7 +128,7 @@ export function createNotetaker({ app, config, getClient, busy }) {
     } else if (!s.stopping) {
       s.stopping = true;
       try {
-        const result = await getClient().calls(r.callSid).transcriptions(s.tid).update({ status: "stopped" });
+        const result = await getClient().calls(r.ownerSid || r.callSid).transcriptions(s.tid).update({ status: "stopped" });
         if (result.status === "stopped") s.stopped = true;
       } catch { /* Let the initiating client retry without restoring any text. */ }
       s.stopping = false;
@@ -139,6 +141,11 @@ export function createNotetaker({ app, config, getClient, busy }) {
     if (!s.dialed || body.ParentCallSid !== r.callSid || body.CallStatus !== "in-progress" || s.connected) return;
     s.connected = true;
     r.finalStatus = "connected";
+    return startStream(s);
+  }
+
+  async function startStream(s) {
+    const r = s.record;
     if (r.discarded) { saveCall(r); return; }
     s.started = true;
     s.creating = true;
@@ -146,7 +153,7 @@ export function createNotetaker({ app, config, getClient, busy }) {
     r.transcription = "starting";
     saveCall(r);
     try {
-      const tx = await getClient().calls(r.callSid).transcriptions.create({
+      const tx = await getClient().calls(r.ownerSid || r.callSid).transcriptions.create({
         name: "notetaker", track: "both_tracks", partialResults: true, enableProviderData: true,
         transcriptionEngine: "deepgram", languageCode: "en-US", statusCallbackUrl: endpoint(s, "speech"),
       });
@@ -196,7 +203,8 @@ export function createNotetaker({ app, config, getClient, busy }) {
     // Twilio may deliver an answer before its create response reaches us.
     await s.bound.promise;
     const r = s.record;
-    if (!r.callSid || (step !== "leg" && body.CallSid !== r.callSid)) return reply.code(404).send();
+    if (r.attached && step !== "speech") return reply.code(404).send();
+    if (!r.callSid || (step !== "leg" && body.CallSid !== (r.ownerSid || r.callSid))) return reply.code(404).send();
     if (step === "owner") {
       reply.type("text/xml");
       if (s !== current || s.answered) return reply.send(hangup);
@@ -220,12 +228,53 @@ export function createNotetaker({ app, config, getClient, busy }) {
   function lookup(id, client) {
     const s = !id || id === current?.record.callSid ? current :
       [...closing.values()].find(item => item.record.callSid === id);
-    return s?.record.placedBy === client ? s : null;
+    if (!s || !client) return null;
+    return (s.record.placedBy ? s.record.placedBy === client : s.eligible?.includes(client)) ? s : null;
   }
 
   return {
     owner,
     busy: () => !!current,
+    // An existing bridge owns the phone legs. Never create or redirect a call here.
+    attach({ callSid, ownerSid, party, direction, client }) {
+      if (current || !callSid || !ownerSid || attached.has(callSid)) return;
+      const eligible = direction === "inbound" ? config.notesClients : client ? [client] : [];
+      if (!eligible?.length) return;
+      attached.add(callSid);
+      if (attached.size > 200) attached.delete(attached.values().next().value);
+      const s = current = session({
+        attached: true, notetaker: true, callSid, ownerSid, party, direction,
+        route: randomUUID(), startedAt: new Date().toISOString(), finalStatus: "connected",
+        transcription: "off", discarded: false, transcript: [],
+      });
+      s.eligible = eligible;
+      // Recover a missing disconnect callback without interrupting a long live call.
+      const check = async () => {
+        try {
+          const leg = await getClient().calls(ownerSid).fetch();
+          if (s === current && terminal.has(leg.status)) return this.detach(callSid);
+        } catch { /* A temporary carrier failure does not imply disconnect. */ }
+        if (s === current) s.timer = setTimeout(check, 60000).unref();
+      };
+      s.timer = setTimeout(check, (LIMIT + 60) * 1000).unref();
+      s.connected = true;
+      s.bound.resolve();
+    },
+    detach(id) {
+      if (!current?.record.attached || current.record.callSid !== id) return;
+      clearTimeout(current.timer);
+      if (!current.started) current = null;
+      else end(current);
+    },
+    async activate(id, client) {
+      const s = id && lookup(id, client);
+      if (!s || s !== current || !s.record.attached || s.record.discarded) throw Error("No eligible handoff");
+      if (!s.started) {
+        s.record.placedBy = client;
+        await startStream(s);
+      }
+      return snapshot(s.record, lines(s, true));
+    },
     async start({ to, from, party, client }) {
       if (current || busy()) throw Error("Call in progress");
       const startedAt = new Date().toISOString();
@@ -253,13 +302,13 @@ export function createNotetaker({ app, config, getClient, busy }) {
     read(id, client) {
       const s = lookup(id, client);
       if (s) return snapshot(s.record, lines(s, true));
-      const r = id && getCall(id, client);
+      const r = id && privateNote(id, client);
       return r?.notetaker ? snapshot(r) : null;
     },
     async stop(id, client) {
       const s = id && lookup(id, client);
-      const r = s?.record ?? (id && getCall(id, client));
-      if (!r?.notetaker) throw Error("Unknown notetaker call");
+      const r = s?.record ?? (id && privateNote(id, client));
+      if (!r?.notetaker || !r.placedBy) throw Error("Unknown notetaker call");
       r.discarded = true;
       r.transcript = [];
       if (s) {
