@@ -175,6 +175,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   // Two owner recordings. Offsets from carrier beep and speech spans in ms
   // extracted from outbound 20 ms frames. No personal audio or names stored.
   for (const sample of [
+    { preview: -4709, decisionMs: 1337, lastText: 173, voiceMs: 860, oldFirst: 2124, spans: [[0,2100],[2820,5040],[5540,6920]] },
     { preview: -4827, decisionMs: 1243, lastText: 305, voiceMs: 775, oldFirst: 5451, spans: [[0,2340],[2760,4400],[5160,6160]] },
     { preview: -4399, decisionMs: 995, lastText: 331, voiceMs: 860, oldFirst: 5467, spans: [[0,2680],[3260,4800],[5320,6440]], pickup: true },
   ]) await t.test(`voicemail replay from +${sample.oldFirst}ms: intact greeting under two seconds`, async st => {
@@ -235,6 +236,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       await reportAmd({ callSid: call_id, answeredBy: "machine_end_beep", isMachine: true });
       await advance(sample.lastText);
       await hear(" hang up");
+      assert.equal(checks.length, 2, "start recheck on the final transcript without waiting for the next 500 ms tick");
       const start = instructions.find(i => i.text.includes("recording now"));
       assert.ok(start, "start preparing at the beep");
       assert.ok(start.at >= beep);
