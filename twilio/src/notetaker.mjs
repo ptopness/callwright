@@ -14,17 +14,23 @@ function receive(session, event) {
   if (!["inbound_track", "outbound_track"].includes(track)) return;
   const seq = Number(event.SequenceId);
   if (!Number.isSafeInteger(seq) || session.finals.has(seq)) return;
-  let data, start;
+  let data;
   try {
     data = JSON.parse(event.TranscriptionData);
-    start = JSON.parse(event.TranscriptionProviderData || "{}")?.ProviderData?.start;
   } catch { return; }
   if (typeof data?.transcript !== "string") return;
+  let at = Date.parse(event.Timestamp);
+  try {
+    const timing = JSON.parse(event.TranscriptionProviderData || "{}");
+    const start = timing?.ProviderData?.start;
+    const origin = Date.parse(timing?.ProviderConnectTime);
+    if (Number.isFinite(start)) at = (Number.isFinite(origin) ? origin : session.origin) + start * 1000;
+  } catch { /* Missing optional timing must not drop a sentence. */ }
   const previous = session.latest.get(track) ?? -1;
   const final = String(event.Final) === "true";
   if (!final && seq <= previous) return;
   const line = {
-    seq, at: Number.isFinite(start) ? start * 1000 : Date.parse(event.Timestamp) - session.origin,
+    seq, at: Number.isFinite(at) ? at : Date.now(),
     speaker: track === "inbound_track" ? session.ownerLabel : session.record.party,
     text: data.transcript.trim(),
   };
@@ -72,8 +78,8 @@ export function createNotetaker({ app, config, getClient, busy }) {
     const remaining = Date.parse(prior.startedAt) + (LIMIT + 60) * 1000 - Date.now();
     const s = current = session(prior);
     s.bound.resolve();
-    s.answered = true;
     s.dialed = prior.attempts.length > 1;
+    s.answered = s.dialed;
     s.connected = s.started = prior.finalStatus === "connected";
     s.stopped = prior.transcription === "stopped";
     s.tid = prior.transcriptionSid;
@@ -159,7 +165,8 @@ export function createNotetaker({ app, config, getClient, busy }) {
   function speech(s, body) {
     const r = s.record;
     if (!s.started || s.stopped || (s.tid && body.TranscriptionSid !== s.tid)) return;
-    if (!s.tid && body.TranscriptionSid) {
+    const learnedSid = !s.tid && body.TranscriptionSid;
+    if (learnedSid) {
       s.tid = r.transcriptionSid = body.TranscriptionSid;
       saveCall(r);
     }
@@ -170,7 +177,7 @@ export function createNotetaker({ app, config, getClient, busy }) {
       s.partial.clear();
       if (closing.has(s.token)) finish(s);
     } else if (r.discarded) {
-      if (r.transcription === "stop_failed" && type === "transcription-started") return stopStream(s);
+      if (learnedSid || type === "transcription-started") return stopStream(s);
     } else {
       if (type === "transcription-error") r.transcription = "failed";
       if (type === "transcription-started" || type === "transcription-content") r.transcription = "active";
@@ -261,7 +268,7 @@ export function createNotetaker({ app, config, getClient, busy }) {
         r.transcription = "stopping";
         saveCall(r);
         await stopStream(s);
-      }
+      } else if (r.endedAt) r.transcription = "stopped";
       saveCall(r);
       return snapshot(r);
     },

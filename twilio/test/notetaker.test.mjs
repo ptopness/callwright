@@ -17,7 +17,7 @@ let n = 0;
 async function fixture(t, create) {
   const parent = "CA" + String(++n).padStart(32, "0"), child = "CA" + "d".repeat(32);
   const tid = "GT" + "f".repeat(32);
-  const app = Fastify();
+  let app = Fastify();
   t.after(() => app.close());
   let dial, starts = 0, stops = 0, failStop = false;
   const transcriptions = Object.assign(sid => ({ update: async args => {
@@ -62,6 +62,7 @@ async function fixture(t, create) {
     restart() {
       const fresh = Fastify();
       t.after(() => fresh.close());
+      app = fresh;
       return build(fresh);
     },
     read: () => notes.read(id, "grok"), stop: () => notes.stop(id, "grok"),
@@ -170,4 +171,56 @@ test("a restarted provider can stop the real stream and history contains a singl
   const { listCalls } = await import("../src/store.mjs");
   assert.equal(listCalls({ client: "grok" }).filter(r => r.callSid === f.id).length, 1);
   assert.equal(listCalls({ client: "other" }).length, 0);
+});
+
+test("a restart while ringing permits the first human answer exactly once", async t => {
+  const f = await fixture(t);
+  f.restart();
+  const first = await f.answer();
+  f.restart();
+  const second = await f.answer();
+  await f.hangup();
+  assert.match(first.body, /<Dial/);
+  assert.doesNotMatch(second.body, /<Dial/);
+});
+
+test("discard confirms stopped on archived failed transcription", async t => {
+  const f = await fixture(t, async () => { throw Error("timeout"); });
+  await f.answer(); await f.connect(); await f.hangup();
+  await f.request("speech", { TranscriptionEvent: "transcription-stopped", TranscriptionSid: "GT" + "f".repeat(32) });
+  const { saveCall, getCall } = await import("../src/store.mjs");
+  saveCall({ ...getCall(f.id, "grok"), transcription: "failed" });
+  assert.equal((await f.stop()).transcription, "stopped");
+});
+
+test("discard stops on callback even before a lost create response", async t => {
+  const gate = Promise.withResolvers(), entered = Promise.withResolvers();
+  const f = await fixture(t, async () => { entered.resolve(); await gate.promise; throw Error("timeout"); });
+  await f.answer();
+  const connected = f.connect();
+  await entered.promise;
+  await f.stop();
+  await f.request("speech", { TranscriptionEvent: "transcription-started", TranscriptionSid: "GT" + "f".repeat(32) });
+  gate.resolve(); await connected;
+  const state = f.read();
+  await f.hangup();
+  assert.deepEqual(f.counts(), [1, 1]);
+  assert.equal(state.transcription, "stopped");
+});
+
+test("independent track origins and event timestamps share one timeline", async t => {
+  const f = await fixture(t);
+  await f.answer(); await f.connect();
+  const send = (seq, track, text, seconds, start) => f.request("speech", {
+    TranscriptionEvent: "transcription-content", TranscriptionSid: "GT" + "f".repeat(32),
+    SequenceId: String(seq), Track: track + "_track", Final: "true",
+    TranscriptionData: JSON.stringify({ transcript: text }),
+    Timestamp: new Date(seconds * 1000).toISOString(),
+    TranscriptionProviderData: JSON.stringify({ ProviderConnectTime: new Date(seconds * 1000).toISOString(), ProviderData: { start } }),
+  });
+  await send(1, "outbound", "answer", 10, 1);
+  await send(2, "inbound", "question", 5, 3);
+  await send(3, "inbound", "clarification", 9);
+  assert.deepEqual(f.read().transcript.map(x => x.text), ["question", "clarification", "answer"]);
+  await f.hangup();
 });
