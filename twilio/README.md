@@ -309,10 +309,19 @@ while the call is in progress and the full saved result after completion.
 
 Tell Grok “Connect me with the repair shop and take notes.” Give the number and
 the label for the other phone. The assistant calls `start_notetaker` with
-`phone_number` (E.164) and `party`, then shows the two-number preview. Only
-confirm after everyone agrees to transcription in advance. The assistant must
-send both `confirm: true` and `all_parties_consented: true`. You handle disclosure,
+`phone_number` (E.164), `party`, `confirm: true` and `all_parties_consented: true`
+in one step on your direct request after everyone agrees in advance. Missing
+or false flags are rejected to protect older clients. Only notetaker calls
+skip the dry run. You handle disclosure,
 menus, hold and the conversation. There is no automated notice or keypad prompt.
+
+Upload the [Grok skill](../skills/callwright-notetaker/SKILL.md) to Grok and ask
+it to save the skill. Refresh the Callwright connection if tools are missing.
+After opening the card, call `wait_for_call_completion` with that `call_id`
+and optional `timeout_seconds` (1–120, default 25). Repeat on `timed_out`.
+On `ready`, fetch `get_call_outcome`. Skip follow-up on discard. Waiting
+returns status only and requires the initiating client. If the phone suspends
+Grok, ask it to resume that call's notes without dialing again.
 
 The configured `CALLWRIGHT_HANDOFF_TARGET` rings first. Say hello. Only a human
 answer according to Twilio answering machine detection triggers the second dial.
