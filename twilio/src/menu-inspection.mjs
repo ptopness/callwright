@@ -106,6 +106,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let requestCount = 0;
   let quietUntil = 0;
   let voiceReplyRevision;
+  let hybridVoiceConversation = false;
   let previewed = false;
   let replySuppressed = false;
   let replyDelivered = false;
@@ -114,6 +115,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let spokeOnMenu = false;
   let voiceOffered = false;
   let speechBoundary;
+  let unclassifiedSpeech;
   let firstMenu = "";
   let humanAt = 0;
   let voicemail = false;
@@ -150,6 +152,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   }
 
   function resetMenu(newRoute = false) {
+    hybridVoiceConversation = false;
+    unclassifiedSpeech = undefined;
     heldReply = undefined;
     draft = undefined;
     invitation = undefined;
@@ -215,7 +219,17 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     pauseSpeech();
   }
 
+  function trackVoiceConversation() {
+    // Speech and the confirmed invitation can arrive in either order.
+    if (call.onHuman && replyDelivered && voiceReplyRevision === revision && !hybridVoiceConversation) {
+      hybridVoiceConversation = true;
+      onDecision("phone_menu.hybrid_voice_conversation");
+    }
+  }
+
   function pauseSpeech() {
+    hybridVoiceConversation = false;
+    unclassifiedSpeech = undefined;
     voiceReplyRevision = undefined;
     if (quietUntil <= Date.now()) onDecision("phone_menu.speech_paused");
     quietUntil = Date.now() + 15000;
@@ -223,6 +237,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
 
   function resumeLiveReply() {
     resumeHuman = false;
+    if (call.onHuman) return call.onHuman();
     onDecision("phone_menu.speech_resumed");
     transport.provider.modelSend(call.callSid, {
       type: "session.commentary.append", delegation_id: null,
@@ -238,13 +253,13 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             onDecision("handoff.human_unconfirmed");
             return "unconfirmed";
           }
-          call.onHuman();
         }
         const reply = heldReply;
         heldReply = undefined;
         const replay = recovered && reply?.started && reply.frames && reply.version === transcriptVersion &&
           Date.now() - reply.at <= 6000 && !replyDelivered;
-        const cancelDraft = Boolean(draft) || ((prepared || (recovered && !replay)) && Date.now() - lastMutedSpeech < SPEECH_GAP_MS);
+        const cancelDraft = Boolean(draft) || ((call.onHuman || prepared || (recovered && !replay)) &&
+          Date.now() - lastMutedSpeech < SPEECH_GAP_MS);
         draft = undefined;
         humanAt = Date.now();
         if (transferPending) {
@@ -254,6 +269,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         const wasMuted = prepared || voicemailVersion !== undefined || quietUntil > humanAt;
         prepared = false;
         voicemailVersion = undefined;
+        // Hybrid call control supplies its own greeting. Never replay a held
+        // response or request a second opening from the ordinary call brief.
+        if (call.onHuman && !cancelDraft) {
+          call.onHuman();
+          return "human";
+        }
         if (replay && !cancelDraft) {
           onDecision("phone_menu.speech_resumed");
           for (const replay of reply.frames) replay();
@@ -267,6 +288,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         return "human";
       }
       if (result?.action === "menu" && quote) {
+        if (hybridVoiceConversation && ["voice", "both"].includes(result.inputMode) && !recordingReady) return "menu";
         confirmMenu(transcriptVersion);
         return "menu";
       }
@@ -392,6 +414,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     get speechAllowed() {
       if (resumeHuman || checkingHandoff) return false;
       if ((prepared || voicemailVersion !== undefined) && !voicemail && !humanAt) return false;
+      if (hybridVoiceConversation && !recordingReady) return true;
       const exhausted = used >= MENU_REQUEST_LIMIT && !pending && !pendingLoop;
       return (auto && (exhausted || voiceReplyRevision === revision || Date.now() >= quietUntil)) || voicemail || humanAt !== 0;
     },
@@ -466,7 +489,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (muted) replySuppressed = true;
       else {
         replyDelivered = spokeOnMenu = true;
-        speechBoundary = { text: autoHistory, chars: incomingChars };
+        trackVoiceConversation();
+        const boundary = { text: autoHistory, chars: incomingChars };
+        // Until this follow-up is classified, keep the preceding spoken
+        // selection as the reference for a possible keypad-only submenu.
+        if (hybridVoiceConversation && voiceReplyRevision !== revision) unclassifiedSpeech = boundary;
+        else speechBoundary = boundary;
       }
     },
     audio(now) {
@@ -691,6 +719,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           if (auto && (result?.inputMode === "both" || result?.inputMode === "voice") &&
               (requestedVersion === transcriptVersion || autoHistory.startsWith(history))) {
             voiceOffered = true;
+            if (unclassifiedSpeech) {
+              speechBoundary = unclassifiedSpeech;
+              unclassifiedSpeech = undefined;
+            }
           }
           if (!preview && auto) invitation = undefined;
           if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat", "candidate", "option_repeat", "conflict", "cycle"].includes(result?.action)) action = result.action;
@@ -846,6 +878,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             if (["voice", "both"].includes(result.inputMode) && !listening && !stale() && !replySuppressed &&
                 !recordingReady && (!attempts || call.playedTone === attempts)) {
               voiceReplyRevision = revision;
+              trackVoiceConversation();
               onDecision("phone_menu.speech_resumed");
             }
             return;

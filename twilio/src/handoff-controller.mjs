@@ -478,7 +478,7 @@ export function createHandoffController({
       attemptId, callSid: call.callSid, principalName: call.hybrid && call.anonymous ? "the person I'm calling for" : principalName, source, ruleId,
       rule: call.handoffRule || null, realtimeAlive: true, holdUrl, timing,
     });
-    apply(step({ type: "start", now: Date.now(), alreadySpoken }).commands);
+    apply(step({ type: "start", now: Date.now(), alreadySpoken, hybridOpening: call.hybridOpening }).commands);
     if (idempotencyKey) idempotency.set(idempotencyKey, attemptId);
     void dial(attemptId);
     return snapshot();

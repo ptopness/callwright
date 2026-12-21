@@ -10,7 +10,7 @@ import { inboundInstructions } from "../src/inbound.mjs";
 import {
   BRIEFING_MARK, JOIN_MARK, callerMuted, conferenceTwiml, connectingLine, containsSay, fallbackSayTwiml,
   handoffIdleAnchor, handoffLineSpoken, handoffSnapshot, initialHandoffState, ownerStreamTwiml, reduceHandoff,
-  shouldAnchorActivity,
+  shouldAnchorActivity, hybridHoldLine,
   screeningLine, suppressInboundIdle,
 } from "../src/handoff.mjs";
 import { PRESS_ONE, briefingInstruction, introductionInstruction, privateBriefingInstruction } from "../src/handoff-brief.mjs";
@@ -36,6 +36,28 @@ function drive(events, extra = {}) {
   }
   return { state, commands };
 }
+
+for (const mode of ["short", "original"]) test("hybrid retains upfront disclosure for " + mode, () => {
+  assert.match(hybridHoldLine({ name: "Alex" }, {}, mode), /I'm an AI assistant calling on behalf of Alex/);
+  assert.match(hybridHoldLine({ anonymous: true, name: "Alex" }, {}, mode), /I'm an AI assistant\. Could/);
+});
+
+test("hybrid handoff respects a shortened or omitted caller identity", () => {
+  const config = { principalName: "Alex", outboundName: "Alex Example", ownerObjectPronoun: "him" };
+  assert.match(hybridHoldLine({ name: "Alex" }, config, "on_request"), /behalf of Alex\. Could/);
+  assert.equal(hybridHoldLine({}, config, "on_request"), undefined);
+  assert.equal(hybridHoldLine({ anonymous: true }, config, "on_request"), undefined);
+});
+
+test("only a named hybrid handoff uses the approved hold request, once", () => {
+  const line = "Hi, I'm calling on behalf of Alex Example. Could you hold for just a moment while I bring him on the line?";
+  const start = { type: "start", now: 1, hybridOpening: line };
+  const { commands } = drive([start], { source: "hybrid" });
+  assert.deepEqual(commands.filter(c => c.line).map(c => c.line), [line]);
+  assert.equal(drive([start]).commands[0].line, "Connecting you to Phil now.");
+  assert.equal(drive([start], { source: "callback_rule" }).commands[0].line, "Connecting you to Phil now.");
+  assert.ok(!drive([{ ...start, alreadySpoken: true }], { source: "hybrid" }).commands.some(c => c.line));
+});
 
 test("hybrid decline closes politely without inbound message taking", () => {
   const { state, commands } = drive([

@@ -21,7 +21,7 @@ import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createCallbackHandoff, createHandoffRuleStore, registerHandoffRoutes } from "./handoff-callback.mjs";
 import { createHandoffController } from "./handoff-controller.mjs";
-import { handoffIdleAnchor } from "./handoff.mjs";
+import { handoffIdleAnchor, hybridHoldLine } from "./handoff.mjs";
 import { createWarmHandoff } from "./warm-handoff.mjs";
 import { createLiveConference, liveConferenceSettings } from "./live-conference.mjs";
 import { createNotetaker } from "./notetaker.mjs";
@@ -893,6 +893,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       inbound_message: null,
       handoff: call.handoff || undefined,
       ownerAttempt: call.ownerAttempt,
+      hybrid: call.hybrid || undefined,
       relatedCallId: call.callback?.callId || null,   // inbound callback -> the outbound call it answers
       notify: call.notify || null,   // opt-in "text me when done"; sent after this returns
     };
@@ -1393,7 +1394,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (hybrid) {
         if (!notetaker || !placedBy || mode !== "auto" || wrongNumber || sameNumber(dialTo, notetaker.owner))
           throw Error("Hybrid requires automatic routing and a configured owner.");
-        brief.instructions += "\nYour task is to reach a live person for the user. Navigate menus and hold. If a bot repeats itself, ask for a representative and politely persist if asked for more information. If uncertain, ask a brief clarifying question. When a person answers, ask them to stay on while you connect the user. Wait for call control instructions. Do not leave voicemail, book, or complete the transaction yourself.";
+        brief.instructions += "\nYour task is to reach a live person for the user. Navigate menus and hold. If a bot repeats itself, ask for a representative and politely persist if asked for more information. If uncertain, ask a brief clarifying question. For a live person, wait for the exact opening from call control instead of using the ordinary opening or transfer greeting. Say that line once. Do not leave voicemail, book, or complete the transaction yourself.";
       }
       const voiceConfig = information ? liveSessionConfig(config.models, brief.instructions, [inquiryEnd, transfer])
         : navigate || pin ? liveSessionConfig(config.models, MENU_NAVIGATE_INSTRUCTIONS, [])
@@ -1415,6 +1416,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       } finally { dialing = false; }
       active = {
         callSid, direction: "outbound", hybrid, anonymous: job.principal?.anonymous,
+        hybridOpening: hybrid ? hybridHoldLine(job.principal, config, brief.disclosureMode) : undefined,
         inputAudio: { inboundFrames: 0, appendAttempts: 0, socketNotOpen: 0, transcriptDeltas: 0 },
         // Non-PII job context, kept so a callback from this number can be recognised and finished.
         job: {

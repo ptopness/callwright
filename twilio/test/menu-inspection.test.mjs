@@ -36,6 +36,110 @@ for (const [name, human, hybrid] of [["bot only", false, true], ["synthetic pick
   });
 }
 
+for (const inputMode of ["voice", "both"]) test("Grand Hyatt hybrid can answer the follow-up after " + inputMode + " routing", async t => {
+  const opening = hyatt[0][1].trim() + " today";
+  const followUp = "I'm happy to answer questions about parking, our restaurant or any other amenity and policy. Before I connect you, is there anything I can help you with";
+  const keypad = "For room service, press four.";
+  const call = { connectedAt: 1, callSid: "hotel", onHuman: assert.fail };
+  const r = replay(t, { mode: "auto", call, allowVoicemail: true, decide: ({ transcript }) =>
+    transcript === opening ? { action: "menu", quote: opening, inputMode } :
+    transcript === keypad ? { action: "menu", quote: keypad, inputMode: "keypad" } : { action: "wait" } });
+  r.hear(opening);
+  await r.tick(2000);
+  assert.equal(r.menu.speechAllowed, true);
+  r.menu.agentAudio(false);
+  r.menu.audio(4000);
+  r.hear(followUp, 4200);
+  assert.equal(r.menu.speechAllowed, true, "the follow-up must not mute the reply while classification runs");
+  await r.tick(6000);
+  assert.equal(r.menu.speechAllowed, true, "wait is not a command to silence an ongoing conversation");
+  r.hear(keypad, 6600);
+  await r.tick(8800);
+  assert.equal(r.menu.speechAllowed, false);
+  assert.deepEqual(r.frames, []);
+});
+
+test("hybrid voice continuation stays audible across streaming menu then settled wait", async t => {
+  const quote = "How can I help?";
+  const next = "Before I connect you, is there anything I can help you with?";
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel", onHuman: assert.fail },
+    decide: x => x.transcript === quote ? { action: "menu", quote, inputMode: "voice" } :
+      x.transcript.includes(quote) ? { action: "menu", quote: next, inputMode: "both" } : { action: "wait" } });
+  r.hear(quote);
+  await r.tick(2000);
+  r.menu.agentAudio(false);
+  r.menu.audio(8300);
+  r.hear(next, 8500);
+  await r.tick(8900);
+  assert.equal(r.requests.length, 2);
+  assert.equal(r.menu.speechAllowed, true);
+  await r.tick(10500);
+  assert.equal(r.events.at(-1).reason, "wait");
+  assert.equal(r.menu.speechAllowed, true);
+});
+
+for (const repeat of [false, true]) test("hybrid speech during keypad classification, repeat=" + repeat, async t => {
+  const quote = "For the pool, press four.";
+  const intro = "For recreation, press or say one." + (repeat ? " " + quote : "");
+  const next = Promise.withResolvers();
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel", onHuman: assert.fail },
+    decide: x => x.transcript === intro ? { action: "menu", quote: intro, inputMode: "both" } : next.promise });
+  r.hear(intro);
+  await r.tick(2000);
+  r.menu.agentAudio(false);
+  r.hear("Welcome to recreation. " + quote, 3000);
+  await r.tick(5000);
+  r.menu.agentAudio(false);
+  next.resolve({ action: "press", keys: "4", quote, destination: "pool", inputMode: "keypad", newSubmenu: true });
+  await r.tick(5100);
+  assert.deepEqual(r.frames, repeat ? [] : ["4"]);
+  assert.equal(r.requests.at(-1).beforeSpeech, intro);
+});
+
+test("Grand Hyatt hybrid reply can precede the settled voice classification", async t => {
+  const quote = "How may I assist you today?";
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel", onHuman: assert.fail },
+    decide: () => ({ action: "menu", quote, inputMode: "voice" }) });
+  r.hear(quote);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  r.hear("Before I connect you, is there anything I can help you with?", 3000);
+  assert.equal(r.menu.speechAllowed, true);
+});
+
+test("hybrid voice replies stop at voicemail", async t => {
+  const quote = "What can I help you with?";
+  const r = replay(t, { mode: "auto", allowVoicemail: true,
+    call: { connectedAt: 1, callSid: "hotel", onHuman: assert.fail },
+    decide: () => ({ action: "menu", quote, inputMode: "voice" }) });
+  r.hear(quote);
+  await r.tick(2000);
+  r.menu.agentAudio(false);
+  r.menu.markRecordingReady("machine_end_beep");
+  assert.equal(r.menu.speechAllowed, false);
+});
+
+test("hybrid pickup after a muted menu leaves the opening to the handoff", async t => {
+  let rings = 0;
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel", onHuman: () => rings++ },
+    decide: ({ transcript }) => transcript.endsWith(pickup) ? { action: "human", livePerson: true, quote: pickup } :
+      { action: "menu", quote: "Press one for the front desk." } });
+  r.hear("Press one for the front desk.");
+  await r.tick(2000);
+  r.hear(pickup, 2500);
+  t.mock.timers.setTime(4400);
+  r.menu.agentAudio(true);
+  await r.tick(4500);
+  assert.equal(rings, 0);
+  assert.equal(r.menu.speechAllowed, false);
+  r.menu.agentAudio(true);
+  await r.tick(5300);
+  assert.equal(rings, 1);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.length, 1);
+  assert.match(r.speech[0], /Stop the muted draft/);
+});
+
 test("hybrid ignores a greeting decision overtaken by a voicemail beep", async t => {
   const decision = Promise.withResolvers();
   let rings = 0;
@@ -926,6 +1030,30 @@ test("auto ignores an isolated machine signal on a silent line and resumes for a
   await r.tick(6000);
   assert.equal(r.menu.speechAllowed, true);
   assert.deepEqual(r.speech, []);
+});
+
+test("hybrid pickup drains a muted voicemail draft before the single handoff", async t => {
+  const greeting = "Please leave a message after the tone.";
+  let rings = 0;
+  const r = replay(t, { mode: "auto", allowVoicemail: true,
+    call: { connectedAt: 1, callSid: "hotel", onHuman: () => rings++ },
+    decide: ({ transcript }) => transcript === greeting ? { action: "voicemail", quote: greeting } :
+      { action: "human", quote: pickup, livePerson: true } });
+  r.hear(greeting);
+  await r.tick(2000);
+  r.menu.agentAudio(true);
+  r.menu.markRecordingReady();
+  r.hear(pickup, 2100);
+  await r.tick(3000);
+  assert.equal(r.menu.speechAllowed, false);
+  r.menu.agentAudio(true);
+  await r.tick(3500);
+  assert.equal(rings, 0);
+  await r.tick(4100);
+  await r.tick(5000);
+  assert.equal(rings, 1);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.ok(!r.speech.some(line => line.includes("original call brief")));
 });
 
 test("a live pickup while a voicemail draft drains cancels the stale instruction", async t => {

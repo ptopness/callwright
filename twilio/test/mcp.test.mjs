@@ -166,6 +166,11 @@ test("hybrid readback and confirmation are explicit, Start Notes needs prior con
   const args = { ...job, target: { ...job.target, phone_number: "+15550001111" }, connect_on_human: true };
   const place = confirm => client.callTool({ name: "place_call", arguments: { ...args, confirm } });
   assert.match(parse(await place(false)).read_back, /15550004444/);
+  assert.match(parse(await place(false)).read_back, /on behalf of Alex\. Could you hold for just a moment while I bring them on the line\?/);
+  const anonymous = parse(await client.callTool({ name: "place_call", arguments: {
+    ...args, principal: { anonymous: true, name: "Alex" }, confirm: false,
+  } }));
+  assert.doesNotMatch(anonymous.read_back, /Alex|on behalf of/);
   assert.equal(provider.placed.length, 0);
   assert.equal(parse(await place(true)).placed, true);
   assert.equal(provider.placed[0].hybrid, true);
