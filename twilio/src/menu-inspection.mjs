@@ -55,25 +55,6 @@ function evidenceSpan(text, fragment, end) {
   return [start, start + fragment.length];
 }
 
-function describeCheck(proposal, check, quote, evidence, end) {
-  proposal.verifier_action = check?.action;
-  proposal.verifier_digit = check?.keys;
-  proposal.verifier_route = check?.route;
-  const other = check?.quote;
-  if (typeof other !== "string" || !other || other.length > 240) return;
-  proposal.verifier_quote_verbatim = evidence.includes(other);
-  proposal.verifier_span = evidenceSpan(evidence, other, end);
-  // Case folding describes a disagreement only. The audit still compares verbatim.
-  const a = quote.toLowerCase(), b = other.toLowerCase();
-  proposal.quote_relation = quote === other ? "exact" : a === b ? "case_only"
-    : a.includes(b) ? "selector_longer" : b.includes(a) ? "verifier_longer" : "different";
-  const label = typeof check.destination === "string" ? check.destination.trim() : "";
-  if (label && other.includes(label)) {
-    if (proposal.verifier_span) proposal.destination_span = evidenceSpan(other, label, proposal.verifier_span[1]);
-    else if (proposal.option_span) proposal.destination_span = evidenceSpan(quote, label, proposal.option_span[1]);
-  }
-}
-
 export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, onDraft }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
@@ -107,7 +88,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let spoken = "";
   const usedPrompts = new Set();
   const attemptedOptions = [];
-  const monitors = new Set();
+  let heldReply;
+  let checkingHandoff = false;
   let finishUnknownSend;
   let used = 0;
   let routeHistory = "";
@@ -149,6 +131,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   }
 
   function resetMenu(newRoute = false) {
+    heldReply = undefined;
     draft = undefined;
     invitation = undefined;
     if (newRoute) prepared = false;
@@ -163,6 +146,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   }
   function prepareVoicemail() {
     if (!auto || prepared || !onVoicemail || recordingReady || !isActive() || humanAt || ended || voicemail) return;
+    heldReply = undefined;
     prepared = true;
     pauseSpeech();
     onDecision("voicemail.prepared");
@@ -221,10 +205,14 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     });
   }
 
-  async function apply(result, quote, transcript, destination) {
+  async function apply(result, quote, transcript, destination, recovered = false) {
     if (auto) {
       if (result?.action === "human" && quote) {
-        const cancelDraft = Boolean(draft) || (prepared && Date.now() - lastMutedSpeech < SPEECH_GAP_MS);
+        const reply = heldReply;
+        heldReply = undefined;
+        const replay = recovered && reply?.started && reply.frames && reply.version === transcriptVersion &&
+          Date.now() - reply.at <= 6000 && !replyDelivered;
+        const cancelDraft = Boolean(draft) || ((prepared || (recovered && !replay)) && Date.now() - lastMutedSpeech < SPEECH_GAP_MS);
         draft = undefined;
         humanAt = Date.now();
         if (transferPending) {
@@ -234,7 +222,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         const wasMuted = prepared || voicemailVersion !== undefined || quietUntil > humanAt;
         prepared = false;
         voicemailVersion = undefined;
-        if (cancelDraft) {
+        if (replay && !cancelDraft) {
+          onDecision("phone_menu.speech_resumed");
+          for (const replay of reply.frames) replay();
+        } else if (cancelDraft) {
           resumeHuman = true;
           transport.provider.modelSend(call.callSid, {
             type: "session.commentary.append", delegation_id: null,
@@ -345,12 +336,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   return {
     inquiry,
     // Only called after hangup. A closed socket may never acknowledge its send.
-    async drainMonitors() {
+    async settleKeypadSend() {
       if (finishUnknownSend) {
         finishUnknownSend();
         await pending;
       }
-      await Promise.allSettled([...monitors]);
     },
     transfer(step) {
       if (!information || !auto || !isActive() || ended || voicemail || menuActive && !humanAt) return "unavailable";
@@ -384,13 +374,14 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       humanAt = Date.now();
     },
     get speechAllowed() {
-      if (resumeHuman) return false;
+      if (resumeHuman || checkingHandoff) return false;
       if ((prepared || voicemailVersion !== undefined) && !voicemail && !humanAt) return false;
       const exhausted = used >= MENU_REQUEST_LIMIT && !pending && !pendingLoop;
       return (auto && (exhausted || Date.now() >= quietUntil)) || voicemail || humanAt !== 0;
     },
     markRecordingReady(answeredBy) {
       if (recordingReady || humanAt || voicemail || ended || !onVoicemail || !isActive()) return;
+      heldReply = undefined;
       recordingReady = true;
       const recordingAt = Date.now();
       // A beep during an invitation can start generation, never playback.
@@ -414,6 +405,25 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         nextCheck = draft ? recordingAt + 400 : 0;
         if (!draft) this.tick(recordingAt);
       }
+    },
+    // Keep the opening of a muted post-key reply only for this incoming turn.
+    // An expired opening cannot be replaced with the tail of the same reply.
+    holdReply(replay, speech, audio) {
+      if (!auto || !attempts || call.playedTone !== attempts || humanAt || voicemail || prepared || recordingReady || !autoHistory || replyDelivered) return;
+      if (!heldReply?.started && heldReply?.version !== transcriptVersion) {
+        heldReply = { version: transcriptVersion, frames: [], started: false };
+      }
+      if (!heldReply.frames) return;
+      if (heldReply.frames.length >= 256 || (heldReply.started && Date.now() - heldReply.at > 6000)) {
+        heldReply.frames = null;
+        return;
+      }
+      if (speech && !heldReply.started) {
+        heldReply.started = true;
+        heldReply.at = Date.now();
+      }
+      if (!heldReply.started && audio && heldReply.frames.length >= 2) heldReply.frames.shift();
+      heldReply.frames.push(replay);
     },
     holdDraft(replay, speech, audio) {
       if (!draft) return;
@@ -442,6 +452,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (humanAt || voicemail) return;
       if (now - latestAudio >= SPEECH_GAP_MS) {
         audioTurn++;
+        heldReply = undefined;
         invitation = undefined;
       }
       latestAudio = now;
@@ -611,7 +622,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         if (replay) lastCycle = replay.cycle;
         if (!listening) spoken = "";
       }
-      // A decision that can issue a tone must leave room for its audit.
+      // Keep the last automatic check read-only at the budget boundary.
       const readOnly = auto && used === MENU_REQUEST_LIMIT - 1;
       if (used >= MENU_REQUEST_LIMIT - (navigate && !sequence && !answerOnly ? 1 : 0)) {
         if (auto && menuActive && replay?.complete) pendingLoop = { text: history, audio: latestText };
@@ -673,41 +684,25 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             } else reason = "wait";
             return;
           }
-          // A separate request sees the recording and goal, never the proposed
-          // key. Only actual choices spend a verification slot.
-          const previous = previousMenu;
-          const afterKeypress = attempts > 0;
-          const audit = async (cycle = false, evidence = inputText, diagnostic, evidenceEnd) => {
+          // Only recorded navigation has an enforcing verifier.
+          const audit = async (cycle = false) => {
             if (!quote || typeof result.keys !== "string" || !/^[0-9]$/.test(result.keys) ||
-                !groundedOption(evidence, quote)) return "ungrounded";
+                !groundedOption(inputText, quote)) return "ungrounded";
             if (used >= MENU_REQUEST_LIMIT) return "limit";
-            const check = await ask({ objective, mode, transcript: evidence, verifyRoute: true,
-              ...routeContext, previousMenu: previous, attemptedOptions: tried, verifyCycle: cycle, previousCandidate: provisional?.quote,
-              afterKeypress, signal: (observationController ?? earlyController)?.signal });
-            if (diagnostic) describeCheck(diagnostic, check, quote, evidence, evidenceEnd);
-            const report = (detail, rejection) => {
-              if (diagnostic) diagnostic.verification = detail;
-              return rejection;
-            };
-            if (!diagnostic && epoch !== generation) return report("stale", "stale");
-            if (routeContext && (!["direct", "fallback"].includes(result.route) || check.route !== result.route ||
-                (result.route === "fallback" && !routeContext.fallbackAvailable))) return report("route_mismatch", "route_rejected");
-            if (check?.action === "conflict") return report("verifier_declined", "conflict");
-            if (!["public_information", "department"].includes(check?.action)) return report("verifier_declined", "route_rejected");
-            if (check.keys !== result.keys) return report("digit_mismatch", "route_rejected");
-            if (check.quote !== quote) return report("quote_mismatch", "route_rejected");
+            const check = await ask({ objective, mode, transcript: inputText, verifyRoute: true,
+              previousMenu, attemptedOptions: tried, verifyCycle: cycle, previousCandidate: provisional?.quote,
+              afterKeypress: attempts > 0, signal: (observationController ?? earlyController)?.signal });
+            if (epoch !== generation) return "stale";
+            if (check?.action === "conflict") return "conflict";
+            if (!["public_information", "department"].includes(check?.action) ||
+                check.keys !== result.keys || check.quote !== quote) return "route_rejected";
             const destination = typeof check.destination === "string" ? check.destination.trim() : "";
-            if (!/\p{L}/u.test(destination) || !quote.includes(destination) || menuText(destination) === menuText(quote)) {
-              return report("invalid_destination", "ungrounded");
-            }
+            if (!/\p{L}/u.test(destination) || !quote.includes(destination) || menuText(destination) === menuText(quote)) return "ungrounded";
             if (!consistentMapping(quote, destination, result.keys) ||
-                (observe && action !== "press" && !consistentMapping(result.evidence, destination, result.keys))) {
-              return report("mapping_mismatch", "route_rejected");
-            }
-            return report("accepted", null);
+                (observe && action !== "press" && !consistentMapping(result.evidence, destination, result.keys))) return "route_rejected";
+            return null;
           };
 
-          // Auto dispatch never awaits or consumes the independent result.
           const automaticPress = evidence => {
             if (typeof result.keys !== "string" || !/^[0-9]$/.test(result.keys) ||
                 !groundedOption(evidence, quote)) return "ungrounded";
@@ -719,22 +714,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
                 menuText(destination) === menuText(quote)) return "ungrounded";
             if (!consistentPrintedKey(quote, result.keys)) return "route_rejected";
             if (proposal.option_span) proposal.selector_destination_span = evidenceSpan(quote, destination, proposal.option_span[1]);
-            const end = autoHistory.endsWith(evidence) ? incomingChars : undefined;
-            const before = attempts;
-            const sent = apply(result, quote, evidence, destination);
-            if (attempts !== before && used < MENU_REQUEST_LIMIT) {
-              proposal.monitor = true;
-              proposal.verification = "pending";
-              const diagnostic = { ...proposal, verification: "error" };
-              const monitor = audit(false, evidence, diagnostic, end)
-                .catch(() => { diagnostic.verification = "error"; })
-                .then(() => onDecision("phone_menu.monitor_result", {
-                  request, proposal: menuProposal({ mode, action, proposal: diagnostic }),
-                }));
-              monitors.add(monitor);
-              monitor.then(() => monitors.delete(monitor), () => monitors.delete(monitor));
-            }
-            return sent;
+            return apply(result, quote, evidence, destination);
           };
           if (observe) {
             if (observationController.signal.aborted || !isActive() || ended || humanAt || voicemail) {
@@ -890,6 +870,28 @@ export function createMenuInspection({ call, information = false, isActive, onTo
               return;
             }
           }
+          // A receptionist can interrupt a recorded option within one transcript
+          // delta. Recheck only a settled post-key turn, without keypad authority.
+          if (auto && !listening && action === "incomplete" && attempts && call.playedTone === attempts && quietUntil > Date.now() &&
+              !recordingReady && !prepared && !invitation && used < MENU_REQUEST_LIMIT) {
+            checkingHandoff = true;
+            let check;
+            try {
+              check = await ask({ mode, humanOnly: true, transcript: inputText });
+            } finally {
+              checkingHandoff = false;
+            }
+            if (stale() || epoch !== generation || recordingReady || prepared || invitation) {
+              reason = "stale";
+              return;
+            }
+            const greeting = typeof check?.quote === "string" ? check.quote.trim() : "";
+            if (check?.action === "human" && /\p{L}/u.test(greeting) && greeting.length <= 240 && inputText.trimEnd().endsWith(greeting)) {
+              action = "human";
+              reason = await apply(check, greeting, transcript, undefined, true);
+              return;
+            }
+          }
           reason = await apply(result, quote, transcript) ?? (quote || action === "stop" ? action : "ungrounded");
         } catch {
           if (earlyController?.signal.aborted || observationController?.signal.aborted) reason = "stale";
@@ -900,7 +902,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
               ["menu", "wait", "route_rejected", "duplicate", "conflict"].includes(reason)) {
             pendingLoop = { text: history, audio: audioAtRequest };
           }
-          if (isActive() || voicemail || proposal?.monitor) onDecision("phone_menu.decision_result", {
+          if (isActive() || voicemail || reason === "send_unconfirmed") onDecision("phone_menu.decision_result", {
             request, mode, source, action, reason, elapsedMs: Date.now() - now,
             ...(proposal && { proposal: menuProposal({ mode, action, proposal }) }),
           });

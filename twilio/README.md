@@ -32,35 +32,32 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   to pause outgoing audio. It checks new menu text during playback and after
   1.7 seconds of quiet. A confirmed human ends observation. A menu pause ends
   on a confirmed person, authorized voicemail, or 15 seconds without menu text.
-  Each automatic call allows 120 model requests including independent checks.
-  A warning is logged at 96. The last unpaired request is read-only.
+  Each automatic call allows 120 menu model requests including handoff checks.
+  A warning is logged at 96. The last request is read-only.
   Callwright requires one verbatim option and one digit for the stated goal.
   The selector supplies the destination and digit. Callwright checks the current
   quote, digit mapping, duplicate routes and fallback allowance before sending.
   Auto mode checks printed numbers across the whole option, including the
   destination. Multiple printed numbers or one that conflicts with the key block dispatch.
   New text during selection invalidates the choice unless it continues a known replay.
-  A separate request checks the same menu in parallel with dispatch. This monitor
-  cannot delay, veto or repeat a digit, including when it flags a restricted option.
-  Recognizing restricted actions therefore depends on the selector. Explicit
+  Automatic routing uses a single selector to recognize restricted actions. Explicit
   recorded navigation retains its existing blocking checks. Two complete repeated passes
   of a confirmed menu without a viable route can end the call.
   Transcription and interpretation can still err.
   Automatic routing does not enter account numbers or PINs.
   `get_call_outcome` includes `menu_decisions` with request number, mode, source, action,
   reason and elapsed time. It also reports request usage in `menu_budget` and
-  flags an unproductive loop hangup with `menu_loop_ended`. For automatic key suggestions, `proposal.digit` and
-  `proposal.verifier_digit` are independent suggestions, including zero. Only
+  flags an unproductive loop hangup with `menu_loop_ended`. For automatic key suggestions,
+  `proposal.digit` records the selected digit, including zero. Only
   `navigation_digits` and playback marks describe actual tone activity. The existing
   playback summary identifies digits 1–9 only. A zero proposal alone cannot confirm playback.
-  `proposal.verifier_action`, `verification`, `quote_relation` and `verifier_quote_verbatim`
-  distinguish a declined route, different digits, and different evidence for the same digit.
-  When `proposal.monitor` is true, `verification` is advisory. The outer `reason`
-  reports the dispatch result. A monitor error does not imply a failed keypress.
-  Monitor results are linked by request number and retained with the originating call.
-  Optional `option_span`, `selector_destination_span`, `verifier_span` and `destination_span` are half-open UTF-16
-  offsets into the concatenated user turns (no separator) for the selector's option and
-  destination, followed by the verifier's quote and destination.
+  Historical calls can still include advisory verifier details. New automatic
+  decisions report `verification: not_run`. Optional `option_span` and
+  `selector_destination_span` are half-open UTF-16 offsets into the concatenated
+  user turns (no separator). The outer `reason` reports the dispatch result.
+  After confirmed keypad playback, an incomplete quiet turn can trigger one
+  follow-up check for a live greeting. It can only return human or wait. A confirmed
+  greeting can release the current buffered opening without a second hello.
   Decision events omit free text, private sequences and raw errors.
   Set `scenario_details.phone_menu_mode: off` to disable it.
   For menu-first listening, set `scenario_details.phone_menu_mode: inquiry` or supply
