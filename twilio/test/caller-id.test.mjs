@@ -715,11 +715,13 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       st.mock.method(voice, "getWebSocket", () => socket);
       st.mock.method(globalThis, "fetch", async (_, opts) => {
         const request = JSON.parse(opts.body);
-        assert.equal(JSON.parse(request.input[1].content).current_incoming_transcript, tucson);
-        return { ok: true, json: async () => ({ output_text: JSON.stringify({
-          action: request.text.format.schema.required.includes("destination") ? "public_information" : "press",
-          destination: "desert forecasts", keys: "2", quote: "For lower elevation and desert forecasts, press two.",
-        }) }) };
+        const selector = request.text.format.schema.required.includes("progress");
+        const evidence = JSON.parse(request.input[1].content);
+        assert.equal(selector ? evidence.current : evidence.current_incoming_transcript, tucson);
+        return { ok: true, json: async () => ({ output_text: JSON.stringify(selector ? {
+          state: "menu", ending: "options", mapping: "unique", progress: "open", answer: "",
+          destination: "desert forecasts", keys: "2",
+        } : { action: "restricted", destination: "", keys: "", quote: "" }) }) };
       });
       const session = { metadata: { streamSid: "MZnav" } };
       await voice.dispatchModelEvent(call_id, session, { type: "session.started" });
@@ -734,6 +736,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       await finishCall({ callSid: call_id });
       const { record } = provider.getOutcome(call_id);
       const queued = record.events.find(e => e.evt === "phone_menu.tone_queued");
+      const monitor = record.events.find(e => e.evt === "phone_menu.monitor_result");
+      assert.equal(monitor.proposal.verification, "verifier_declined");
       assert.equal(queued.digit, "2");
       assert.equal(queued.tone, 1);
       assert.equal(record.events.find(e => e.evt === "phone_menu.playback_mark").tone, queued.tone);

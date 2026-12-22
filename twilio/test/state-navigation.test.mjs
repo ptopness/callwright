@@ -1,0 +1,194 @@
+import { navigationRequest } from "../src/navigation.mjs";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createMenuInspection } from "../src/menu-inspection.mjs";
+
+
+test("an actual mailbox ends the silent call even without the requested answer", async () => {
+  const h = harness(() => ({ state:"transition", ending:"voicemail", progress:"open", keys:"" }));
+  h.hear("You have reached my voicemail. Leave a message.");
+  await h.tick(501);
+  assert.equal(await h.tick(1000),"hangup.menu_inspection_stopped");
+  assert.deepEqual(h.frames,[]);
+});
+
+test("a new voice turn blocks pending keys even before new text arrives", async () => {
+  const p=Promise.withResolvers();
+  const h=harness(i=>i.transcript.includes("speaking") ? {ending:"person",progress:"open"} : p.promise);
+  h.menu.audio(100);
+  h.hear(first,200);
+  await h.tick(700);
+  h.menu.audio(1200);
+  p.resolve(choose("2","train times"));
+  await new Promise(setImmediate);
+  assert.deepEqual(h.frames,[]);
+  h.hear(" Alex speaking.",1800);
+  await h.tick(2400);
+  assert.equal(await h.tick(3000),"hangup.menu_inspection_stopped");
+});
+
+test("a delayed selector coalesces continuing menu fragments and acts once on the settled menu",async()=>{
+  const p=Promise.withResolvers();
+  const h=harness(i=>i.verifyRoute?{action:"wait"}:i.navigation.newest?choose("2","train times"):p.promise);
+  h.hear(first);
+  await h.tick(501);
+  for(let t=600;t<2000;t+=200) h.hear(" More options",t);
+  p.resolve(choose("2","train times"));
+  await new Promise(setImmediate);
+  assert.deepEqual(h.frames,[]);
+  await h.tick(2400);
+  assert.deepEqual(h.frames,["2"]);
+  assert.equal(h.requests.length,2);
+});
+const choose = (keys, destination, state = "menu") => ({
+  progress:"open", answer:"", keys, destination, state, ending: "options", mapping: "unique",
+});
+const first = "For train times press 2. For fares press 4.";
+const next = "For weekday departures press 1. For Sunday departures press 2.";
+function harness(decide) {
+  const frames = [], events = [], requests = [];
+  const call = { connectedAt: 1 };
+  const socket = { OPEN: 1, readyState: 1, send(data, cb) { frames.push(JSON.parse(data).dtmf.digits); cb(); } };
+  const provider = { getWebSocket: () => socket };
+  const menu = createMenuInspection({
+    call, mode: "navigate", stateful: true, objective: "Hear Sunday departures.",
+    isActive: () => true, onTone() {}, onDecision: (event, data) => events.push({event, ...data}),
+    decide: async input => { if (!input.verifyRoute) requests.push(input); return decide(input); },
+  });
+  return { frames, events, requests, call, socket, menu,
+    hear: (text, time = 1) => menu.transcript(time, provider, "stream", text),
+    async tick(time) { const reason = menu.tick(time); await new Promise(setImmediate); return reason; } };
+}
+
+test("a confirmed route can reuse its digit in a new submenu, not before playback", async () => {
+  const h = harness(({afterKeypress}) => afterKeypress ? choose("2","Sunday departures","submenu") : choose("2","train times"));
+  h.hear(first);
+  await h.tick(501);
+  assert.deepEqual(h.frames, ["2"]);
+  h.hear(next, 600);
+  await h.tick(1300);
+  assert.equal(h.requests.length, 1);
+  h.call.playedTone = 1;
+  await h.tick(1800);
+  assert.deepEqual(h.frames, ["2","2"]);
+  assert.deepEqual(h.requests[1].navigation.history, [{menu:first,keys:"2",destination:"train times"}]);
+  h.call.playedTone = 2;
+  h.hear(first, 2000);
+  await h.tick(2700);
+  assert.deepEqual(h.frames, ["2","2"]);
+});
+
+test("a new transcript invalidates pending selection and the next decision sees the change", async () => {
+  const p = Promise.withResolvers();
+  const h = harness(i => i.navigation.newest ? { state:"transition", ending:"person" } : p.promise);
+  h.hear(first);
+  await h.tick(501);
+  h.hear(" Hi, Pat speaking.", 900);
+  p.resolve(choose("2","train times"));
+  await new Promise(setImmediate);
+  await h.tick(1501);
+  assert.deepEqual(h.frames, []);
+  assert.equal(h.requests[1].navigation.newest, " Hi, Pat speaking.");
+  assert.equal(await h.tick(2100), "hangup.menu_inspection_stopped");
+});
+
+test("a monitor can neither veto a valid choice nor authorize an ambiguous ending", async () => {
+  const p = Promise.withResolvers();
+  const h = harness(i => i.verifyRoute ? p.promise : choose("2","train times"));
+  h.hear(first);
+  await h.tick(501);
+  assert.deepEqual(h.frames, ["2"]);
+  p.resolve({action:"restricted",keys:""});
+  await new Promise(setImmediate);
+  assert.equal(h.events.find(e=>e.event==="phone_menu.monitor_result")?.proposal.verifier_action,"restricted");
+  const other = harness(i => i.verifyRoute ? {action:"public_information",keys:"2"} : {...choose("2","train times"), ending:"other"});
+  other.hear(first);
+  await other.tick(501);
+  assert.deepEqual(other.frames, []);
+});
+
+test("an unapproved digit, error, replay or unrelated mapping cannot send", async () => {
+  for(const change of [{keys:"0"},{keys:"123"},{keys:"*"},{state:"replay"},{mapping:"conditional"},
+    {mapping:undefined},{ending:"voicemail"},{ending:"transfer"},{destination:""}]){
+    const h = harness(() => ({...choose("2","train times"),...change}));
+    h.hear(first);
+    await h.tick(501);
+    assert.deepEqual(h.frames, []);
+  }
+});
+
+test("transfer to another IVR can reuse a key and stop on the instructions before voicemail", async () => {
+  const h = harness(i => {
+    if (i.verifyRoute) return { action:"wait" };
+    if (!i.afterKeypress) return choose("3","records");
+    if (i.transcript.includes("Visit")) return {ending:"voicemail",state:"answer",keys:"",progress:"complete",answer:"Visit records.example.org/forms for the request form."};
+    if (i.transcript.includes("Welcome")) {
+      assert.equal(i.transcript.startsWith("Welcome"), true);
+      return choose("3","online instructions","submenu");
+    }
+    return {state:"transition",ending:"transfer",keys:""};
+  });
+  h.hear("For copies of records press 3.");
+  await h.tick(501);
+  h.call.playedTone=1;
+  h.hear("Please hold while we transfer you.",1000);
+  await h.tick(1500);
+  h.hear("Welcome to records. Press 3 for instructions.",3000);
+  await h.tick(3500);
+  assert.deepEqual(h.frames,["3","3"]);
+  h.call.playedTone=2;
+  h.hear("Visit records.example.org",4000);
+  h.hear("/forms for the request form. To leave a message press 2.",4200);
+  await h.tick(4800);
+  assert.equal(await h.tick(5200),"hangup.menu_navigation_complete");
+  assert.deepEqual(h.frames,["3","3"]);
+  assert.equal(h.events.find(x=>x.event==="phone_menu.answer").answer,"Visit records.example.org/forms for the request form.");
+});
+
+const found = answer => ({ state:"answer", ending:"other", keys:"", progress:"complete", answer });
+
+test("an in-flight price corrected by new speech must be evaluated again", async () => {
+  const p = Promise.withResolvers();
+  const h = harness(i => i.transcript.includes("Correction") ? found("14 euros") : p.promise);
+  h.hear("Adult admission is 12 euros.");
+  await h.tick(501);
+  h.hear(" Correction, admission is 14 euros.",700);
+  p.resolve(found("12 euros"));
+  await new Promise(setImmediate);
+  assert.equal(await h.tick(1300),null);
+  assert.equal(await h.tick(2500),"hangup.menu_navigation_complete");
+  assert.deepEqual(h.events.filter(e=>e.event==="phone_menu.answer").map(e=>e.answer),["14 euros"]);
+  assert.deepEqual(h.frames,[]);
+});
+
+test("a bare domain remains provisional during speech and a corrected URL survives transfer",async()=>{
+  const h=harness(i=>i.transcript.includes("/patients") ?
+    {...found("records.example.org/patients requires email"),state:"transition",ending:"transfer"} :
+    found("records.example.org"));
+  h.hear("Request records online at records.example.org");
+  await h.tick(501);
+  h.menu.audio(1900);
+  assert.equal(await h.tick(2100),null);
+  h.hear("/patients. Email is required. Transferring you now.",2200);
+  await h.tick(2800);
+  assert.equal(await h.tick(3100),"hangup.menu_navigation_complete");
+  assert.deepEqual(h.events.filter(e=>e.event==="phone_menu.answer").map(e=>e.answer),["records.example.org/patients requires email"]);
+  assert.equal(h.requests.length,2);
+});
+
+test("goal assessment shares the navigation request",()=>{
+  const {schema}=navigationRequest({history:[]},"Get hours","For hours press 3");
+  assert.ok(schema.required.includes("progress") && schema.required.includes("answer"));
+});
+
+test("closing the transport during inference prevents delivery", async () => {
+  const p = Promise.withResolvers();
+  const h = harness(() => p.promise);
+  h.hear(first);
+  await h.tick(501);
+  h.socket.readyState = 3;
+  p.resolve(choose("2","train times"));
+  await new Promise(setImmediate);
+  assert.deepEqual(h.frames,[]);
+  assert.equal(h.events.at(-1).reason,"socket_unavailable");
+});

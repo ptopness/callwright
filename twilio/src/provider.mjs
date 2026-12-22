@@ -1449,7 +1449,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         };
         const menu = createMenuInspection({
           call,
-          information, mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
+          stateful: true, information, mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
           objective: [job.request.summary, job.request.opening_ask, ...(job.constraints ?? [])].filter(Boolean).join("\n"),
           onDraft: provider => { if (!hybrid) requestVoicemail(call, provider); },
           onVoicemail: hybrid ? () => endActive("handoff.voicemail") :
