@@ -126,6 +126,63 @@ test("Tucson and Longmont complete during uninterrupted speech using the later a
   }
 });
 
+test("Tucson completes on two growing forecast assessments despite pauses during both requests", async () => {
+  const a = Promise.withResolvers(), b = Promise.withResolvers();
+  let count = 0;
+  const h = harness(() => ++count === 1 ? a.promise : b.promise);
+  h.menu.audio(100);
+  h.hear("The forecast for the Tucson metro area, Green Valley, and Marana. Tonight, breezy, clear, much colder. Lows 24 to 30.",100);
+  await h.tick(600);
+  h.menu.audio(1600);
+  h.hear(" Wednesday, sunny. Highs 43 to 49.",2400);
+  a.resolve(found("Clear tonight, lows 24–30."));
+  await new Promise(setImmediate);
+  assert.equal(await h.tick(3000),null);
+  assert.equal(h.events.some(e=>e.event==="phone_menu.answer"),false);
+  h.menu.audio(3900);
+  h.hear(" Wednesday night, clear. Lows 22 to 28.",4200);
+  b.resolve(found("Clear tonight, lows 24–30. Sunny Wednesday, highs 43–49."));
+  await new Promise(setImmediate);
+  assert.equal(await h.tick(4500),"hangup.menu_navigation_complete");
+  assert.deepEqual(h.events.filter(e=>e.event==="phone_menu.answer").map(e=>e.answer),
+    ["Clear tonight, lows 24–30. Sunny Wednesday, highs 43–49."]);
+  assert.equal(h.requests.length,2);
+  assert.deepEqual(h.frames,[]);
+});
+
+test("a pause between Tucson assessments preserves evidence but never counts as the second read",async()=>{
+  const h=harness(()=>found("Wednesday sunny, highs 43–49."));
+  h.menu.audio(100);
+  h.hear("Wednesday sunny, highs 43 to 49.",100);
+  await h.tick(600);
+  h.menu.audio(1500);
+  assert.equal(await h.tick(3300),null);
+  assert.equal(h.requests.length,1);
+  h.hear(" Northwest wind around 10 miles per hour.",3500);
+  await h.tick(4100);
+  assert.equal(await h.tick(4200),"hangup.menu_navigation_complete");
+  assert.equal(h.requests.length,2);
+});
+
+test("untranscribed speech during the second assessment cannot finalize before a delayed correction",async()=>{
+  const p=Promise.withResolvers();
+  let count=0;
+  const h=harness(()=>++count===2 ? p.promise : found(count===1?"12 euros":"14 euros"));
+  h.menu.audio(100);
+  h.hear("Admission is 12 euros.",100);
+  await h.tick(600);
+  h.hear(" Open daily.",700);
+  await h.tick(1300);
+  h.menu.audio(1500);
+  p.resolve(found("12 euros"));
+  await new Promise(setImmediate);
+  assert.equal(await h.tick(3400),null);
+  h.hear(" Correction, admission is 14 euros.",3600);
+  await h.tick(4200);
+  assert.equal(await h.tick(5500),"hangup.menu_navigation_complete");
+  assert.deepEqual(h.events.filter(e=>e.event==="phone_menu.answer").map(e=>e.answer),["14 euros"]);
+});
+
 test("unfinished speech cannot finalize a correction until the next assessment",async()=>{
   const h = harness(i => i.transcript.includes("Correction") ?
     {...found("14 euros"), progress:"partial", ending:"fragment"} : found("12 euros"));
@@ -137,26 +194,24 @@ test("unfinished speech cannot finalize a correction until the next assessment",
   assert.equal(h.events.some(e=>e.event==="phone_menu.answer"),false);
 });
 
-test("streaming evidence resets on uncertainty, failed inference, interruptions and new audio turns",async()=>{
-  for (const signal of ["turn","failure","conflict","restriction","partial","transfer","person","voicemail","empty"]) {
+test("streaming evidence resets on uncertainty, failed inference, and classified interruptions",async()=>{
+  for (const signal of ["failure","conflict","restriction","partial","transfer","person","voicemail","empty"]) {
     let n=0;
     const h=harness(()=>{
       if (++n!==2) return found("12 euros");
       if (signal==="failure") throw Error("unavailable");
       if (signal==="partial") return {...found("12 euros"),progress:"partial"};
       if (signal==="empty") return found(" ");
-      return signal==="turn" ? found("12 euros") : {...found("12 euros"),ending:signal};
+      return {...found("12 euros"),ending:signal};
     });
     h.menu.audio(100);
     h.hear("Admission is 12 euros",100);
     await h.tick(600);
-    if(signal==="turn") h.menu.audio(1100);
+    h.menu.audio(1100);
     h.hear(" More details",1100);
     await h.tick(1700);
-    if(signal!=="turn"){
-      h.hear(" Admission is 12 euros",1800);
-      await h.tick(2500);
-    }
+    h.hear(" Admission is 12 euros",1800);
+    await h.tick(2500);
     assert.equal(h.events.some(e=>e.event==="phone_menu.answer"),false,signal);
     assert.deepEqual(h.frames,[]);
   }
@@ -402,7 +457,7 @@ test("an untranscribed new turn before selection prevents routing on the old men
   assert.deepEqual(h.frames,[]);
 });
 
-test("a new turn cancels provisional completion even when its transcript is delayed",async()=>{
+test("resumed speech blocks quiet completion and the second read uses the transcribed correction",async()=>{
   const h=harness(i=>found(i.transcript.includes("Correction")?"14 euros":"12 euros"));
   h.menu.audio(100);
   h.hear("12 euros",200);
@@ -411,7 +466,8 @@ test("a new turn cancels provisional completion even when its transcript is dela
   assert.equal(await h.tick(3500),null);
   h.hear(" Correction, 14 euros.",3700);
   await h.tick(4300);
-  assert.equal(await h.tick(5600),"hangup.menu_navigation_complete");
+  assert.equal(h.requests.length,2);
+  assert.equal(await h.tick(4400),"hangup.menu_navigation_complete");
   assert.deepEqual(h.events.filter(e=>e.event==="phone_menu.answer").map(e=>e.answer),["14 euros"]);
 });
 

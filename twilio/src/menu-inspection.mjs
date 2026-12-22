@@ -531,28 +531,30 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           d.progress === "open" && d.answer === "";
         const eligible = mapped && (continuingChoice ||
           (d.ending === "options" && ["open","partial"].includes(d.progress)));
-        // Pauses between recorded options don't change the menu. Only an
-        // eligible ordinary selection can outlive its original audio turn.
+        // A pause alone changes neither the menu level nor the recorded facts.
         if (!sameLevel()) {
           reason = "stale";
           staleCause = level !== attempts || level !== confirmed.length ? "menu_level" : "call_state";
           return;
         }
         // Quiet rechecks and error retries both set retriedVersion.
-        if (turn !== audioTurn && (retriedVersion === version || !eligible)) {
+        if (turn !== audioTurn && (retriedVersion === version || (!eligible && !recorded))) {
           reason = "stale";
           staleCause = "audio_turn";
           return;
         }
         if (recorded && !quietCheck) {
           action = "found";
+          recordedAnswerVersion = version;
+          // Resumed audio without text may be a correction. Keep this read as
+          // evidence, but don't finish or arm the quiet fallback until it is transcribed.
+          if (transcriptTurn !== audioTurn) { reason = "provisional"; return; }
           // A clipped ending only counts while the recording is still advancing.
           if (previousAnswer !== undefined && previousAnswer < version && (advanced || d.ending !== "fragment")) {
             await apply({ action }, answer, transcript);
             reason = "recording_complete";
             return;
           }
-          recordedAnswerVersion = version;
           if (advanced || d.ending === "fragment") { reason = "provisional"; return; }
         }
         if (advanced && (quietCheck || !eligible)) {
@@ -744,7 +746,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (humanAt || voicemail) return;
       if (now - latestAudio >= SPEECH_GAP_MS) {
         audioTurn++;
-        recordedAnswerVersion = undefined;
+        // Silence can no longer finalize a single answer once speech resumes.
         candidateAnswer = undefined;
         heldReply = undefined;
         invitation = undefined;
