@@ -523,7 +523,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           typeof d.destination === "string" && d.destination.trim() && d.destination.length <= 240;
         const eligible = mapped && d.ending === "options" && ["open","partial"].includes(d.progress);
         if (!current()) {
-          if (eligible && (!refresh || refresh.key === d.keys) && !quietCheck &&
+          const fragment = refresh && d.ending === "fragment" && d.progress === "open" &&
+            ((d.mapping === "none" && d.keys === "" && ["uncertain",expectedState].includes(d.state)) ||
+              (mapped && refresh.key === d.keys));
+          if ((fragment || (eligible && (!refresh || refresh.key === d.keys))) && !quietCheck &&
               isActive() && !ended && !humanAt && !voicemail && turn === audioTurn &&
               version !== transcriptVersion && spoken.startsWith(transcript)) {
             pendingChoice = refresh ?? { key: d.keys, turn, text: transcript };

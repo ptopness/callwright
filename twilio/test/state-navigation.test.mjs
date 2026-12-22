@@ -1,7 +1,25 @@
 import { navigationRequest } from "../src/navigation.mjs";
+import { decideMenu } from "../src/menu-decision.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createMenuInspection } from "../src/menu-inspection.mjs";
+
+test("refresh changes only reasoning effort on an identical silent selector request", async () => {
+  const bodies = [];
+  const config = {
+    model: "test",
+    fetchImpl: async (_, {body}) => {
+      bodies.push(JSON.parse(body));
+      return {ok:true, json:async()=>({output_text:"{}"})};
+    },
+  };
+  for (const refresh of [false,true]) {
+    await decideMenu({mode:"navigate", objective:"Hear departures", transcript:first,
+      navigation:{history:[], newest:" For fares press 4.", refresh}}, config);
+  }
+  assert.equal(bodies[0].reasoning.effort,"low");
+  assert.deepEqual(bodies[1],{...bodies[0],reasoning:{effort:"none"}});
+});
 
 test("streaming options refresh the proposed digit before the next slow selection could finish", async()=>{
   for (const [menu,key,a,b] of [
@@ -27,6 +45,26 @@ test("streaming options refresh the proposed digit before the next slow selectio
   }
 });
 
+test("continuing fragments retain the original choice until a complete current read agrees",async()=>{
+  const a=Promise.withResolvers(),b=Promise.withResolvers();
+  let n=0;
+  const h=harness(i=>i.verifyRoute?{}:[a.promise,b.promise,choose("2","train times")][n++]);
+  h.hear(first);
+  await h.tick(501);
+  h.hear(" For dir",1000);
+  a.resolve(choose("2","train times"));
+  await new Promise(setImmediate);
+  await h.tick(3000);
+  h.hear("ections press six",3700);
+  b.resolve({...unresolved,ending:"fragment"});
+  await new Promise(setImmediate);
+  assert.deepEqual(h.frames,[]);
+  await h.tick(4000);
+  assert.equal(h.requests[2]?.navigation.refresh,true);
+  assert.equal(h.requests[2].navigation.newest," For directions press six");
+  assert.deepEqual(h.frames,["2"]);
+});
+
 test("a fast refresh cannot substitute another digit, act on a later correction or cross audio turns", async()=>{
   for(const scenario of ["different","correction","turn"]) {
     const p=Promise.withResolvers(), q=Promise.withResolvers();
@@ -44,6 +82,11 @@ test("a fast refresh cannot substitute another digit, act on a later correction 
     q.resolve(choose(scenario==="different"?"6":"2","train times"));
     await new Promise(setImmediate);
     assert.deepEqual(h.frames,[]);
+    if(scenario==="correction"){
+      await h.tick(2100);
+      assert.equal(h.requests[2].navigation.newest," For directions press 6 Correction, that costs money");
+      assert.deepEqual(h.frames,[]);
+    }
   }
 });
 
