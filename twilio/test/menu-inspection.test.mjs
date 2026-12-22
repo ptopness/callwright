@@ -1562,7 +1562,18 @@ test("the observation contract asks for semantic evidence without giving the mod
   const input = { mode: "navigate", objective: goal, transcript: first + second };
   await decideMenu({ ...input, observe: true }, client);
   await decideMenu({ ...input, previousMenu: first, afterKeypress: true }, client);
-  const [observe, normal] = requests;
+  await decideMenu({ ...input, verifyRoute: true }, client);
+  await decideMenu({ ...input, verifyRoute: true, continuation: second }, client);
+  const [observe, normal, audit, continued] = requests;
+  for (const request of [observe, normal, audit]) {
+    assert.equal(request.text.format.schema.properties.sameMenu, undefined);
+    assert.equal(JSON.parse(request.input[1].content).appended_text, undefined);
+  }
+  assert.equal(continued.text.format.schema.properties.sameMenu.type, "boolean");
+  assert.ok(continued.text.format.schema.required.includes("sameMenu"));
+  const evidence = JSON.parse(continued.input[1].content);
+  assert.equal(evidence.appended_text, second);
+  assert.equal(evidence.current_incoming_transcript, first + second);
   const schema = observe.text.format.schema;
   assert.ok(schema.required.includes("evidence"));
   assert.ok(schema.properties.action.enum.includes("cycle"));
@@ -1631,6 +1642,55 @@ test("Longmont can choose a short complete option before the next option", async
   assert.deepEqual(r.frames, ["1"]);
 });
 
+for (const [name, objective, transcript, next, quote, keys, elapsed] of [
+  ["Tucson", "Get the latest weather forecast for the Tucson metropolitan area.",
+    " Hello You have reached the National Weather Service information line for Tucson, Arizona. For current weather observations, press 1 For lower elevation and desert forecasts, press 2. For higher elevation and mountain forecasts, press 3.",
+    " For daily climate information, press 4.", "For lower elevation and desert forecasts, press 2.", "2", 847],
+  ["Longmont", generalGoal, spokenMenu.split(" Para el mostrador")[0],
+    " Para el mostrador de referencia para adultos, presione dos.", spokenMenu.split(" Para información de su cuenta")[0], "1", 1420],
+]) {
+  test(name + " verifies the next option without discarding the first direct choice", async t => {
+    const pending = Promise.withResolvers();
+    const r = replay(t, { mode: "navigate", objective, decide: () => pending.promise,
+      verify: () => ({ ...classified({ keys, quote }), sameMenu: true }) });
+    r.hear(transcript);
+    r.menu.audio(12000);
+    await r.tick(12001);
+    r.hear(next, 12500);
+    pending.resolve({ action: "press", keys, quote });
+    await r.tick(12001 + elapsed);
+    assert.equal(r.checks.length, 1);
+    assert.equal(r.checks[0].transcript, transcript + next);
+    assert.equal(r.checks[0].continuation, next);
+    assert.deepEqual(r.frames, [keys]);
+    assert.deepEqual(r.events.find(e => e.reason === "queued").proposal, { digit: keys });
+  });
+}
+
+for (const change of ["human", "transfer", "correction", "missing confirmation", "different digit", "new words", "disconnect", "audio only"]) {
+  test("continued menu verification with " + change, async t => {
+    const choice = { action: "press", keys: "1", quote: hours };
+    const selector = Promise.withResolvers();
+    const verifier = Promise.withResolvers();
+    const r = replay(t, { mode: "navigate", objective: goal, decide: () => selector.promise, verify: () => verifier.promise });
+    r.hear(hours + " " + general);
+    r.menu.audio(12000);
+    await r.tick(12001);
+    const extra = { human: " Hola, ¿en qué puedo ayudarle?", transfer: " Transfiriendo su llamada.", correction: " Corrección, presione tres." }[change];
+    r.hear(extra ?? " Para adultos, presione dos.", 12300);
+    selector.resolve(choice);
+    await r.tick(12500);
+    assert.equal(r.checks.length, 1);
+    if (change === "new words") r.hear(" Corrección, presione tres.", 12600);
+    if (change === "disconnect") r.deactivate();
+    if (change === "audio only") r.menu.audio(12600);
+    verifier.resolve({ ...classified(choice), sameMenu: change === "missing confirmation" ? undefined : !extra,
+      keys: change === "different digit" ? "2" : "1" });
+    await r.tick(12800);
+    assert.deepEqual(r.frames, change === "audio only" ? ["1"] : []);
+  });
+}
+
 for (const change of ["none", "correction", "disconnect", "ambiguous", "wrong digit", "clipped"]) {
   test("Longmont direct observation with " + change, async t => {
     let resolve;
@@ -1682,6 +1742,12 @@ for (const scenario of ["known continuation", "only one at request", "correction
     resolve({ action: "press", keys: "5", quote });
     await r.tick(13600);
     assert.deepEqual(r.frames, scenario === "known continuation" ? ["5"] : []);
+    if (scenario === "only one at request") {
+      const decision = r.events.find(e => e.evt === "phone_menu.decision_result");
+      assert.equal(decision.reason, "stale");
+      assert.equal(r.checks.length, 0);
+      assert.deepEqual(decision.proposal, { digit: "5" });
+    }
   });
 }
 
@@ -2289,6 +2355,16 @@ test("navigation checks the current quote, blocks repeats and allows a different
   assert.deepEqual(r.frames, ["3", "4"]);
   assert.equal(await r.tick(8200), "hangup.menu_navigation_complete");
   assert.equal(r.events.find(({ evt }) => evt === "phone_menu.answer").answer, "El próximo autobús llega en siete minutos.");
+});
+
+test("a supplied sequence keeps intermediate menu choices out of proposal diagnostics", async t => {
+  const r = replay(t, { mode: "navigate", sequence: "1234", decide: () => ({ action: "press", keys: "1", quote: hours }) });
+  r.hear(hours);
+  await r.tick(2000);
+  const decision = r.events.find(e => e.evt === "phone_menu.decision_result");
+  assert.equal(decision.action, "press");
+  assert.equal(decision.proposal, undefined);
+  assert.deepEqual(r.frames, ["1"]);
 });
 
 test("navigation enforces the approved telephone sequence and quote", async (t) => {
