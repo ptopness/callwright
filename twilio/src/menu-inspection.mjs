@@ -467,6 +467,17 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     });
   }
 
+  // An uninterrupted recording can loop faster than inference. Require a long
+  // exact prefix already present twice at request time, with every added
+  // character still inside the first copy. Never compare across keypad levels.
+  function continuesFirstMenu(snapshot) {
+    if (attempts || spoken.length <= snapshot.length || !spoken.startsWith(snapshot)) return false;
+    const anchor = 64;
+    const repeat = snapshot.indexOf(snapshot.slice(0, anchor), anchor);
+    return repeat >= anchor && spoken.length <= repeat * 2 &&
+      spoken.startsWith(spoken.slice(repeat));
+  }
+
   // A queued write is not playback. Keep collecting speech while waiting for
   // the matching mark, but don't authorize another decision in that gap.
   function routeTick(now, quietCheck) {
@@ -522,7 +533,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         const mapped = proposal && d.state === expectedState && d.mapping === "unique" &&
           typeof d.destination === "string" && d.destination.trim() && d.destination.length <= 240;
         const eligible = mapped && d.ending === "options" && ["open","partial"].includes(d.progress);
-        if (!current()) {
+        const repeated = eligible && !quietCheck && (!refresh || refresh.key === d.keys) &&
+          turn === audioTurn && isActive() && !ended && !humanAt && !voicemail &&
+          continuesFirstMenu(transcript);
+        if (!current() && !repeated) {
           const fragment = refresh && d.ending === "fragment" && d.progress === "open" &&
             ((d.mapping === "none" && d.keys === "" && ["uncertain",expectedState].includes(d.state)) ||
               (mapped && refresh.key === d.keys));

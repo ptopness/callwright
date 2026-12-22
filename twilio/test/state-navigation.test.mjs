@@ -4,6 +4,24 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createMenuInspection } from "../src/menu-inspection.mjs";
 
+test("only an exact continuation of an already evaluated first-menu loop can finish in flight", async()=>{
+  const loop="Para información sobre la ubicación y el horario de la biblioteca presione uno para la sala de computadoras presione tres ";
+  for(const change of ["same","correction","turn","short","changed","new"]){
+    const p=Promise.withResolvers();
+    const h=harness(i=>i.verifyRoute?{}:p.promise);
+    const prefix=change==="short"?10:80;
+    h.menu.audio(1);
+    h.hear(loop+loop.slice(0,prefix));
+    await h.tick(501);
+    if(change==="turn") h.menu.audio(1000);
+    h.hear(change==="changed"?"nueve":change==="new"?" Hi, this is Pat":
+      loop.slice(prefix,prefix+25)+(change==="correction"?" Correction":""),1100);
+    p.resolve(choose("1","location and hours"));
+    await new Promise(setImmediate);
+    assert.deepEqual(h.frames,change==="same"?["1"]:[],change);
+  }
+});
+
 test("refresh changes only reasoning effort on an identical silent selector request", async () => {
   const bodies = [];
   const config = {
