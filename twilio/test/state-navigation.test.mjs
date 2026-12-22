@@ -3,6 +3,163 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createMenuInspection } from "../src/menu-inspection.mjs";
 
+test("a second clipped read that has caught up cannot finalize a cut-off requirement",async()=>{
+  const h=harness(()=>({...found("Use the online form"),ending:"fragment"}));
+  h.hear("Use the online form at records.example.org");
+  await h.tick(501);
+  h.hear("/patients, which requires",800);
+  await h.tick(1400);
+  assert.equal(await h.tick(3500),null);
+  assert.equal(h.events.some(e=>e.event==="phone_menu.answer"),false);
+});
+
+test("transport replacement reports a stale keypad capability",async()=>{
+  const p=Promise.withResolvers();
+  const h=harness(()=>p.promise);
+  h.hear(first);
+  await h.tick(501);
+  h.menu.transcript(900,{getWebSocket:()=>h.socket},"replacement"," More options");
+  p.resolve(choose("2","trains"));
+  await new Promise(setImmediate);
+  assert.deepEqual(h.frames,[]);
+  assert.equal(h.events.at(-1).staleCause,"transport");
+});
+
+test("Tucson and Longmont complete during uninterrupted speech using the later assessment", async () => {
+  for (const [opening,more,tail,early,latest] of [
+    ["Tucson metro area. Tonight clear, lows twenty four to thirty.", " Wednesday sunny, highs forty three to forty nine.",
+      " Wednesday night clear", "Tonight clear, lows 24 to 30", "Clear tonight, 24–30. Sunny Wednesday, 43–49."],
+    ["La biblioteca se ubica en 409 en la calle Kinbark. Estamos abiertos de lunes a jueves de las 9 hasta las 8.",
+      " Viernes y sábado de las 9 hasta las 5 y domingo de la 1 hasta las 5.",
+      " Para obtener una tarjeta", "409 Kinbark, weekdays Mon–Thu 9–8", "409 Kinbark. Mon–Thu 9–8, Fri–Sat 9–5, Sun 1–5."],
+  ]) {
+    const a = Promise.withResolvers(), b = Promise.withResolvers();
+    let n = 0;
+    const h = harness(() => ++n === 1 ? a.promise : b.promise);
+    h.menu.audio(100);
+    h.hear(opening,100);
+    await h.tick(600);
+    for (let t=650;t<=2600;t+=150) h.menu.audio(t);
+    h.hear(more,2600);
+    const ending = opening.startsWith("La ") ? "fragment" : "other";
+    a.resolve({...found(early), ending});
+    await new Promise(setImmediate);
+    assert.equal(await h.tick(3200),null);
+    assert.equal(h.events.some(e=>e.event==="phone_menu.answer"),false);
+    for (let t=3250;t<=5200;t+=150) h.menu.audio(t);
+    h.hear(tail,5200);
+    b.resolve({...found(latest), ending});
+    await new Promise(setImmediate);
+    assert.equal(await h.tick(5300),"hangup.menu_navigation_complete");
+    assert.deepEqual(h.events.filter(e=>e.event==="phone_menu.answer").map(e=>e.answer),[latest]);
+    assert.equal(h.requests.length,2);
+    assert.deepEqual(h.frames,[]);
+  }
+});
+
+test("unfinished speech cannot finalize a correction until the next assessment",async()=>{
+  const h = harness(i => i.transcript.includes("Correction") ?
+    {...found("14 euros"), progress:"partial", ending:"fragment"} : found("12 euros"));
+  h.hear("The price is 12 euros");
+  await h.tick(501);
+  h.hear(" Correction, the price is actually",700);
+  await h.tick(1300);
+  assert.equal(await h.tick(3500),null);
+  assert.equal(h.events.some(e=>e.event==="phone_menu.answer"),false);
+});
+
+test("streaming evidence resets on uncertainty, failed inference, interruptions and new audio turns",async()=>{
+  for (const signal of ["turn","failure","conflict","restriction","partial","transfer","person","voicemail","empty"]) {
+    let n=0;
+    const h=harness(()=>{
+      if (++n!==2) return found("12 euros");
+      if (signal==="failure") throw Error("unavailable");
+      if (signal==="partial") return {...found("12 euros"),progress:"partial"};
+      if (signal==="empty") return found(" ");
+      return signal==="turn" ? found("12 euros") : {...found("12 euros"),ending:signal};
+    });
+    h.menu.audio(100);
+    h.hear("Admission is 12 euros",100);
+    await h.tick(600);
+    if(signal==="turn") h.menu.audio(1100);
+    h.hear(" More details",1100);
+    await h.tick(1700);
+    if(signal!=="turn"){
+      h.hear(" Admission is 12 euros",1800);
+      await h.tick(2500);
+    }
+    assert.equal(h.events.some(e=>e.event==="phone_menu.answer"),false,signal);
+    assert.deepEqual(h.frames,[]);
+  }
+});
+
+test("Tucson sends a unique 2 while the next option is clipped and still playing", async () => {
+  for (const tail of [" For higher elevation", " For higher elevation and mountain forecasts,"]) {
+    const p = Promise.withResolvers();
+    const h = harness(i => i.verifyRoute ? {action:"wait"} : p.promise);
+    h.menu.audio(100);
+    h.hear("For lower elevation and desert forecasts, press two." + tail, 100);
+    await h.tick(600);
+    for (let t=650; t<=3300; t+=150) h.menu.audio(t);
+    h.hear(" press three. For daily climate", 3300);
+    p.resolve({...choose("2", "lower elevation and desert forecasts"), ending:"fragment"});
+    await new Promise(setImmediate);
+    assert.deepEqual(h.frames, ["2"]);
+    await h.tick(5500);
+    assert.equal(h.requests.length, 1);
+    assert.deepEqual(h.frames, ["2"]);
+  }
+});
+
+test("a unique clipped submenu option can reuse a digit after playback", async () => {
+  const p = Promise.withResolvers();
+  const h = harness(i => i.verifyRoute ? {} : i.afterKeypress ? p.promise : choose("1","records"));
+  h.hear("For records press one");
+  await h.tick(501);
+  h.call.playedTone = 1;
+  h.hear("For patients press one. For", 800);
+  await h.tick(1400);
+  h.hear(" third parties press two", 1600);
+  p.resolve({...choose("1","patients","submenu"),ending:"fragment"});
+  await new Promise(setImmediate);
+  assert.deepEqual(h.frames, ["1","1"]);
+});
+
+test("a fragment never authorizes an ambiguous, restricted or incomplete selection", async () => {
+  for (const change of [{state:"restricted"},{state:"submenu"},{mapping:"conditional"},
+    {mapping:"conflicting"},{keys:"22"},{keys:"0"},{destination:" "},{progress:"complete"},
+    {progress:"partial",answer:"Partial instructions"},{answer:"Unfinished answer"}]) {
+    const p = Promise.withResolvers();
+    const h = harness(() => p.promise);
+    h.hear("For desert forecasts press two. For");
+    await h.tick(501);
+    h.hear(" mountain forecasts", 900);
+    p.resolve({...choose("2","forecasts"),ending:"fragment",...change});
+    await new Promise(setImmediate);
+    assert.deepEqual(h.frames, [],JSON.stringify(change));
+  }
+});
+
+test("stale Tucson proposals distinguish new audio from a fragment overtaken by text",async()=>{
+  for (const cause of ["audio_turn","fragment","ineligible_selection"]) {
+    const p=Promise.withResolvers();
+    const h=harness(()=>p.promise);
+    h.menu.audio(100);
+    h.hear("For desert forecasts press two",100);
+    await h.tick(600);
+    if(cause==="audio_turn") h.menu.audio(1000);
+    h.hear(" For higher elevations",1000);
+    const d=choose("2","desert forecasts");
+    if(cause==="fragment") Object.assign(d,{ending:"fragment",mapping:"none"});
+    if(cause==="ineligible_selection") d.mapping="conditional";
+    p.resolve(d);
+    await new Promise(setImmediate);
+    assert.equal(h.events.at(-1).reason,"stale");
+    assert.equal(h.events.at(-1).staleCause,cause);
+    assert.deepEqual(h.frames,[]);
+  }
+});
+
 test("Tucson sends the first eligible 2 during continuing options without a second selector", async () => {
   const p = Promise.withResolvers();
   const h = harness(i => i.verifyRoute ? {action:"wait"} : p.promise);
@@ -38,7 +195,7 @@ test("an eligible submenu key survives continued speech after confirmed playback
 });
 
 test("continuing text never promotes an ineligible decision or bypasses a closed call", async () => {
-  for (const change of [{ending:"fragment"}, {state:"restricted"}, {mapping:"conflicting"},
+  for (const change of [{ending:"fragment",state:"uncertain"}, {state:"restricted"}, {mapping:"conflicting"},
     {ending:"voicemail"}, {ending:"person"}, {state:"transition"}, {keys:"11"}, {keys:"0"}, {}]) {
     const p = Promise.withResolvers();
     const h = harness(() => p.promise);
@@ -52,7 +209,7 @@ test("continuing text never promotes an ineligible decision or bypasses a closed
   }
 });
 
-test("a clipped next menu option can prompt a fresh decision but cannot authorize a tone",async()=>{
+test("a settled fragment waits for a fresh decision before dispatch",async()=>{
   for(const firstResult of [unresolved,choose("3","another option")]){
     let n=0;
     const h=harness(i=>i.verifyRoute?{action:"wait"}:
