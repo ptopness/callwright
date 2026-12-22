@@ -28,7 +28,7 @@ export function createHandoffRuleStore(file) {
 
 export function createCallbackHandoff({
   target, served = [], principalName, rules, redirect, warm, screenFirst = false,
-  onResult, onFinished, onCallerEnded, onAccepted, onDisconnected, now = Date.now,
+  onResult, onFinished, onCallerEnded, onAccepted, onDisconnected, onOwnerDial, now = Date.now,
 }) {
   const enabled = isCanonicalE164(target) && !served.includes(target);
   const name = principalName?.trim();
@@ -235,7 +235,8 @@ export function createCallbackHandoff({
       response.say(name ? `I'm trying ${name} now. One moment, please.` : "One moment while I try to connect you.");
     }
     response.dial({ answerOnBridge: true, timeout: 17, action: base + "/done" })
-      .number({ url: base + "/screen", statusCallback: base + "/leg-status", statusCallbackEvent: ["completed"] }, target);
+      .number({ url: base + "/screen", statusCallback: base + "/leg-status",
+        statusCallbackEvent: onOwnerDial ? ["initiated", "completed"] : ["completed"] }, target);
     return response.toString();
   }
 
@@ -376,6 +377,13 @@ export function createCallbackHandoff({
   return {
     enabled, arm, list, cancel, begin, ready, connect, voiceResponse, screen, accept, done, end, bridge, parentEnded, legEnded,
     matchingRule, claim, release, track, adoptSavedRule, noteRealtime,
+    legInitiated(token, body) {
+      const a = tokens.get(token);
+      if (!onOwnerDial || !a || a.call.current !== a || a.call.phase !== "dialing" || a.outcome || a.notified ||
+          body.ParentCallSid !== a.call.callId || !SID.test(body.CallSid || "") || body.To !== target) return;
+      a.notified = true;
+      onOwnerDial({ to: target, source: a.source, callerId: a.call.caller });
+    },
     screenFirst: enabled && screenFirst, canConnect, connectScreened, settleWarm,
     warmRoute(token, step, body) {
       return warm ? warm.handle(tokens.get(token), step, body) : null;
@@ -404,6 +412,7 @@ export function registerHandoffRoutes(fastify, handoff, { authToken, publicDomai
     }
     const { CallSid, ParentCallSid, CallStatus, DialCallStatus, DialBridged, DialCallDuration, Digits } = body;
     if (step === "leg-status") {
+      if (CallStatus === "initiated") handoff.legInitiated(token, body);
       if (["completed", "failed", "canceled", "no-answer", "busy"].includes(CallStatus)) handoff.legEnded(token, ParentCallSid, CallStatus);
       return reply.code(204).send();
     }

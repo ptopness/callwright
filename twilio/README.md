@@ -458,6 +458,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_PRINCIPAL_NAME` | `config.json` `principal.name` | who the inbound agent takes messages for |
 | `CALLWRIGHT_HANDOFF_TARGET` | off | Owner's mobile, E.164. `CALLWRIGHT_HANDOFF_NUMBER` and `CALLWRIGHT_OWNER_NUMBER` are aliases. |
 | `CALLWRIGHT_HANDOFF_SCREEN_FIRST` | `0` | Let callers who explicitly ask to speak to the owner request a screened transfer. |
+| `CALLWRIGHT_HANDOFF_SMS` | `0` | Send a short owner-only text when a handoff starts ringing. Requires outbound SMS and a configured SMS sender. |
 | `CALLWRIGHT_LIVE_HANDOFF_APP_SID`, `CALLWRIGHT_LIVE_HANDOFF_ROUTE_KEY` | off | Dedicated TwiML app and callback key for the live three-way introduction. |
 | `CALLWRIGHT_TIMEZONE` | machine's zone | resolves "next Tuesday at 3" in messages; **set it on servers** (they usually run in UTC). Outbound calls use the business's own zone instead: `target.timezone` on `place_call`, inferred for +44, +353 and +64, so the agent knows their local time and (outside the US) says dates day-first |
 | `CALLWRIGHT_ENABLE_SMS_READ` | `0` | `1` exposes `get_recent_sms` and `wait_for_code` |
@@ -677,6 +678,14 @@ For a phone-number entry, set `phone_menu_sequence_type` to `phone_number` and s
 ## Incoming callback handoff
 
 Set `CALLWRIGHT_HANDOFF_SCREEN_FIRST=1` and configure `CALLWRIGHT_HANDOFF_TARGET` to let inbound callers without a matching saved rule request a screened transfer. Callwright answers first, collects the caller's name and a brief reason, and rings the owner only after an explicit request to speak. It makes one attempt per call and privately shares the screening details before the owner presses 1 to accept or 2 to decline. A missed or declined attempt returns to message-taking. Saved rules still ring the owner before answer. For other calls in this mode, the voice agent must complete screening before a handoff can begin.
+
+#### Optional handoff text alerts
+
+Set `CALLWRIGHT_HANDOFF_SMS=1` with `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1` and a valid `TWILIO_SMS_FROM` or `TWILIO_MESSAGING_SERVICE_SID`. This opts the configured handoff target into these alerts only. It does not add that number to the general SMS allowlist. Reply STOP to opt out. The normal sender, rate limits and daily cap apply.
+
+Callwright attempts one single-segment alert per owner dial for screened callers, expected callbacks and hybrid calls. It sends after the carrier accepts the owner leg or signals that dialing started. Delivery can lag or fail. Calls and private spoken briefings continue independently, with no text retries.
+
+These opt-in texts can contain personal information and may appear on a lock screen. They identify the kind of handoff and may include a caller or business name, the last four digits of inbound caller ID and a short reason given by a screened caller. These details are unverified. Callwright omits reasons with digits, links or more than 48 characters, and never includes rule notes or call objectives. Leave alerts disabled if those details could be sensitive.
 
 Set `CALLWRIGHT_HANDOFF_TARGET` to the owner's mobile in E.164, separate from Callwright's served numbers. An agent can assemble a group of exact caller numbers and pass them in `caller_numbers` to `arm_callback_handoff`. Use label and evidence for the private announcement, such as "Kia service. Matched from your December 3 voicemail." The original singular `caller_number` field still works.
 

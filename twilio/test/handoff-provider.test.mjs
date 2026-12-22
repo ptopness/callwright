@@ -172,15 +172,18 @@ test("screen-first mode rings only after the active inbound caller gives their n
   }));
   let channel;
   const dials = [];
+  const messages = [];
   const session = { callSid, metadata: { streamSid: "test-media", transcript: [] } };
   t.mock.method(VoiceChannel.prototype, "onCallEnded", function () { channel = this; });
   t.mock.method(VoiceChannel.prototype, "getConversationSession", () => session);
   t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({
     calls: { async create(options) { dials.push(options); return { sid: ownerSid }; } },
+    messages: { async create(options) { messages.push(options); return new Promise(() => {}); } },
   }));
   const provider = await createGptLiveProvider({
     models: { live: "gpt-live-1", delegate: "gpt-5.6-terra", voice: "marin" },
     port: 0, principalName: "Alex", handoffTarget: target, handoffScreenFirst: true,
+    handoffSms: true, outboundSms: true, smsFrom: primary, smsConsentFile: path.join(dir, "consent.json"),
     twilio: { authToken: secret, publicDomain, callerIdOptions: [primary] },
   }, { log() {} });
   t.after(() => provider.fastify.close());
@@ -204,7 +207,7 @@ test("screen-first mode rings only after the active inbound caller gives their n
   assert.match((await post("/twiml", { CallSid: callSid, From: caller, To: primary })).body, /<Connect>/);
   await channel.provider.dispatchModelEvent(callSid, session, { type: "session.started" });
   assert.deepEqual(provider.handoff.connect({ callId: callSid, destination: target }), { status: "caller_request_required" });
-  const request = { request_quote: "Can I speak with Alex?", caller_name: "Cathy", reason: "an appointment" };
+  const request = { request_quote: "Can I speak with Alex?", caller_name: "Cathy", reason: "an appointment", organization: "Harbor Repairs" };
 
   session.metadata.transcript = [{ role: "user", text: "Cathy here, calling about an appointment." }];
   assert.deepEqual(await askTool(callSid, request), { status: "screening_incomplete" });
@@ -219,7 +222,7 @@ test("screen-first mode rings only after the active inbound caller gives their n
   session.metadata.transcript = [
     { role: "user", text: "Can I speak with Alex?" },
     { role: "assistant", text: "May I have your name?" },
-    { role: "user", text: "Cathy." },
+    { role: "user", text: "Cathy from Harbor Repairs." },
     { role: "assistant", text: "What is the call about?" },
     { role: "user", text: "It's about an appointment." },
     { role: "user", text: "Can you still hear me?" },
@@ -230,6 +233,14 @@ test("screen-first mode rings only after the active inbound caller gives their n
   assert.equal(dials.length, 0);
   assert.equal((await askTool(callSid, request)).source, "screened_caller");
   assert.equal((await askTool(callSid, request)).status, "duplicate");
+  await new Promise(setImmediate);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].to, target);
+  assert.equal(messages[0].from, primary);
+  assert.match(messages[0].body, /Cathy/);
+  assert.match(messages[0].body, /Harbor Repairs/);
+  assert.match(messages[0].body, /an appointment/);
+  assert.doesNotMatch(messages[0].body, /Can I speak/);
   assert.equal(dials.length, 1);
   assert.equal(dials[0].to, target);
   assert.match(dials[0].twiml, /<Connect><Stream /);

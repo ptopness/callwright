@@ -1,0 +1,52 @@
+import { inboundCallerId } from "./inbound.mjs";
+import { countSegments, formatOutboundSms, sendOutboundSms } from "./outbound-sms.mjs";
+import { isCanonicalE164 } from "./sms-allowlist.mjs";
+import { maskNumber } from "./store.mjs";
+
+// Alerts may appear on a lock screen. Never include rule evidence or objectives.
+function label(value) {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  return text.length <= 32 && /^\p{L}[\p{L}\p{M}'’-]*(?: [\p{L}\p{M}'’-]+){0,3}$/u.test(text) ? text : "";
+}
+
+export function handoffSmsBody(event) {
+  const hybrid = event.source === "hybrid";
+  const expected = ["callback_rule", "saved_rule"].includes(event.source);
+  const id = hybrid ? null : inboundCallerId(event.callerId);
+  const what = hybrid ? "Reached a person" : expected ? "Expected callback" :
+    event.source === "screened_caller" ? "Caller requested you" : "Incoming handoff";
+  const base = what + (id ? " (" + maskNumber(id) + ")" : "");
+  const who = [...new Set([label(event.label), label(event.organization)].filter(Boolean))].join(" at ");
+  const named = who ? base + " - " + who : base;
+  const reason = event.reason;
+  if (event.source === "screened_caller" && typeof reason === "string" && reason.length <= 48 &&
+      /^\p{L}[\p{L}\p{M}'’ -]*$/u.test(reason)) {
+    const detail = named + " - " + reason;
+    if (countSegments(formatOutboundSms(detail)) === 1) return detail;
+  }
+  return countSegments(formatOutboundSms(named)) === 1 ? named : base;
+}
+
+export function createHandoffSms(config, { client, log }) {
+  const owner = config.handoffTarget;
+  if (!config.handoffSms || !config.outboundSms || !isCanonicalE164(owner) ||
+      !Array.isArray(config.twilio?.callerIdOptions) || config.twilio.callerIdOptions.includes(owner)) return;
+  return (event) => {
+    if (event.to !== owner) return;
+    // Start after the dial path has returned. Never wait, retry, or log the payload.
+    setImmediate(async () => {
+      try {
+        const result = await sendOutboundSms({
+          enabled: true, to: owner, allowlist: [owner], body: handoffSmsBody(event),
+          smsFrom: config.smsFrom, messagingServiceSid: config.messagingServiceSid,
+          consentFile: config.smsConsentFile, allowlistFile: config.smsAllowlistFile,
+          createClient: client,
+        });
+        log("handoff.sms", { status: result.ok ? "sent" : result.reason });
+      } catch {
+        log("handoff.sms", { status: "failed" });
+      }
+    });
+  };
+}

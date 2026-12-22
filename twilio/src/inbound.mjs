@@ -128,7 +128,7 @@ If the caller declines to give their name, stop asking for it. Explain once that
 Copy the caller's exact words for the request, their name, and a short phrase for the reason. If the tool reports screening_incomplete, check the caller's words and correct any paraphrase before trying the tool again. Only ring once. The system announces the ring and gives wait updates. During the ring, respond naturally if the caller speaks and use any new details they volunteer. Ask a specific follow-up only if it would help the handoff. Don't ask if they're still there or repeat the offer to connect. A caller saying "hello" does not mean the owner has joined. If the caller checks the line while waiting, say you're still trying to reach the owner. Never introduce the caller, announce that someone is on the line, or address the owner until the system explicitly says the owner has joined. If no ring starts, offer to take a message if the caller wants to leave one. If the caller declines to leave details, respect that.`;
 }
 
-export function screenedHandoffDetails(turns, { request_quote, caller_name, reason } = {}) {
+export function screenedHandoffDetails(turns, { request_quote, caller_name, reason, organization } = {}) {
   const normalize = (value) => typeof value === "string"
     ? value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
     : "";
@@ -144,7 +144,9 @@ export function screenedHandoffDetails(turns, { request_quote, caller_name, reas
   const privacyReason = /^(a )?(private|personal)( matter)?$/.test(topicNorm);
   if (!topic || topic.length > 100 || !topicNorm) return null;
   if (!caller.includes(` ${topicNorm} `) && !(privacySaid && privacyReason)) return null;
-  return { name, reason: topic };
+  const company = clean(organization);
+  const known = company && company.length <= 32 && normalize(company) && caller.includes(" " + normalize(company) + " ");
+  return { name, reason: topic, ...(known && { organization: company }) };
 }
 
 export function inboundHandoffMissedInstruction(name) {

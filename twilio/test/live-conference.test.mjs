@@ -66,6 +66,7 @@ test("screening rings the owner in parallel and the original AI session leaves b
   const app = "AP" + "6".repeat(32);
   const key = "7".repeat(32);
   const dials = [];
+  const messages = [];
   const participants = [];
   const updates = [];
   const modelEvents = [];
@@ -78,6 +79,7 @@ test("screening rings the owner in parallel and the original AI session leaves b
     voicePublicDomain: domain,
   }));
   t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({
+    messages: { async create(options) { messages.push(options); throw Error("SMS unavailable"); } },
     calls: Object.assign((sid) => ({ async update(options) { updates.push({ sid, ...options }); } }), {
       async create(options) { dials.push(options); return { sid: owner }; },
     }),
@@ -93,6 +95,7 @@ test("screening rings the owner in parallel and the original AI session leaves b
   const appProvider = await createGptLiveProvider({
     models: { live: "gpt-live-1", delegate: "gpt-5.6-terra", voice: "marin" },
     port: 0, principalName: "Alex", handoffTarget: ownerNumber, handoffScreenFirst: true, notesClients: ["grok"],
+    handoffSms: true, outboundSms: true, smsFrom: calledNumber, smsConsentFile: path.join(dir, "consent.json"),
     handoffLiveAppSid: app, handoffLiveRouteKey: key,
     twilio: { authToken: secret, publicDomain: domain, callerIdOptions: [calledNumber] },
   }, { log() {}, onCallFinished: saved.resolve });
@@ -145,6 +148,11 @@ test("screening rings the owner in parallel and the original AI session leaves b
   });
   assert.equal(dials.length, 1);
   assert.equal(dials[0].to, ownerNumber);
+  await new Promise(setImmediate);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].to, ownerNumber);
+  assert.match(messages[0].body, /Cathy/);
+  assert.match(messages[0].body, /about an appointment/);
   assert.equal(updates.length, 0, "screening must keep the caller's live audio in place");
   assert.equal(socket.readyState, socket.OPEN);
   const screen = new URL(dials[0].url).pathname;

@@ -1,0 +1,91 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { setImmediate as tick } from "node:timers/promises";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createHandoffSms, handoffSmsBody } from "../src/handoff-sms.mjs";
+import { applySmsConsent, countSegments } from "../src/outbound-sms.mjs";
+import { createHandoffController } from "../src/handoff-controller.mjs";
+import { screenedHandoffDetails } from "../src/inbound.mjs";
+
+const owner = "+12025550111", from = "+12025550112", callerId = "+12025550113";
+const config = {handoffSms:true, outboundSms:true, handoffTarget:owner, twilio:{callerIdOptions:[from]}, smsFrom:from};
+function setup(t) {
+  const dir = mkdtempSync(path.join(tmpdir(), "cw-ring-"));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  const events = [], messages = [];
+  const file = path.join(dir,"consent.json");
+  const options = {
+    client: () => ({messages:{async create(message){messages.push(message); return {sid:"mock"};}}}),
+    log: (...event) => events.push(event),
+  };
+  return {file,events,messages,options,notify:createHandoffSms({...config,smsConsentFile:file},options)};
+}
+
+test("owner SMS requires both switches and cannot target caller or bypass STOP", async t => {
+  const {notify,file,events,messages,options}=setup(t);
+  for(const disabled of [{handoffSms:false},{outboundSms:false},{handoffTarget:from},{handoffTarget:""}]){
+    assert.equal(createHandoffSms({...config,...disabled}, options), undefined);
+  }
+  notify({to:callerId,callerId,source:"saved_rule"});
+  applySmsConsent(owner,{kind:"stop",word:"STOP"},{file});
+  notify({to:owner,callerId,source:"saved_rule"});
+  await tick();
+  assert.deepEqual(messages,[]);
+  assert.deepEqual(events,[["handoff.sms",{status:"opted_out"}]]);
+});
+
+test("expected callbacks show only masked caller ID and known business", async t => {
+  const {notify,events,messages}=setup(t);
+  const controller=createHandoffController({
+    enabled:true,ownerNumber:owner,fromNumber:from,onOwnerDial:notify,
+    telephony:{async dial(){return "CAaccepted";}},
+  });
+  const call={callSid:"CAone",direction:"inbound",callerId,callback:{businessName:"Harbor"},
+    handoffRule:{label:"Private test results",evidence:"Private data"}};
+  controller.begin(call,{source:"callback_rule"});
+  controller.begin(call,{source:"callback_rule"});
+  await tick();await tick();
+  assert.equal(messages.length,1);
+  assert.equal(messages[0].to,owner);
+  assert.match(messages[0].body,/Expected callback.*0113.*Harbor/);
+  assert.doesNotMatch(messages[0].body,/Private|1202555/);
+  assert.equal(countSegments(messages[0].body),1);
+  assert.doesNotMatch(JSON.stringify(events),/Harbor|0113/);
+});
+
+test("hybrid handoff never includes job details and a rejected dial does not notify", async () => {
+  for(const accepted of [true,false]){
+    const events=[];
+    const controller=createHandoffController({
+      enabled:true,ownerNumber:owner,fromNumber:from,onOwnerDial:event=>events.push(event),
+      telephony:{async dial(){if(!accepted)throw Error("failed"); return "CAaccepted";}},
+    });
+    controller.begin({callSid:"CAhybrid",direction:"outbound",hybrid:true,
+      job:{business_name:"Harbor",objective:"private"},handoffRule:{evidence:"private"}},{source:"hybrid"});
+    await tick();
+    assert.equal(events.length,accepted?1:0);
+    if(accepted) assert.equal(events[0].label,"Harbor");
+    assert.doesNotMatch(JSON.stringify(events),/private/);
+  }
+});
+
+test("an ungrounded organization is omitted without affecting screening", () => {
+  const screening=screenedHandoffDetails([{role:"user",text:"Sam. May I speak to Alex? About repairs."}],
+    {caller_name:"Sam",request_quote:"May I speak to Alex?",reason:"repairs",organization:"Not said"});
+  assert.deepEqual(screening,{name:"Sam",reason:"repairs"});
+});
+
+test("only screened callers can include short safe reasons", () => {
+  const call={to:owner,callerId,source:"screened_caller",label:"Sam"};
+  const reason="about a work submission";
+  assert.match(handoffSmsBody({...call,reason}),/Sam.*about a work submission/);
+  for(const variant of [{source:"agent",reason},{reason:"visit example.com"},{reason:"code 1234"},
+      {reason:"about a work submission with a description way beyond the limit"}]){
+    const body=handoffSmsBody({...call,...variant});
+    assert.match(body,/Sam/);
+    assert.doesNotMatch(body,/submission|visit|code/);
+  }
+  assert.equal(createHandoffSms({...config,twilio:{}},{}),undefined);
+});

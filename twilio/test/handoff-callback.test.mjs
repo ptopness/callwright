@@ -23,6 +23,27 @@ function setup(options = {}) {
   return { controller, finished };
 }
 
+test("a signed owner leg initiation triggers the saved callback notification once", async () => {
+  const events = [];
+  const {controller} = setup({onOwnerDial: event => events.push(event)});
+  controller.arm({caller, destination:target, label:"Private test results"});
+  const attempt = controller.begin(inbound(11));
+  assert.match(controller.voiceResponse(attempt), /initiated completed/);
+  const authToken = "test-only", publicDomain = "voice.example.test";
+  let handler;
+  registerHandoffRoutes({post(_, fn){handler=fn;}},controller,{authToken, publicDomain});
+  const url = "/handoff/" + attempt.token + "/leg-status";
+  const body = {ParentCallSid:callId(11), CallSid:callId(12), CallStatus:"initiated", To:target};
+  const reply = {code(){return this;},send(){}};
+  const req = {url, body, params:{token:attempt.token, step:"leg-status"},headers:{}};
+  await handler(req,reply);
+  assert.deepEqual(events,[]);
+  req.headers["x-twilio-signature"] = twilio.getExpectedTwilioSignature(authToken,"https://"+publicDomain+url,body);
+  await handler(req,reply);
+  await handler(req,reply);
+  assert.deepEqual(events,[{to:target,source:"saved_rule",callerId:caller}]);
+});
+
 test("a pre-saved caller gets the same bridge and completion only once", () => {
   const connected = [];
   const { controller, finished } = setup({ onAccepted: (call, sid) => connected.push([call.callId, sid]) });

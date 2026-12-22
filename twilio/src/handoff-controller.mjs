@@ -56,6 +56,7 @@ export function createHandoffController({
   model = "",
   voice = "marin",
   onCallerCompleted = null,
+  onOwnerDial,
   onConnected = null,
   onChange = null,
   screenFirst = false,
@@ -422,7 +423,7 @@ export function createHandoffController({
     return state && !["idle", "bridged", "resumed", "failed"].includes(state.phase);
   }
 
-  async function dial(attemptId) {
+  async function dial(attemptId, screening) {
     const from = typeof fromNumber === "function" ? fromNumber() : fromNumber;
     if (!phone || !ownerNumber || !from) {
       if (state?.attemptId === attemptId) apply(step({ type: "dial_failed", now: Date.now() }).commands);
@@ -438,6 +439,15 @@ export function createHandoffController({
         statusCallbackMethod: "POST",
         statusCallbackEvent: ["answered", "completed"],
       });
+      if (sid && state?.attemptId === attemptId && inProgress()) {
+        onOwnerDial?.({
+          to: ownerNumber, callerId: callRef?.callerId,
+          source: state.source === "screened_caller" && !screening ? "agent" : state.source,
+          label: callRef?.hybrid ? callRef.job?.business_name : screening?.name,
+          reason: screening?.reason,
+          organization: screening?.organization || callRef?.callback?.businessName,
+        });
+      }
       if (state?.attemptId === attemptId && state?.phase === "bridged") {
         ownerSid = sid;
         log("handoff.owner_dialed", { attemptId });
@@ -462,7 +472,7 @@ export function createHandoffController({
     }
   }
 
-  function begin(call, { source, alreadySpoken = false, ruleId = null, idempotencyKey = null } = {}) {
+  function begin(call, { source, alreadySpoken = false, ruleId = null, idempotencyKey = null, screening } = {}) {
     if (!enabled) return { status: "disabled" };
     if (!call?.callSid) return { status: "not_in_progress" };
     const retryable = state && (state.phase === "resumed" || state.phase === "failed");
@@ -480,7 +490,7 @@ export function createHandoffController({
     });
     apply(step({ type: "start", now: Date.now(), alreadySpoken, hybridOpening: call.hybridOpening }).commands);
     if (idempotencyKey) idempotency.set(idempotencyKey, attemptId);
-    void dial(attemptId);
+    void dial(attemptId, screening);
     return snapshot();
   }
 
