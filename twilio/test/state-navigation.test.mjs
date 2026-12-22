@@ -3,6 +3,25 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createMenuInspection } from "../src/menu-inspection.mjs";
 
+test("a selector error retry cannot carry an old key into a new audio turn", async () => {
+  const retry = Promise.withResolvers();
+  let count = 0;
+  const h = harness(() => {
+    if (++count === 1) throw Error("temporary timeout");
+    return retry.promise;
+  });
+  h.menu.audio(100);
+  h.hear(first,100);
+  await h.tick(601);
+  await h.tick(2500);
+  assert.equal(count,2);
+  h.menu.audio(2600);
+  retry.resolve(choose("2","train times"));
+  await new Promise(setImmediate);
+  assert.deepEqual(h.frames,[]);
+  assert.equal(h.events.at(-1).staleCause,"audio_turn");
+});
+
 // Logged request latencies from the five rejected Tucson choices. Pauses and
 // transcript boundaries are reconstructed because the log has no word timestamps.
 for (const [i, latency] of [4699, 3625, 4887, 4035, 4035].entries()) {

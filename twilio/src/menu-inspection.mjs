@@ -538,7 +538,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           staleCause = level !== attempts || level !== confirmed.length ? "menu_level" : "call_state";
           return;
         }
-        if (turn !== audioTurn && (quietCheck || !eligible)) {
+        // Quiet rechecks and error retries both set retriedVersion.
+        if (turn !== audioTurn && (retriedVersion === version || !eligible)) {
           reason = "stale";
           staleCause = "audio_turn";
           return;
