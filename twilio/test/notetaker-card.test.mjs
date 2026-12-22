@@ -5,11 +5,12 @@ import vm from "node:vm";
 
 const html = readFileSync(new URL("../src/live-transcript.html", import.meta.url), "utf8");
 
-function card() {
+function card(clipboard) {
   const nodes = {}, handlers = {}, messages = [];
   function element() {
     return {
       textContent: "", hidden: true, children: [],
+      focus() {}, select() { this.selected = true; },
       append(...items) { this.children.push(...items); },
       replaceChildren(...items) { this.children = items; },
       addEventListener(name, cb) { this[name] = cb; },
@@ -21,7 +22,7 @@ function card() {
     getElementById(id) { return nodes[id] ??= element(); },
     createElement: element, createTextNode: s => s, body: {}, documentElement: {},
   };
-  const context = vm.createContext({ window, document, setTimeout: () => 1, clearTimeout() {},
+  const context = vm.createContext({ window, document, navigator: { clipboard }, setTimeout: () => 1, clearTimeout() {},
     ResizeObserver: class { observe() {} disconnect() {} } });
   vm.runInContext(html.split("<script>")[1].split("</script>")[0], context);
   const render = data => vm.runInContext("render(" + JSON.stringify(data) + ")", context);
@@ -29,6 +30,90 @@ function card() {
     data: { jsonrpc: "2.0", id: msg.id, result: { structuredContent: data } } });
   return { nodes, messages, render, reply, poll: () => vm.runInContext("refresh()", context) };
 }
+
+test("Copy Transcript writes the entire current conversation locally and preserves speaker labels", async () => {
+  const writes = [];
+  const { nodes, render, messages } = card({ writeText: text => writes.push(text) });
+  const call = { call_id: "a", status: "connected", transcript: [] };
+  render(call);
+  assert.equal(nodes.copy.hidden, true);
+  const turns = Array.from({ length: 60 }, (_, i) => ({ speaker: "Office", text: "Line " + i }));
+  render({ ...call, transcript: turns });
+  assert.equal(nodes.copy.hidden, false);
+  await nodes.copy.click();
+  assert.equal(writes[0], turns.map(t => "Office: " + t.text).join("\n"));
+  assert.match(nodes.copyStatus.textContent, /copied/i);
+  render({ ...call, notetaker: true, attached: true, before_handoff: turns, status: "ended",
+    transcript: [{speaker: "Phil", text: "Gracias."}, {speaker: "Office", text: "De nada."}] });
+  await nodes.copy.click();
+  assert.equal(writes[1], "Phil: Gracias.\nOffice: De nada.");
+  assert.equal(messages.length, 1);
+});
+
+test("The saved transcript includes the last partial turn and both parts of a split web address", async () => {
+  const writes = [];
+  const { nodes, render } = card({ writeText: text => writes.push(text) });
+  const call = { call_id: "partial", notetaker: true, status: "connected",
+    transcript: [{ speaker: "Office", text: "Go to example.org" }] };
+  render(call);
+  const copying = nodes.copy.click();
+  render({ ...call, status: "ended", transcript: [...call.transcript, { speaker: "Office", text: "/forms" }] });
+  await copying;
+  assert.match(nodes.copyStatus.textContent, /so far/i);
+  await nodes.copy.click();
+  assert.deepEqual(writes, ["Office: Go to example.org", "Office: Go to example.org\nOffice: /forms"]);
+});
+
+test("Denied clipboard allows manual copy and discard clears the fallback", async () => {
+  for (const clipboard of [undefined, { writeText: async () => { throw Error("denied"); } }]) {
+    const {nodes, render} = card(clipboard);
+    const call = { call_id: "a", status: "connected", notetaker: true, transcription: "active",
+      transcript: [{speaker: "Office", text: "example.org"}] };
+    render(call);
+    await nodes.copy.click();
+    assert.equal(nodes.manual.value, "Office: example.org");
+    assert.equal(nodes.manual.selected, true);
+    assert.equal(nodes.manual.hidden, false);
+    nodes.discard.click();
+    render(call);
+    assert.equal(nodes.manual.value, "");
+    assert.equal(nodes.manual.hidden, true);
+    assert.equal(nodes.copy.hidden, true);
+  }
+});
+
+test("Switching to private notes on the same call clears manual copy and ignores pending writes", async () => {
+  const prior = {call_id: "a", status: "connected", transcript: [{speaker: "Agent", text: "earlier"}]};
+  const notes = {...prior, notetaker: true, attached: true, before_handoff: prior.transcript,
+    transcript: [{speaker: "Owner", text: "later"}]};
+  for (const delayed of [false, true]) {
+    let fail;
+    const {nodes, render} = card({ writeText: () => new Promise((_, reject) => { fail = reject; }) });
+    render(prior);
+    const pending = nodes.copy.click();
+    if (delayed) render(notes);
+    fail(Error("denied"));
+    await pending;
+    if (!delayed) render(notes);
+    assert.equal(nodes.manual.hidden, true);
+    assert.equal(nodes.manual.value, "");
+    assert.equal(nodes.copyStatus.textContent, "");
+    assert.equal(nodes.copy.disabled, false);
+    assert.equal(nodes.copy.hidden, false);
+  }
+});
+
+test("A delayed clipboard failure cannot show another call’s text", async () => {
+  let fail;
+  const {nodes, render} = card({ writeText: () => new Promise((_, reject) => { fail = reject; }) });
+  render({call_id: "a", status: "ended", transcript: [{speaker: "A", text: "private"}]});
+  const pending = nodes.copy.click();
+  render({call_id: "b", status: "connected", transcript: []});
+  fail(Error("denied"));
+  await pending;
+  assert.equal(nodes.manual.hidden, true);
+  assert.equal(nodes.copyStatus.textContent, "");
+});
 
 test("Start Notes uses the connected call and avoids double starts", async () => {
   const { nodes, render, reply, messages } = card();
