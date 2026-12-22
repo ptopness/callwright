@@ -84,6 +84,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let nextRouteAt;
   let candidateAnswer;
   let retriedVersion;
+  let quietVersion;
   const endReason = (suffix) => `hangup.${inquiry ? "phone_menu_inquiry" : "menu_inspection"}_${suffix}`;
   let latestAudio = 0;
   let latestText = 0;
@@ -467,7 +468,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
 
   // A queued write is not playback. Keep collecting speech while waiting for
   // the matching mark, but don't authorize another decision in that gap.
-  function routeTick(now) {
+  function routeTick(now, quietCheck) {
     if (attempts !== confirmed.length) {
       if (!queuedRoute || call.playedTone !== attempts) return;
       confirmed.push(queuedRoute);
@@ -476,13 +477,16 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     if (transcriptTurn !== audioTurn || now < nextRouteAt || used >= MENU_REQUEST_LIMIT) return;
     const transcript = spoken;
     const version = considered = transcriptVersion;
+    quietVersion = undefined;
+    // A transient error and a quiet recheck share one extra request per snapshot.
+    if (quietCheck) retriedVersion = version;
     const turn = audioTurn;
     const startedAt = Date.now();
     const send = keypad.open(transport);
     const request = ++requestCount;
-    const source = "navigation";
+    const source = quietCheck ? "navigation_quiet" : "navigation";
     const current = () => isActive() && !ended && !humanAt && !voicemail && version === transcriptVersion && turn === audioTurn;
-    const navigation = { history: [...confirmed], newest };
+    const navigation = { history: [...confirmed], newest: quietCheck ? undefined : newest };
     const context = { mode, objective, transcript, afterKeypress: attempts > 0, previousMenu };
     onDecision("phone_menu.decision_requested", {request, mode, source});
     pending = (async () => {
@@ -505,6 +509,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           proposal = { digit: d.keys };
         }
         if (!current()) { reason = "stale"; return; }
+        if (d.ending === "fragment") { reason = "incomplete"; return; }
         if (d.progress === "complete") {
           const answer = typeof d.answer === "string" && d.answer.trim();
           if (!answer) { reason = "incomplete"; return; }
@@ -531,6 +536,13 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           return;
         }
         if (!["open","partial"].includes(d.progress)) { reason = "incomplete"; return; }
+        // A transition classification can also accompany an active offer to
+        // transfer. A transfer already underway has a different ending.
+        if (retriedVersion !== version && d.ending === "options" && d.progress === "open" &&
+            d.keys === "" && d.mapping === "none" &&
+            ["uncertain", "transition", attempts ? "submenu" : "menu"].includes(d.state)) {
+          quietVersion = version;
+        }
         if (d.state !== (attempts ? "submenu" : "menu") || d.mapping !== "unique" ||
             !proposal || typeof d.destination !== "string" || !d.destination.trim() || d.destination.length > 240) {
           reason = d.state === "replay" ? "repeat" : "deferred";
@@ -768,9 +780,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         void apply({ action: "found" }, candidateAnswer, spoken);
         return ended;
       }
-      if (!isActive() || pending || !spoken.trim() || considered === transcriptVersion) return null;
+      const quietCheck = routing && quietVersion === transcriptVersion && quietMs >= QUIET_MS;
+      if (!isActive() || pending || !spoken.trim() || (considered === transcriptVersion && !quietCheck)) return null;
       if (routing) {
-        routeTick(now);
+        routeTick(now, quietCheck);
         return null;
       }
       const listening = quietMs < QUIET_MS;

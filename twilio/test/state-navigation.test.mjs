@@ -4,6 +4,89 @@ import assert from "node:assert/strict";
 import { createMenuInspection } from "../src/menu-inspection.mjs";
 
 
+test("quiet reconsideration reads the whole menu without emphasizing a clipped suffix", async()=>{
+  const h = harness(()=>unresolved);
+  h.hear("For a copy press one");
+  h.hear(" If you are a",200);
+  await h.tick(600);
+  await h.tick(2200);
+  assert.equal(h.requests[0].navigation.newest," If you are a");
+  assert.equal(h.requests[1].navigation.newest,undefined);
+  assert.equal(h.requests[1].transcript,h.requests[0].transcript);
+});
+
+test("an unfinished answer cannot finalize even when progress is incorrectly complete",async()=>{
+  const h = harness(()=>({...found("Use records.example.org"),ending:"fragment"}));
+  h.hear("Request online at records.example.org");
+  await h.tick(600);
+  assert.equal(await h.tick(3000),null);
+  assert.equal(h.events.some(e=>e.event==="phone_menu.answer"),false);
+  assert.deepEqual(h.frames,[]);
+});
+
+const unresolved = { progress: "open", answer: "", state: "uncertain", ending: "options", keys: "", mapping: "none", destination: "" };
+
+test("one quiet check on an unchanged active menu can recover a missed choice", async () => {
+  for (const recovered of [true, false]) {
+    let n = 0;
+    const h = harness(i => i.verifyRoute ? {action:"wait"} :
+      (++n === 2 && recovered ? choose("2", "train times") : unresolved));
+    h.hear("For train times press two");
+    await h.tick(501);
+    await h.tick(1700);
+    assert.equal(n, 1);
+    await h.tick(1701);
+    assert.equal(n, 2);
+    assert.deepEqual(h.requests[1], h.requests[0]);
+    await h.tick(5000);
+    await h.tick(20000);
+    assert.equal(n, 2);
+    assert.deepEqual(h.frames, recovered ? ["2"] : []);
+    assert.equal(h.events.filter(e => e.event === "phone_menu.decision_requested" && e.source === "navigation_quiet").length, 1);
+  }
+});
+
+test("a new voice or correction cancels an in-flight quiet choice", async () => {
+  for (const audio of [false,true]) {
+    const p = Promise.withResolvers();
+    let n = 0;
+    const h = harness(() => ++n === 1 ? unresolved : p.promise);
+    h.hear(first);
+    await h.tick(501);
+    await h.tick(1800);
+    assert.equal(n, 2);
+    if (audio) h.menu.audio(1900);
+    else h.hear(" Correction, that key is for staff only.",1900);
+    p.resolve(choose("2","train times"));
+    await new Promise(setImmediate);
+    assert.deepEqual(h.frames, []);
+    assert.equal(h.events.at(-1).reason,"stale");
+  }
+});
+
+test("quiet never reopens excluded decisions, API retries or attempted sends", async () => {
+  for (const change of [{ending:"transfer"},{ending:"restriction"},{ending:"conflict"},{ending:"person"},
+    {ending:"voicemail"},{state:"restricted"},{state:"replay"},{mapping:"conditional"},{mapping:"conflicting"},
+    {keys:"23"},{progress:"partial"},{...choose("2","train times")}]){
+    const h = harness(() => ({...unresolved,...change}));
+    h.hear(first);
+    await h.tick(501);
+    await h.tick(3000);
+    assert.equal(h.requests.length,1);
+  }
+  for(const failFirst of [true,false]){
+    let n=0;
+    const h=harness(()=>{
+      n++;
+      if((n===1)===failFirst) throw Error("temporary error");
+      return unresolved;
+    });
+    h.hear(first);
+    for(const at of [501,3000,6000,9000]) await h.tick(at);
+    assert.equal(n,2);
+  }
+});
+
 test("an untranscribed new turn before selection prevents routing on the old menu", async()=>{
   const h=harness(i=>i.transcript.includes("speaking") ? {ending:"person", progress:"open"} : choose("2","train times"));
   h.menu.audio(100);
