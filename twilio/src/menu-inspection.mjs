@@ -68,6 +68,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let revision = 0;
   let transcriptVersion = 0;
   let incomingChars = 0;
+  let lastAudibleChars = 0;
+  let pickupReplyStarted = false;
   let considered = 0;
   let pending;
   let earlyController;
@@ -238,7 +240,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
 
   function resumeLiveReply() {
     resumeHuman = false;
-    if (call.onHuman) return call.onHuman();
+    if (call.onHuman) return call.onHuman({ replyStarted: pickupReplyStarted });
     onDecision("phone_menu.speech_resumed");
     transport.provider.modelSend(call.callSid, {
       type: "session.commentary.append", delegation_id: null,
@@ -254,6 +256,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             onDecision("handoff.human_unconfirmed");
             return "unconfirmed";
           }
+          // Live can reply between greeting fragments or during classification.
+          // Ignore replies to earlier IVR turns, even within the same transcript.
+          const trailingSpace = autoHistory.length - autoHistory.trimEnd().length;
+          const greetingStart = incomingChars - trailingSpace - quote.trim().length;
+          pickupReplyStarted = lastAudibleChars > greetingStart;
         }
         const reply = heldReply;
         heldReply = undefined;
@@ -273,7 +280,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         // Hybrid call control supplies its own greeting. Never replay a held
         // response or request a second opening from the ordinary call brief.
         if (call.onHuman && !cancelDraft) {
-          call.onHuman();
+          resumeLiveReply();
           return "human";
         }
         if (replay && !cancelDraft) {
@@ -490,6 +497,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (muted) replySuppressed = true;
       else {
         replyDelivered = spokeOnMenu = true;
+        if (call.onHuman) lastAudibleChars = incomingChars;
         trackVoiceConversation();
         const boundary = { text: autoHistory, chars: incomingChars };
         // Until this follow-up is classified, keep the preceding spoken

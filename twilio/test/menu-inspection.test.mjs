@@ -182,6 +182,26 @@ test("hybrid voice replies stop at voicemail", async t => {
   assert.equal(r.menu.speechAllowed, false);
 });
 
+for (const timing of ["earlier", "during", "pending", "muted"]) test("Hyatt pickup counts only audible speech during the greeting: " + timing, async t => {
+  const decision = Promise.withResolvers();
+  const pickups = [];
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel", onHuman: info => pickups.push(info) },
+    decide: () => decision.promise });
+  r.hear("Please wait for the next available agent, or press ");
+  r.menu.agentAudio(false);
+  r.hear("Front desk, good", 300);
+  if (timing === "during") r.menu.agentAudio(false);
+  r.hear(" afternoon", 500);
+  await r.tick(2500);
+  if (timing === "pending" || timing === "muted") r.menu.agentAudio(timing === "muted");
+  if (timing === "during") r.hear(" ".repeat(20), 2550); // whitespace doesn't invalidate the pending decision
+  assert.equal(pickups.length, 0);
+  decision.resolve({ action: "human", livePerson: true, quote: "Front desk, good afternoon" });
+  await r.tick(2600);
+  await r.tick(3500);
+  assert.deepEqual(pickups, [{ replyStarted: timing === "during" || timing === "pending" }]);
+});
+
 test("hybrid pickup after a muted menu leaves the opening to the handoff", async t => {
   let rings = 0;
   const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel", onHuman: () => rings++ },

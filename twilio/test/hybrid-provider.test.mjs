@@ -4,9 +4,10 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { GPTLiveProvider, TACConfig, VoiceChannel } from "twilio-agent-connect";
-import { pickup, hyatt } from "./fixtures/hyatt.mjs";
+import { hyatt } from "./fixtures/hyatt.mjs";
 
-test("hybrid routes one confirmed human to the owner through realtime, even after a bot and a missed pickup", {timeout: 15000}, async t => {
+for (const earlyReply of [true, false]) test("hybrid rings once and asks to hold after Hyatt pickup, early reply=" + earlyReply, {timeout: 20000}, async t => {
+  const greeting = "Front desk, good afternoon";
   const owner = "+12025550111", hotel = "+12025550112", from = "+12025550113";
   process.env.CALLWRIGHT_RESULTS_DIR = mkdtempSync(path.join(tmpdir(), "hybrid-"));
   process.env.CALLWRIGHT_ALLOWED_NUMBERS = [owner, hotel].join(",");
@@ -36,7 +37,7 @@ test("hybrid routes one confirmed human to the owner through realtime, even afte
   t.mock.method(globalThis, "fetch", async (_url, { body }) => {
     request = JSON.parse(body);
     const text = JSON.parse(request.input[1].content).current_incoming_transcript;
-    const result = { action: "human", quote: text.trim(), livePerson: text.includes(pickup) };
+    const result = { action: "human", quote: text.includes(greeting) ? greeting : text.trim(), livePerson: text.includes(greeting) };
     return { ok: true, json: async () => ({ output_text: JSON.stringify(result) }) };
   });
   const provider = await createGptLiveProvider({
@@ -59,18 +60,27 @@ test("hybrid routes one confirmed human to the owner through realtime, even afte
   await wait(2200);
   assert.equal(dials.length, 0);
   assert.ok(request.text.format.schema.required.includes("livePerson"));
-  await send(pickup);
+  const audio = delta => model.dispatchModelEvent(callSid, session, { type: "session.output_audio.delta", delta });
+  await audio("AAAAAA=="); // A spoken response to the bot is not a human greeting.
+  await send("Please wait for the next available agent, or press Front desk, good");
+  await audio(earlyReply ? "AAAAAA==" : "/////w==");
+  await send(" afternoon");
+  if (earlyReply) await model.dispatchModelEvent(callSid, session, {
+    type: "session.output_transcript.delta", delta: "Hi, I'm calling on behalf of Alex Example. Could I speak with someone at the front desk, please?",
+  });
   await wait(2200);
   assert.deepEqual(dials.map(x => [x.from, x.to]), [[from, owner]]);
   assert.equal(provider.realtimeHandoff.snapshot().source, "hybrid");
   const hold = "Hi, I'm calling on behalf of Alex Example. Could you hold for just a moment while I bring him on the line?";
-  assert.equal(messages.filter(msg => msg?.includes(hold)).length, 1);
+  const expected = earlyReply ? "Could you hold for just a moment while I bring him on the line?" : hold;
+  assert.equal(messages.filter(msg => msg?.includes(`"${expected}"`)).length, 1);
+  if (earlyReply) assert.doesNotMatch(messages.join(" "), /calling on behalf of/);
   assert.doesNotMatch(messages.join(" "), /Connecting you to/);
   assert.doesNotMatch(config.sessionConfig.instructions, /ask them to stay on while you connect/);
   provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "no-answer" }, provider.realtimeHandoff.snapshot().attempt_id);
   assert.equal(provider.realtimeHandoff.snapshot().resumed_message_taking, false);
   assert.ok(messages.some(msg => msg?.includes("end_call")));
-  await send(pickup);
+  await send(greeting);
   await wait(2000);
   assert.equal(dials.length, 1);
 });
