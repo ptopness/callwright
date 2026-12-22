@@ -11,6 +11,31 @@ import { screenedHandoffDetails } from "../src/inbound.mjs";
 
 const owner = "+12025550111", from = "+12025550112", callerId = "+12025550113";
 const config = {handoffSms:true, outboundSms:true, handoffTarget:owner, twilio:{callerIdOptions:[from]}, smsFrom:from};
+
+test("initiated rescues a lost dial response without a previous caller's business", async () => {
+  const events=[];
+  const controller=createHandoffController({ enabled:true,ownerNumber:owner,fromNumber:from,onOwnerDial:e=>events.push(e),
+    telephony:{async dial(){throw Error("timeout");}} });
+  const {attempt_id}=controller.begin({callSid:"CAone",direction:"inbound",callerId,callback:{businessName:"Wrong"}},
+    {source:"screened_caller",screening:{name:"Sam"}});
+  await tick();
+  for(let i=0;i<2;i++)controller.onOwnerStatus({CallSid:"CA"+"1".repeat(32),CallStatus:"initiated",To:owner},attempt_id);
+  assert.equal(events.length,1);
+  assert.equal(events[0].organization,undefined);
+});
+
+test("retain required footer and prioritize caller and reason",()=>{
+  const event={source:"screened_caller",callerId,label:"D’Arcy",organization:"Conférence internationale",reason:"reply stop for opt out"};
+  const body=handoffSmsBody(event);
+  assert.match(body,/D'Arcy.*reply stop for opt out.*Reply STOP to opt out\.$/);
+  assert.equal(countSegments(body),1);
+});
+
+test("company must be contiguous in one turn",()=>{
+  const result=screenedHandoffDetails([{role:"user",text:"Sam from Harbor"},{role:"user",text:"Repairs. May I speak to Alex?"}],
+    {caller_name:"Sam",reason:"Repairs",organization:"Harbor Repairs",request_quote:"May I speak to Alex?"});
+  assert.equal(result.organization,undefined);
+});
 function setup(t) {
   const dir = mkdtempSync(path.join(tmpdir(), "cw-ring-"));
   t.after(() => rmSync(dir, {recursive:true, force:true}));

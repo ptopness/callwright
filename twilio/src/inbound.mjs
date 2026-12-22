@@ -145,7 +145,8 @@ export function screenedHandoffDetails(turns, { request_quote, caller_name, reas
   if (!topic || topic.length > 100 || !topicNorm) return null;
   if (!caller.includes(` ${topicNorm} `) && !(privacySaid && privacyReason)) return null;
   const company = clean(organization);
-  const known = company && company.length <= 32 && normalize(company) && caller.includes(" " + normalize(company) + " ");
+  const known = company && company.length <= 32 && normalize(company) && turns.some(({ role, text }) =>
+    role === "user" && (" " + normalize(text) + " ").includes(" " + normalize(company) + " "));
   return { name, reason: topic, ...(known && { organization: company }) };
 }
 

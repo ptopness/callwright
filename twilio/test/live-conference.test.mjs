@@ -148,6 +148,8 @@ test("screening rings the owner in parallel and the original AI session leaves b
   });
   assert.equal(dials.length, 1);
   assert.equal(dials[0].to, ownerNumber);
+  assert.ok(dials[0].statusCallbackEvent.includes("initiated"));
+  await post(new URL(dials[0].statusCallback).pathname,{CallSid:owner,CallStatus:"initiated",To:ownerNumber});
   await new Promise(setImmediate);
   assert.equal(messages.length, 1);
   assert.equal(messages[0].to, ownerNumber);

@@ -379,7 +379,8 @@ export function createCallbackHandoff({
     matchingRule, claim, release, track, adoptSavedRule, noteRealtime,
     legInitiated(token, body) {
       const a = tokens.get(token);
-      if (!onOwnerDial || !a || a.call.current !== a || a.call.phase !== "dialing" || a.outcome || a.notified ||
+      if (!onOwnerDial || !a || a.call.parentEnded || a.legTimer || a.call.current !== a ||
+          a.call.phase !== "dialing" || a.outcome || a.notified ||
           body.ParentCallSid !== a.call.callId || !SID.test(body.CallSid || "") || body.To !== target) return;
       a.notified = true;
       onOwnerDial({ to: target, source: a.source, callerId: a.call.caller });

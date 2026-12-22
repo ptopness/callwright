@@ -1,5 +1,5 @@
 import { inboundCallerId } from "./inbound.mjs";
-import { countSegments, formatOutboundSms, sendOutboundSms } from "./outbound-sms.mjs";
+import { countSegments, formatOutboundSms, sendOutboundSms, SMS_STOP_LINE } from "./outbound-sms.mjs";
 import { isCanonicalE164 } from "./sms-allowlist.mjs";
 import { maskNumber } from "./store.mjs";
 
@@ -17,15 +17,15 @@ export function handoffSmsBody(event) {
   const what = hybrid ? "Reached a person" : expected ? "Expected callback" :
     event.source === "screened_caller" ? "Caller requested you" : "Incoming handoff";
   const base = what + (id ? " (" + maskNumber(id) + ")" : "");
-  const who = [...new Set([label(event.label), label(event.organization)].filter(Boolean))].join(" at ");
-  const named = who ? base + " - " + who : base;
+  const name = label(event.label);
+  const who = [...new Set([name, label(event.organization)].filter(Boolean))].join(" at ");
   const reason = event.reason;
-  if (event.source === "screened_caller" && typeof reason === "string" && reason.length <= 48 &&
-      /^\p{L}[\p{L}\p{M}'’ -]*$/u.test(reason)) {
-    const detail = named + " - " + reason;
-    if (countSegments(formatOutboundSms(detail)) === 1) return detail;
-  }
-  return countSegments(formatOutboundSms(named)) === 1 ? named : base;
+  const detail = event.source === "screened_caller" && typeof reason === "string" && reason.length <= 48 &&
+    /^\p{L}[\p{L}\p{M}'’ -]*$/u.test(reason) ? reason : "";
+  // Append the trusted footer before formatting. Caller content cannot suppress it.
+  const format = (...parts) => formatOutboundSms(parts.filter(Boolean).join(" - ").replaceAll("’", "'") + ". " + SMS_STOP_LINE);
+  return [format(base, who, detail), format(base, name, detail), format(base, who),
+    format(base, name), format(base)].find(text => countSegments(text) === 1);
 }
 
 export function createHandoffSms(config, { client, log }) {

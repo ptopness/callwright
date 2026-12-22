@@ -6,7 +6,7 @@ const TERMINAL = new Set(["completed", "busy", "failed", "no-answer", "canceled"
 
 export function createWarmHandoff({
   client, domain, principalName, canRing, transfer, introduction, settle, resume,
-  liveConferenceFor = () => null, liveOwnerTwiml,
+  liveConferenceFor = () => null, liveOwnerTwiml, onOwnerDial,
 }) {
   const name = principalName?.trim() || "the person you asked for";
   const path = (attempt, step) => "/handoff/" + attempt.token + "/warm-" + step;
@@ -37,6 +37,14 @@ export function createWarmHandoff({
     }
   }
 
+  function notifyOwner(attempt) {
+    const warm = attempt.warm;
+    if (!onOwnerDial || warm.notified || !warm.targetSid || warm.targetEnded || warm.canceling ||
+        attempt.call.parentEnded || attempt.outcome) return;
+    warm.notified = true;
+    onOwnerDial(attempt);
+  }
+
   async function start(attempt) {
     if (!canRing(attempt)) return "ended";
     const warm = attempt.warm = {};
@@ -55,9 +63,11 @@ export function createWarmHandoff({
       const leg = await client().calls.create({
         to: attempt.destination, from: attempt.call.called, timeout: 17,
         url: url(attempt, "screen"), method: "POST",
-        statusCallback: url(attempt, "status"), statusCallbackMethod: "POST", statusCallbackEvent: ["completed"],
+        statusCallback: url(attempt, "status"), statusCallbackMethod: "POST",
+        statusCallbackEvent: onOwnerDial ? ["initiated", "completed"] : ["completed"],
       });
       warm.targetSid ??= leg.sid;
+      notifyOwner(attempt);
       warm.ringingAt = Date.now();
       if (attempt.outcome) void cancel(attempt);
       return "redirected";
@@ -187,6 +197,10 @@ export function createWarmHandoff({
     if (!warm) return null;
     const { CallSid: leg, CallStatus: status, Digits: digits } = body;
     if (step === "status") {
+      if (status === "initiated") {
+        if (onOwnerDial && !attempt.outcome && body.To === attempt.destination && isTarget(warm, leg)) notifyOwner(attempt);
+        return undefined;
+      }
       if (!attempt.outcome && isTarget(warm, leg) && TERMINAL.has(status)) {
         warm.targetEnded = true;
         if (!warm.transferring && !warm.joinTimer && !warm.startedAt) {

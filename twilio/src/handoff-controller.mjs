@@ -423,7 +423,22 @@ export function createHandoffController({
     return state && !["idle", "bridged", "resumed", "failed"].includes(state.phase);
   }
 
+  let pendingAlert;
+  function notifyOwner(attemptId) {
+    if (!pendingAlert || state?.attemptId !== attemptId || (!inProgress() && state.phase !== "bridged")) return;
+    const event = pendingAlert;
+    pendingAlert = null;
+    onOwnerDial(event);
+  }
+
   async function dial(attemptId, screening) {
+    pendingAlert = onOwnerDial && {
+      to: ownerNumber, callerId: callRef?.callerId,
+      source: state.source === "screened_caller" && !screening ? "agent" : state.source,
+      label: callRef?.hybrid ? callRef.job?.business_name : screening?.name,
+      reason: screening?.reason,
+      organization: state.source === "callback_rule" ? callRef?.callback?.businessName : screening?.organization,
+    };
     const from = typeof fromNumber === "function" ? fromNumber() : fromNumber;
     if (!phone || !ownerNumber || !from) {
       if (state?.attemptId === attemptId) apply(step({ type: "dial_failed", now: Date.now() }).commands);
@@ -437,17 +452,9 @@ export function createHandoffController({
         timeout: 40,
         statusCallback: ownerStatusUrl(attemptId),
         statusCallbackMethod: "POST",
-        statusCallbackEvent: ["answered", "completed"],
+        statusCallbackEvent: onOwnerDial ? ["initiated", "answered", "completed"] : ["answered", "completed"],
       });
-      if (sid && state?.attemptId === attemptId && inProgress()) {
-        onOwnerDial?.({
-          to: ownerNumber, callerId: callRef?.callerId,
-          source: state.source === "screened_caller" && !screening ? "agent" : state.source,
-          label: callRef?.hybrid ? callRef.job?.business_name : screening?.name,
-          reason: screening?.reason,
-          organization: screening?.organization || callRef?.callback?.businessName,
-        });
-      }
+      if (sid) notifyOwner(attemptId);
       if (state?.attemptId === attemptId && state?.phase === "bridged") {
         ownerSid = sid;
         log("handoff.owner_dialed", { attemptId });
@@ -681,6 +688,11 @@ export function createHandoffController({
             try { await phone.hangup(params.CallSid); } catch { /* already gone */ }
           });
         }
+        return;
+      }
+      if (params.CallStatus === "initiated") {
+        if (attemptId && params.To === ownerNumber && /^CA[0-9a-f]{32}$/i.test(params.CallSid) &&
+            (!ownerSid || ownerSid === params.CallSid)) notifyOwner(attemptId);
         return;
       }
       if (!state || !inProgress()) return;

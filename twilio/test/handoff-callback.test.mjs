@@ -23,6 +23,19 @@ function setup(options = {}) {
   return { controller, finished };
 }
 
+test("late initiation after parent or child ended never triggers an alert",()=>{
+  for(const parent of [true,false]){
+    const events=[];
+    const {controller}=setup({onOwnerDial:event=>events.push(event)});
+    controller.arm({caller,destination:target,label:"Saved"});
+    const {token}=controller.begin(inbound(11));
+    if(parent)controller.parentEnded(token,callId(11));
+    else controller.legEnded(token,callId(11),"completed");
+    controller.legInitiated(token,{ParentCallSid:callId(11),CallSid:callId(12),To:target});
+    assert.deepEqual(events,[]);
+  }
+});
+
 test("a signed owner leg initiation triggers the saved callback notification once", async () => {
   const events = [];
   const {controller} = setup({onOwnerDial: event => events.push(event)});

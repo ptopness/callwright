@@ -1061,6 +1061,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     log: (evt, data) => log(`[callwright] ${evt}`, JSON.stringify(data)),
   });
   const warm = createWarmHandoff({
+    onOwnerDial: onOwnerDial && ((attempt) => {
+      const call = activeInbound(attempt);
+      if (call) onOwnerDial({ to: attempt.destination, source: attempt.source, callerId: call.callerId,
+        label: attempt.screening?.name, reason: attempt.screening?.reason,
+        organization: attempt.source === "callback_rule" ? call.callback?.businessName : attempt.screening?.organization });
+    }),
     client: () => voiceChannel.getTwilioClientInternal(),
     domain: config.twilio.publicDomain,
     principalName: config.principalName,
@@ -1148,15 +1154,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     async start(attempt) {
       const call = activeInbound(attempt);
       if (!call || !handoffOn) return "ended";
-      if (call.liveRoom?.ready) {
-        const result = await warm.start(attempt);
-        if (result === "redirected" && attempt.warm?.targetSid && !attempt.outcome) {
-          onOwnerDial?.({ to: attempt.destination, source: attempt.source, callerId: call.callerId,
-            label: attempt.screening?.name, reason: attempt.screening?.reason,
-            organization: attempt.screening?.organization || call.callback?.businessName });
-        }
-        return result;
-      }
+      if (call.liveRoom?.ready) return warm.start(attempt);
       const screening = attempt.screening;
       const noteText = [
         attempt.rule?.evidence || "",
