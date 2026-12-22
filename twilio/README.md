@@ -316,6 +316,12 @@ The preview includes the named hold request. It uses the public outbound name
 for the owner and `CALLWRIGHT_OWNER_OBJECT_PRONOUN` (default `them`).
 Anonymous calls omit the name. After an audible response to a confirmed
 voice menu, hybrid calls can answer follow-up questions on that route.
+After 250 ms of quiet, a hybrid call can ask Terra whether a person answered.
+Only one early check runs at a time. It cannot send digits or mute speech.
+New speech, a keypress or a voicemail signal invalidates a pending result.
+The normal menu detector continues independently. Early checks use at most
+24 of the 120 requests and stop at the 96-request warning. Look for
+`early_pickup` in the outcome's menu decisions to see the result and latency.
 The original ten-minute outbound call limit applies across the bridge.
 
 For **incoming or hybrid handoffs**, open `watch_call` (omit the ID for the

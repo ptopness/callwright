@@ -134,7 +134,8 @@ test("hybrid voice continuation stays audible across streaming menu then settled
   r.menu.audio(8300);
   r.hear(next, 8500);
   await r.tick(8900);
-  assert.equal(r.requests.length, 2);
+  assert.equal(r.requests.filter(x => !x.humanOnly).length, 2);
+  assert.equal(r.requests.filter(x => x.humanOnly).length, 1);
   assert.equal(r.menu.speechAllowed, true);
   await r.tick(10500);
   assert.equal(r.events.at(-1).reason, "wait");
@@ -246,6 +247,167 @@ test("hybrid passes previous bot answers as context without extending evidence",
   await r.tick(5000);
   assert.equal(r.requests.at(-1).transcript, "Can I help?");
   assert.match(r.requests.at(-1).handoffContext, /Gym hours/);
+});
+
+const confirmedPickup = { action: "human", livePerson: true, quote: pickup };
+
+function hybridReplay(t, decide, options = {}) {
+  const rings = [];
+  const call = { connectedAt: 1, callSid: "hotel", onHuman: info => rings.push(info) };
+  return { ...replay(t, { mode: "auto", allowVoicemail: true, call, decide, ...options }), call, rings };
+}
+
+test("early hybrid pickup follows hold after 250 ms quiet, without muting or repeating the greeting", async t => {
+  const early = Promise.withResolvers();
+  const r = hybridReplay(t, x => x.humanOnly ? early.promise : { action: "wait" });
+  r.hear("Please hold.");
+  await r.tick(2000);
+  r.hear(pickup, 3000);
+  r.menu.audio(3100);
+  await r.tick(3349);
+  assert.equal(r.requests.length, 1);
+  await r.tick(3350);
+  assert.equal(r.requests.at(-1).humanOnly, true);
+  assert.equal(r.requests.at(-1).transcript, pickup);
+  assert.equal(r.menu.speechAllowed, true);
+  r.menu.agentAudio(false);
+  early.resolve(confirmedPickup);
+  await r.tick(3500);
+  await r.tick(5500);
+  assert.deepEqual(r.rings, [{ replyStarted: true }]);
+  assert.equal(r.requests.length, 2);
+  assert.deepEqual(r.frames, []);
+  assert.equal(r.events.some(e => e.source === "early_pickup" && e.reason === "human"), true);
+});
+
+test("early hybrid pickup runs one check at a time and skips superseded fragments", async t => {
+  const early = Promise.withResolvers();
+  const r = hybridReplay(t, () => r.requests.length === 1 ? early.promise : confirmedPickup);
+  r.hear("One moment.");
+  await r.tick(300);
+  r.hear(" Please hold.", 400);
+  await r.tick(700);
+  r.hear(pickup, 800);
+  await r.tick(1100);
+  assert.equal(r.requests.length, 1);
+  early.resolve({ ...confirmedPickup, quote: "One moment." });
+  await r.tick(1200);
+  await r.tick(1300);
+  assert.equal(r.requests.length, 2);
+  assert.ok(r.requests.every(x => x.humanOnly));
+  assert.ok(r.requests[1].transcript.endsWith(pickup));
+  assert.equal(r.rings.length, 1);
+});
+
+for (const race of ["fallback", "early", "keypad", "voicemail"]) test("early hybrid pickup versus " + race, async t => {
+  const early = Promise.withResolvers(), full = Promise.withResolvers();
+  let release;
+  const r = hybridReplay(t, x => x.humanOnly ? early.promise : full.promise, { sendDone: cb => { release = cb; } });
+  const text = "For reception press one. " + pickup;
+  const key = { action: "press", keys: "1", quote: "For reception press one.", destination: "reception", inputMode: "keypad" };
+  r.hear(text);
+  await r.tick(300);
+  await r.tick(2000);
+  assert.deepEqual(r.requests.map(x => !!x.humanOnly), [true, false]);
+  if (race === "early") {
+    early.resolve(confirmedPickup);
+    await r.tick(2100);
+    full.resolve(key);
+  } else {
+    full.resolve(race === "fallback" ? confirmedPickup : race === "keypad" ? key : { action: "voicemail", quote: pickup });
+    await r.tick(2100);
+    early.resolve(confirmedPickup);
+  }
+  await r.tick(2200);
+  assert.deepEqual(r.frames, race === "keypad" ? ["1"] : []);
+  assert.equal(r.rings.length, ["fallback", "early"].includes(race) ? 1 : 0);
+  release?.();
+});
+
+for (const change of ["audio", "voicemail continuation", "beep", "disconnect", "transfer"]) test("early hybrid pickup expires on " + change, async t => {
+  const early = Promise.withResolvers();
+  const r = hybridReplay(t, () => early.promise, { information: true });
+  r.hear("Hello?");
+  await r.tick(300);
+  assert.equal(r.requests[0]?.humanOnly, true);
+  if (change === "audio") r.menu.audio(400);
+  if (change === "voicemail continuation") r.hear(" Sorry I missed you.", 400);
+  if (change === "beep") r.menu.markRecordingReady("machine_end_beep");
+  if (change === "disconnect") r.deactivate();
+  if (change === "transfer") assert.equal(r.menu.transfer("confirmed"), "listen");
+  early.resolve({ ...confirmedPickup, quote: "Hello?" });
+  await r.tick(500);
+  assert.deepEqual(r.rings, []);
+});
+
+test("early hybrid pickup cannot act on ungrounded, nonhuman or non-pickup responses or suppress fallback", async t => {
+  const invalid = [{ ...confirmedPickup, quote: "Other" }, { ...confirmedPickup, livePerson: false },
+    { action: "press", keys: "1", quote: pickup }, { action: "voicemail", quote: pickup }, { action: "wait" }, null];
+  const r = hybridReplay(t, x => {
+    if (!x.humanOnly) return confirmedPickup;
+    const result = invalid.shift();
+    if (!result) throw Error("classifier offline");
+    return result;
+  });
+  for (let n = 1; n <= 6; n++) {
+    r.hear(pickup, n * 500);
+    await r.tick(n * 500 + 300);
+    await r.tick(n * 500 + 400);
+    assert.equal(r.requests.filter(x => x.humanOnly).length, n);
+    assert.equal(r.rings.length, 0);
+  }
+  assert.deepEqual(r.frames, []);
+  assert.equal(r.menu.speechAllowed, true);
+  await r.tick(5000);
+  assert.equal(r.rings.length, 1);
+});
+
+for (const result of ["pickup", "error", "new audio"]) test("early hybrid pickup shares the post-key check: " + result, async t => {
+  const early = Promise.withResolvers();
+  let checks = 0;
+  const r = hybridReplay(t, x => {
+    if (x.humanOnly) return ++checks === 1 ? early.promise : confirmedPickup;
+    return x.afterKeypress ? { action: "incomplete" } : kiaChoice;
+  });
+  r.hear(kiaMenu);
+  await r.tick(2000);
+  assert.deepEqual(r.frames, ["3"]);
+  r.hear(pickup, 2100);
+  await r.tick(2400);
+  assert.equal(checks, 0, "wait for the playback mark");
+  r.call.playedTone = 1;
+  await r.tick(2500);
+  assert.equal(checks, 1);
+  await r.tick(4000);
+  assert.equal(checks, 1, "no second human-only request while the first is pending");
+  if (result === "new audio") r.menu.audio(4100);
+  if (result === "error") early.reject(Error("offline"));
+  else early.resolve(confirmedPickup);
+  await r.tick(4200);
+  assert.equal(checks, result === "error" ? 2 : 1);
+  assert.equal(r.rings.length, result === "new audio" ? 0 : 1);
+});
+
+test("early hybrid pickup leaves at least 96 of 120 checks to the normal path", async t => {
+  const r = hybridReplay(t, () => ({ action: "wait" }));
+  for (let n = 1; n <= 100; n++) {
+    r.hear("Hold.", n * 2500);
+    await r.tick(n * 2500 + 300);
+    await r.tick(n * 2500 + 2000);
+  }
+  assert.equal(r.requests.filter(x => x.humanOnly).length, 24);
+  assert.equal(r.requests.length, 120);
+  assert.equal(r.events.filter(e => e.evt === "phone_menu.budget_warning").length, 1);
+});
+
+test("early hybrid pickup does not run on ordinary calls", async t => {
+  const r = replay(t, { mode: "auto", decide: () => confirmedPickup });
+  r.hear(pickup);
+  await r.tick(300);
+  assert.deepEqual(r.requests, []);
+  await r.tick(2000);
+  assert.equal(r.requests.length, 1);
+  assert.ok(!r.requests[0].humanOnly);
 });
 
 // Simulated verifier for timing tests. Safety tests supply their own classification.
