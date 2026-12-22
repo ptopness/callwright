@@ -83,6 +83,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let newest;
   let nextRouteAt;
   let candidateAnswer;
+  let retriedVersion;
   const endReason = (suffix) => `hangup.${inquiry ? "phone_menu_inquiry" : "menu_inspection"}_${suffix}`;
   let latestAudio = 0;
   let latestText = 0;
@@ -475,17 +476,29 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     const transcript = spoken;
     const version = considered = transcriptVersion;
     const turn = audioTurn;
+    const startedAt = Date.now();
     const send = keypad.open(transport);
     const request = ++requestCount;
     const source = "navigation";
-    const current = () => isActive() && !ended && !humanAt && !voicemail && version === transcriptVersion;
+    const current = () => isActive() && !ended && !humanAt && !voicemail && version === transcriptVersion && turn === audioTurn;
     const navigation = { history: [...confirmed], newest };
     const context = { mode, objective, transcript, afterKeypress: attempts > 0, previousMenu };
     onDecision("phone_menu.decision_requested", {request, mode, source});
     pending = (async () => {
       let action = "wait", reason = "classifier_error", proposal;
       try {
-        const d = await ask({ ...context, navigation });
+        let d;
+        try {
+          d = await ask({ ...context, navigation });
+        } catch (error) {
+          // Only retry inference. Once a send was attempted its delivery may be unknown.
+          if (current() && retriedVersion !== version && used < MENU_REQUEST_LIMIT) {
+            retriedVersion = version;
+            considered = -1;
+            nextRouteAt = now + (Date.now() - startedAt) + 1000;
+          }
+          throw error;
+        }
         if (typeof d?.keys === "string" && /^[1-9]$/.test(d.keys)) {
           action = "press";
           proposal = { digit: d.keys };
@@ -523,7 +536,6 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           return;
         }
         if (d.ending !== "options") { reason = "route_rejected"; return; }
-        if (turn !== audioTurn) { reason = "stale"; return; }
         reason = await apply({ action, keys: d.keys }, "", transcript, { send, route: true, destination: d.destination });
         if (reason === "queued" && used < MENU_WARNING) {
           proposal = { digit: d.keys, monitor: true, verification: "pending" };
@@ -703,7 +715,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (routing) {
         candidateAnswer = undefined;
         newest = spoken ? delta : undefined;
-        if (!spoken || considered === transcriptVersion) nextRouteAt = now + 500;
+        if (!spoken || considered === transcriptVersion || considered === -1) nextRouteAt = now + 500;
       }
       spoken = (spoken + delta).slice(-4000);
       transcriptVersion++;

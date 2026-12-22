@@ -4,6 +4,41 @@ import assert from "node:assert/strict";
 import { createMenuInspection } from "../src/menu-inspection.mjs";
 
 
+test("speech resuming before transcription invalidates a terminal answer",async()=>{
+  const p=Promise.withResolvers();
+  const h=harness(i=>i.transcript.includes("Correction") ? found("14 euros") : p.promise);
+  h.menu.audio(100);
+  h.hear("12 euros. Transferring you.",200);
+  await h.tick(700);
+  h.menu.audio(1300);
+  p.resolve({...found("12 euros"),ending:"transfer"});
+  await new Promise(setImmediate);
+  assert.equal(await h.tick(1500),null);
+  h.hear(" Correction, it costs 14 euros.",1600);
+  await h.tick(2100);
+  assert.equal(await h.tick(3400),"hangup.menu_navigation_complete");
+  assert.deepEqual(h.events.filter(e=>e.event==="phone_menu.answer").map(e=>e.answer),["14 euros"]);
+});
+
+test("retry a transient selector failure once after backoff, never retry a tone",async()=>{
+  for(const recover of [false,true]){
+    let count=0;
+    const h=harness(i=>{
+      if(i.verifyRoute) return {action:"wait"};
+      if(++count===1 || !recover)throw Error("temporary timeout");
+      return choose("2","train times");
+    });
+    h.hear(first);
+    await h.tick(501);
+    await h.tick(700);
+    assert.equal(count,1);
+    await h.tick(2500);
+    await h.tick(5000);
+    assert.equal(count,2);
+    assert.deepEqual(h.frames,recover?["2"]:[]);
+  }
+});
+
 test("an actual mailbox ends the silent call even without the requested answer", async () => {
   const h = harness(() => ({ state:"transition", ending:"voicemail", progress:"open", keys:"" }));
   h.hear("You have reached my voicemail. Leave a message.");
