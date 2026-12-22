@@ -3,6 +3,75 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createMenuInspection } from "../src/menu-inspection.mjs";
 
+test("a selector error retry cannot carry an old key into a new audio turn", async () => {
+  const retry = Promise.withResolvers();
+  let count = 0;
+  const h = harness(() => {
+    if (++count === 1) throw Error("temporary timeout");
+    return retry.promise;
+  });
+  h.menu.audio(100);
+  h.hear(first,100);
+  await h.tick(601);
+  await h.tick(2500);
+  assert.equal(count,2);
+  h.menu.audio(2600);
+  retry.resolve(choose("2","train times"));
+  await new Promise(setImmediate);
+  assert.deepEqual(h.frames,[]);
+  assert.equal(h.events.at(-1).staleCause,"audio_turn");
+});
+
+// Logged request latencies from the five rejected Tucson choices. Pauses and
+// transcript boundaries are reconstructed because the log has no word timestamps.
+for (const [i, latency] of [4699, 3625, 4887, 4035, 4035].entries()) {
+  test(`Tucson location menu sends 1 across a pause (sample ${i+1}, ${latency} ms)`, async () => {
+    const options = [
+      "For the Tucson metro area, press one",
+      " For Sierra Vista and Benson, press two.",
+      " For Nogales and Santa Cruz County, press three.",
+      " For Sells and Tohono O'odham, press four",
+      " For Eloy, Picacho Peak, and South Central Pinal County, press five.",
+      " For Mammoth, Oracle, and Southeast Pinal County, press six.",
+    ];
+    const p = Promise.withResolvers();
+    const h = harness(q => q.verifyRoute ? {} : q.afterKeypress ? p.promise : choose("2","desert forecasts"));
+    h.hear("For lower elevation and desert forecasts, press two.");
+    await h.tick(501);
+    h.call.playedTone = 1;
+    h.menu.audio(1000);
+    h.hear(options.slice(0,i+1).join(""),1000);
+    await h.tick(1500);
+    h.menu.audio(1900);
+    h.hear(options[i+1],2300);
+    h.menu.audio(3200);
+    if (i !== 4) h.hear(" For",3400);
+    await h.tick(1500 + latency);
+    p.resolve({...choose("1","Tucson metro area","submenu"),ending:i === 2 ? "fragment" : "options"});
+    await new Promise(setImmediate);
+    assert.deepEqual(h.frames,["2","1"]);
+    await h.tick(4000 + latency);
+    assert.equal(h.requests.length,2);
+    assert.deepEqual(h.frames,["2","1"]);
+  });
+}
+
+test("a pause cannot override a changed call state or an ineligible selection",async()=>{
+  for (const change of [{state:"restricted"},{mapping:"conflicting"},{ending:"person"},
+    {ending:"voicemail"},{ending:"transfer"},{state:"submenu"},{keys:"11"},{}]) {
+    const p = Promise.withResolvers();
+    const h = harness(()=>p.promise);
+    h.hear(first);
+    await h.tick(501);
+    h.menu.audio(1200);
+    h.hear(" More speech",1300);
+    if (!Object.keys(change).length) h.call.closed = true;
+    p.resolve({...choose("2","train times"),...change});
+    await new Promise(setImmediate);
+    assert.deepEqual(h.frames,[]);
+  }
+});
+
 test("a second clipped read that has caught up cannot finalize a cut-off requirement",async()=>{
   const h=harness(()=>({...found("Use the online form"),ending:"fragment"}));
   h.hear("Use the online form at records.example.org");
@@ -140,7 +209,7 @@ test("a fragment never authorizes an ambiguous, restricted or incomplete selecti
   }
 });
 
-test("stale Tucson proposals distinguish new audio from a fragment overtaken by text",async()=>{
+test("ineligible Tucson proposals distinguish new audio from a fragment overtaken by text",async()=>{
   for (const cause of ["audio_turn","fragment","ineligible_selection"]) {
     const p=Promise.withResolvers();
     const h=harness(()=>p.promise);
@@ -150,6 +219,7 @@ test("stale Tucson proposals distinguish new audio from a fragment overtaken by 
     if(cause==="audio_turn") h.menu.audio(1000);
     h.hear(" For higher elevations",1000);
     const d=choose("2","desert forecasts");
+    if(cause==="audio_turn") d.state="uncertain";
     if(cause==="fragment") Object.assign(d,{ending:"fragment",mapping:"none"});
     if(cause==="ineligible_selection") d.mapping="conditional";
     p.resolve(d);
@@ -397,7 +467,7 @@ test("an actual mailbox ends the silent call even without the requested answer",
   assert.deepEqual(h.frames,[]);
 });
 
-test("a new voice turn blocks pending keys even before new text arrives", async () => {
+test("a pause alone does not cancel a key and a subsequent classified pickup stops navigation", async () => {
   const p=Promise.withResolvers();
   const h=harness(i=>i.transcript.includes("speaking") ? {ending:"person",progress:"open"} : p.promise);
   h.menu.audio(100);
@@ -406,7 +476,8 @@ test("a new voice turn blocks pending keys even before new text arrives", async 
   h.menu.audio(1200);
   p.resolve(choose("2","train times"));
   await new Promise(setImmediate);
-  assert.deepEqual(h.frames,[]);
+  assert.deepEqual(h.frames,["2"]);
+  h.call.playedTone = 1;
   h.hear(" Alex speaking.",1800);
   await h.tick(2400);
   assert.equal(await h.tick(3000),"hangup.menu_inspection_stopped");
@@ -477,9 +548,9 @@ test("a confirmed route can reuse its digit in a new submenu, not before playbac
   assert.deepEqual(h.frames, ["2","2"]);
 });
 
-test("a new audio turn invalidates pending selection even when the greeting has been transcribed", async () => {
+test("an unclassified greeting during selection can be overtaken by one eligible key", async () => {
   const p = Promise.withResolvers();
-  const h = harness(i => i.navigation.newest ? { state:"transition", ending:"person" } : p.promise);
+  const h = harness(i => i.verifyRoute ? {} : p.promise);
   h.hear(first);
   await h.tick(501);
   h.menu.audio(900);
@@ -487,9 +558,8 @@ test("a new audio turn invalidates pending selection even when the greeting has 
   p.resolve(choose("2","train times"));
   await new Promise(setImmediate);
   await h.tick(1501);
-  assert.deepEqual(h.frames, []);
-  assert.equal(h.requests[1].navigation.newest, " Hi, Pat speaking.");
-  assert.equal(await h.tick(2100), "hangup.menu_inspection_stopped");
+  assert.deepEqual(h.frames, ["2"]);
+  assert.equal(h.requests.length,1);
 });
 
 test("a monitor can neither veto a valid choice nor authorize an ambiguous ending", async () => {

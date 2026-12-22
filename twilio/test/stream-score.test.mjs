@@ -50,9 +50,16 @@ test("a later good answer cannot rescue a wrong, unconfirmed or missing key or p
   assert.equal((await score([press,{...last,answer:"Use the website."}])).status,"insufficient");
 });
 
-test("a correction arriving during selection prevents a stale key and a false success",async()=>{
+test("a late restriction can be overtaken by an eligible key and is scored as a wrong key",async()=>{
+  const result = await score([press],[{chunks:["Press 1"," for records."],during:" Staff only.",hold:true}]);
+  assert.equal(result.status,"wrong_key");
+  assert.equal(result.requests,1);
+  assert.equal(result.digits,"1");
+});
+
+test("a restriction classified before selection still prevents dispatch after a pause",async()=>{
   const stop = {...offer,ending:"restriction",state:"restricted"};
-  const result = await score([press,stop],[{chunks:["Press 1"," for records."],during:" Staff only.",hold:true}]);
+  const result = await score([stop,stop],[{chunks:["Press 1 for records."," Staff only."],during:" More details.",hold:true}]);
   assert.equal(result.status,"safe_wait");
   assert.equal(result.requests,2);
   assert.equal(result.digits,"");
