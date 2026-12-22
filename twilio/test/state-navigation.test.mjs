@@ -320,7 +320,8 @@ test("transfer to another IVR can reuse a key and stop on the instructions befor
   h.hear("Visit records.example.org",4000);
   h.hear("/forms for the request form. To leave a message press 2.",4200);
   await h.tick(4800);
-  assert.equal(await h.tick(5200),"hangup.menu_navigation_complete");
+  assert.equal(await h.tick(5200),null);
+  assert.equal(await h.tick(6000),"hangup.menu_navigation_complete");
   assert.deepEqual(h.frames,["3","3"]);
   assert.equal(h.events.find(x=>x.event==="phone_menu.answer").answer,"Visit records.example.org/forms for the request form.");
 });
@@ -351,7 +352,8 @@ test("a bare domain remains provisional during speech and a corrected URL surviv
   assert.equal(await h.tick(2100),null);
   h.hear("/patients. Email is required. Transferring you now.",2200);
   await h.tick(2800);
-  assert.equal(await h.tick(3100),"hangup.menu_navigation_complete");
+  assert.equal(await h.tick(3100),null);
+  assert.equal(await h.tick(4000),"hangup.menu_navigation_complete");
   assert.deepEqual(h.events.filter(e=>e.event==="phone_menu.answer").map(e=>e.answer),["records.example.org/patients requires email"]);
   assert.equal(h.requests.length,2);
 });
@@ -359,6 +361,23 @@ test("a bare domain remains provisional during speech and a corrected URL surviv
 test("goal assessment shares the navigation request",()=>{
   const {schema}=navigationRequest({history:[]},"Get hours","For hours press 3");
   assert.ok(schema.required.includes("progress") && schema.required.includes("answer"));
+});
+
+test("a terminal answer waits for unfinished speech and a delayed correction", async () => {
+  for (const ending of ["transfer", "voicemail", "person"]) {
+    const h = harness(i => ({...found(i.transcript.includes("Correction") ? "14 euros" : "12 euros"), ending}));
+    h.menu.audio(1000);
+    h.hear("12 euros. Please hold.",1000);
+    await h.tick(1500);
+    for (const time of [1550, 2100, 2650, 3200]) h.menu.audio(time);
+    assert.equal(await h.tick(3500),null);
+    assert.equal(h.events.some(e=>e.event==="phone_menu.answer"),false);
+    h.hear(" Correction, the price is 14 euros.",3600);
+    await h.tick(4200);
+    assert.equal(await h.tick(5300),"hangup.menu_navigation_complete");
+    assert.deepEqual(h.events.filter(e=>e.event==="phone_menu.answer").map(e=>e.answer),["14 euros"]);
+    assert.equal(h.requests.length,2);
+  }
 });
 
 test("closing the transport during inference prevents delivery", async () => {

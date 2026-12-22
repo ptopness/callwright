@@ -526,13 +526,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           if (!answer) { reason = "incomplete"; return; }
           action = "found";
           proposal = undefined;
-          if (["transfer", "voicemail", "person"].includes(d.ending)) {
-            reason = "found";
-            await apply({ action }, answer, transcript);
-          } else {
-            candidateAnswer = answer;
-            reason = "provisional";
-          }
+          // A terminal announcement can still be followed by a correction
+          // in the same turn. Only tick() finalizes after inbound quiet.
+          candidateAnswer = answer;
+          reason = "provisional";
           return;
         }
         if (d.ending === "person" || d.ending === "voicemail") {
