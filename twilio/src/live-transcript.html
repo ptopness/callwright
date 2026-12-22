@@ -21,15 +21,18 @@
     h1 { font-size: 16px; text-wrap: balance; min-width: 0; overflow-wrap: anywhere; }
     #notes { margin-top: 12px; padding: 12px 0 0; border-top: 1px solid var(--line); }
     #hint { font-size: 13px; color: var(--muted); text-wrap: pretty; }
-    #start, #discard {
+    #start, #discard, #copy {
       color: light-dark(#a01822, #ffaba8); background: transparent; border: 1px solid currentColor;
       border-radius: 10px; padding: 10px 16px; min-height: 44px; margin-top: 10px;
       font: inherit; font-weight: 600; touch-action: manipulation; cursor: pointer;
     }
-    #start { color: light-dark(#135d51, #89ead0); }
-    #notes button:hover, #notes button:active { background: color-mix(in srgb, currentColor 9%, transparent); }
-    #notes button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
-    #notes button:disabled { color: var(--muted); cursor: wait; }
+    #start, #copy { color: light-dark(#135d51, #89ead0); }
+    button:hover, button:active { background: color-mix(in srgb, currentColor 9%, transparent); }
+    button:focus-visible, #manual:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+    button:disabled { color: var(--muted); cursor: wait; }
+    #copyStatus { margin-top: 6px; color: var(--muted); font-size: 13px; }
+    #copyStatus:empty { margin: 0; }
+    #manual { width: 100%; margin-top: 8px; font: 16px/1.4 system-ui, sans-serif; }
     h2 { font-size: 14px; }
     #status, #empty { color: var(--muted); }
     #empty, #lines { margin: 12px 0 0; }
@@ -63,6 +66,10 @@
     </div>
     <p id="empty">Waiting for speech.</p>
     <ol id="lines" aria-label="Transcript" tabindex="0" hidden></ol>
+    <button type="button" id="copy" hidden>Copy Transcript</button>
+    <p id="copyStatus" role="status"></p>
+    <textarea id="manual" aria-label="Transcript for manual copying" aria-describedby="copyStatus"
+      rows="4" readonly hidden spellcheck="false" autocomplete="off"></textarea>
     <div id="announcements" class="visually-hidden" role="log" aria-label="New transcript speech" aria-live="polite" aria-relevant="additions"></div>
     <section id="outcome" aria-labelledby="outcome-title" hidden>
       <h2 id="outcome-title">Outcome</h2>
@@ -86,6 +93,9 @@
     const started = new Set();
     const prior = document.getElementById("prior");
     const navigation = document.getElementById("navigation");
+    const copy = document.getElementById("copy");
+    const copyStatus = document.getElementById("copyStatus");
+    const manual = document.getElementById("manual");
     let previousTurns = "";
     let startingId, startError;
     const keep = document.getElementById("keep");
@@ -280,6 +290,39 @@
       }
     });
 
+    let copyAttempt = 0;
+    function resetCopy() {
+      copyAttempt++;
+      copy.disabled = false;
+      copyStatus.textContent = "";
+      manual.hidden = true;
+      manual.value = "";
+    }
+
+    copy.addEventListener("click", async () => {
+      if (closed || copy.hidden || copy.disabled || blocked.has(snapshot?.call_id)) return;
+      resetCopy();
+      const attempt = copyAttempt;
+      const finished = snapshot.status === "ended";
+      const text = snapshot.transcript.map(turn => turn.speaker + ": " + turn.text).join("\n");
+      copy.disabled = true;
+      try {
+        await navigator.clipboard.writeText(text);
+        if (attempt !== copyAttempt) return;
+        copyStatus.textContent = finished ? "Transcript copied." : "Transcript so far copied.";
+      } catch {
+        if (attempt !== copyAttempt) return;
+        copyStatus.textContent = "Choose Copy on the selected text below." +
+          (finished ? "" : " This includes speech up to when you tapped Copy Transcript.");
+        manual.value = text;
+        manual.hidden = false;
+        manual.focus();
+        manual.select();
+      } finally {
+        if (attempt === copyAttempt) copy.disabled = false;
+      }
+    });
+
     function render(data) {
       if (!data?.status || closed) return;
       if (data.can_start && started.has(data.call_id)) return;
@@ -304,6 +347,8 @@
         }));
       }
       if (!sameCall) confirmId = null;
+      copy.hidden = !data.call_id || !data.transcript?.length || blocked.has(data.call_id);
+      if (!sameCall || copy.hidden) resetCopy();
       snapshot = data;
       title.textContent = data.party ? "Live transcript · " + data.party : "Live transcript";
       status.textContent = labels[data.status] || "Call status unavailable";
@@ -341,6 +386,7 @@
 
     function stop() {
       closed = true;
+      resetCopy();
       clearTimeout(timer);
       resizeObserver?.disconnect();
       for (const { reject, timeout } of pending.values()) {
@@ -385,7 +431,7 @@
 
     request("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Callwright live transcript", version: "1.1.0" },
+      appInfo: { name: "Callwright live transcript", version: "1.2.0" },
       appCapabilities: { availableDisplayModes: ["inline"] },
     }).then(({ hostContext }) => {
       if (closed) return;

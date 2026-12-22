@@ -202,7 +202,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       contents: [{
         uri: TRANSCRIPT_UI, mimeType: TRANSCRIPT_UI_TYPE, text: TRANSCRIPT_HTML,
         _meta: {
-          ui: { prefersBorder: true },
+          ui: { prefersBorder: true, permissions: { clipboardWrite: {} } },
           "openai/ui": { availableDisplayModes: ["inline"], preferredDisplayMode: "inline" },
         },
       }],

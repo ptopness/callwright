@@ -270,6 +270,8 @@ test("watch_call serves the inline card and speaker-labeled transcript without t
   const resource = (await client.readResource({ uri })).contents[0];
   assert.equal(resource.mimeType, "text/html;profile=mcp-app");
   assert.match(resource.text, /Live transcript/);
+  assert.deepEqual(resource._meta.ui.permissions, { clipboardWrite: {} });
+  assert.match(resource.text, /Copy Transcript/);
 
   const transcript = [
     { role: "assistant", text: " Do you have a table? ", at: "2026-12-06T18:00:00Z" },
