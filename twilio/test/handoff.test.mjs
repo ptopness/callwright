@@ -101,6 +101,25 @@ test("the live model writes the briefing and the introduction", () => {
   assert.equal(screeningLine("Phil").includes("Press 1"), true);
 });
 
+test("only the private inbound briefing combines the name with earlier company and latest reason", () => {
+  const transcript = [
+    {role:"user", text:"Calling from Harbor Repairs."},
+    {role:"assistant", text:"Could I have your name?"},
+    {role:"user", text:"Sam."},
+    {role:"assistant", text:"Hold please. ".repeat(350)},
+    {role:"user", text:"Following up on a work request."},
+  ];
+  const brief = privateBriefingInstruction("Alex", null, transcript, "inbound");
+  assert.match(brief, /include.*name.*company.*reason/i);
+  assert.match(brief, /Harbor Repairs/);
+  assert.match(brief, /Sam\./);
+  assert.match(brief, /work request/);
+  assert.match(brief, /Press 1 to take it/);
+  const hybrid = privateBriefingInstruction("Alex", null, transcript, "outbound");
+  assert.doesNotMatch(hybrid, /Combine details|work request/);
+  assert.match(hybrid, /Harbor Repairs/);
+});
+
 test("owner stream and conference TwiML never use Twilio Say or Play", () => {
   const owner = ownerStreamTwiml({ streamUrl: "wss://voice.example.test/handoff/owner-media/attempt-1", attemptId: "attempt-1" });
   const room = conferenceTwiml("handoff-attempt-1");

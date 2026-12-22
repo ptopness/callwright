@@ -144,7 +144,7 @@ export function createHandoffController({
 
   function startPrivateBriefing() {
     closeBriefing();
-    const instruction = privateBriefingInstruction(principalName, callRef?.handoffRule || state?.rule, getTranscript() || []);
+    const instruction = privateBriefingInstruction(principalName, callRef?.handoffRule || state?.rule, getTranscript() || [], callRef?.direction);
     const open = openBriefing || ((handlers) => openPrivateBriefing({ apiKey: openaiKey, model, voice, ...handlers }));
     const session = open({
       instruction,

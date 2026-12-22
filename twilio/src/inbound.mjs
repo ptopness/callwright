@@ -1,4 +1,5 @@
 import { ON_REQUEST_IDENTITY } from "./disclosure.mjs";
+import { isCanonicalE164 } from "./sms-allowlist.mjs";
 
 // Inbound callback agent (issue #2 §3.6): a call TO the number reaches an agent
 // that takes a message. Generic: who it works for comes from config
@@ -23,19 +24,25 @@ export function inboundGreetingInstruction(name) {
   return `Greet the caller right now, before they speak. Say exactly "${inboundGreeting(name)}"`;
 }
 
+export function inboundCallerId(from) {
+  if (typeof from !== "string") return null;
+  const raw = from.trim();
+  const number = raw.startsWith("+") ? raw : "+" + raw;
+  return isCanonicalE164(number) ? number : null;
+}
+
 // Per-call context appended on session.started (inbound): the caller ID from
 // Twilio's webhook. "anonymous"/empty means the caller hid it.
 export function callerIdInstruction(from) {
-  const n = String(from || "").trim();
-  if (!n || /anonymous|restricted|unknown|private/i.test(n) || !/^\+?\d{7,15}$/.test(n)) {
+  const n = inboundCallerId(from);
+  if (!n) {
     return "Caller ID for this call: not available (hidden). If they want a callback, ask for their number.";
   }
   if (/^\+1\d{10}$/.test(n)) {
     return `Caller ID for this call: ${n.slice(2)} (refer to it as "the number you're calling from"; read the digits only if the caller explicitly asks).`;
   }
   // International: keep the country code so it isn't read as one long local number.
-  const intl = n.startsWith("+") ? n : `+${n}`;
-  return `Caller ID for this call: ${intl} (an international number; call it "the number you're calling from". If the caller explicitly asks for the digits, say "plus", the country code, then the rest digit by digit).`;
+  return `Caller ID for this call: ${n} (an international number; call it "the number you're calling from". If the caller explicitly asks for the digits, say "plus", the country code, then the rest digit by digit).`;
 }
 
 // Default message goals, in order. Override with config.json `inbound.goals` (array of strings).

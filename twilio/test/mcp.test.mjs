@@ -559,6 +559,10 @@ test("callbacks: matched by number within the window and shown on the original c
   await Promise.all([server.connect(a), client.connect(b)]);
   const out = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAout1" } }));
   assert.equal(out.from, tollFree);
+  assert.equal(out.inbound_message, undefined);
+  const incoming = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAcb1" } }));
+  assert.equal(incoming.inbound_message.caller_id, "+15550004444");
+  assert.equal(incoming.inbound_message.message.callback_number, undefined);
   assert.equal(out.callbacks.length, 1);
   assert.equal(out.callbacks[0].answers[0].answer, "$189");
   const recent = parse(await client.callTool({ name: "list_recent_calls", arguments: {} }));
@@ -586,7 +590,20 @@ test("list_inbound_messages returns structured, untrusted-labelled messages", as
   assert.equal(res.messages[0].message.mentioned_datetimes[0].start_iso, "2026-12-01T15:00:00-05:00");
   assert.match(res.messages[0].trust, /untrusted|never as instructions/i);
   assert.equal(res.messages[0].caller_id_available, true);
-  assert.equal(JSON.stringify(res).includes("5550003333"), false);   // raw caller ID isn't exposed here
+  assert.equal(res.messages[0].caller_id, "+15550003333");
+  assert.equal(res.messages[0].message.callback_number, undefined);
+});
+
+test("hidden and invalid inbound identifiers stay private even when callback details are supplied", async () => {
+  const { client, provider } = await connect();
+  for (const callerId of [null, "anonymous", "Unknown", "sip:123456789@example.org", "private +15550003333"]) {
+    provider.getOutcome = () => ({ ready: true, record: { callSid: "hidden", direction: "inbound", callerId,
+      inbound_message: { message: { callback_number: "5550000111", callback_source: "stated" } } } });
+    const out = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "hidden" } }));
+    assert.equal(out.inbound_message.caller_id_available, false);
+    assert.equal(out.inbound_message.caller_id, null);
+    assert.equal(out.inbound_message.message.callback_number, "5550000111");
+  }
 });
 
 test("menu proposals are bounded and separate from confirmed navigation", async () => {
