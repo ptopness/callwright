@@ -57,14 +57,17 @@ export function connectingLine(name) {
   return `Connecting you to ${who} now.`;
 }
 
-export function hybridHoldLine(principal, config, disclosureMode) {
+export function hybridHoldLine(principal, config, disclosureMode, { replyStarted = false } = {}) {
   const name = !principal?.anonymous && principal?.name?.trim();
   const disclose = disclosureMode !== "on_request";
-  if (!name) return disclose ? "Hi, I'm an AI assistant. Could you hold for just a moment while I bring the person I'm calling for on the line?" : undefined;
   const owner = config.outboundName || config.principalName;
-  const pronoun = name === owner || name === config.principalName ? config.ownerObjectPronoun || "them" : "them";
+  const pronoun = !name ? "the person I'm calling for"
+    : name === owner || name === config.principalName ? config.ownerObjectPronoun || "them" : "them";
+  const request = `Could you hold for just a moment while I bring ${pronoun} on the line?`;
+  if (replyStarted) return disclose ? `I'm an AI assistant. ${request}` : request;
+  if (!name) return disclose ? `Hi, I'm an AI assistant. ${request}` : undefined;
   const intro = disclose ? "I'm an AI assistant calling" : "I'm calling";
-  return `Hi, ${intro} on behalf of ${name}. Could you hold for just a moment while I bring ${pronoun} on the line?`;
+  return `Hi, ${intro} on behalf of ${name}. ${request}`;
 }
 
 export function screeningLine(name) {

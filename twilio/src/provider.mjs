@@ -1416,7 +1416,6 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       } finally { dialing = false; }
       active = {
         callSid, direction: "outbound", hybrid, anonymous: job.principal?.anonymous,
-        hybridOpening: hybrid ? hybridHoldLine(job.principal, config, brief.disclosureMode) : undefined,
         inputAudio: { inboundFrames: 0, appendAttempts: 0, socketNotOpen: 0, transcriptDeltas: 0 },
         // Non-PII job context, kept so a callback from this number can be recognised and finished.
         job: {
@@ -1435,14 +1434,15 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       };
       if (mode) {
         const call = active;
-        if (hybrid) call.onHuman = () => {
+        if (hybrid) call.onHuman = ({ replyStarted }) => {
           if (call !== active || call.ownerAttempt || call.ended || call.inquiryClosed || call.ending || call.finished || call.voicemailAt) return;
           const to = notetaker.owner;
           const guard = checkDial(to, { history: [...dialHistory(), { to: dialTo, startedAt: call.startedAt }] });
           if (!guard.ok || Date.now() - call.startedMs >= MAX_CALL_MS) return endActive("handoff.blocked");
           call.ownerAttempt = { to, startedAt: new Date().toISOString() };
           call.handoffRule = { label: call.job.business_name, evidence: job.request.summary };
-          note("handoff.human_confirmed", {}, call);
+          call.hybridOpening = hybridHoldLine(job.principal, config, brief.disclosureMode, { replyStarted });
+          note("handoff.human_confirmed", { replyStarted }, call);
           realtime.begin(call, { source: "hybrid" });
         };
         const menu = createMenuInspection({
