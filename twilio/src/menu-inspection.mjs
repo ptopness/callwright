@@ -25,10 +25,15 @@ export const MENU_REQUEST_LIMIT = 120;
 const AUTO_INTERVAL_MS = 5000;
 const SPEECH_GAP_MS = 700;
 
-// Only public, single-digit auto routes. Use the same allowlist at event
+// Only public, single-digit routes. Use the same allowlist at event
 // creation and when reading persisted calls. Never copy model text into logs.
 export function menuProposal({ mode, action, proposal: p }) {
-  if (mode !== "auto" || action !== "press" || !p) return;
+  if (action !== "press" || !p) return;
+  if (mode === "navigate") {
+    if (typeof p.digit === "string" && /^[0-9]$/.test(p.digit)) return { digit: p.digit };
+    return;
+  }
+  if (mode !== "auto") return;
   const safe = {};
   if (MENU_INPUT_MODES.includes(p.inputMode)) safe.inputMode = p.inputMode;
   if (p.afterSpeech === true) safe.afterSpeech = true;
@@ -770,6 +775,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
               allowVoicemail: Boolean(onVoicemail), transcript: inputText, destinationOnly, preview, early, observe, answerOnly, readOnly, continuous: autoListen, signal: (observationController ?? earlyController)?.signal,
               ...routeContext, beforeSpeech, attemptedOptions: tried, previousMenu: previousMenu ?? (firstMenu || undefined) });
           }
+          if (navigate && !sequence && !pin && result?.action === "press") {
+            // Capture the selector's choice before a newer transcript can invalidate it.
+            action = "press";
+            proposal = { digit: result.keys };
+          }
           if (auto && result?.action === "press") {
             action = "press";
             proposal = { digit: result.keys, route: result.route, inputMode: result.inputMode, afterSpeech: spokeOnMenu, verification: "not_run" };
@@ -813,15 +823,16 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             return;
           }
           // Only recorded navigation has an enforcing verifier.
-          const audit = async (cycle = false) => {
+          const audit = async (cycle = false, continuation = "") => {
             if (!quote || typeof result.keys !== "string" || !/^[0-9]$/.test(result.keys) ||
                 !groundedOption(inputText, quote)) return "ungrounded";
             if (used >= MENU_REQUEST_LIMIT) return "limit";
-            const check = await ask({ objective, mode, transcript: inputText, verifyRoute: true,
+            const check = await ask({ objective, mode, transcript: inputText + continuation, continuation, verifyRoute: true,
               previousMenu, attemptedOptions: tried, verifyCycle: cycle, previousCandidate: provisional?.quote,
               afterKeypress: attempts > 0, signal: (observationController ?? earlyController)?.signal });
             if (epoch !== generation) return "stale";
             if (check?.action === "conflict") return "conflict";
+            if (continuation && check?.sameMenu !== true) return "route_rejected";
             if (!["public_information", "department"].includes(check?.action) ||
                 check.keys !== result.keys || check.quote !== quote) return "route_rejected";
             const destination = typeof check.destination === "string" ? check.destination.trim() : "";
@@ -886,15 +897,21 @@ export function createMenuInspection({ call, information = false, isActive, onTo
               canPressEarly(inputText, quote) && (direct ||
                 confirmedCycle(transcript, spoken, quote, result.evidence, result.keys))
               : confirmedCycle(transcript, spoken, quote, direct ? quote : result.evidence, result.keys);
-            if (!quote || typeof result.keys !== "string" || !/^[1-9]$/.test(result.keys) || (!fresh() && !replay())) {
+            // The selector may finish during the next option. Let the existing
+            // verifier examine that suffix, never an unseen or replayed menu.
+            const continuation = direct && !pass && requestedVersion !== transcriptVersion &&
+              spoken.startsWith(transcript) && canPressEarly(inputText, quote) && groundedOption(spoken, quote) && !hasReturningPhrase(spoken)
+              ? spoken.slice(transcript.length) : "";
+            if (!quote || typeof result.keys !== "string" || !/^[1-9]$/.test(result.keys) || (!continuation && !fresh() && !replay())) {
               if (action === "option_repeat" && quote) provisional = { quote };
               reason = !quote || requestedVersion === transcriptVersion ? "ungrounded" : "stale";
               return;
             }
-            const requireCycle = !pass && !fresh();
-            const rejection = await audit(requireCycle);
+            const requireCycle = !continuation && !pass && !fresh();
+            const auditVersion = transcriptVersion;
+            const rejection = await audit(requireCycle, continuation);
             if (observationController.signal.aborted || !isActive() || ended || humanAt || voicemail ||
-                (!fresh() && (!(pass || requireCycle) || !replay()))) {
+                (continuation ? auditVersion !== transcriptVersion : !fresh() && (!(pass || requireCycle) || !replay()))) {
               reason = "stale";
               return;
             }
@@ -903,7 +920,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
               if (reason === "conflict") considered = requestedVersion;
               return;
             }
-            reason = await apply({ action: "press", keys: result.keys }, quote, transcript, { send });
+            reason = await apply({ action: "press", keys: result.keys }, quote, transcript + continuation, { send });
             return;
           }
           if (auto && (autoListen || (menuActive && requestedRevision !== revision)) && action === "press" && quote) {

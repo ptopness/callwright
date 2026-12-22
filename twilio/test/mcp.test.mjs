@@ -595,11 +595,15 @@ test("menu proposals are bounded and separate from confirmed navigation", async 
     events: [
       { ...event, proposal: { ...proposal, quote: "private", destination: "secret", destination_span: [0, 500] } },
       { ...event, proposal: { digit: "12345", verifier_digit: "12345", verifier_action: "secret", verification: "private" } },
-      { ...event, mode: "navigate", proposal },
+      { ...event, mode: "navigate", reason: "stale", proposal: { ...proposal, quote: "private" } },
+      { ...event, mode: "navigate", proposal: { digit: "12345" } },
+      { ...event, mode: "navigate", action: "wait", proposal },
+      { ...event, mode: "inspect", proposal },
     ] } });
   const result = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAkia" } }));
   assert.deepEqual(result.menu_decisions[0].proposal, proposal);
-  assert.equal(result.menu_decisions[2].proposal, undefined);
+  assert.deepEqual(result.menu_decisions[2].proposal, { digit: "0" });
+  for (const decision of result.menu_decisions.slice(3)) assert.equal(decision.proposal, undefined);
   assert.doesNotMatch(JSON.stringify(result), /12345|private|secret/);
   assert.deepEqual(result.navigation_digits, []);
 });
