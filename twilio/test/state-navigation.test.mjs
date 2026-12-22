@@ -4,6 +4,33 @@ import assert from "node:assert/strict";
 import { createMenuInspection } from "../src/menu-inspection.mjs";
 
 
+test("a clipped next menu option can prompt a fresh decision but cannot authorize a tone",async()=>{
+  for(const firstResult of [unresolved,choose("3","another option")]){
+    let n=0;
+    const h=harness(i=>i.verifyRoute?{action:"wait"}:
+      ++n===1?{...firstResult,ending:"fragment"}:choose("1","patient"));
+    h.hear("For patients press 1.");
+    h.hear(" If you are a",200);
+    await h.tick(501);
+    assert.deepEqual(h.frames,[]);
+    await h.tick(2000);
+    assert.equal(h.requests.length,2);
+    assert.equal(h.requests[1].navigation.newest,undefined);
+    assert.deepEqual(h.frames,["1"]);
+  }
+});
+
+test("quiet cannot reopen an incomplete answer, restriction or competing fragment",async()=>{
+  for(const change of [{progress:"partial"},{state:"restricted"},{mapping:"conflicting",keys:"12"},{state:"replay"}]){
+    const h=harness(()=>({...unresolved,ending:"fragment",...change}));
+    h.hear(first);
+    await h.tick(501);
+    await h.tick(4000);
+    assert.equal(h.requests.length,1);
+    assert.deepEqual(h.frames,[]);
+  }
+});
+
 test("quiet reconsideration reads the whole menu without emphasizing a clipped suffix", async()=>{
   const h = harness(()=>unresolved);
   h.hear("For a copy press one");

@@ -509,6 +509,17 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           proposal = { digit: d.keys };
         }
         if (!current()) { reason = "stale"; return; }
+        // A transfer offer is still a menu. A clipped next option can obscure
+        // a valid earlier choice, but cannot authorize dispatch by itself.
+        const menuState = attempts ? "submenu" : "menu";
+        const unresolved = d.keys === "" && d.mapping === "none" &&
+          ["uncertain", "transition", menuState].includes(d.state);
+        const clippedChoice = d.state === menuState && d.mapping === "unique" && proposal;
+        if (retriedVersion !== version && d.progress === "open" &&
+            ((d.ending === "options" && unresolved) ||
+             (d.ending === "fragment" && (unresolved || clippedChoice)))) {
+          quietVersion = version;
+        }
         if (d.ending === "fragment") { reason = "incomplete"; return; }
         if (d.progress === "complete") {
           const answer = typeof d.answer === "string" && d.answer.trim();
@@ -536,14 +547,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           return;
         }
         if (!["open","partial"].includes(d.progress)) { reason = "incomplete"; return; }
-        // A transition classification can also accompany an active offer to
-        // transfer. A transfer already underway has a different ending.
-        if (retriedVersion !== version && d.ending === "options" && d.progress === "open" &&
-            d.keys === "" && d.mapping === "none" &&
-            ["uncertain", "transition", attempts ? "submenu" : "menu"].includes(d.state)) {
-          quietVersion = version;
-        }
-        if (d.state !== (attempts ? "submenu" : "menu") || d.mapping !== "unique" ||
+        if (d.state !== menuState || d.mapping !== "unique" ||
             !proposal || typeof d.destination !== "string" || !d.destination.trim() || d.destination.length > 240) {
           reason = d.state === "replay" ? "repeat" : "deferred";
           return;
