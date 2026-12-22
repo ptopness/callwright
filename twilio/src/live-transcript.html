@@ -348,7 +348,7 @@
       }
       if (!sameCall) confirmId = null;
       copy.hidden = !data.call_id || !data.transcript?.length || blocked.has(data.call_id);
-      if (!sameCall || copy.hidden) resetCopy();
+      if (!sameCall || copy.hidden || Boolean(snapshot?.notetaker) !== Boolean(data.notetaker)) resetCopy();
       snapshot = data;
       title.textContent = data.party ? "Live transcript · " + data.party : "Live transcript";
       status.textContent = labels[data.status] || "Call status unavailable";

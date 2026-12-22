@@ -82,6 +82,27 @@ test("Denied clipboard allows manual copy and discard clears the fallback", asyn
   }
 });
 
+test("Switching to private notes on the same call clears manual copy and ignores pending writes", async () => {
+  const prior = {call_id: "a", status: "connected", transcript: [{speaker: "Agent", text: "earlier"}]};
+  const notes = {...prior, notetaker: true, attached: true, before_handoff: prior.transcript,
+    transcript: [{speaker: "Owner", text: "later"}]};
+  for (const delayed of [false, true]) {
+    let fail;
+    const {nodes, render} = card({ writeText: () => new Promise((_, reject) => { fail = reject; }) });
+    render(prior);
+    const pending = nodes.copy.click();
+    if (delayed) render(notes);
+    fail(Error("denied"));
+    await pending;
+    if (!delayed) render(notes);
+    assert.equal(nodes.manual.hidden, true);
+    assert.equal(nodes.manual.value, "");
+    assert.equal(nodes.copyStatus.textContent, "");
+    assert.equal(nodes.copy.disabled, false);
+    assert.equal(nodes.copy.hidden, false);
+  }
+});
+
 test("A delayed clipboard failure cannot show another call’s text", async () => {
   let fail;
   const {nodes, render} = card({ writeText: () => new Promise((_, reject) => { fail = reject; }) });
