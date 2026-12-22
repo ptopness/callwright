@@ -4,6 +4,41 @@ import assert from "node:assert/strict";
 import { createMenuInspection } from "../src/menu-inspection.mjs";
 
 
+test("an untranscribed new turn before selection prevents routing on the old menu", async()=>{
+  const h=harness(i=>i.transcript.includes("speaking") ? {ending:"person", progress:"open"} : choose("2","train times"));
+  h.menu.audio(100);
+  h.hear(first,200);
+  h.menu.audio(1000);
+  await h.tick(1100);
+  assert.equal(h.requests.length,0);
+  h.hear(" Hello, Sam speaking.",1500);
+  await h.tick(2100);
+  assert.equal(await h.tick(2300),"hangup.menu_inspection_stopped");
+  assert.deepEqual(h.frames,[]);
+});
+
+test("a new turn cancels provisional completion even when its transcript is delayed",async()=>{
+  const h=harness(i=>found(i.transcript.includes("Correction")?"14 euros":"12 euros"));
+  h.menu.audio(100);
+  h.hear("12 euros",200);
+  await h.tick(800);
+  h.menu.audio(1450);
+  assert.equal(await h.tick(3500),null);
+  h.hear(" Correction, 14 euros.",3700);
+  await h.tick(4300);
+  assert.equal(await h.tick(5600),"hangup.menu_navigation_complete");
+  assert.deepEqual(h.events.filter(e=>e.event==="phone_menu.answer").map(e=>e.answer),["14 euros"]);
+});
+
+test("a selector can report competing digits without making either executable", async()=>{
+  const {schema}=navigationRequest({history:[]},"Hear departures","For departures press 2. For departure times press 4.");
+  assert.equal(schema.properties.keys.enum,undefined);
+  const h=harness(()=>choose("24","departures"));
+  h.hear("For departures press 2. For departure times press 4.");
+  await h.tick(501);
+  assert.deepEqual(h.frames,[]);
+});
+
 test("speech resuming before transcription invalidates a terminal answer",async()=>{
   const p=Promise.withResolvers();
   const h=harness(i=>i.transcript.includes("Correction") ? found("14 euros") : p.promise);

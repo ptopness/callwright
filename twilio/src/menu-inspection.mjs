@@ -151,6 +151,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let beepVersion = -1;
   let prepared = false;
   let audioTurn = 0;
+  let transcriptTurn = 0;
   let invitation;
   let draft;
   let resumeHuman = false;
@@ -472,7 +473,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       confirmed.push(queuedRoute);
       queuedRoute = undefined;
     }
-    if (now < nextRouteAt || used >= MENU_REQUEST_LIMIT) return;
+    if (transcriptTurn !== audioTurn || now < nextRouteAt || used >= MENU_REQUEST_LIMIT) return;
     const transcript = spoken;
     const version = considered = transcriptVersion;
     const turn = audioTurn;
@@ -682,6 +683,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (humanAt || voicemail) return;
       if (now - latestAudio >= SPEECH_GAP_MS) {
         audioTurn++;
+        candidateAnswer = undefined;
         heldReply = undefined;
         invitation = undefined;
       }
@@ -714,6 +716,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       latestText = now;
       if (routing) {
         candidateAnswer = undefined;
+        transcriptTurn = audioTurn;
         newest = spoken ? delta : undefined;
         if (!spoken || considered === transcriptVersion || considered === -1) nextRouteAt = now + 500;
       }
