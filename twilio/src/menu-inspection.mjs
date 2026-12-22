@@ -490,9 +490,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     const request = ++requestCount;
     const source = quietCheck ? "navigation_quiet" : "navigation";
     const level = attempts;
-    const sameTurn = () => isActive() && !ended && !humanAt && !voicemail &&
-      turn === audioTurn && level === attempts && level === confirmed.length;
-    const current = () => sameTurn() && version === transcriptVersion;
+    const sameLevel = () => isActive() && !ended && !humanAt && !voicemail &&
+      level === attempts && level === confirmed.length;
+    const current = () => sameLevel() && turn === audioTurn && version === transcriptVersion;
     const navigation = { history: [...confirmed], newest: quietCheck ? undefined : newest };
 
     const context = { mode, objective, transcript, afterKeypress: attempts > 0, previousMenu };
@@ -531,10 +531,16 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           d.progress === "open" && d.answer === "";
         const eligible = mapped && (continuingChoice ||
           (d.ending === "options" && ["open","partial"].includes(d.progress)));
-        if (!sameTurn()) {
+        // Pauses between recorded options don't change the menu. Only an
+        // eligible ordinary selection can outlive its original audio turn.
+        if (!sameLevel()) {
           reason = "stale";
-          staleCause = turn !== audioTurn ? "audio_turn" : level !== attempts || level !== confirmed.length
-            ? "menu_level" : "call_state";
+          staleCause = level !== attempts || level !== confirmed.length ? "menu_level" : "call_state";
+          return;
+        }
+        if (turn !== audioTurn && (quietCheck || !eligible)) {
+          reason = "stale";
+          staleCause = "audio_turn";
           return;
         }
         if (recorded && !quietCheck) {
