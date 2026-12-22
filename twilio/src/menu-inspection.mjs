@@ -82,6 +82,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let queuedRoute;
   let newest;
   let nextRouteAt;
+  let pendingChoice;
   let candidateAnswer;
   let retriedVersion;
   let quietVersion;
@@ -474,7 +475,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       confirmed.push(queuedRoute);
       queuedRoute = undefined;
     }
-    if (transcriptTurn !== audioTurn || now < nextRouteAt || used >= MENU_REQUEST_LIMIT) return;
+    if (pendingChoice && (pendingChoice.turn !== audioTurn || !spoken.startsWith(pendingChoice.text))) pendingChoice = undefined;
+    if (transcriptTurn !== audioTurn || (!pendingChoice && now < nextRouteAt) || used >= MENU_REQUEST_LIMIT) return;
+    const refresh = pendingChoice;
+    pendingChoice = undefined;
     const transcript = spoken;
     const version = considered = transcriptVersion;
     quietVersion = undefined;
@@ -484,9 +488,13 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     const startedAt = Date.now();
     const send = keypad.open(transport);
     const request = ++requestCount;
-    const source = quietCheck ? "navigation_quiet" : "navigation";
+    const source = refresh ? "navigation_refresh" : quietCheck ? "navigation_quiet" : "navigation";
     const current = () => isActive() && !ended && !humanAt && !voicemail && version === transcriptVersion && turn === audioTurn;
     const navigation = { history: [...confirmed], newest: quietCheck ? undefined : newest };
+    if (refresh) {
+      navigation.refresh = true;
+      navigation.newest = transcript.slice(refresh.text.length);
+    }
     const context = { mode, objective, transcript, afterKeypress: attempts > 0, previousMenu };
     onDecision("phone_menu.decision_requested", {request, mode, source});
     pending = (async () => {
@@ -508,13 +516,34 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           action = "press";
           proposal = { digit: d.keys };
         }
-        if (!current()) { reason = "stale"; return; }
+        // A streaming update can keep a proposal alive, never authorize it.
+        // Re-read every appended fragment without passing the digit to Terra.
+        const expectedState = attempts ? "submenu" : "menu";
+        const mapped = proposal && d.state === expectedState && d.mapping === "unique" &&
+          typeof d.destination === "string" && d.destination.trim() && d.destination.length <= 240;
+        const eligible = mapped && d.ending === "options" && ["open","partial"].includes(d.progress);
+        if (!current()) {
+          if (eligible && (!refresh || refresh.key === d.keys) && !quietCheck &&
+              isActive() && !ended && !humanAt && !voicemail && turn === audioTurn &&
+              version !== transcriptVersion && spoken.startsWith(transcript)) {
+            pendingChoice = refresh ?? { key: d.keys, turn, text: transcript };
+            reason = "refresh";
+          } else reason = "stale";
+          return;
+        }
+        // A faster read may only confirm the same digit. Return all other
+        // decisions (including possible answers) to normal reasoning.
+        const stop = ["person","voicemail"].includes(d.ending) && d.progress !== "complete";
+        if (refresh && !stop && (!eligible || refresh.key !== d.keys)) {
+          considered = -1;
+          reason = "reconsider";
+          return;
+        }
         // A transfer offer is still a menu. A clipped next option can obscure
         // a valid earlier choice, but cannot authorize dispatch by itself.
-        const menuState = attempts ? "submenu" : "menu";
         const unresolved = d.keys === "" && d.mapping === "none" &&
-          ["uncertain", "transition", menuState].includes(d.state);
-        const clippedChoice = d.state === menuState && d.mapping === "unique" && proposal;
+          ["uncertain", "transition", expectedState].includes(d.state);
+        const clippedChoice = d.state === expectedState && d.mapping === "unique" && proposal;
         if (retriedVersion !== version && d.progress === "open" &&
             ((d.ending === "options" && unresolved) ||
              (d.ending === "fragment" && (unresolved || clippedChoice)))) {
@@ -544,8 +573,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           return;
         }
         if (!["open","partial"].includes(d.progress)) { reason = "incomplete"; return; }
-        if (d.state !== menuState || d.mapping !== "unique" ||
-            !proposal || typeof d.destination !== "string" || !d.destination.trim() || d.destination.length > 240) {
+        if (!mapped) {
           reason = d.state === "replay" ? "repeat" : "deferred";
           return;
         }

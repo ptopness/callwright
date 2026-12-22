@@ -3,6 +3,49 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createMenuInspection } from "../src/menu-inspection.mjs";
 
+test("streaming options refresh the proposed digit before the next slow selection could finish", async()=>{
+  for (const [menu,key,a,b] of [
+    ["For current or prior patients press five","5"," For all non"," patient inquiries press six"],
+    ["For desert forecasts press 2","2"," For higher elevations"," press 3"],
+    ["Para información sobre la ubicación presione uno","1"," Para información"," de su cuenta presione cinco"],
+  ]) {
+    const p=Promise.withResolvers();
+    const h=harness(i=>i.verifyRoute?{}:i.navigation.refresh?choose(key,"service"):p.promise);
+    h.hear(menu);
+    await h.tick(501);
+    h.hear(a,1000);
+    h.hear(b,3150);
+    p.resolve(choose(key,"service"));
+    await new Promise(setImmediate);
+    assert.deepEqual(h.frames,[]);
+    await h.tick(3500);
+    assert.equal(h.requests[1]?.navigation.refresh,true);
+    assert.equal(h.requests[1].navigation.newest,a+b);
+    assert.deepEqual(h.frames,[key]);
+    await h.tick(5000);
+    assert.deepEqual(h.frames,[key]);
+  }
+});
+
+test("a fast refresh cannot substitute another digit, act on a later correction or cross audio turns", async()=>{
+  for(const scenario of ["different","correction","turn"]) {
+    const p=Promise.withResolvers(), q=Promise.withResolvers();
+    const h=harness(i=>i.verifyRoute?{}:i.transcript.includes("Correction")?{...unresolved,state:"restricted"}:i.navigation.refresh?q.promise:p.promise);
+    h.menu.audio(1);
+    h.hear(first);
+    await h.tick(501);
+    h.hear(" For directions press 6",900);
+    p.resolve(choose("2","train times"));
+    await new Promise(setImmediate);
+    await h.tick(1501);
+    assert.equal(h.requests[1].navigation.refresh,true);
+    if(scenario==="correction") h.hear(" Correction, that costs money",1600);
+    if(scenario==="turn") h.menu.audio(1600);
+    q.resolve(choose(scenario==="different"?"6":"2","train times"));
+    await new Promise(setImmediate);
+    assert.deepEqual(h.frames,[]);
+  }
+});
 
 test("a clipped next menu option can prompt a fresh decision but cannot authorize a tone",async()=>{
   for(const firstResult of [unresolved,choose("3","another option")]){
@@ -223,6 +266,22 @@ test("a delayed selector coalesces continuing menu fragments and acts once on th
 const choose = (keys, destination, state = "menu") => ({
   progress:"open", answer:"", keys, destination, state, ending: "options", mapping: "unique",
 });
+test("fast confirmation cannot finalize a claimed answer at pickup",async()=>{
+  const p=Promise.withResolvers();
+  const h=harness(i=>i.navigation?.refresh?{...found("False answer"),ending:"person"}:
+    i.transcript.includes("Pat")?{...unresolved,ending:"person"}:p.promise);
+  h.hear(first);
+  await h.tick(501);
+  h.hear(" Hi, Pat speaking.",900);
+  p.resolve(choose("2","train times"));
+  await new Promise(setImmediate);
+  await h.tick(1501);
+  await h.tick(3500);
+  assert.equal(h.requests.length,3);
+  assert.equal(h.events.some(e=>e.event==="phone_menu.answer"),false);
+  assert.deepEqual(h.frames,[]);
+});
+
 const first = "For train times press 2. For fares press 4.";
 const next = "For weekday departures press 1. For Sunday departures press 2.";
 function harness(decide) {
