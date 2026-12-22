@@ -385,6 +385,16 @@ test("get_call_outcome returns live speaker-labeled text for the requested call"
   assert.ok(result.trust);
 });
 
+test("stale navigation exposes only recognized causes", async () => {
+  const { client, provider } = await connect();
+  const events = ["audio_turn", "transport", "private transcript"].map(staleCause => ({
+    evt:"phone_menu.decision_result", mode:"navigate", reason:"stale", staleCause
+  }));
+  provider.getOutcome = () => ({ready:true, record:{callSid:"CAstale", direction:"outbound", finalStatus:"completed",events}});
+  const result = parse(await client.callTool({name:"get_call_outcome",arguments:{call_id:"CAstale"}}));
+  assert.deepEqual(result.menu_decisions.map(d=>d.staleCause),["audio_turn","transport",undefined]);
+});
+
 test("menu decision summaries expose only routing diagnostics", async () => {
   const { client, provider } = await connect();
   const diagnostic = { request: 1, mode: "auto", source: "model", action: "press", reason: "queued", elapsedMs: 412 };

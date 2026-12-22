@@ -153,7 +153,9 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     menu_budget: Number.isInteger(used) ? { used, limit: MENU_REQUEST_LIMIT, exhausted: used >= MENU_REQUEST_LIMIT } : undefined,
     menu_loop_ended: events.some(e => e.evt === "hangup.phone_menu_loop") || undefined,
     menu_decisions: (r.events ?? []).filter(e => e.evt === "phone_menu.decision_result")
-      .map(({ request, mode, source, action, reason, elapsedMs, proposal }) => ({
+      .map(({ request, mode, source, action, reason, staleCause, elapsedMs, proposal }) => ({
+        ...(reason === "stale" && ["audio_turn","menu_level","call_state","transport","quiet_update","fragment",
+          "ineligible_selection","transcript_update"].includes(staleCause) && { staleCause }),
         request, mode, source, action, reason, elapsedMs, proposal: menuProposal({ mode, action, proposal: monitors.get(request) ?? proposal }),
       })),
     menu_inspection_key: r.events?.find(({ evt, key }) => evt === "phone_menu.tone_queued" && key)?.key,

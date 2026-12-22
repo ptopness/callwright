@@ -83,6 +83,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let newest;
   let nextRouteAt;
   let candidateAnswer;
+  let recordedAnswerVersion;
   let retriedVersion;
   let quietVersion;
   const endReason = (suffix) => `hangup.${inquiry ? "phone_menu_inquiry" : "menu_inspection"}_${suffix}`;
@@ -477,6 +478,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     if (transcriptTurn !== audioTurn || now < nextRouteAt || used >= MENU_REQUEST_LIMIT) return;
     const transcript = spoken;
     const version = considered = transcriptVersion;
+    // Consume evidence once. Errors, partial results and route changes break the pair.
+    const previousAnswer = recordedAnswerVersion;
+    recordedAnswerVersion = undefined;
     quietVersion = undefined;
     // A transient error and a quiet recheck share one extra request per snapshot.
     if (quietCheck) retriedVersion = version;
@@ -494,7 +498,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     const context = { mode, objective, transcript, afterKeypress: attempts > 0, previousMenu };
     onDecision("phone_menu.decision_requested", {request, mode, source});
     pending = (async () => {
-      let action = "wait", reason = "classifier_error", proposal;
+      let action = "wait", reason = "classifier_error", proposal, staleCause;
       try {
         let d;
         try {
@@ -515,31 +519,56 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         const expectedState = level ? "submenu" : "menu";
         const mapped = proposal && d.state === expectedState && d.mapping === "unique" &&
           typeof d.destination === "string" && d.destination.trim() && d.destination.length <= 240;
-        const eligible = mapped && d.ending === "options" && ["open","partial"].includes(d.progress);
-        // Only a fully selected key can survive additional speech in this turn.
-        // Quiet rechecks, answers and transitions depend on the exact snapshot.
-        if (!sameTurn() || (version !== transcriptVersion && (quietCheck || !eligible))) {
+        const answer = d.progress === "complete" && typeof d.answer === "string" && d.answer.trim();
+        // The next sentence can be clipped even when the requested facts are complete.
+        // Two successive, growing reads of the same recording can finish without silence.
+        const recorded = answer && d.state === "answer" && d.keys === "" &&
+          (!d.mapping || d.mapping === "none") && ["other","options","fragment"].includes(d.ending);
+        const advanced = version !== transcriptVersion;
+        // A complete choice can be followed by a clipped option while the menu
+        // continues. A settled fragment still gets the existing quiet recheck.
+        const continuingChoice = advanced && !quietCheck && d.ending === "fragment" &&
+          d.progress === "open" && d.answer === "";
+        const eligible = mapped && (continuingChoice ||
+          (d.ending === "options" && ["open","partial"].includes(d.progress)));
+        if (!sameTurn()) {
           reason = "stale";
+          staleCause = turn !== audioTurn ? "audio_turn" : level !== attempts || level !== confirmed.length
+            ? "menu_level" : "call_state";
           return;
         }
-        // A transfer offer is still a menu. A clipped next option can obscure
-        // a valid earlier choice, but cannot authorize dispatch by itself.
+        if (recorded && !quietCheck) {
+          action = "found";
+          // A clipped ending only counts while the recording is still advancing.
+          if (previousAnswer !== undefined && previousAnswer < version && (advanced || d.ending !== "fragment")) {
+            await apply({ action }, answer, transcript);
+            reason = "recording_complete";
+            return;
+          }
+          recordedAnswerVersion = version;
+          if (advanced || d.ending === "fragment") { reason = "provisional"; return; }
+        }
+        if (advanced && (quietCheck || !eligible)) {
+          reason = "stale";
+          staleCause = quietCheck ? "quiet_update" : d.ending === "fragment" ? "fragment" :
+            proposal ? "ineligible_selection" : "transcript_update";
+          return;
+        }
         const unresolved = d.keys === "" && d.mapping === "none" &&
           ["uncertain", "transition", expectedState].includes(d.state);
         const clippedChoice = d.state === expectedState && d.mapping === "unique" && proposal;
-        if (retriedVersion !== version && d.progress === "open" &&
+        if (!eligible && retriedVersion !== version && d.progress === "open" &&
             ((d.ending === "options" && unresolved) ||
              (d.ending === "fragment" && (unresolved || clippedChoice)))) {
           quietVersion = version;
         }
-        if (d.ending === "fragment") { reason = "incomplete"; return; }
+        if (d.ending === "fragment" && !eligible) { reason = "incomplete"; return; }
         if (d.progress === "complete") {
-          const answer = typeof d.answer === "string" && d.answer.trim();
           if (!answer) { reason = "incomplete"; return; }
           action = "found";
           proposal = undefined;
           // A terminal announcement can still be followed by a correction
-          // in the same turn. Only tick() finalizes after inbound quiet.
+          // in the same turn. A single assessment needs inbound quiet.
           candidateAnswer = answer;
           reason = "provisional";
           return;
@@ -560,8 +589,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           reason = d.state === "replay" ? "repeat" : "deferred";
           return;
         }
-        if (d.ending !== "options") { reason = "route_rejected"; return; }
+        if (!eligible) { reason = "route_rejected"; return; }
         reason = await apply({ action, keys: d.keys }, "", transcript, { send, route: true, destination: d.destination });
+        if (reason === "stale") staleCause = "transport";
         if (reason === "queued" && used < MENU_WARNING) {
           proposal = { digit: d.keys, monitor: true, verification: "pending" };
           void monitorRoute(context, request, d.keys);
@@ -569,7 +599,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       } catch {
         if (isActive()) onDecision("phone_menu.decision_failed");
       } finally {
-        onDecision("phone_menu.decision_result", { request, mode, source, action, reason, elapsedMs: Date.now() - now,
+        onDecision("phone_menu.decision_result", { request, mode, source, action, reason, ...(staleCause && {staleCause}), elapsedMs: Date.now() - now,
           proposal: menuProposal({mode, action, proposal}) });
       }
     })().finally(() => { pending = undefined; });
@@ -707,6 +737,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (humanAt || voicemail) return;
       if (now - latestAudio >= SPEECH_GAP_MS) {
         audioTurn++;
+        recordedAnswerVersion = undefined;
         candidateAnswer = undefined;
         heldReply = undefined;
         invitation = undefined;
