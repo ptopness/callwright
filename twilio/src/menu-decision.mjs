@@ -191,7 +191,7 @@ export async function decideMenu({ navigation, hybrid: wantsHandoff, handoffCont
     body: JSON.stringify({
       model,
       store: false,
-      reasoning: { effort: route && navigation.refresh ? "none" : "low" },
+      reasoning: { effort: "low" },
       max_output_tokens: 768,
       input: route?.input ?? [
         { role: "system", content: (humanOnly ? CHECK_HANDOFF : confirmationQuote ? CONFIRM_VOICEMAIL : compareMenu && !observe ? routing + AFTER_PRESS : routing) +

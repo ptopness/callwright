@@ -1,110 +1,54 @@
 import { navigationRequest } from "../src/navigation.mjs";
-import { decideMenu } from "../src/menu-decision.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createMenuInspection } from "../src/menu-inspection.mjs";
 
-test("only an exact continuation of an already evaluated first-menu loop can finish in flight", async()=>{
-  const loop="Para información sobre la ubicación y el horario de la biblioteca presione uno para la sala de computadoras presione tres ";
-  for(const change of ["same","correction","turn","short","changed","new"]){
-    const p=Promise.withResolvers();
-    const h=harness(i=>i.verifyRoute?{}:p.promise);
-    const prefix=change==="short"?10:80;
-    h.menu.audio(1);
-    h.hear(loop+loop.slice(0,prefix));
-    await h.tick(501);
-    if(change==="turn") h.menu.audio(1000);
-    h.hear(change==="changed"?"nueve":change==="new"?" Hi, this is Pat":
-      loop.slice(prefix,prefix+25)+(change==="correction"?" Correction":""),1100);
-    p.resolve(choose("1","location and hours"));
-    await new Promise(setImmediate);
-    assert.deepEqual(h.frames,change==="same"?["1"]:[],change);
+test("Tucson sends the first eligible 2 during continuing options without a second selector", async () => {
+  const p = Promise.withResolvers();
+  const h = harness(i => i.verifyRoute ? {action:"wait"} : p.promise);
+  h.menu.audio(100);
+  h.hear("For lower elevation and desert forecasts, press two", 100);
+  await h.tick(600);
+  for (let t = 700; t < 2300; t += 100) {
+    h.menu.audio(t);
+    if (t === 900) h.hear(" For higher elevation", t);
+    if (t === 1800) h.hear(" and mountain forecasts, press three", t);
   }
+  p.resolve(choose("2","desert forecasts"));
+  await new Promise(setImmediate);
+  assert.deepEqual(h.frames, ["2"]);
+  await h.tick(2500);
+  assert.equal(h.requests.length, 1);
+  assert.deepEqual(h.frames, ["2"]);
 });
 
-test("refresh changes only reasoning effort on an identical silent selector request", async () => {
-  const bodies = [];
-  const config = {
-    model: "test",
-    fetchImpl: async (_, {body}) => {
-      bodies.push(JSON.parse(body));
-      return {ok:true, json:async()=>({output_text:"{}"})};
-    },
-  };
-  for (const refresh of [false,true]) {
-    await decideMenu({mode:"navigate", objective:"Hear departures", transcript:first,
-      navigation:{history:[], newest:" For fares press 4.", refresh}}, config);
-  }
-  assert.equal(bodies[0].reasoning.effort,"low");
-  assert.deepEqual(bodies[1],{...bodies[0],reasoning:{effort:"none"}});
-});
-
-test("streaming options refresh the proposed digit before the next slow selection could finish", async()=>{
-  for (const [menu,key,a,b] of [
-    ["For current or prior patients press five","5"," For all non"," patient inquiries press six"],
-    ["For desert forecasts press 2","2"," For higher elevations"," press 3"],
-    ["Para información sobre la ubicación presione uno","1"," Para información"," de su cuenta presione cinco"],
-  ]) {
-    const p=Promise.withResolvers();
-    const h=harness(i=>i.verifyRoute?{}:i.navigation.refresh?choose(key,"service"):p.promise);
-    h.hear(menu);
-    await h.tick(501);
-    h.hear(a,1000);
-    h.hear(b,3150);
-    p.resolve(choose(key,"service"));
-    await new Promise(setImmediate);
-    assert.deepEqual(h.frames,[]);
-    await h.tick(3500);
-    assert.equal(h.requests[1]?.navigation.refresh,true);
-    assert.equal(h.requests[1].navigation.newest,a+b);
-    assert.deepEqual(h.frames,[key]);
-    await h.tick(5000);
-    assert.deepEqual(h.frames,[key]);
-  }
-});
-
-test("continuing fragments retain the original choice until a complete current read agrees",async()=>{
-  const a=Promise.withResolvers(),b=Promise.withResolvers();
-  let n=0;
-  const h=harness(i=>i.verifyRoute?{}:[a.promise,b.promise,choose("2","train times")][n++]);
-  h.hear(first);
+test("an eligible submenu key survives continued speech after confirmed playback", async () => {
+  const p = Promise.withResolvers();
+  const h = harness(i => i.verifyRoute ? {} : i.afterKeypress ? p.promise : choose("5","existing patient"));
+  h.hear("For existing patients press five");
   await h.tick(501);
-  h.hear(" For dir",1000);
-  a.resolve(choose("2","train times"));
+  h.call.playedTone = 1;
+  h.hear("For medical records press nine", 800);
+  await h.tick(1400);
+  h.hear(" To repeat the menu", 1600);
+  p.resolve(choose("9","records","submenu"));
   await new Promise(setImmediate);
-  await h.tick(3000);
-  h.hear("ections press six",3700);
-  b.resolve({...unresolved,ending:"fragment"});
-  await new Promise(setImmediate);
-  assert.deepEqual(h.frames,[]);
-  await h.tick(4000);
-  assert.equal(h.requests[2]?.navigation.refresh,true);
-  assert.equal(h.requests[2].navigation.newest," For directions press six");
-  assert.deepEqual(h.frames,["2"]);
+  assert.deepEqual(h.frames, ["5","9"]);
+  assert.equal(h.requests.length, 2);
 });
 
-test("a fast refresh cannot substitute another digit, act on a later correction or cross audio turns", async()=>{
-  for(const scenario of ["different","correction","turn"]) {
-    const p=Promise.withResolvers(), q=Promise.withResolvers();
-    const h=harness(i=>i.verifyRoute?{}:i.transcript.includes("Correction")?{...unresolved,state:"restricted"}:i.navigation.refresh?q.promise:p.promise);
-    h.menu.audio(1);
+test("continuing text never promotes an ineligible decision or bypasses a closed call", async () => {
+  for (const change of [{ending:"fragment"}, {state:"restricted"}, {mapping:"conflicting"},
+    {ending:"voicemail"}, {ending:"person"}, {state:"transition"}, {keys:"11"}, {keys:"0"}, {}]) {
+    const p = Promise.withResolvers();
+    const h = harness(() => p.promise);
     h.hear(first);
     await h.tick(501);
-    h.hear(" For directions press 6",900);
-    p.resolve(choose("2","train times"));
+    h.hear(" More options", 700);
+    if (!Object.keys(change).length) h.call.closed = true;
+    p.resolve({...choose("2","train times"), ...change});
     await new Promise(setImmediate);
-    await h.tick(1501);
-    assert.equal(h.requests[1].navigation.refresh,true);
-    if(scenario==="correction") h.hear(" Correction, that costs money",1600);
-    if(scenario==="turn") h.menu.audio(1600);
-    q.resolve(choose(scenario==="different"?"6":"2","train times"));
-    await new Promise(setImmediate);
-    assert.deepEqual(h.frames,[]);
-    if(scenario==="correction"){
-      await h.tick(2100);
-      assert.equal(h.requests[2].navigation.newest," For directions press 6 Correction, that costs money");
-      assert.deepEqual(h.frames,[]);
-    }
+    assert.deepEqual(h.frames, []);
   }
 });
 
@@ -311,36 +255,34 @@ test("a new voice turn blocks pending keys even before new text arrives", async 
   assert.equal(await h.tick(3000),"hangup.menu_inspection_stopped");
 });
 
-test("a delayed selector coalesces continuing menu fragments and acts once on the settled menu",async()=>{
-  const p=Promise.withResolvers();
-  const h=harness(i=>i.verifyRoute?{action:"wait"}:i.navigation.newest?choose("2","train times"):p.promise);
-  h.hear(first);
+test("Longmont needs no repeated phrase or second selection during continuous speech", async () => {
+  const p = Promise.withResolvers();
+  const h = harness(i => i.verifyRoute ? {} : p.promise);
+  h.hear("Para información sobre la ubicación y el horario de la biblioteca presione uno");
   await h.tick(501);
-  for(let t=600;t<2000;t+=200) h.hear(" More options",t);
-  p.resolve(choose("2","train times"));
+  h.hear(" Para información de su cuenta", 800);
+  h.hear(" e información general presione cinco", 1500);
+  p.resolve(choose("1","location and hours"));
   await new Promise(setImmediate);
-  assert.deepEqual(h.frames,[]);
-  await h.tick(2400);
-  assert.deepEqual(h.frames,["2"]);
-  assert.equal(h.requests.length,2);
+  assert.deepEqual(h.frames, ["1"]);
+  assert.equal(h.requests.length, 1);
 });
+
 const choose = (keys, destination, state = "menu") => ({
   progress:"open", answer:"", keys, destination, state, ending: "options", mapping: "unique",
 });
-test("fast confirmation cannot finalize a claimed answer at pickup",async()=>{
-  const p=Promise.withResolvers();
-  const h=harness(i=>i.navigation?.refresh?{...found("False answer"),ending:"person"}:
-    i.transcript.includes("Pat")?{...unresolved,ending:"person"}:p.promise);
+test("a claimed answer overtaken by a greeting still requires the current transcript", async () => {
+  const p = Promise.withResolvers();
+  const h = harness(i => i.transcript.includes("Pat") ? {...unresolved,ending:"person"} : p.promise);
   h.hear(first);
   await h.tick(501);
-  h.hear(" Hi, Pat speaking.",900);
-  p.resolve(choose("2","train times"));
+  h.hear(" Hi, Pat speaking.", 900);
+  p.resolve(found("False answer"));
   await new Promise(setImmediate);
   await h.tick(1501);
-  await h.tick(3500);
-  assert.equal(h.requests.length,3);
-  assert.equal(h.events.some(e=>e.event==="phone_menu.answer"),false);
-  assert.deepEqual(h.frames,[]);
+  assert.equal(await h.tick(3500), "hangup.menu_inspection_stopped");
+  assert.equal(h.events.some(e => e.event === "phone_menu.answer"), false);
+  assert.deepEqual(h.frames, []);
 });
 
 const first = "For train times press 2. For fares press 4.";
@@ -352,7 +294,7 @@ function harness(decide) {
   const provider = { getWebSocket: () => socket };
   const menu = createMenuInspection({
     call, mode: "navigate", stateful: true, objective: "Hear Sunday departures.",
-    isActive: () => true, onTone() {}, onDecision: (event, data) => events.push({event, ...data}),
+    isActive: () => !call.closed, onTone() {}, onDecision: (event, data) => events.push({event, ...data}),
     decide: async input => { if (!input.verifyRoute) requests.push(input); return decide(input); },
   });
   return { frames, events, requests, call, socket, menu,
@@ -378,11 +320,12 @@ test("a confirmed route can reuse its digit in a new submenu, not before playbac
   assert.deepEqual(h.frames, ["2","2"]);
 });
 
-test("a new transcript invalidates pending selection and the next decision sees the change", async () => {
+test("a new audio turn invalidates pending selection even when the greeting has been transcribed", async () => {
   const p = Promise.withResolvers();
   const h = harness(i => i.navigation.newest ? { state:"transition", ending:"person" } : p.promise);
   h.hear(first);
   await h.tick(501);
+  h.menu.audio(900);
   h.hear(" Hi, Pat speaking.", 900);
   p.resolve(choose("2","train times"));
   await new Promise(setImmediate);
