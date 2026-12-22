@@ -10,6 +10,9 @@ export const MENU_INQUIRY_INSTRUCTIONS =
   "Listen silently until Callwright says a live person answered or confirms voicemail is recording. Then follow the call brief and its disclosure rules.";
 
 const QUIET_MS = 1700;
+const PICKUP_QUIET_MS = 250;
+const MAX_PICKUP_CHECKS = 24;
+const MENU_WARNING = 96;
 const EARLY_STABLE_MS = 300;
 const EARLY_QUIET_MS = 600;
 const MAX_EARLY_PER_MENU = 2;
@@ -95,6 +98,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   const attemptedOptions = [];
   let heldReply;
   let checkingHandoff = false;
+  let pickupPending;
+  let pickupVersion = 0;
+  let pickupChecks = 0;
   let used = 0;
   let routeHistory = "";
   let autoHistory = "";
@@ -149,9 +155,50 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   function ask(input) {
     used++;
     onDecision("phone_menu.request", { mode, used, verification: Boolean(input.verifyRoute) });
-    if (used === 96) onDecision("phone_menu.budget_warning", { used });
+    if (used === MENU_WARNING) onDecision("phone_menu.budget_warning", { used });
     if (used === MENU_REQUEST_LIMIT) onDecision("phone_menu.budget_exhausted", { used });
     return decide(input);
+  }
+
+  // Observe only. Never consume spoken, open a keypad window, mute Live or
+  // delay the ordinary decision. New words replace, rather than queue behind,
+  // an obsolete snapshot once the outstanding check finishes.
+  function checkPickup(now) {
+    if (!auto || !call.onHuman || pickupPending || pickupVersion === transcriptVersion ||
+        pickupChecks >= MAX_PICKUP_CHECKS || used >= MENU_WARNING || !spoken.trim()) return;
+    const quiet = now - Math.max(latestAudio, latestText);
+    if (quiet < PICKUP_QUIET_MS || quiet >= QUIET_MS || !pickupAllowed()) return;
+    pickupVersion = transcriptVersion;
+    pickupChecks++;
+    pickupPending = evaluatePickup(now, revision, attempts, spoken).finally(() => { pickupPending = undefined; });
+  }
+
+  function pickupAllowed() {
+    return isActive() && !ended && !humanAt && !voicemail && !recordingReady && !prepared &&
+      voicemailVersion === undefined && !invitation && !checkingHandoff && !pendingLoop &&
+      (!attempts || call.playedTone === attempts);
+  }
+
+  async function evaluatePickup(now, version, keysSent, transcript) {
+    const details = { request: ++requestCount, mode, source: "early_pickup" };
+    let action = "unknown", reason = "classifier_error";
+    try {
+      onDecision("phone_menu.decision_requested", details);
+      const handoffContext = autoHistory.endsWith(transcript)
+        ? (routeHistory + autoHistory.slice(0, -transcript.length)).slice(-4000) : undefined;
+      const result = await ask({ mode, humanOnly: true, transcript, handoffContext });
+      action = result?.action === "human" ? "human" : "wait";
+      const quote = typeof result?.quote === "string" ? result.quote.trim() : "";
+      if (version !== revision || keysSent !== attempts || !pickupAllowed()) reason = "stale";
+      else if (action !== "human") reason = "wait";
+      else if (quote.length > 240 || !/\p{L}/u.test(quote)) reason = "ungrounded";
+      else reason = await apply(result, quote, transcript);
+    } catch {
+      if (isActive()) onDecision("phone_menu.decision_failed");
+    } finally {
+      if (isActive()) onDecision("phone_menu.decision_result", { ...details, action, reason, elapsedMs: Date.now() - now });
+    }
+    return reason;
   }
 
   function resetMenu(newRoute = false) {
@@ -384,6 +431,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
 
   return {
     inquiry,
+    checkPickup,
     // Only called after hangup. A closed socket may never acknowledge its send.
     async settleKeypadSend() {
       if (keypad.disconnect()) await pending;
@@ -585,6 +633,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       if (!auto && now - call.connectedAt >= (mode === "inspect" ? INSPECT_TIMEOUT_MS : NAVIGATION_TIMEOUT_MS)) return endReason("timeout");
       const quietMs = now - Math.max(latestAudio, latestText);
+      checkPickup(now);
       if (quietMs >= QUIET_MS) observationController?.abort();
       if (!isActive() || pending || !spoken.trim() || considered === transcriptVersion) return null;
       const listening = quietMs < QUIET_MS;
@@ -725,7 +774,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             action = "press";
             proposal = { digit: result.keys, route: result.route, inputMode: result.inputMode, afterSpeech: spokeOnMenu, verification: "not_run" };
           }
-          if (generation !== epoch) { reason = "stale"; return; }
+          if (generation !== epoch || (call.onHuman && humanAt)) { reason = "stale"; return; }
           // A menu-wide invitation can precede every relevant option. Retain
           // it even on wait. Earlier evidence may only restrict a later key.
           if (auto && (result?.inputMode === "both" || result?.inputMode === "voice") &&
@@ -972,6 +1021,16 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             // Quiet checks consumed spoken. Preserve its prefix while the model
             // listens for a greeting so a continuation can complete the option.
             spoken = transcript;
+            // A slow early check may already be answering this exact question.
+            // Do not mute it or issue a second request unless it failed.
+            if (pickupPending && pickupVersion === requestedVersion) {
+              const outcome = await pickupPending;
+              if (stale() || epoch !== generation || recordingReady || prepared || invitation) {
+                reason = "stale";
+                return;
+              }
+              if (outcome === "wait") { reason = "incomplete"; return; }
+            }
             checkingHandoff = true;
             let check;
             try {

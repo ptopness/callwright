@@ -68,7 +68,10 @@ for (const earlyReply of [true, false]) test("hybrid rings once and asks to hold
   if (earlyReply) await model.dispatchModelEvent(callSid, session, {
     type: "session.output_transcript.delta", delta: "Hi, I'm calling on behalf of Alex Example. Could I speak with someone at the front desk, please?",
   });
-  await wait(2200);
+  // The 500 ms poll must detect this even with no simulated Twilio media
+  // frames. The regular settled decision needs 1700 ms before it can run.
+  await wait(1300);
+  assert.deepEqual(request.text.format.schema.properties.action.enum, ["human", "wait"]);
   assert.deepEqual(dials.map(x => [x.from, x.to]), [[from, owner]]);
   assert.equal(provider.realtimeHandoff.snapshot().source, "hybrid");
   const hold = "Hi, I'm calling on behalf of Alex Example. Could you hold for just a moment while I bring him on the line?";
