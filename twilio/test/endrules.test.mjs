@@ -2,7 +2,30 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createOpeningAudio, endReason, outboundHelloDue, inboundSilenceStep, DEFAULT_LIMITS as L } from "../src/endrules.mjs";
-import { finalizeInboundMessage } from "../src/analyze.mjs";
+import { analyzeInbound, finalizeInboundMessage } from "../src/analyze.mjs";
+
+test("the caller can confirm the originating line without hearing its digits", async t => {
+  const callerId = "+15550001111";
+  let prompt;
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    prompt = JSON.parse(options.body);
+    return {ok: true, json: async () => ({output_text: JSON.stringify({
+      callback_source:"caller_id_confirmed", callback_number:""
+    })})};
+  });
+  const transcript = [
+    {role:"user", text:"Sam from Harbor Repairs about a work submission."},
+    {role:"assistant", text:"Is the number you are calling from the best one to reach you?"},
+    {role:"user", text:"Yes."},
+  ];
+  const {message} = await analyzeInbound({callerId, transcript, timezone:"UTC", apiKey:"fake"});
+  assert.match(prompt.input[0].content, /caller_id_confirmed/);
+  assert.match(prompt.input[0].content, /without.*digits/);
+  assert.doesNotMatch(JSON.stringify(prompt), /5550001111|read back to them/);
+  assert.equal(message.callback_number, "5550001111");
+  assert.equal(finalizeInboundMessage({callback_source:"caller_id_confirmed"}, "anonymous").callback_source, "none");
+  assert.equal(finalizeInboundMessage({callback_source:"none", callback_number:"5550000111"}, callerId).callback_number, "");
+});
 
 const base = { now: 100000, direction: "outbound", connected: true, startedMs: 90000, goodbyeSilenceDue: false };
 

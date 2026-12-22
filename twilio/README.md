@@ -21,6 +21,8 @@ are in [`docs/gpt-live-spike-findings.md`](../docs/gpt-live-spike-findings.md).
 | **After each call** | Transcript plus structured analysis. Outbound gets the same fields as Retell's post-call analysis; inbound gets a message with caller, organization, reason, dates resolved to ISO, and urgency. |
 | **MCP tools** | `get_setup_status`, `place_call`, `get_call_outcome`, `list_recent_calls`, `list_inbound_messages`, plus opt-in `send_sms`, `list_sms_allowlist`, `add_sms_allowlist`, and `remove_sms_allowlist` (`CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`), `get_recent_sms` and `wait_for_code`. Names and `place_call` shape match the Retell server. |
 
+For calls, `list_inbound_messages` and `get_call_outcome.inbound_message` expose the carrier-reported `caller_id` to authenticated clients. Hidden or invalid IDs return `null`. A caller ID can be spoofed. Use `message.callback_number` and `message.callback_source` to see whether the caller supplied a number or confirmed the originating line. Confirming the line does not require reading digits aloud.
+
 Pair `list_inbound_messages` with your MCP client's calendar to catch conflicts, e.g. "the clinic
 confirmed Tuesday 3 PM; your calendar says 2 PM."
 
