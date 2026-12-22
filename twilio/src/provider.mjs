@@ -21,6 +21,7 @@ import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createCallbackHandoff, createHandoffRuleStore, registerHandoffRoutes } from "./handoff-callback.mjs";
 import { createHandoffController } from "./handoff-controller.mjs";
+import { createHandoffSms } from "./handoff-sms.mjs";
 import { handoffIdleAnchor, hybridHoldLine } from "./handoff.mjs";
 import { createWarmHandoff } from "./warm-handoff.mjs";
 import { createLiveConference, liveConferenceSettings } from "./live-conference.mjs";
@@ -480,6 +481,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       properties: {
         request_quote: { type: "string", description: "The caller's exact words explicitly asking to speak to the owner now." },
         caller_name: { type: "string", description: "Copy the name exactly as it appears in the caller's words." },
+        ...(config.handoffSms && config.outboundSms && {
+          organization: { type: "string", description: "Optional. Copy only the organization the caller already gave. Never ask for it or delay the handoff." },
+        }),
         reason: { type: "string", description: "Copy a short, consecutive phrase from the caller's own words explaining why they called. A summary or paraphrase will be rejected. Use 'a personal matter' if the caller explicitly prefers privacy." },
       },
       required: ["request_quote", "caller_name", "reason"],
@@ -1052,7 +1056,17 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     call.handoffTransfer.streamClosed.resolve();
   }
 
+  const onOwnerDial = createHandoffSms(config, {
+    client: () => voiceChannel.getTwilioClientInternal(),
+    log: (evt, data) => log(`[callwright] ${evt}`, JSON.stringify(data)),
+  });
   const warm = createWarmHandoff({
+    onOwnerDial: onOwnerDial && ((attempt) => {
+      const call = activeInbound(attempt);
+      if (call) onOwnerDial({ to: attempt.destination, source: attempt.source, callerId: call.callerId,
+        label: attempt.screening?.name, reason: attempt.screening?.omitSmsReason ? undefined : attempt.screening?.reason,
+        organization: attempt.source === "callback_rule" ? call.callback?.businessName : attempt.screening?.organization });
+    }),
     client: () => voiceChannel.getTwilioClientInternal(),
     domain: config.twilio.publicDomain,
     principalName: config.principalName,
@@ -1072,6 +1086,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     screenFirst,
     principalName: config.principalName,
     ownerNumber: config.handoffTarget,
+    onOwnerDial,
     fromNumber: () => (active?.hybrid ? active.from : active?.called) || config.twilio?.callFrom || config.twilio?.phoneNumber || "",
     onConnected: attachNotes,
     publicDomain: config.twilio?.publicDomain || "",
@@ -1153,6 +1168,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       };
       const view = realtime.begin(call, {
         source: "screened_caller",
+        screening,
         ruleId: attempt.rule?.id || null,
         alreadySpoken: false,
       });
@@ -1168,7 +1184,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   handoff = createCallbackHandoff({
     target: config.handoffTarget, served: config.twilio.callerIdOptions, principalName: config.principalName,
     rules: createHandoffRuleStore(path.join(RESULTS_DIR, "callback-handoff", "rules.json")),
-    warm: voiceHandoff, screenFirst,
+    warm: voiceHandoff, screenFirst, onOwnerDial,
     onAccepted(call, ownerSid) {
       notetaker?.attach({ callSid: call.callId, ownerSid, direction: "inbound", party: "Caller" });
     },
