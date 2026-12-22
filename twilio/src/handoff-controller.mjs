@@ -436,7 +436,7 @@ export function createHandoffController({
       to: ownerNumber, callerId: callRef?.callerId,
       source: state.source === "screened_caller" && !screening ? "agent" : state.source,
       label: callRef?.hybrid ? callRef.job?.business_name : screening?.name,
-      reason: screening?.reason,
+      reason: screening?.omitSmsReason ? undefined : screening?.reason,
       organization: state.source === "callback_rule" ? callRef?.callback?.businessName : screening?.organization,
     };
     const from = typeof fromNumber === "function" ? fromNumber() : fromNumber;
@@ -454,7 +454,7 @@ export function createHandoffController({
         statusCallbackMethod: "POST",
         statusCallbackEvent: onOwnerDial ? ["initiated", "answered", "completed"] : ["answered", "completed"],
       });
-      if (sid) notifyOwner(attemptId);
+      // A queued SID enables cancellation. Only carrier initiation triggers an alert.
       if (state?.attemptId === attemptId && state?.phase === "bridged") {
         ownerSid = sid;
         log("handoff.owner_dialed", { attemptId });
@@ -691,8 +691,12 @@ export function createHandoffController({
         return;
       }
       if (params.CallStatus === "initiated") {
-        if (attemptId && params.To === ownerNumber && /^CA[0-9a-f]{32}$/i.test(params.CallSid) &&
-            (!ownerSid || ownerSid === params.CallSid)) notifyOwner(attemptId);
+        if (pendingAlert && attemptId && attemptId === state?.attemptId && params.To === ownerNumber &&
+            /^CA[0-9a-f]{32}$/i.test(params.CallSid) && (!ownerSid || ownerSid === params.CallSid) &&
+            (inProgress() || state.phase === "bridged")) {
+          ownerSid = params.CallSid;
+          notifyOwner(attemptId);
+        }
         return;
       }
       if (!state || !inProgress()) return;

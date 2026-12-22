@@ -67,7 +67,7 @@ export function createWarmHandoff({
         statusCallbackEvent: onOwnerDial ? ["initiated", "completed"] : ["completed"],
       });
       warm.targetSid ??= leg.sid;
-      notifyOwner(attempt);
+      // A queued SID can be canceled before carrier initiation.
       warm.ringingAt = Date.now();
       if (attempt.outcome) void cancel(attempt);
       return "redirected";

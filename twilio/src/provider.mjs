@@ -1064,7 +1064,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     onOwnerDial: onOwnerDial && ((attempt) => {
       const call = activeInbound(attempt);
       if (call) onOwnerDial({ to: attempt.destination, source: attempt.source, callerId: call.callerId,
-        label: attempt.screening?.name, reason: attempt.screening?.reason,
+        label: attempt.screening?.name, reason: attempt.screening?.omitSmsReason ? undefined : attempt.screening?.reason,
         organization: attempt.source === "callback_rule" ? call.callback?.businessName : attempt.screening?.organization });
     }),
     client: () => voiceChannel.getTwilioClientInternal(),

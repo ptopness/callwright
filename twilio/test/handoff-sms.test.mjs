@@ -15,13 +15,16 @@ const config = {handoffSms:true, outboundSms:true, handoffTarget:owner, twilio:{
 test("initiated rescues a lost dial response without a previous caller's business", async () => {
   const events=[];
   const controller=createHandoffController({ enabled:true,ownerNumber:owner,fromNumber:from,onOwnerDial:e=>events.push(e),
-    telephony:{async dial(){throw Error("timeout");}} });
+    telephony:{async dial(){throw Error("timeout");}, async hangup(sid){events.push(sid);}} });
   const {attempt_id}=controller.begin({callSid:"CAone",direction:"inbound",callerId,callback:{businessName:"Wrong"}},
     {source:"screened_caller",screening:{name:"Sam"}});
   await tick();
   for(let i=0;i<2;i++)controller.onOwnerStatus({CallSid:"CA"+"1".repeat(32),CallStatus:"initiated",To:owner},attempt_id);
   assert.equal(events.length,1);
   assert.equal(events[0].organization,undefined);
+  controller.onCallerLeaving();
+  await tick();
+  assert.equal(events[1],"CA"+"1".repeat(32));
 });
 
 test("retain required footer and prioritize caller and reason",()=>{
@@ -29,12 +32,17 @@ test("retain required footer and prioritize caller and reason",()=>{
   const body=handoffSmsBody(event);
   assert.match(body,/D'Arcy.*reply stop for opt out.*Reply STOP to opt out\.$/);
   assert.equal(countSegments(body),1);
+  assert.match(handoffSmsBody({...event,label:"Łukasz",reason:"about an appointment"}),/about an appointment/);
 });
 
 test("company must be contiguous in one turn",()=>{
   const result=screenedHandoffDetails([{role:"user",text:"Sam from Harbor"},{role:"user",text:"Repairs. May I speak to Alex?"}],
     {caller_name:"Sam",reason:"Repairs",organization:"Harbor Repairs",request_quote:"May I speak to Alex?"});
   assert.equal(result.organization,undefined);
+  const across=screenedHandoffDetails([{role:"user",text:"Sam about test"},{role:"user",text:"results. May I speak to Alex?"}],
+    {caller_name:"Sam",reason:"test results",request_quote:"May I speak to Alex?"});
+  assert.equal(across.reason,"test results");
+  assert.equal(across.omitSmsReason,true);
 });
 function setup(t) {
   const dir = mkdtempSync(path.join(tmpdir(), "cw-ring-"));
@@ -65,12 +73,15 @@ test("expected callbacks show only masked caller ID and known business", async t
   const {notify,events,messages}=setup(t);
   const controller=createHandoffController({
     enabled:true,ownerNumber:owner,fromNumber:from,onOwnerDial:notify,
-    telephony:{async dial(){return "CAaccepted";}},
+    telephony:{async dial(){return "CA"+"2".repeat(32);}},
   });
   const call={callSid:"CAone",direction:"inbound",callerId,callback:{businessName:"Harbor"},
     handoffRule:{label:"Private test results",evidence:"Private data"}};
+  const {attempt_id}=controller.begin(call,{source:"callback_rule"});
   controller.begin(call,{source:"callback_rule"});
-  controller.begin(call,{source:"callback_rule"});
+  await tick();await tick();
+  assert.equal(messages.length,0);
+  controller.onOwnerStatus({CallSid:"CA"+"2".repeat(32),CallStatus:"initiated",To:owner},attempt_id);
   await tick();await tick();
   assert.equal(messages.length,1);
   assert.equal(messages[0].to,owner);
@@ -85,11 +96,13 @@ test("hybrid handoff never includes job details and a rejected dial does not not
     const events=[];
     const controller=createHandoffController({
       enabled:true,ownerNumber:owner,fromNumber:from,onOwnerDial:event=>events.push(event),
-      telephony:{async dial(){if(!accepted)throw Error("failed"); return "CAaccepted";}},
+      telephony:{async dial(){if(!accepted)throw Error("failed"); return "CA"+"3".repeat(32);}},
     });
-    controller.begin({callSid:"CAhybrid",direction:"outbound",hybrid:true,
+    const {attempt_id}=controller.begin({callSid:"CAhybrid",direction:"outbound",hybrid:true,
       job:{business_name:"Harbor",objective:"private"},handoffRule:{evidence:"private"}},{source:"hybrid"});
     await tick();
+    assert.equal(events.length,0);
+    if(accepted)controller.onOwnerStatus({CallSid:"CA"+"3".repeat(32),CallStatus:"initiated",To:owner},attempt_id);
     assert.equal(events.length,accepted?1:0);
     if(accepted) assert.equal(events[0].label,"Harbor");
     assert.doesNotMatch(JSON.stringify(events),/private/);

@@ -147,7 +147,9 @@ export function screenedHandoffDetails(turns, { request_quote, caller_name, reas
   const company = clean(organization);
   const known = company && company.length <= 32 && normalize(company) && turns.some(({ role, text }) =>
     role === "user" && (" " + normalize(text) + " ").includes(" " + normalize(company) + " "));
-  return { name, reason: topic, ...(known && { organization: company }) };
+  const spoken = turns.some(({ role, text }) =>
+    role === "user" && (" " + normalize(text) + " ").includes(" " + topicNorm + " "));
+  return { name, reason: topic, ...(known && { organization: company }), ...(!spoken && { omitSmsReason: true }) };
 }
 
 export function inboundHandoffMissedInstruction(name) {

@@ -25,7 +25,7 @@ export function handoffSmsBody(event) {
   // Append the trusted footer before formatting. Caller content cannot suppress it.
   const format = (...parts) => formatOutboundSms(parts.filter(Boolean).join(" - ").replaceAll("’", "'") + ". " + SMS_STOP_LINE);
   return [format(base, who, detail), format(base, name, detail), format(base, who),
-    format(base, name), format(base)].find(text => countSegments(text) === 1);
+    format(base, name), format(base, detail), format(base)].find(text => countSegments(text) === 1);
 }
 
 export function createHandoffSms(config, { client, log }) {

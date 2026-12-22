@@ -683,7 +683,7 @@ Set `CALLWRIGHT_HANDOFF_SCREEN_FIRST=1` and configure `CALLWRIGHT_HANDOFF_TARGET
 
 Set `CALLWRIGHT_HANDOFF_SMS=1` with `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1` and a valid `TWILIO_SMS_FROM` or `TWILIO_MESSAGING_SERVICE_SID`. This opts the configured handoff target into these alerts only. It does not add that number to the general SMS allowlist. Reply STOP to opt out. The normal sender, rate limits and daily cap apply.
 
-Callwright attempts one single-segment alert per owner dial for screened callers, expected callbacks and hybrid calls. It sends after the carrier accepts the owner leg or signals that dialing started. Delivery can lag or fail. Calls and private spoken briefings continue independently, with no text retries.
+Callwright attempts one single-segment alert per owner dial for screened callers, expected callbacks and hybrid calls. It sends after the carrier signals that dialing started. Delivery can lag or fail. Calls and private spoken briefings continue independently, with no text retries.
 
 These opt-in texts can contain personal information and may appear on a lock screen. They identify the kind of handoff and may include a caller or business name, the last four digits of inbound caller ID and a short reason given by a screened caller. These details are unverified. Callwright omits reasons with digits, links or more than 48 characters, and never includes rule notes or call objectives. Leave alerts disabled if those details could be sensitive.
 

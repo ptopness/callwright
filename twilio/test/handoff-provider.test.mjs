@@ -234,6 +234,10 @@ test("screen-first mode rings only after the active inbound caller gives their n
   assert.equal((await askTool(callSid, request)).source, "screened_caller");
   assert.equal((await askTool(callSid, request)).status, "duplicate");
   await new Promise(setImmediate);
+  assert.equal(messages.length, 0);
+  const started = new URL(dials[0].statusCallback);
+  await post(started.pathname + started.search, { CallSid: ownerSid, CallStatus: "initiated", To: target });
+  await new Promise(setImmediate);
   assert.equal(messages.length, 1);
   assert.equal(messages[0].to, target);
   assert.equal(messages[0].from, primary);
