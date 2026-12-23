@@ -9,7 +9,9 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     if (!ended) lastActivity = Math.max(lastActivity,at);
   }
   function hear(text, at) {
-    if (ended || !text?.trim()) return;
+    // Closing text may invalidate a provisional answer, never reopen actions.
+    if (ended && (finalIssued || (ended !== "timeout" && ended !== "goal"))) return;
+    if (!text?.trim()) return;
     audio(at);
     segments.push(Object.freeze({id:segments.length+1,at,text}));
   }

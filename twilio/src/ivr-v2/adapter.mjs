@@ -11,12 +11,14 @@ export function createSilentNavigation({
   let whitespace = "";
 
   function transcript(delta, now) {
-    if (state.ended || !isActive()) return;
+    // The provider sets ending before the stream delivers its last deltas.
+    // Preserve corrections for the read-only assessment until disconnect.
+    if (finished || (!state.ended && !isActive())) return;
     // GPT-Live can tokenize a separator as its own delta.
     if (!delta.trim()) { whitespace += delta; return; }
     state.hear(whitespace + delta, now);
     whitespace = "";
-    readyAt ??= now + 500;
+    if (!state.ended) readyAt ??= now + 500;
   }
 
   async function evaluate(q, send) {

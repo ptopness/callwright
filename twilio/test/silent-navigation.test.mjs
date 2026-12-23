@@ -48,6 +48,34 @@ test("two complete reads survive returning menu and further audio without a veri
   assert.deepEqual(h.digits,[]);
 });
 
+for(const terminal of ["timeout","goal"]) test("closing correction after "+terminal+" only updates the final read",async()=>{
+  let active=true;
+  const h=setup(({silentNavigation:q})=>q.phase==="final"
+    ? {...answer,answer:"Closes at 6 pm",evidence:q.segments.length}
+    : {...answer,answer:"Closes at 4 pm"}, {isActive:()=>active,objective:"When do they close?"});
+  h.hear("We close at 4 pm.");
+  h.menu.tick(501);
+  await drain();
+  if(terminal==="goal"){
+    h.hear(" Today.",600);
+    h.menu.tick(1100);
+    await drain();
+    assert.equal(h.menu.tick(1200),"hangup.menu_navigation_complete");
+  }else assert.equal(h.menu.tick(210001),"hangup.menu_inspection_timeout");
+  active=false; // provider is ending but the stream is still delivering text
+  h.hear(" Correction, 6 pm.",210002);
+  h.menu.tick(211000);
+  const closing=h.close();
+  h.hear(" Press 2.",211001);
+  const done=await closing;
+  assert.equal(done.answer,"Closes at 6 pm");
+  assert.equal(done.recovered,true);
+  assert.deepEqual(h.inputs.map(x=>x.silentNavigation.phase),
+    terminal==="goal"?["live","live","final"]:["live","final"]);
+  assert.equal(h.inputs.at(-1).silentNavigation.segments.at(-1).text," Correction, 6 pm.");
+  assert.deepEqual(h.digits,[]);
+});
+
 test("late inference cannot send, and a failed final read never invents an answer",async()=>{
   const p=Promise.withResolvers();
   const h=setup(input=>input.silentNavigation?.phase==="final"?Promise.reject(Error("unavailable")):p.promise);
