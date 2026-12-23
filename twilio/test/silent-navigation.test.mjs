@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {setImmediate as drain} from "node:timers/promises";
-import {createMenuInspection,menuInspectionOutcome} from "../src/menu-inspection.mjs";
+import {createMenuInspection,menuInspectionOutcome,menuObjectives} from "../src/menu-inspection.mjs";
 import {objective,forecast,returningMenu} from "./fixtures/tucson.mjs";
+import {generalGoal} from "./fixtures/longmont.mjs";
+import {decideMenu} from "../src/menu-decision.mjs";
 
 const choice={scene:"menu",transition:"initial",action:"press",key:"2",route:"weather",offer:1,
   access:"public",progress:"missing",answer:"",evidence:0};
@@ -22,6 +24,53 @@ function setup(decide,extra={},write=cb=>cb()){
   const close=()=>{active=false;return menu.finishNavigation();};
   return {menu,hear,close,events,inputs,digits,provider};
 }
+
+test("Foot & Ankle: separate the information goal from caller limits in all three Terra reads",async()=>{
+  const summary="Learn how an existing patient can request copies of prior X-rays.";
+  const limit="Stay silent. End on live transfer. No personal details, records request, voicemail, callback or redial.";
+  for(const opening_ask of [summary,"Include requirements for an online request."]){
+    const constraints=[limit,"Never select billing."];
+    const options=menuObjectives({request:{summary,opening_ask},constraints});
+    assert.equal(options.objective,[summary,opening_ask,...constraints].join("\n"));
+    const bodies=[];
+    const h=setup(input=>decideMenu(input,{model:"offline",apiKey:"offline",fetchImpl:async(_,opts)=>{
+      bodies.push(JSON.parse(opts.body));
+      return {ok:true,json:async()=>({output_text:JSON.stringify(answer)})};
+    }}),options);
+    constraints.pop();
+    h.hear("For medical records, please press nine.");
+    h.menu.tick(501);
+    await drain();
+    h.hear(" To repeat this menu",600);
+    h.menu.tick(1100);
+    await drain();
+    h.hear(" press zero.",1200);
+    h.menu.tick(1700);
+    h.hear(" To go to the main menu",1800);
+    await drain();
+    await h.close();
+    assert.deepEqual(bodies.map(b=>JSON.parse(b.input[1].content).phase),["live","live","confirm","final"]);
+    for(const b of bodies){
+      const data=JSON.parse(b.input[1].content);
+      assert.equal(data.goal,opening_ask===summary?summary:summary+"\n"+opening_ask);
+      assert.deepEqual(data.caller_constraints,[limit,"Never select billing."]);
+      assert.equal(b.input[0].content.includes(limit),false);
+      assert.equal(b.input[0].content.includes(summary),false);
+      if(data.phase!=="live")assert.deepEqual(b.text.format.schema.properties.action.enum,["wait"]);
+    }
+    assert.deepEqual(h.digits,[]);
+  }
+});
+
+test("V2 keeps required facts in constraints and legacy jobs ignore empty entries",()=>{
+  const summary="What are the opening hours?";
+  const detail="Also confirm wheelchair access.";
+  const request={summary,opening_ask:summary};
+  const options=menuObjectives({request,constraints:["",detail]});
+  assert.equal(options.objective,[summary,summary,detail].join("\n"));
+  assert.deepEqual(options.silentObjective,{goal:summary,caller_constraints:[detail]});
+  assert.equal(menuObjectives({request}).silentObjective,summary);
+});
 
 test("V2 is opt-in only for unpinned, silent autonomous navigation",()=>{
   assert.equal(typeof setup(()=>wait).menu.finishNavigation,"function");
@@ -123,6 +172,90 @@ test("opening suspicion stops on quiet and logs the pickup exactly once",async()
   assert.equal(h.events.filter(e=>e.evt==="phone_menu.human_answered").length,1);
   assert.equal(h.inputs.length,1);
   assert.deepEqual(h.digits,[]);
+});
+
+test("only the post-call V2 read can wait 20 seconds",async t=>{
+  const deadlines=[];
+  t.mock.method(AbortSignal,"timeout",ms=>{
+    deadlines.push(ms);
+    return new AbortController().signal;
+  });
+  const signal=new AbortController();
+  const requests=[];
+  const options={model:"offline",apiKey:"offline",fetchImpl:async(_,req)=>{
+    requests.push(req.signal);
+    return {ok:true,json:async()=>({output_text:JSON.stringify(wait)})};
+  }};
+  for(const phase of ["live","confirm","final"]){
+    await decideMenu({mode:"navigate",silentNavigation:{phase,goal:generalGoal,
+      segments:[{id:1,text:"La biblioteca"}],tones:[]},
+      signal:phase==="final"?undefined:signal.signal},options);
+  }
+  await decideMenu({mode:"auto",transcript:"Hello"},options);
+  signal.abort();
+  assert.deepEqual(requests.map(s=>s.aborted),[true,true,false,false]);
+  assert.deepEqual(deadlines,[8000,8000,20000,8000]);
+});
+
+const guardian="Under 17, come with a parent or legal guardian.";
+for(const last of ["timeout","unavailable","partial","missing","corrected","invalid"]){
+  test("Longmont: repeated recording after confirmation, final read "+last,async()=>{
+    const h=setup(({silentNavigation:q})=>{
+      if(q.phase==="live")return {...answer,answer:"Earlier summary"};
+      if(q.phase==="confirm")return {...answer,answer:guardian,evidence:3};
+      if(last==="timeout")throw new DOMException("Timed out","TimeoutError");
+      if(last==="unavailable")throw Error("Menu decision HTTP 503");
+      if(last==="invalid")return {...answer,evidence:999};
+      if(last==="corrected")return {...answer,answer:"Updated eligibility",evidence:4};
+      return {...wait,progress:last};
+    },{objective:generalGoal});
+    h.hear("Para obtener una tarjeta de la biblioteca, por favor visítenos en persona");
+    h.menu.tick(501);
+    await drain();
+    h.hear(" y presente su identificación con foto y un comprobante de domicilio.",600);
+    h.menu.tick(1100);
+    await drain();
+    h.hear(" Para menores de diecisiete años, también, por favor venga acompañado por un padre, madre o guardián legal.",1200);
+    h.menu.tick(1700);
+    h.hear(" Este mensaje se repite. La biblioteca se ubica en cuatrocientos nueve",1800);
+    await drain();
+    assert.equal(h.menu.tick(2400),"hangup.menu_navigation_complete");
+    const result=await h.close();
+    const failed=last==="timeout"||last==="unavailable";
+    assert.equal(result.answer,failed?guardian:last==="corrected"?"Updated eligibility":undefined);
+    assert.deepEqual(h.inputs.map(i=>i.silentNavigation.phase),["live","live","confirm","final"]);
+    assert.deepEqual(h.digits,[]);
+    if(failed){
+      assert.equal(result.recovered,false);
+      assert.ok(h.events.some(e=>e.source==="navigation_v2_final"&&e.reason==="retained_after_error"));
+      const scored=menuInspectionOutcome([...h.events,{evt:"phone_menu.answer",...result}]);
+      assert.equal(scored.outcome.successful,true);
+      assert.equal(scored.custom_analysis_data.recorded_answer,guardian);
+    }
+  });
+}
+
+test("only a committed pair can survive a closing fragment and unavailable recovery",async()=>{
+  for(const committed of [true,false]){
+    const h=setup(({silentNavigation:q})=>{
+      if(q.phase==="final")throw Error("Network unavailable");
+      return {...answer,answer:guardian};
+    },{objective:generalGoal});
+    h.hear("Para menores de diecisiete años, venga acompañado por un padre, madre o guardián legal.");
+    h.menu.tick(501);
+    await drain();
+    if(committed){
+      h.hear(" Este mensaje se repite.",600);
+      h.menu.tick(1100);
+      await drain();
+      assert.equal(h.menu.tick(1600),"hangup.menu_navigation_complete");
+    }
+    h.hear(" La biblioteca",1700);
+    const result=await h.close();
+    assert.equal(result.answer,committed?guardian:undefined);
+    assert.equal(result.recovered,false);
+    assert.equal(h.inputs.filter(i=>i.silentNavigation.phase==="final").length,1);
+  }
 });
 
 test("Longmont: no hangup on confirmation error, recovery remains available on disconnect",async()=>{
@@ -285,7 +418,6 @@ test("finalization is idempotent, preserves whitespace and cannot authorize a ke
 });
 
 test("a hidden compacted ID cannot authorize a tone or publish an answer",async()=>{
-  const {decideMenu}=await import("../src/menu-decision.mjs");
   for(const invented of [choice,answer]){
     const h=setup(input=>decideMenu(input,{
       model:"offline",apiKey:"offline",fetchImpl:async(_,opts)=>{

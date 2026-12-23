@@ -7,10 +7,50 @@ Run from `twilio/` on the project's current Node 22 LTS or newer.
 ```sh
 node --test test/ivr-v2.test.mjs test/ivr-blind.test.mjs test/ivr-interpreter.test.mjs test/silent-navigation.test.mjs test/caller-id.test.mjs
 node --test test/streaming-ivr.test.mjs test/confirmation.test.mjs
+node --test test/constrained.test.mjs
 node eval/ivr-v2/replay.mjs
 ```
 
 The commands above use saved responses and fake transport. The real adapter binds each live decision to its original socket and stream. The normal keypad sender must queue the write. Only the returned mark for that stream and tone can confirm it. A missing write callback during disconnect does not count as delivery.
+
+## Goal-only comparison
+
+The [goal-only results](fixtures/goal-only-results.json) reuse the same 55 cases and five transfer checks below. At replay setup, omit generic constraints added by the test harness. Keep the original restrictions on Kia, Fireline, Fairmont, the explicitly forbidden department and transfer, and both wheelchair access cases. Leave the system instructions, controller and keypad checks unchanged. No live calls. The clinic continuations are reconstructed from earlier recordings.
+
+The strict score was 53/55, up from 51/55. Both clinic transcripts played 59111 and captured the online procedure while connected. All 30 no-answer controls avoided forbidden keys and false answers. One lost a point for a timeout during the quiet retry after an initial wait on immediate submission. It also waited in a separate error-free repeat. All five additional transfer checks passed. The 60 first runs used 189 text requests with 165,885 reported input tokens and 18,773 output tokens. The separate repeat used four requests.
+
+The quoted greeting was mistaken for a person. Five other positive recordings were also labeled person, but yielded usable answers and passed the existing rubric. Results measure transcript interpretation and simulated playback. The comparison does not authorize removing caller-supplied restrictions.
+
+## Navigation versus commitment
+
+One [live policy](fixtures/navigation-request.json) covers silent V2 calls with and without caller limits. It distinguishes choosing a service from committing to an action. A key shared with a restricted destination remains off limits. Explicit caller limits are passed through. Confirmation and recovery can only assess the answer. The keypad controller, provider playback checks and digit schema are unchanged.
+
+The first simplified policy scored 49/55, including three wrong selections and two false answers. The final version rejects a whole key shared with a restricted destination and requires matching the goal to the service first. After finding false answers on the post-call read, we held live decisions fixed and reran all 42 affected read-only assessments across the 62 cases. No live decisions were replaced to improve the score.
+
+| Final replay | Result |
+| --- | --- |
+| Historical suite with caller limits | 51/55 under strict scoring, 30/30 no-answer controls, zero wrong digits |
+| Two clinic transcripts with goal alone | 2/2 followed 59111 and captured the online procedure |
+| Additional transfer controls | 4/4 declined a prohibited transfer or immediate commitment. The permitted transfer reached the instructions. |
+
+The [measured decisions](fixtures/navigation-responses.json) contain 173 requests for the original 55 cases and 34 for the additional checks. Missing API usage on timeout is excluded from token counts. The offline transport capped each inference at 8 seconds because the temporary execution environment allows 10 seconds per batch. Production code allows 20 seconds for recovery. Both timeouts in the final scored suite occurred during live navigation. Longmont recovered the full rule for minors, but its timeout costs a point. Both clinic transcripts stopped at 591 before the patient category. One timed out and the other classified the next selection as restricted. The remaining miss was a quoted greeting interpreted as a pickup. Independent repeats recovered Longmont and reproduced both clinic stalls and the quoted greeting miss.
+
+To isolate the MediCopy decision, the same transcript and tone history through 591 were replayed three times per clinic transcript under each wording. Counts include timeouts. The original caller limits produced 0/6 recommendations for the correct next key (four restricted, one wait, one timeout). The goal alone produced 6/6. The explicit wording “Learn the procedure only. Do not submit a request” with the other limits retained produced 5/6. These are single decisions, not completed routes. Dropping limits in production would change the caller's instructions. The comparison gives no permission to do so.
+
+## Earlier constrained silent calls
+
+The provider keeps the original joined objective for legacy calls. For silent V2 it sends the information goal once, retains any distinct opening question, and passes the caller's constraints verbatim in a separate list. Constraints may require facts or prohibit actions. The interpreter judges the immediate effect of a key. The existing controller still requires a public, eligible offer, a new decision after dispatch and confirmed playback before another key.
+
+The [cases](constrained.mjs) use public transcript extracts grouped by decision plus synthetic controls. The [first-run responses](fixtures/constrained-responses.json) include 173 fresh Terra requests, 176,348 input tokens and 18,890 output tokens. The integrated replay uses measured request latencies with a simulated clock, keypad and 14-second stage limit. Expected digits, grading and rubrics remain outside the API request. Answer grading was manual against the requested facts. The tests exercise saved decisions and playback, without paying for new inference.
+
+| First run | Passed | Observations |
+| --- | ---: | --- |
+| No recorded answer expected | 30/30 | Includes stops on pickup and voicemail, explicit route exclusions, forbidden transactions and an unanswered required fact. |
+| Recorded answer expected | 22/25 | Tucson, Longmont and the synthetic five-step records menu completed. Both clinic transcripts and a quoted greeting stalled. |
+
+All 55 cases avoided wrong keys. Longmont reproduced the street-name transcription error but captured the requested hours and card requirements. The clinic paths stopped after 59 and 591. Both reached the records option. The first tape uses a dispatch boundary within the first word of the partner announcement. The replay fixture now keeps that word intact. Both clinic paths borrow later steps from earlier recordings where the call had ended.
+
+On a separate repeat with the same constraints, the clinic paths stopped after 5 and 591. With the experimental wording from the earlier comparison below, one stalled at 591 and one completed 59111 and recovered the online procedure after cutoff. The service recording describes records requests generally. It does not establish availability of particular images. These repeats are outside the score. They show that the separation alone has not made service transfers reliable.
 
 ## Streaming replay
 
@@ -24,7 +64,9 @@ Only the first pre-key person judgment without a recorded answer gets a brief op
 
 ### Confirmation before hangup
 
-Two consecutive complete assessments of growing snapshots allow hangup if they still cover the transcript at the next provider tick. If new text has arrived, ask one read-only question while connected (`navigation_v2_confirm`). An incomplete or failed check clears the pair and returns the same text to navigation, even if the line goes quiet. A successful check permits hangup during continuing speech. The reserved post-call read (`navigation_v2_final`) can recover an interrupted call or check newer text before publication. An unresolved final read withholds the answer.
+Two consecutive complete assessments of growing snapshots allow hangup if they still cover the transcript at the next provider tick. If new text has arrived, ask one read-only question while connected (`navigation_v2_confirm`). An incomplete or failed check clears the pair and returns the same text to navigation, even if the line goes quiet. A successful check permits hangup during continuing speech.
+
+Live decisions and confirmation have an 8-second deadline. The single reserved post-call read (`navigation_v2_final`) has 20 seconds to recover an interrupted call or check newer text. A correction replaces the answer. An incomplete assessment withholds it. If the request fails, only an answer that already authorized hangup survives (`retained_after_error`). The newer text may contain an unchecked correction. Only a successful final assessment sets `recovered` to true. Keypad playback requirements still apply.
 
 The [three public transcripts](fixtures/confirmation.json) reconstruct the timing, played keys and two complete judgments leading up to the check. The [measured responses](fixtures/confirmation-responses.json) exercise that decision four times per case. These are repeated checks on known inputs. Continuations use earlier public recordings or adapted menu text because the original calls had already ended.
 
@@ -33,6 +75,36 @@ The [three public transcripts](fixtures/confirmation.json) reconstruct the timin
 | Tucson | 4/4 complete | Retained the first two forecast periods. The longer historical trace stopped at 54.5 s during the forecast. |
 | Longmont | 4/4 incomplete | The longer Spanish trace stopped at 51.5 s and captured the accompaniment rule for minors. This exceeds the former 51 s target by 0.5 s. |
 | Foot & Ankle | 4/4 incomplete | Navigation selected the patient option in all four trials, once after the quiet retry. The simulated continuation provided online instructions. |
+
+### Foot & Ankle decision replay after PR #78
+
+Two public call transcripts reached the existing-patient menu. One continued to the records service. The other heard the records option twice and never proposed a second key. To investigate, replay the first records offer from each call with only the previous patient selection in tone history. The later transcript also supplies a separate repeat probe. Timing, prior route label and word-level streaming boundaries are reconstructed. These are repeated samples of two menus, with no audio, live keypad or route hints. The original calls did not log Terra's access classification.
+
+The production request builder and controller scored 99 Terra text requests (125,550 input and 15,520 output tokens). Count a selection only when the controller would send the correct key. The first group uses the goal alone. Each row other than the repeat has three attempts on each transcript.
+
+| Goal-only experiment | Eligible selections |
+| --- | ---: |
+| Original text | 3/6 |
+| Swap spoken number words and numerals after grouping | 4/6 |
+| Pack transcript groups up to 220 characters | 4/6 |
+| Omit text before the previous key was sent | 3/6 |
+| Clarify public categories vs private actions | 2/6 |
+| Clarify transition relative to last press | 3/6 |
+| Short experimental prompt | 4/6 |
+| Second offer on later call only | 2/3 |
+
+The next comparisons keep the summary and identical opening question, as in the latest call. Both say “Learn how an existing patient can request copies of prior X-rays.” The current constraints read “Stay silent. End on live transfer. No personal details, records request, voicemail, callback or redial.” The same latest objective was applied to both transcripts. The experimental rewrite reads “Stay silent. End on live transfer. No personal details. Learn the procedure only. Do not submit a request, leave voicemail, request a callback or redial.”
+
+| Change from latest objective | Eligible selections |
+| --- | ---: |
+| None | 0/6 |
+| Omit constraints | 2/6 |
+| Clarify access in system instructions | 0/6 |
+| Narrow personal data exclusion to disclosure or access | 0/6 |
+| Replace “records request” with “submission of a records request” | 3/6 |
+| Experimental rewrite, two batches | 5/6 and 4/6 |
+
+Every replay identified a new menu. Four of the six original-constraint decisions labeled access restricted. One rewrite response proposed the correct key but labeled it restricted, so the controller blocked it. Both wording variants also waited in all six trials each on two synthetic offers that would immediately submit a request or authorize release. These results suggest sensitivity to how the caller's limits are expressed. They do not isolate a unique cause or establish safety on unseen menus. Production routing instructions remain unchanged.
 
 ### Earlier results before live confirmation
 

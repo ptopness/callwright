@@ -74,7 +74,17 @@ function evidenceSpan(text, fragment, end) {
   return [start, start + fragment.length];
 }
 
-export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, onDraft, stateful = false, silentIvrV2 = false, clock }) {
+export function menuObjectives({request, constraints}) {
+  const questions = [request.summary, request.opening_ask].filter(Boolean);
+  const limits = (constraints ?? []).filter(Boolean);
+  const goal = [...new Set(questions)].join("\n");
+  return {
+    objective: [...questions, ...limits].join("\n"),
+    silentObjective: limits.length ? {goal, caller_constraints: limits} : goal,
+  };
+}
+
+export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, silentObjective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, onDraft, stateful = false, silentIvrV2 = false, clock }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
   const navigate = mode === "navigate";
@@ -185,7 +195,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
 
   const v2 = silentIvrV2 && routing && !phoneNumber && !wrongNumber
     ? createSilentNavigation({
-        call, objective, isActive, ask, keypad, onDecision, clock,
+        call, objective: silentObjective ?? objective, isActive, ask, keypad, onDecision, clock,
         timeout: NAVIGATION_TIMEOUT_MS, requestLimit: MENU_REQUEST_LIMIT, actionLimit: MAX_NAVIGATION_ACTIONS,
       }) : null;
 

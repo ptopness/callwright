@@ -2,6 +2,7 @@
 // playback mark confirms a key intent and unlocks the next decision.
 export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
   const segments = [], tones = [], decisions = [];
+  let retainedAnswer;
   let issued = 0, lastRead = 0, retried = 0, pending, ended, candidate, finalIssued = false;
   const lastTone = () => tones.at(-1);
   let lastActivity = 0;
@@ -68,7 +69,13 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     decisions.push(log);
     const previous = candidate;
     candidate = undefined;
-    if (!d) { log.result="error"; return null; }
+    if (!d) {
+      // Only a committed goal survives an unavailable final read. A real
+      // assessment of the tail, even a partial one, always takes precedence.
+      if (q.phase === "final" && ended === "goal" && d === undefined) retainedAnswer = previous?.answer;
+      log.result = retainedAnswer ? "retained_after_error" : "error";
+      return null;
+    }
     // A recording may have supplied everything even as the menu resumes.
     if (d.progress === "complete" && typeof d.answer === "string" && d.answer.trim() &&
         Number.isInteger(d.evidence) && d.evidence > 0 && d.evidence <= log.through) {
@@ -135,7 +142,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     return candidate?.through === segments.length ? candidate.answer : undefined;
   }
   function outcome() {
-    const answer = ended ? currentAnswer() : undefined;
+    const answer = ended ? currentAnswer() ?? retainedAnswer : undefined;
     const played = tones.filter(t=>t.playedAt != null).map(t=>t.key).join("");
     return structuredClone({ended,answered:Boolean(answer),answer,tones,played,decisions});
   }
