@@ -20,7 +20,7 @@ Only the goal, text so far and simulated tone history go to Terra. A fixed recor
 
 The controller keeps full updates internally. The request groups consecutive short deltas into at most 96 characters without merging across selection, send, or playback. A group keeps its last ID. Citations must occur in that request. For a subsequent tone the interpreter must identify the beginning of the entire option, so an option spanning dispatch belongs to the old menu.
 
-Only the first person judgment without a recorded answer gets a brief opportunity for more speech. If the text stands alone, stop on the first tick at least 1.7 seconds after the text and 500 ms after the decision. New text gets an ordinary read. Two consecutive complete assessments of growing snapshots stop the call even during continuing speech. An unseen tail requires the single reserved read-only assessment before publishing. Failure or an incomplete final assessment withholds the answer.
+Only the first pre-key person judgment without a recorded answer gets a brief opportunity for more speech. If the text stands alone, stop on the first tick at least 1.7 seconds after the last incoming speech or text and 500 ms after the decision. New text gets an ordinary read. Two consecutive complete assessments of growing snapshots stop the call even during continuing speech. An unseen tail requires the single reserved read-only assessment before publishing. Failure or an incomplete final assessment withholds the answer.
 
 ### Results from the streaming prompt
 

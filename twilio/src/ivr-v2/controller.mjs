@@ -17,11 +17,11 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
   }
 
   function request(at,{quiet=false}={}) {
-    // An isolated greeting can be the start of a recording. Let the first
-    // read see a continuation, or stop silently if nobody says more.
+    // A recorded welcome can resume before the next transcript arrives.
+    // Speech only extends this opening check, never a key or a complete answer.
     const last = decisions.at(-1);
     if (!ended && last?.result === "opening_person" && segments.length === lastRead) {
-      if (at >= Math.max(last.resolvedAt + 500, segments.at(-1).at + 1700)) end("person");
+      if (at >= Math.max(last.resolvedAt + 500, lastActivity + 1700)) end("person");
       return null;
     }
     if (ended || pending || issued >= requestLimit-1 || !segments.length ||
@@ -75,7 +75,8 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
       log.result = candidate ? "answered" : "unresolved";
       return null;
     }
-    if (d.scene === "person" && q.id === 1 && !candidate) {
+    if (d.scene === "person" && !tones.length && !candidate &&
+        !decisions.some(read=>read.result==="opening_person")) {
       log.result="opening_person";
       return null;
     }

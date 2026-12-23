@@ -188,6 +188,35 @@ test("opening pickup waits briefly for a continuation, never for the inspection 
   assert.equal(h.outcome().decisions.length,1);
 });
 
+test("the recorded welcome resumes before its delayed transcript",()=>{
+  const h=navigation(objective);
+  h.hear("Hello.",1000);
+  read(h,{...wait,scene:"person"},1550);
+  h.audio(2999);
+  assert.equal(h.request(3000,{quiet:true}),null);
+  assert.equal(h.ended,undefined);
+  h.hear(" You have reached the National Weather Service.",3500);
+  read(h,{...wait,scene:"recording"},4100);
+  assert.equal(h.ended,undefined);
+  assert.equal(h.outcome().tones.length,0);
+});
+
+test("the first pre-key person verdict can follow an inconclusive read",()=>{
+  const h=navigation(generalGoal);
+  h.hear("Good",1000);
+  read(h,{...wait,scene:"unknown"},1600);
+  h.hear(" afternoon.",1700);
+  read(h,{...wait,scene:"person"},2300);
+  assert.equal(h.ended,undefined);
+  assert.equal(h.decisionResult,"opening_person");
+  h.audio(3000);
+  assert.equal(h.request(4699,{quiet:true}),null);
+  assert.equal(h.ended,undefined);
+  assert.equal(h.request(4700,{quiet:true}),null);
+  assert.equal(h.ended,"person");
+  assert.equal(h.outcome().decisions.length,2);
+});
+
 test("a second live greeting confirms pickup even while more speech arrives",()=>{
   const h=navigation(generalGoal);
   h.hear("Hello",1000);
