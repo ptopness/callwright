@@ -55,7 +55,7 @@ test("repeated real judgments stop for human and voicemail and keep bare referra
   }
 });
 
-test("new prompt clears all existing routes and fact checks without diagnostic requests",async()=>{
+test("historical judgments clear existing routes and fact checks without diagnostic requests",async()=>{
   const {review}=await import("../eval/ivr-v2/review.mjs");
   for(const [suite,file] of [[pilot,"check-pilot.json"],[holdout,"check-holdout.json"]]){
     const {tapes,verdicts}=JSON.parse(await readFile(
@@ -88,12 +88,15 @@ test("fresh controls retain real keypad offers and distinguish a requested domai
   }
 });
 
-test("recorded judgments correspond to the evaluated system instructions and output contract",async()=>{
+test("streaming replays pin both evaluated system prompts and retain the historical output contract",async()=>{
   const {interpretationRequest}=await import("../src/ivr-v2/interpretation.mjs");
   const tested=JSON.parse(await readFile(new URL("../eval/ivr-v2/fixtures/check-request.json",import.meta.url)));
-  const {input,schema}=interpretationRequest({phase:"live",goal:"Example",segments:[],tones:[]});
-  assert.equal(input[0].content,tested.system);
-  assert.deepEqual(schema,tested.schema);
+  const streaming=JSON.parse(await readFile(new URL("../eval/ivr-v2/fixtures/streaming-request.json",import.meta.url)));
+  for(const tones of [[],[{sentThrough:1}]]){
+    const {input,schema}=interpretationRequest({phase:"live",goal:"Example",segments:[],tones});
+    assert.equal(input[0].content,tones.length?streaming.afterTone:streaming.initial);
+    assert.deepEqual(schema,tested.schema);
+  }
 });
 
 test("after confirmed navigation a live greeting supersedes the second offer",async()=>{

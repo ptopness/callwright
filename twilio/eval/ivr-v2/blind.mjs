@@ -17,6 +17,12 @@ export async function run({goal,stages},arm,tape){
   function send(key){
     sent+=key;
     actions.push([at,key]);
+    // A captured stream cannot branch. Replay all of it, even when a tone
+    // was ignored. Score the resulting actions separately from navigation.
+    if(stage().fixed){
+      dueMark=at+(stage().marks?.[sent.length-1]??400);
+      return;
+    }
     if(key!==stage().key || at-start<(stage().open??0)){stop="wrong_key";return;}
     dueMark=at+(stage().mark??400);
     start=at;
@@ -45,6 +51,7 @@ export async function run({goal,stages},arm,tape){
     call,objective:goal,stateful:true,mode:"navigate",isActive:()=>!stop,onTone(){},
     onDecision(evt,data){
       if(evt==="phone_menu.answer")answer=data.answer;
+      if(evt==="phone_menu.human_answered")stoppedScene="person";
       if(evt==="phone_menu.decision_result" && data.reason==="stop")stoppedScene=data.scene;
     },
     decide(input){

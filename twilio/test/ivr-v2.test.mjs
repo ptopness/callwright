@@ -34,6 +34,21 @@ test("Tucson: keep speech received during inference and playback, reject a secon
   assert.equal(read(h,choice("1","Tucson metro",4),24500).key,"1");
 });
 
+test("Longmont: an option spanning dispatch belongs to the prior menu even if the digit arrives later",()=>{
+  const h=navigation(generalGoal);
+  h.hear("Para información sobre la ubicación y el horario de la biblioteca, presione uno.",6400);
+  const first=h.request(6500);
+  h.hear(" Para información de su cuenta",8610);
+  const one=h.resolve(first.id,choice("1","location",1,"initial"),8716);
+  h.hear(" e",9000);
+  h.mark(one.id,9113);
+  h.hear(" información general, presione cinco.",11200);
+  // The start of the entire offer, rather than the word for five, is its evidence.
+  assert.equal(read(h,choice("5","information",2),12500),null);
+  assert.equal(h.decisionResult,"no_new_offer");
+  assert.equal(h.outcome().played,"1");
+});
+
 test("an ignored key or unchanged announcement cannot unlock another press",()=>{
   const h=navigation("Get the library hours");
   h.hear("For hours press 1",1);
@@ -114,8 +129,7 @@ test("late correction overtakes the second complete assessment and invalidates t
   const q=h.request(4);
   h.hear(" Corrección, el domingo hasta las cuatro.",5);
   h.resolve(q.id,complete("Sunday 1 to 5",1,"replay"),6);
-  assert.equal(h.outcome().ended,undefined);
-  h.end("timeout");
+  assert.equal(h.outcome().ended,"goal");
   assert.equal(h.outcome().answer,undefined);
   const final=h.finalRequest(7);
   assert.equal(final.phase,"final");
@@ -123,7 +137,7 @@ test("late correction overtakes the second complete assessment and invalidates t
   assert.equal(h.finalRequest(8),null);
   h.resolve(final.id,complete("Sunday 1 to 4",3),9);
   assert.equal(h.outcome().answer,"Sunday 1 to 4");
-  assert.equal(h.outcome().ended,"timeout");
+  assert.equal(h.outcome().ended,"goal");
   assert.equal(h.finalRequest(10),null);
 });
 
@@ -149,6 +163,53 @@ test("incomplete, invalid or failed assessments break the pair and a final read 
   }
 });
 
+test("Tucson: an opening person verdict overtaken by the recorded welcome cannot hang up",()=>{
+  const h=navigation(objective);
+  h.hear(" Hello.",3000);
+  const q=h.request(4080);
+  h.hear(" You have reached the National Weather Service Information Line",6300);
+  assert.equal(h.resolve(q.id,{...wait,scene:"person"},6720),null);
+  assert.equal(h.ended,undefined);
+  const next=h.request(7100);
+  assert.equal(next.segments.length,2);
+  h.resolve(next.id,{...wait,scene:"recording"},8200);
+  assert.equal(h.ended,undefined);
+  assert.equal(h.outcome().tones.length,0);
+});
+
+test("opening pickup waits briefly for a continuation, never for the inspection timeout",()=>{
+  const h=navigation(generalGoal);
+  h.hear("Hello",1000);
+  read(h,{...wait,scene:"person"},1550);
+  assert.equal(h.ended,undefined);
+  assert.equal(h.request(2000,{quiet:true}),null);
+  assert.equal(h.request(3000,{quiet:true}),null);
+  assert.equal(h.ended,"person");
+  assert.equal(h.outcome().decisions.length,1);
+});
+
+test("a second live greeting confirms pickup even while more speech arrives",()=>{
+  const h=navigation(generalGoal);
+  h.hear("Hello",1000);
+  read(h,{...wait,scene:"person"},1550);
+  h.hear(" This is the front desk.",1700);
+  const q=h.request(2300);
+  h.hear(" How may I help?",2500);
+  h.resolve(q.id,{...wait,scene:"person"},3000);
+  assert.equal(h.ended,"person");
+  assert.equal(h.outcome().tones.length,0);
+});
+
+test("a live person after a key still stops navigation immediately",()=>{
+  const h=navigation(objective);
+  h.hear("For weather press two",0);
+  read(h,choice("2","weather",1,"initial"),1);
+  h.mark(1,400);
+  h.hear("Hi, what can I help you with?",500);
+  read(h,{...wait,scene:"person"},1000);
+  assert.equal(h.ended,"person");
+});
+
 test("a person or voicemail stops navigation immediately, separate from recorded facts",()=>{
   for(const scene of ["person","voicemail"]){
     const h=navigation(generalGoal);
@@ -168,12 +229,24 @@ test("Terra sees only the objective, observed segments and playback history; fin
   const q=h.request(2);
   for (const phase of ["live","final"]) {
     const {input,schema}=interpretationRequest({...q,phase,oracle:"secret",expectedKeys:"secret"});
-    assert.deepEqual(JSON.parse(input[1].content),{phase,goal:objective,segments:q.segments,tones:[]});
+    assert.deepEqual(JSON.parse(input[1].content),{phase,goal:objective,segments:[{id:1,text:"primera parte"}],tones:[]});
     assert.equal(input[0].content.includes("secret"),false);
     assert.deepEqual(schema.required.slice().sort(),Object.keys(wait).sort());
     assert.equal(schema.additionalProperties,false);
     assert.deepEqual(schema.properties.action.enum,phase==="live"?["wait","press"]:["wait"]);
   }
+});
+
+test("compact Terra input keeps every word, including all three tone boundaries",async()=>{
+  const {interpretationRequest}=await import("../src/ivr-v2/interpretation.mjs");
+  const segments=Array.from({length:100},(_,i)=>({id:i+1,at:i*250,text:" paso "+i}));
+  const tones=[{selectedThrough:37,sentThrough:39,playedThrough:41}];
+  const {input}=interpretationRequest({phase:"live",goal:generalGoal,segments,tones});
+  const data=JSON.parse(input[1].content);
+  assert.equal(data.segments.map(s=>s.text).join(""),segments.map(s=>s.text).join(""));
+  for(const id of [37,39,41,100])assert.ok(data.segments.some(s=>s.id===id));
+  assert.deepEqual(data.tones,tones);
+  assert.ok(input[1].content.length<JSON.stringify(segments).length/2);
 });
 
 test("bounded lookups reserve a read for the final transcript and one quiet retry per unresolved menu",()=>{
@@ -278,20 +351,19 @@ test("continued audio suppresses quiet retry but does not erase a completed asse
   assert.ok(h.request(4700,{quiet:true}));
 });
 
-test("continuous updates through cutoff get a single fresh, read-only assessment",()=>{
+test("two complete reads stop continuous speech and only the final read can publish newer facts",()=>{
   const h=navigation(objective);
   h.hear(forecast,100);
-  for (let i=0;i<4;i++) {
+  for (let i=0;i<2;i++) {
     const t=2000+i*4000;
     const q=h.request(t);
     h.hear(returningMenu,t+1200);
     h.resolve(q.id,complete("Sunny",1,"replay"),t+3300);
-    assert.equal(h.outcome().ended,undefined);
+    assert.equal(h.outcome().ended,i===0?undefined:"goal");
   }
-  h.end("timeout");
   assert.equal(h.outcome().answered,false);
   const final=h.finalRequest(20000);
-  assert.equal(final.segments.length,5);
+  assert.equal(final.segments.length,3);
   h.resolve(final.id,complete("Sunny in Tucson",1,"replay"),23000);
   assert.equal(h.outcome().answer,"Sunny in Tucson");
   assert.equal(h.finalRequest(24000),null);
