@@ -161,9 +161,9 @@ test("late inference cannot send, and a failed final read never invents an answe
   assert.equal(h.inputs.length,2);
 });
 
-for (const gap of ["wait","error"]) test(`pickup after an intervening ${gap} stops once on quiet without dialing`,async()=>{
+for (const gap of ["person","wait","error"]) test(`pickup after an intervening ${gap} stops once on quiet without dialing`,async()=>{
   const h=setup(({silentNavigation:q})=>{
-    if(q.id!==2) return {...wait,scene:"person"};
+    if(q.id!==2 || gap==="person") return {...wait,scene:"person"};
     if(gap==="error") throw Error("timeout");
     return {...wait,scene:"unknown"};
   });

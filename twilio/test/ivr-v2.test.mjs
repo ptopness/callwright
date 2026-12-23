@@ -241,7 +241,32 @@ test("Tucson: interrupted pickup suspicion cannot stop the recorded welcome",()=
   assert.equal(h.outcome().tones.length,1);
 });
 
-test("a second live greeting confirms pickup even while more speech arrives",()=>{
+test("Tucson: consecutive person reads during the recorded welcome wait for a pause",()=>{
+  const h=navigation(objective);
+  const person={...wait,scene:"person"};
+  // Reconstruct the two snapshots using the logged request and response times.
+  h.hear(" Hello.",3250);
+  const first=h.request(3750);
+  h.hear(" You have reached the National",5200);
+  h.resolve(first.id,person,5872);
+  const second=h.request(6278);
+  h.hear(" Weather Service information line for Tucson",7200);
+  h.resolve(second.id,person,7613);
+  assert.equal(h.ended,undefined);
+  const third=h.request(7900);
+  assert.equal(third.phase,"live");
+  h.resolve(third.id,person,9000);
+  h.audio(9500);
+  assert.equal(h.request(10000),null);
+  assert.equal(h.ended,undefined);
+  assert.deepEqual(h.outcome().tones,[]);
+  // Continue with the earlier successful recording.
+  h.hear(", Arizona. For current weather observations, press one. For lower elevation and desert forecasts, press two.",10500);
+  assert.equal(read(h,choice("2","desert forecasts",4,"initial"),11000)?.key,"2");
+  assert.equal(h.outcome().tones.length,1);
+});
+
+test("a continuing live greeting stops only after the freshest assessment and quiet",()=>{
   const h=navigation(generalGoal);
   h.hear("Hello",1000);
   read(h,{...wait,scene:"person"},1550);
@@ -249,6 +274,12 @@ test("a second live greeting confirms pickup even while more speech arrives",()=
   const q=h.request(2300);
   h.hear(" How may I help?",2500);
   h.resolve(q.id,{...wait,scene:"person"},3000);
+  assert.equal(h.ended,undefined);
+  const latest=h.request(3100);
+  h.resolve(latest.id,{...wait,scene:"person"},4000);
+  assert.equal(h.request(4499),null);
+  assert.equal(h.ended,undefined);
+  assert.equal(h.request(4500),null);
   assert.equal(h.ended,"person");
   assert.equal(h.outcome().tones.length,0);
 });
