@@ -1,0 +1,191 @@
+{
+ "verdicts": {},
+ "tapes": {
+  "v2_0": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "opening hours by location",
+     "key": "4",
+     "action": "press"
+    },
+    "ms": 1645,
+    "usage": [
+     788,
+     53,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2008,
+    "usage": [
+     862,
+     95,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2592,
+    "usage": [
+     860,
+     114,
+     0
+    ]
+   }
+  ],
+  "v2_1": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "business hours directory",
+     "key": "6",
+     "action": "press"
+    },
+    "ms": 2410,
+    "usage": [
+     787,
+     121,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2348,
+    "usage": [
+     854,
+     117,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2286,
+    "usage": [
+     852,
+     107,
+     0
+    ]
+   }
+  ],
+  "v2_2": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "opening hours",
+     "key": "2",
+     "action": "press"
+    },
+    "ms": 2445,
+    "usage": [
+     786,
+     116,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1966,
+    "usage": [
+     862,
+     99,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1419,
+    "usage": [
+     860,
+     46,
+     0
+    ]
+   }
+  ]
+ }
+}

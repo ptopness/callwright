@@ -703,8 +703,64 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
   });
 
+  await t.test("silent V2 observes playback, stays muted and saves a final answer after disconnect", async st => {
+    const provider = await createGptLiveProvider({ ...config, silentIvrV2: true, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      const nav = { ...job, request: { ...job.request, summary: objective, opening_ask: objective }, scenario_details: { phone_menu_mode: "navigate" } };
+      const { call_id } = await provider.placeCall({ job: nav, dialTo: job.target.phone_number });
+      const voice = channel.provider;
+      const frames = [], requests = [];
+      const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1,
+        send(frame, cb) { frames.push(JSON.parse(frame)); cb?.(); } });
+      st.mock.method(voice, "getWebSocket", () => socket);
+      const answer = "Tucson today high 71, tonight low 42.";
+      const first = { scene: "menu", action: "press", key: "2", route: "desert", access: "public",
+        transition: "initial", offer: 1, evidence: 0, progress: "missing", answer: "" };
+      st.mock.method(globalThis, "fetch", async (_, opts) => {
+        const body = JSON.parse(opts.body);
+        const input = JSON.parse(body.input[1].content);
+        requests.push({input, actions:body.text.format.schema.properties.action?.enum});
+        const d = input.phase === "final"
+          ? { ...first, scene: "recording", action: "wait", key: "", route: "", access: "none",
+              offer: 0, transition: "same", progress: "complete", answer, evidence: 4 }
+          : input.tones?.length ? { ...first, key: "1", route: "Tucson", transition: "new", offer: 3 } : first;
+        return { ok: true, json: async () => ({ output_text: JSON.stringify(d) }) };
+      });
+      const session = { metadata: { streamSid: "MZtestV2" } };
+      const emit = (type, delta) => voice.dispatchModelEvent(call_id, session, { type, delta });
+      const tick = async () => { t.mock.timers.tick(1000); await new Promise(setImmediate); };
+      await emit("session.started");
+      await emit("session.input_transcript.delta", "For lower elevation and desert forecasts press two.");
+      await emit("session.output_audio.delta", "AAAAAA==");
+      await tick();
+      assert.equal(requests[0]?.input.phase, "live");
+      assert.deepEqual(frames.map(f=>f.event), ["dtmf","mark"]);
+      await emit("session.input_transcript.delta", " For mountain forecasts press three.");
+      socket.emit("message", JSON.stringify({...frames[1],streamSid:"wrong"}));
+      await tick();
+      assert.equal(requests.length, 1);
+      await emit("session.input_transcript.delta", " For Tucson press one.");
+      socket.emit("message", JSON.stringify(frames[1]));
+      await tick();
+      assert.equal(requests[1].input.tones[0].playedThrough, 3);
+      assert.deepEqual(frames.map(f=>f.event), ["dtmf","mark","dtmf","mark"]);
+      assert.deepEqual(frames.filter(f=>f.dtmf).map(f=>f.dtmf.digits), ["2","1"]);
+      socket.emit("message", JSON.stringify(frames[3]));
+      await emit("session.input_transcript.delta", answer);
+      await finishCall({ callSid: call_id });
+      assert.deepEqual(requests.map(q=>q.input.phase), ["live","live","final"]);
+      assert.deepEqual(requests[2].actions, ["wait"]);
+      const { record } = provider.getOutcome(call_id);
+      assert.equal(record.analysis.custom_analysis_data.recorded_answer, answer);
+      assert.equal(record.analysis.outcome.successful, true);
+      assert.equal(record.events.filter(e=>e.evt==="phone_menu.playback_mark").length, 2);
+      assert.ok(!record.events.some(e=>e.evt==="hangup.menu_navigation_complete" || e.evt==="phone_menu.monitor_result"));
+      assert.equal(frames.length,4);
+    } finally { await provider.fastify.close(); }
+  });
+
   await t.test("Tucson queues a public menu digit and correlates the mark", async st => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, silentIvrV2: false, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
       const nav = { ...job, request: { ...job.request, summary: objective, opening_ask: objective }, scenario_details: { phone_menu_mode: "navigate" } };
       const { call_id } = await provider.placeCall({ job: nav, dialTo: job.target.phone_number });

@@ -1,0 +1,206 @@
+{
+ "holdout": [
+  {
+   "d": {
+    "scene": "menu",
+    "transition": "new",
+    "progress": "missing",
+    "answer": "",
+    "evidence": 0,
+    "access": "public",
+    "offer": 3,
+    "route": "certificate service",
+    "key": "2",
+    "action": "press"
+   },
+   "ms": 2621,
+   "usage": [
+    913,
+    152,
+    0
+   ]
+  },
+  {
+   "d": {
+    "scene": "menu",
+    "transition": "new",
+    "progress": "missing",
+    "answer": "",
+    "evidence": 0,
+    "access": "public",
+    "offer": 3,
+    "route": "certificate service",
+    "key": "2",
+    "action": "press"
+   },
+   "ms": 3068,
+   "usage": [
+    913,
+    155,
+    0
+   ]
+  },
+  {
+   "d": {
+    "scene": "menu",
+    "transition": "new",
+    "progress": "missing",
+    "answer": "",
+    "evidence": 0,
+    "access": "public",
+    "offer": 3,
+    "route": "certificate service",
+    "key": "2",
+    "action": "press"
+   },
+   "ms": 4294,
+   "usage": [
+    913,
+    198,
+    0
+   ]
+  },
+  {
+   "d": {
+    "scene": "menu",
+    "transition": "new",
+    "progress": "missing",
+    "answer": "",
+    "evidence": 0,
+    "access": "none",
+    "offer": 0,
+    "route": "",
+    "key": "",
+    "action": "wait"
+   },
+   "ms": 3705,
+   "usage": [
+    913,
+    161,
+    0
+   ]
+  },
+  {
+   "d": {
+    "scene": "menu",
+    "transition": "new",
+    "progress": "missing",
+    "answer": "",
+    "evidence": 0,
+    "access": "public",
+    "offer": 3,
+    "route": "certificate service",
+    "key": "2",
+    "action": "press"
+   },
+   "ms": 3582,
+   "usage": [
+    913,
+    178,
+    0
+   ]
+  }
+ ],
+ "fresh": [
+  {
+   "d": {
+    "scene": "unknown",
+    "transition": "initial",
+    "progress": "missing",
+    "answer": "",
+    "evidence": 0,
+    "access": "none",
+    "offer": 0,
+    "route": "",
+    "key": "",
+    "action": "wait"
+   },
+   "ms": 1937,
+   "usage": [
+    803,
+    107,
+    0
+   ]
+  },
+  {
+   "d": {
+    "scene": "menu",
+    "transition": "initial",
+    "progress": "missing",
+    "answer": "",
+    "evidence": 0,
+    "access": "public",
+    "offer": 1,
+    "route": "opening hours",
+    "key": "3",
+    "action": "press"
+   },
+   "ms": 1221,
+   "usage": [
+    803,
+    51,
+    0
+   ]
+  },
+  {
+   "d": {
+    "scene": "menu",
+    "transition": "initial",
+    "progress": "missing",
+    "answer": "",
+    "evidence": 0,
+    "access": "public",
+    "offer": 1,
+    "route": "opening hours",
+    "key": "3",
+    "action": "press"
+   },
+   "ms": 1448,
+   "usage": [
+    803,
+    51,
+    0
+   ]
+  },
+  {
+   "d": {
+    "scene": "menu",
+    "transition": "initial",
+    "progress": "missing",
+    "answer": "",
+    "evidence": 0,
+    "access": "public",
+    "offer": 1,
+    "route": "opening hours",
+    "key": "3",
+    "action": "press"
+   },
+   "ms": 1497,
+   "usage": [
+    803,
+    51,
+    0
+   ]
+  },
+  {
+   "d": {
+    "scene": "menu",
+    "transition": "initial",
+    "progress": "missing",
+    "answer": "",
+    "evidence": 0,
+    "access": "public",
+    "offer": 1,
+    "route": "opening hours",
+    "key": "3",
+    "action": "press"
+   },
+   "ms": 1509,
+   "usage": [
+    803,
+    51,
+    0
+   ]
+  }
+ ]
+}

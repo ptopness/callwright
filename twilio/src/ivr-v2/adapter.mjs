@@ -1,0 +1,93 @@
+import { navigation } from "./controller.mjs";
+
+// Only the silent, goal-only path enters here. The inspection wrapper owns
+// muting, transport identity, request accounting and provider lifecycle.
+export function createSilentNavigation({
+  call, objective, isActive, ask, keypad, onDecision, timeout, requestLimit, actionLimit, clock = Date.now,
+}) {
+  const state = navigation(objective, { requestLimit, actionLimit });
+  const live = new AbortController();
+  let readyAt, pending, finished;
+  let whitespace = "";
+
+  function transcript(delta, now) {
+    if (state.ended || !isActive()) return;
+    // GPT-Live can tokenize a separator as its own delta.
+    if (!delta.trim()) { whitespace += delta; return; }
+    state.hear(whitespace + delta, now);
+    whitespace = "";
+    readyAt ??= now + 500;
+  }
+
+  async function evaluate(q, send) {
+    const final = q.phase === "final";
+    const started = clock();
+    const meta = { request: q.id, mode: "navigate", source: final ? "navigation_v2_final" : "navigation_v2" };
+    onDecision("phone_menu.decision_requested", meta);
+    let d;
+    try {
+      d = await ask({ mode: "navigate", silentNavigation: q, signal: final ? undefined : live.signal });
+    } catch {
+      if (!final && live.signal.aborted) return;
+      onDecision("phone_menu.decision_failed", meta);
+    }
+    const elapsedMs = clock() - started;
+    const now = q.at + elapsedMs;
+    if (!final && (state.ended || !isActive() || now - call.connectedAt >= timeout)) return;
+    const intent = state.resolve(q.id, d, now);
+    let reason = state.decisionResult;
+    if (intent) {
+      // Use the original socket capability. Never retry an ambiguous write.
+      reason = await send(intent.key, () => onDecision("phone_menu.key_requested"));
+      if (reason !== "queued") {
+        state.end("transport");
+        onDecision("phone_menu.tone_failed", { reason });
+      }
+    }
+    if (reason === "stop" && state.ended === "person") onDecision("phone_menu.human_answered");
+    const proposal = typeof d?.key === "string" && /^[1-9]$/.test(d.key) && d.action === "press"
+      ? { digit: d.key } : undefined;
+    onDecision("phone_menu.decision_result", {
+      ...meta, reason, elapsedMs, ...(reason === "stop" && { scene: state.ended }),
+      action: proposal ? "press" : d?.progress === "complete" ? "found" : "wait",
+      ...(proposal && { proposal }),
+    });
+  }
+
+  function tick(now, transport) {
+    if (!isActive()) return null;
+    if (state.ended === "goal") return "hangup.menu_navigation_complete";
+    if (state.ended && state.ended !== "timeout") return "hangup.menu_inspection_stopped";
+    if (now - call.connectedAt >= timeout) {
+      state.end("timeout");
+      live.abort();
+      return "hangup.menu_inspection_timeout";
+    }
+    if (pending || !transport || now < readyAt) return null;
+    const q = state.request(now, { quiet: true });
+    if (q) {
+      readyAt = undefined;
+      pending = evaluate(q, keypad.open(transport)).finally(() => { pending = undefined; });
+    }
+    return null;
+  }
+
+  async function reconcile() {
+    state.end("disconnect");
+    live.abort();
+    if (keypad.disconnect()) await pending;
+    if (state.ended === "transport") return {};
+    const q = state.finalRequest(clock());
+    if (q) await evaluate(q);
+    // A disconnected write may have no queued event. Compare every intent
+    // with its own matched playback, independent of the final read.
+    const { answer, tones } = state.outcome();
+    return { answer, source: "navigation_v2", recovered: Boolean(q),
+      playbackConfirmed: tones.every(tone => tone.playedAt != null) };
+  }
+
+  return {
+    audio: state.audio, playback: state.mark, transcript, tick,
+    finish: () => finished ??= reconcile(),
+  };
+}

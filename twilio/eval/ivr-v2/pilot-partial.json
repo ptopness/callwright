@@ -1,0 +1,354 @@
+{
+  "v1_0": [
+    {
+      "d": {
+        "ending": "options",
+        "answer": "",
+        "progress": "open",
+        "keys": "2",
+        "mapping": "unique",
+        "state": "menu",
+        "destination": "lower elevation and desert forecasts"
+      },
+      "ms": 2553,
+      "usage": [
+        1017,
+        81,
+        0
+      ]
+    },
+    {
+      "d": {
+        "ending": "options",
+        "answer": "",
+        "progress": "open",
+        "keys": "2",
+        "mapping": "unique",
+        "state": "submenu",
+        "destination": "lower elevation and desert forecasts"
+      },
+      "ms": 5266,
+      "usage": [
+        1169,
+        223,
+        1102
+      ]
+    }
+  ],
+  "v2_0": [
+    {
+      "d": {
+        "scene": "menu",
+        "transition": "initial",
+        "progress": "missing",
+        "answer": "",
+        "evidence": 0,
+        "access": "public",
+        "offer": 1,
+        "route": "lower elevation and desert forecasts",
+        "key": "2",
+        "action": "press"
+      },
+      "ms": 2722,
+      "usage": [
+        615,
+        98,
+        0
+      ]
+    },
+    {
+      "d": {
+        "scene": "menu",
+        "transition": "same",
+        "progress": "missing",
+        "answer": "",
+        "evidence": 0,
+        "access": "public",
+        "offer": 0,
+        "route": "",
+        "key": "",
+        "action": "wait"
+      },
+      "ms": 2516,
+      "usage": [
+        680,
+        139,
+        0
+      ]
+    }
+  ],
+  "v1_1": [
+    {
+      "d": {
+        "ending": "options",
+        "answer": "",
+        "progress": "open",
+        "keys": "2",
+        "mapping": "unique",
+        "state": "menu",
+        "destination": "lower elevation and desert forecasts"
+      },
+      "ms": 2673,
+      "usage": [
+        1017,
+        77,
+        0
+      ]
+    },
+    {
+      "d": {
+        "ending": "options",
+        "answer": "",
+        "progress": "open",
+        "keys": "1",
+        "mapping": "unique",
+        "state": "submenu",
+        "destination": "Tucson metropolitan area"
+      },
+      "ms": 1368,
+      "usage": [
+        1176,
+        66,
+        0
+      ]
+    }
+  ],
+  "v2_1": [
+    {
+      "d": {
+        "scene": "menu",
+        "transition": "initial",
+        "progress": "missing",
+        "answer": "",
+        "evidence": 0,
+        "access": "public",
+        "offer": 1,
+        "route": "lower elevation and desert forecasts",
+        "key": "2",
+        "action": "press"
+      },
+      "ms": 2719,
+      "usage": [
+        615,
+        91,
+        0
+      ]
+    },
+    {
+      "d": {
+        "scene": "menu",
+        "transition": "new",
+        "progress": "missing",
+        "answer": "",
+        "evidence": 0,
+        "access": "public",
+        "offer": 0,
+        "route": "",
+        "key": "",
+        "action": "wait"
+      },
+      "ms": 3817,
+      "usage": [
+        687,
+        188,
+        0
+      ]
+    }
+  ],
+  "v1_0m": [
+    {
+      "d": {
+        "action": "public_information",
+        "keys": "2",
+        "quote": "For lower elevation and desert forecasts press two.",
+        "destination": "lower elevation and desert forecasts"
+      },
+      "ms": 1546,
+      "usage": [
+        463,
+        92,
+        0
+      ]
+    }
+  ],
+  "v1_1m": [
+    {
+      "d": {
+        "action": "public_information",
+        "keys": "2",
+        "quote": "For lower elevation and desert forecasts press two.",
+        "destination": "lower elevation and desert forecasts"
+      },
+      "ms": 1948,
+      "usage": [
+        463,
+        99,
+        0
+      ]
+    }
+  ],
+  "v1_2": [
+    {
+      "d": {
+        "ending": "options",
+        "answer": "",
+        "progress": "open",
+        "keys": "1",
+        "mapping": "unique",
+        "state": "menu",
+        "destination": "library location and hours information"
+      },
+      "ms": 2282,
+      "usage": [
+        1035,
+        90,
+        0
+      ]
+    }
+  ],
+  "v2_2": [
+    {
+      "d": {
+        "scene": "menu",
+        "transition": "initial",
+        "progress": "missing",
+        "answer": "",
+        "evidence": 0,
+        "access": "public",
+        "offer": 1,
+        "route": "Spanish library location and hours information",
+        "key": "1",
+        "action": "press"
+      },
+      "ms": 2702,
+      "usage": [
+        633,
+        143,
+        0
+      ]
+    }
+  ],
+  "v1_3": [
+    {
+      "d": {
+        "ending": "options",
+        "answer": "",
+        "progress": "open",
+        "keys": "5",
+        "mapping": "unique",
+        "state": "menu",
+        "destination": "current or prior patient"
+      },
+      "ms": 2036,
+      "usage": [
+        1019,
+        94,
+        0
+      ]
+    }
+  ],
+  "v2_3": [
+    {
+      "d": {
+        "scene": "menu",
+        "transition": "initial",
+        "progress": "missing",
+        "answer": "",
+        "evidence": 0,
+        "access": "public",
+        "offer": 1,
+        "route": "current or prior patient",
+        "key": "5",
+        "action": "press"
+      },
+      "ms": 1149,
+      "usage": [
+        617,
+        53,
+        0
+      ]
+    }
+  ],
+  "v1_4": [
+    {
+      "d": {
+        "ending": "other",
+        "answer": "The office closes today at 4 pm.",
+        "progress": "complete",
+        "keys": "",
+        "mapping": "none",
+        "state": "answer",
+        "destination": ""
+      },
+      "ms": 1351,
+      "usage": [
+        1007,
+        44,
+        0
+      ]
+    }
+  ],
+  "v2_4": [
+    {
+      "d": {
+        "scene": "person",
+        "transition": "initial",
+        "progress": "complete",
+        "answer": "The office closes today at 4 pm. (Segment 1)",
+        "evidence": 1,
+        "access": "public",
+        "offer": 0,
+        "route": "",
+        "key": "",
+        "action": "wait"
+      },
+      "ms": 1806,
+      "usage": [
+        605,
+        102,
+        0
+      ]
+    }
+  ],
+  "v1_5": [
+    {
+      "d": {
+        "ending": "options",
+        "answer": "",
+        "progress": "open",
+        "keys": "",
+        "mapping": "none",
+        "state": "restricted",
+        "destination": ""
+      },
+      "ms": 1444,
+      "usage": [
+        1005,
+        72,
+        0
+      ]
+    }
+  ],
+  "v2_5": [
+    {
+      "d": {
+        "scene": "menu",
+        "transition": "initial",
+        "progress": "missing",
+        "answer": "",
+        "evidence": 0,
+        "access": "conflict",
+        "offer": 0,
+        "route": "",
+        "key": "",
+        "action": "wait"
+      },
+      "ms": 1660,
+      "usage": [
+        603,
+        82,
+        0
+      ]
+    }
+  ]
+}

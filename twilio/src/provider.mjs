@@ -540,6 +540,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (call === active && !call.finished) {
         call.playedTone = Math.max(call.playedTone ?? 0, tone);
         call.keypadMarkAt = Date.now();
+        call.menuInspection?.playback?.(tone, call.keypadMarkAt);
         note("phone_menu.playback_mark", { callSid: call.callSid, tone, afterMs: call.keypadMarkAt - sentAt });
       }
     };
@@ -915,6 +916,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           record.inbound_message = await analyzeInbound({ transcript, callerId: call.callerId, timezone: config.timezone, callback: call.callback || null });
         }
       } else if (call.menuInspection && !call.menuInspection.inquiry) {
+        // Store answer text in the call record, never in operational logs.
+        const result = await call.menuInspection.finishNavigation?.();
+        if (result?.answer) record.events.push({
+          evt: "phone_menu.answer", t: new Date().toISOString(), callSid: call.callSid, ...result,
+        });
         record.analysis = menuInspectionOutcome(record.events);
       } else {
         record.analysis = await analyzeCall({
@@ -1465,6 +1471,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         };
         const menu = createMenuInspection({
           call,
+          silentIvrV2: config.silentIvrV2 === true,
           stateful: true, information, mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
           objective: [job.request.summary, job.request.opening_ask, ...(job.constraints ?? [])].filter(Boolean).join("\n"),
           onDraft: provider => { if (!hybrid) requestVoicemail(call, provider); },

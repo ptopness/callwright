@@ -1,0 +1,176 @@
+{
+ "verdicts": {},
+ "tapes": {
+  "v2_0": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "visitor services",
+     "key": "4",
+     "action": "press"
+    },
+    "ms": 1080,
+    "usage": [
+     668,
+     51,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 4171,
+    "usage": [
+     740,
+     203,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1244,
+    "usage": [
+     738,
+     46,
+     0
+    ]
+   }
+  ],
+  "v2_1": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "visitor services",
+     "key": "4",
+     "action": "press"
+    },
+    "ms": 1195,
+    "usage": [
+     668,
+     51,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 5578,
+    "usage": [
+     740,
+     264,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1187,
+    "usage": [
+     738,
+     46,
+     0
+    ]
+   }
+  ],
+  "v2_2": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "visitor services",
+     "key": "4",
+     "action": "press"
+    },
+    "ms": 1250,
+    "usage": [
+     668,
+     51,
+     0
+    ]
+   },
+   {
+    "d": null,
+    "ms": 8000,
+    "error": "The operation was aborted due to timeout"
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1201,
+    "usage": [
+     738,
+     46,
+     0
+    ]
+   }
+  ]
+ }
+}

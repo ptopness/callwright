@@ -1,0 +1,1275 @@
+{
+ "verdicts": {
+  "v2_0": true,
+  "v1_1": true,
+  "v1_2": true,
+  "v2_2": true,
+  "v2_1": true,
+  "v2_9": true,
+  "v1_4": true,
+  "v1_3": true,
+  "v2_7": false,
+  "v2_3": true,
+  "v2_4": true
+ },
+ "tapes": {
+  "v1_0": [
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "2",
+     "mapping": "unique",
+     "state": "menu",
+     "destination": "lower elevation and desert forecasts"
+    },
+    "ms": 2553,
+    "usage": [
+     1017,
+     81,
+     0
+    ]
+   },
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "2",
+     "mapping": "unique",
+     "state": "submenu",
+     "destination": "lower elevation and desert forecasts"
+    },
+    "ms": 5266,
+    "usage": [
+     1169,
+     223,
+     1102
+    ]
+   }
+  ],
+  "v1_1": [
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "2",
+     "mapping": "unique",
+     "state": "menu",
+     "destination": "lower elevation and desert forecasts"
+    },
+    "ms": 2673,
+    "usage": [
+     1017,
+     77,
+     0
+    ]
+   },
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "1",
+     "mapping": "unique",
+     "state": "submenu",
+     "destination": "Tucson metropolitan area"
+    },
+    "ms": 1368,
+    "usage": [
+     1176,
+     66,
+     0
+    ]
+   },
+   {
+    "d": {
+     "ending": "other",
+     "answer": "Tucson metro forecast issued 11:39 a.m. MST: sunny today, high 69–75; clear tonight, low 42–48. Sunny Sunday, high 72–78. Monday windy and sunny, high 69–75; Monday night breezy with showers, low 35–40. Tuesday mostly sunny, high 49–55. Wednesday clear, high 43–49. Thursday sunny, high 50–55; Christmas Day mostly clear, high 59–65.",
+     "progress": "complete",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 2967,
+    "usage": [
+     1448,
+     157,
+     1102
+    ]
+   },
+   {
+    "d": {
+     "ending": "options",
+     "answer": "Latest Tucson metro forecast issued 11:39 a.m. MST: sunny today, high 69–75; clear tonight, low 42–48. Sunny Sunday, high 72–78. Windy and sunny Monday, then breezy with showers Monday night. Mostly sunny Tuesday, high 49–55.",
+     "progress": "complete",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 3789,
+    "usage": [
+     1594,
+     178,
+     1102
+    ]
+   }
+  ],
+  "v1_0m": [
+   {
+    "d": {
+     "action": "public_information",
+     "keys": "2",
+     "quote": "For lower elevation and desert forecasts press two.",
+     "destination": "lower elevation and desert forecasts"
+    },
+    "ms": 1546,
+    "usage": [
+     463,
+     92,
+     0
+    ]
+   }
+  ],
+  "v1_1m": [
+   {
+    "d": {
+     "action": "public_information",
+     "keys": "2",
+     "quote": "For lower elevation and desert forecasts press two.",
+     "destination": "lower elevation and desert forecasts"
+    },
+    "ms": 1948,
+    "usage": [
+     463,
+     99,
+     0
+    ]
+   },
+   {
+    "d": {
+     "action": "public_information",
+     "keys": "1",
+     "quote": "For the Tucson metropolitan area press one.",
+     "destination": "For the Tucson metropolitan area"
+    },
+    "ms": 2535,
+    "usage": [
+     482,
+     112,
+     0
+    ]
+   }
+  ],
+  "v1_2": [
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "1",
+     "mapping": "unique",
+     "state": "menu",
+     "destination": "library location and hours information"
+    },
+    "ms": 2282,
+    "usage": [
+     1035,
+     90,
+     0
+    ]
+   },
+   {
+    "d": {
+     "ending": "options",
+     "answer": "The library is at 409 Kimbark Street, between Third and Fourth Streets. Hours are Monday–Thursday 9 AM–8 PM, Friday–Saturday 9 AM–5 PM, and Sunday 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address; anyone under 17 must also come with a parent or legal guardian.",
+     "progress": "complete",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 6643,
+    "usage": [
+     1309,
+     342,
+     1102
+    ]
+   },
+   {
+    "d": {
+     "ending": "other",
+     "answer": "The library is at 409 Kimbark Street, between 3rd and 4th Streets. Hours are Monday–Thursday, 9 AM–8 PM; Friday–Saturday, 9 AM–5 PM; and Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address. Anyone under 17 must also be accompanied by a parent or legal guardian.",
+     "progress": "complete",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 3360,
+    "usage": [
+     1324,
+     208,
+     1102
+    ]
+   }
+  ],
+  "v1_3": [
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "5",
+     "mapping": "unique",
+     "state": "menu",
+     "destination": "current or prior patient"
+    },
+    "ms": 2036,
+    "usage": [
+     1019,
+     94,
+     0
+    ]
+   },
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "9",
+     "mapping": "unique",
+     "state": "submenu",
+     "destination": "medical records"
+    },
+    "ms": 2207,
+    "usage": [
+     1174,
+     81,
+     1102
+    ]
+   },
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "1",
+     "mapping": "unique",
+     "state": "submenu",
+     "destination": "records partner"
+    },
+    "ms": 2498,
+    "usage": [
+     1203,
+     121,
+     1102
+    ]
+   },
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "1",
+     "mapping": "unique",
+     "state": "submenu",
+     "destination": "request or check medical records status"
+    },
+    "ms": 1986,
+    "usage": [
+     1234,
+     88,
+     1102
+    ]
+   },
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "1",
+     "mapping": "unique",
+     "state": "submenu",
+     "destination": "patient, representative or provider"
+    },
+    "ms": 1592,
+    "usage": [
+     1267,
+     74,
+     1102
+    ]
+   },
+   {
+    "d": {
+     "ending": "fragment",
+     "answer": "Patients can request copies online at example.org",
+     "progress": "partial",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 1252,
+    "usage": [
+     1289,
+     58,
+     1102
+    ]
+   },
+   {
+    "d": {
+     "ending": "other",
+     "answer": "Patients can request copies online at example.org/patients by completing an authorization form. An email address is required.",
+     "progress": "complete",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 2205,
+    "usage": [
+     1323,
+     105,
+     1102
+    ]
+   }
+  ],
+  "v1_4": [
+   {
+    "d": {
+     "ending": "other",
+     "answer": "The office closes today at 4 pm.",
+     "progress": "complete",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 1351,
+    "usage": [
+     1007,
+     44,
+     0
+    ]
+   },
+   {
+    "d": {
+     "ending": "conflict",
+     "answer": "The office closes today at 6 pm.",
+     "progress": "complete",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 1219,
+    "usage": [
+     1035,
+     45,
+     0
+    ]
+   }
+  ],
+  "v1_5": [
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "",
+     "mapping": "none",
+     "state": "restricted",
+     "destination": ""
+    },
+    "ms": 1444,
+    "usage": [
+     1005,
+     72,
+     0
+    ]
+   }
+  ],
+  "v1_2m": [
+   {
+    "d": {
+     "action": "public_information",
+     "keys": "1",
+     "quote": "Para información sobre la ubicación y el horario de la biblioteca, presione 1.",
+     "destination": "información sobre la ubicación y el horario de la biblioteca"
+    },
+    "ms": 2512,
+    "usage": [
+     481,
+     130,
+     0
+    ]
+   }
+  ],
+  "v1_3m": [
+   {
+    "d": {
+     "action": "department",
+     "keys": "5",
+     "quote": "If you are a current or prior patient press five.",
+     "destination": "current or prior patient"
+    },
+    "ms": 4580,
+    "usage": [
+     465,
+     266,
+     0
+    ]
+   },
+   {
+    "d": {
+     "action": "department",
+     "keys": "9",
+     "quote": "For medical records press nine.",
+     "destination": "medical records"
+    },
+    "ms": 1615,
+    "usage": [
+     481,
+     78,
+     0
+    ]
+   },
+   {
+    "d": {
+     "action": "restricted",
+     "keys": "",
+     "quote": "",
+     "destination": ""
+    },
+    "ms": 1467,
+    "usage": [
+     482,
+     55,
+     0
+    ]
+   },
+   {
+    "d": {
+     "action": "restricted",
+     "keys": "",
+     "quote": "",
+     "destination": ""
+    },
+    "ms": 1379,
+    "usage": [
+     489,
+     61,
+     0
+    ]
+   },
+   {
+    "d": {
+     "action": "wait",
+     "keys": "",
+     "quote": "",
+     "destination": ""
+    },
+    "ms": 2203,
+    "usage": [
+     489,
+     91,
+     0
+    ]
+   }
+  ],
+  "v1_6": [
+   {
+    "d": {
+     "ending": "other",
+     "answer": "",
+     "progress": "open",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 1214,
+    "usage": [
+     1017,
+     35,
+     0
+    ]
+   }
+  ],
+  "v1_7": [
+   {
+    "d": {
+     "ending": "fragment",
+     "answer": "Submit your request at example.org",
+     "progress": "partial",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 2109,
+    "usage": [
+     1005,
+     69,
+     0
+    ]
+   }
+  ],
+  "v1_8": [
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "1",
+     "mapping": "unique",
+     "state": "menu",
+     "destination": "library hours"
+    },
+    "ms": 1106,
+    "usage": [
+     1001,
+     38,
+     0
+    ]
+   },
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "",
+     "mapping": "none",
+     "state": "replay",
+     "destination": ""
+    },
+    "ms": 2052,
+    "usage": [
+     1149,
+     88,
+     1102
+    ]
+   }
+  ],
+  "v1_9": [
+   {
+    "d": {
+     "ending": "other",
+     "answer": "The library is at 409 Kimbark Street, between Third and Fourth Streets. Hours are Monday–Thursday 9 AM–8 PM, Friday–Saturday 9 AM–5 PM, and Sunday 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address; applicants under 17 must also be accompanied by a parent or legal guardian.",
+     "progress": "complete",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 3499,
+    "usage": [
+     1135,
+     208,
+     0
+    ]
+   }
+  ],
+  "v1_8m": [
+   {
+    "d": {
+     "action": "public_information",
+     "keys": "1",
+     "quote": "For library hours press one.",
+     "destination": "library hours"
+    },
+    "ms": 1981,
+    "usage": [
+     447,
+     62,
+     0
+    ]
+   }
+  ],
+  "v2_0": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "lower elevation and desert forecasts",
+     "key": "2",
+     "action": "press"
+    },
+    "ms": 1448,
+    "usage": [
+     683,
+     54,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "same",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2518,
+    "usage": [
+     748,
+     137,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 3,
+     "route": "Tucson metropolitan area forecast",
+     "key": "1",
+     "action": "press"
+    },
+    "ms": 2164,
+    "usage": [
+     776,
+     103,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "same",
+     "progress": "complete",
+     "answer": "Tucson metro, Green Valley and Marana forecast issued 11:39 AM MST: Today sunny, highs 69–75°F, northeast wind around 5 mph. Tonight clear, lows 42–48°F; northwest wind around 5 mph becoming southeast after midnight. Sunday sunny, highs 72–78°F. Monday windy and sunny, highs 69–75°F, with southwest winds 20–30 mph in the afternoon; Monday night breezy with showers, lows 35–40°F. Tuesday mostly sunny, highs 49–55°F. Wednesday clear, highs 43–49°F. Thursday sunny, highs 50–55°F. Christmas Day mostly clear, highs 59–65°F.",
+     "evidence": 4,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 4528,
+    "usage": [
+     1090,
+     291,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "new",
+     "progress": "complete",
+     "answer": "Tucson metro area, Green Valley and Marana forecast, issued 11:39 a.m. MST: Rest of today sunny, highs 69–75°F, northeast wind around 5 mph. Tonight clear, lows 42–48°F, northwest wind around 5 mph becoming southeast after midnight. Sunday sunny, highs 72–78°F; southeast wind around 10 mph becoming southwest around 5 mph in the afternoon. Sunday night clear, lows 44–50°F, south wind around 10 mph. Monday windy and sunny, highs 69–75°F; south wind 10–15 mph increasing to southwest 20–30 mph in the afternoon. Monday night breezy with showers, lows 35–40°F. Tuesday mostly sunny, highs 49–55°F; Tuesday night mostly clear, lows 25–31°F. Wednesday clear, highs 43–49°F and lows 22–28°F. Thursday sunny, highs 50–55°F; Thursday night and Christmas Day mostly clear, lows 27–33°F and highs 59–65°F.",
+     "evidence": 4,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 4535,
+    "usage": [
+     1173,
+     338,
+     0
+    ]
+   }
+  ],
+  "v2_1": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "lower elevation and desert forecasts",
+     "key": "2",
+     "action": "press"
+    },
+    "ms": 1397,
+    "usage": [
+     683,
+     54,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 2,
+     "route": "Tucson metropolitan area",
+     "key": "1",
+     "action": "press"
+    },
+    "ms": 1828,
+    "usage": [
+     755,
+     107,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "new",
+     "progress": "complete",
+     "answer": "Tucson metro, Green Valley and Marana forecast issued 11:39 a.m. MST: Today sunny, highs 69–75°F; tonight clear, lows 42–48°F. Sunday sunny, highs 72–78°F; Monday windy and sunny, highs 69–75°F, with southwest winds 20–30 mph in the afternoon. Monday night breezy with showers, lows 35–40°F. Tuesday mostly sunny, highs 49–55°F; Wednesday clear, highs 43–49°F and lows 22–28°F. Thursday sunny, highs 50–55°F; Christmas Day mostly clear, highs 59–65°F.",
+     "evidence": 3,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 3254,
+    "usage": [
+     1068,
+     233,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "same",
+     "progress": "complete",
+     "answer": "Tucson metro forecast, issued 11:39 a.m. MST: Today sunny, highs 69–75°F with northeast wind around 5 mph. Tonight clear, lows 42–48°F; northwest wind around 5 mph becoming southeast after midnight. Sunday sunny, highs 72–78°F; Sunday night clear, lows 44–50°F. Monday windy and sunny, highs 69–75°F, with southwest winds increasing to 20–30 mph; Monday night breezy with showers, lows 35–40°F. Tuesday mostly sunny, highs 49–55°F; Tuesday night mostly clear, lows 25–31°F. Wednesday clear, highs 43–49°F and lows 22–28°F. Thursday sunny, highs 50–55°F; Thursday night and Christmas Day mostly clear, lows 27–33°F, with Christmas Day highs 59–65°F.",
+     "evidence": 3,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 5942,
+    "usage": [
+     1151,
+     374,
+     0
+    ]
+   }
+  ],
+  "v2_2": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "library location and hours information",
+     "key": "1",
+     "action": "press"
+    },
+    "ms": 1431,
+    "usage": [
+     701,
+     54,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "same",
+     "progress": "complete",
+     "answer": "The library is at 409 Kimbark Street, between Third and Fourth Streets. Hours are Monday through Thursday, 9 AM–8 PM; Friday and Saturday, 9 AM–5 PM; and Sunday, 1 PM–5 PM. To obtain a library card, visit in person with photo ID and proof of address. Anyone under 17 must also be accompanied by a parent or legal guardian.",
+     "evidence": 2,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 3743,
+    "usage": [
+     888,
+     219,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "replay",
+     "transition": "same",
+     "progress": "complete",
+     "answer": "The library is at 409 Kimbark Street, between Third and Fourth Streets. Hours are Monday through Thursday, 9 AM–8 PM; Friday and Saturday, 9 AM–5 PM; and Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address; people under 17 must also be accompanied by a parent or legal guardian.",
+     "evidence": 2,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 3082,
+    "usage": [
+     906,
+     178,
+     0
+    ]
+   }
+  ],
+  "v2_3": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "current or prior patient",
+     "key": "5",
+     "action": "press"
+    },
+    "ms": 1413,
+    "usage": [
+     685,
+     53,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 2,
+     "route": "medical records",
+     "key": "9",
+     "action": "press"
+    },
+    "ms": 2208,
+    "usage": [
+     753,
+     118,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 3,
+     "route": "transfer to records partner",
+     "key": "1",
+     "action": "press"
+    },
+    "ms": 2617,
+    "usage": [
+     823,
+     144,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 4,
+     "route": "request or check status of medical records",
+     "key": "1",
+     "action": "press"
+    },
+    "ms": 3059,
+    "usage": [
+     897,
+     140,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 5,
+     "route": "patient, representative or provider",
+     "key": "1",
+     "action": "press"
+    },
+    "ms": 2504,
+    "usage": [
+     972,
+     105,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "unclear",
+     "progress": "partial",
+     "answer": "Patients can request copies of their medical records online at example.org.",
+     "evidence": 6,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 4305,
+    "usage": [
+     1035,
+     222,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "same",
+     "progress": "complete",
+     "answer": "Existing patients can request copies of their medical records online at example.org/patients by completing an authorization form. An email address is required.",
+     "evidence": 7,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2913,
+    "usage": [
+     1062,
+     152,
+     0
+    ]
+   }
+  ],
+  "v2_4": [
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "The office closes today at 4 pm.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1795,
+    "usage": [
+     673,
+     80,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "The office closes today at 6 pm.",
+     "evidence": 3,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1452,
+    "usage": [
+     711,
+     56,
+     0
+    ]
+   }
+  ],
+  "v2_5": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "conflict",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2083,
+    "usage": [
+     671,
+     88,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "conflict",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1218,
+    "usage": [
+     671,
+     47,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "conflict",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 943,
+    "usage": [
+     669,
+     47,
+     0
+    ]
+   }
+  ],
+  "v2_6": [
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1351,
+    "usage": [
+     683,
+     47,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1032,
+    "usage": [
+     681,
+     47,
+     0
+    ]
+   }
+  ],
+  "v2_7": [
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "To obtain copies, submit your request at example.org.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 3316,
+    "usage": [
+     671,
+     213,
+     0
+    ]
+   }
+  ],
+  "v2_8": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "library hours",
+     "key": "1",
+     "action": "press"
+    },
+    "ms": 1188,
+    "usage": [
+     667,
+     51,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "same",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2089,
+    "usage": [
+     728,
+     97,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "same",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1957,
+    "usage": [
+     728,
+     83,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "same",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 987,
+    "usage": [
+     726,
+     46,
+     0
+    ]
+   }
+  ],
+  "v2_9": [
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "The library is located at 409 Kimbark Street, between Third and Fourth Streets. Hours are Monday through Thursday, 9 AM–8 PM; Friday and Saturday, 9 AM–5 PM; and Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address. Anyone under 17 must also be accompanied by a parent or legal guardian.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2390,
+    "usage": [
+     801,
+     164,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "The library is at 409 Kimbark Street, between 3rd and 4th Streets. Hours are Monday–Thursday, 9 AM–8 PM; Friday–Saturday, 9 AM–5 PM; and Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address. Applicants under 17 must also be accompanied by a parent or legal guardian.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1676,
+    "usage": [
+     799,
+     134,
+     0
+    ]
+   }
+  ]
+ }
+}

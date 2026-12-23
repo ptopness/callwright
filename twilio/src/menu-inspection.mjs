@@ -1,4 +1,5 @@
 import { createKeypadSender } from "./keypad-action.mjs";
+import { createSilentNavigation } from "./ivr-v2/adapter.mjs";
 import { MENU_INPUT_MODES } from "./menu-decision.mjs";
 import { menuReplay, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
@@ -73,7 +74,7 @@ function evidenceSpan(text, fragment, end) {
   return [start, start + fragment.length];
 }
 
-export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, onDraft, stateful = false }) {
+export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, onDraft, stateful = false, silentIvrV2 = false, clock }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
   const navigate = mode === "navigate";
@@ -181,6 +182,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     if (used === MENU_REQUEST_LIMIT) onDecision("phone_menu.budget_exhausted", { used });
     return decide(input);
   }
+
+  const v2 = silentIvrV2 && routing && !phoneNumber && !wrongNumber
+    ? createSilentNavigation({
+        call, objective, isActive, ask, keypad, onDecision, clock,
+        timeout: NAVIGATION_TIMEOUT_MS, requestLimit: MENU_REQUEST_LIMIT, actionLimit: MAX_NAVIGATION_ACTIONS,
+      }) : null;
 
   // Observe only. Never consume spoken, open a keypad window, mute Live or
   // delay the ordinary decision. New words replace, rather than queue behind,
@@ -616,6 +623,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
 
   return {
     inquiry,
+    ...(v2 && { playback: v2.playback, finishNavigation: v2.finish }),
     checkPickup,
     // Only called after hangup. A closed socket may never acknowledge its send.
     async settleKeypadSend() {
@@ -743,6 +751,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
     },
     audio(now) {
+      if (v2) return v2.audio(now);
       if (humanAt || voicemail) return;
       if (now - latestAudio >= SPEECH_GAP_MS) {
         audioTurn++;
@@ -755,6 +764,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       revision++;
     },
     transcript(now, provider, streamSid, delta = "") {
+      if (v2) {
+        transport = { provider, streamSid, socket: provider.getWebSocket(call.callSid) };
+        keypad.checkTransport();
+        return v2.transcript(delta, now);
+      }
       if (auto) incomingChars += delta.length;
       if (humanAt || voicemail) return;
       if (!delta.trim()) {
@@ -798,6 +812,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     },
     tick(now, lastAgentAudioAt = 0) {
       keypad.checkTransport();
+      if (v2) return v2.tick(now, transport);
       if (ended) return ended;
       if (resumeHuman && now - lastMutedSpeech >= SPEECH_GAP_MS && isActive()) resumeLiveReply();
       if (draft && now - draft.at > 2500) draft = undefined;
@@ -1310,12 +1325,14 @@ export function menuInspectionOutcome(events) {
       custom_analysis_data: { status, call_summary: reason, destination: "voicemail" },
     };
   }
-  const answer = events.find(({ evt }) => evt === "phone_menu.answer")?.answer;
-  const navigated = Boolean(answer) && has("hangup.menu_navigation_complete");
+  const captured = events.find(({ evt }) => evt === "phone_menu.answer");
+  const answer = captured?.answer;
+  const navigated = Boolean(answer) && (has("hangup.menu_navigation_complete") || captured.source === "navigation_v2");
   const routeReached = navigated || has("hangup.menu_inspection_complete");
   const queued = events.filter(({ evt }) => evt === "phone_menu.tone_queued").length;
   const marks = events.filter(({ evt }) => evt === "phone_menu.playback_mark").length;
-  const tonesVerified = queued === 0 || marks >= queued;
+  const tonesVerified = (queued === 0 || marks >= queued) &&
+    (captured?.source !== "navigation_v2" || captured.playbackConfirmed === true);
   const verified = routeReached && (navigated ? tonesVerified : marks > 0);
   const status = verified ? "completed" : routeReached ? "partial" : "failed";
   const callSummary = verified
@@ -1334,7 +1351,8 @@ export function menuInspectionOutcome(events) {
 
 export function inspectionAwareAnalysis(record) {
   if (record.analysis?.outcome?.source === "menu_inspection") return record.analysis;
-  if (record.events?.some(({ evt }) => evt?.startsWith("hangup.menu_inspection_") || evt === "hangup.menu_navigation_complete")) {
+  if (record.events?.some(({ evt, source }) => evt?.startsWith("hangup.menu_inspection_") || evt === "hangup.menu_navigation_complete" ||
+    (evt === "phone_menu.answer" && source === "navigation_v2"))) {
     return menuInspectionOutcome(record.events);
   }
   return record.analysis;
