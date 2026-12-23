@@ -219,6 +219,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const timeout = record.events.find(e => e.evt === "hangup.outbound_silent");
       assert.equal(record.events.filter(e => e.evt === "outbound.hello_nudged").length, 1);
       assert.equal(timeout.silentMs, 20000);
+      assert.equal(record.talkOverAudio.callerTimeline, undefined);
       assert.deepEqual(record.inputAudio, { inboundFrames: 2, appendAttempts: 1, socketNotOpen: 0, transcriptDeltas: 0 });
     } finally { await provider.fastify.close(); }
   });
@@ -727,9 +728,13 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
         return { ok: true, json: async () => ({ output_text: JSON.stringify(d) }) };
       });
       const session = { metadata: { streamSid: "MZtestV2" } };
+      voice.calls.set(call_id, { twilioWs: socket });
       const emit = (type, delta) => voice.dispatchModelEvent(call_id, session, { type, delta });
       const tick = async () => { t.mock.timers.tick(1000); await new Promise(setImmediate); };
       await emit("session.started");
+      for (const track of ["inbound","outbound"]) {
+        socket.emit("message", JSON.stringify({event:"media",media:{track,payload:Buffer.alloc(160,255).toString("base64")}}));
+      }
       await emit("session.input_transcript.delta", "For lower elevation and desert forecasts press two.");
       await emit("session.output_audio.delta", "AAAAAA==");
       await tick();
@@ -754,6 +759,9 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.equal(record.analysis.custom_analysis_data.recorded_answer, answer);
       assert.equal(record.analysis.outcome.successful, true);
       assert.equal(record.events.filter(e=>e.evt==="phone_menu.playback_mark").length, 2);
+      assert.deepEqual(record.talkOverAudio.callerTimeline, [
+        {startMs:0, receivedMs:20, nearSilentMs:20, loudMs:0, transcriptDeltas:4},
+      ]);
       assert.ok(!record.events.some(e=>e.evt==="hangup.menu_navigation_complete" || e.evt==="phone_menu.monitor_result"));
       assert.equal(frames.length,4);
     } finally { await provider.fastify.close(); }
