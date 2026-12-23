@@ -104,6 +104,7 @@ test("a returning menu can coexist with a complete forecast, even with a propose
   assert.equal(h.request(3),null);
   h.hear(returningMenu,4);
   read(h,{...choice("1","metro",2,"initial"),progress:"complete",answer:"Sunny in Tucson",evidence:1},5);
+  assert.equal(h.commitGoal(),true);
   assert.equal(h.outcome().ended,"goal");
   assert.equal(h.outcome().tones.length,0);
   assert.equal(h.outcome().answer,"Sunny in Tucson");
@@ -129,10 +130,10 @@ test("late correction overtakes the second complete assessment and invalidates t
   const q=h.request(4);
   h.hear(" Corrección, el domingo hasta las cuatro.",5);
   h.resolve(q.id,complete("Sunday 1 to 5",1,"replay"),6);
-  assert.equal(h.outcome().ended,"goal");
+  assert.equal(h.ended,undefined);
   assert.equal(h.outcome().answer,undefined);
-  const final=h.finalRequest(7);
-  assert.equal(final.phase,"final");
+  const final=h.request(7);
+  assert.equal(final.phase,"confirm");
   assert.equal(final.segments.length,3);
   assert.equal(h.finalRequest(8),null);
   h.resolve(final.id,complete("Sunday 1 to 4",3),9);
@@ -251,16 +252,18 @@ test("a person or voicemail stops navigation immediately, separate from recorded
   }
 });
 
-test("Terra sees only the objective, observed segments and playback history; final reads are read-only",async()=>{
+test("only a navigation decision receives playback history or can press",async()=>{
   const { interpretationRequest }=await import("../src/ivr-v2/interpretation.mjs");
   const h=navigation(objective);
   h.hear("primera parte",1);
   const q=h.request(2);
-  for (const phase of ["live","final"]) {
+  for (const phase of ["live","confirm","final"]) {
     const {input,schema}=interpretationRequest({...q,phase,oracle:"secret",expectedKeys:"secret"});
-    assert.deepEqual(JSON.parse(input[1].content),{phase,goal:objective,segments:[{id:1,text:"primera parte"}],tones:[]});
+    assert.deepEqual(JSON.parse(input[1].content),{phase,goal:objective,segments:[{id:1,text:"primera parte"}],
+      ...(phase==="live" && {tones:[]})});
     assert.equal(input[0].content.includes("secret"),false);
-    assert.deepEqual(schema.required.slice().sort(),Object.keys(wait).sort());
+    assert.deepEqual(schema.required.slice().sort(),phase==="live"?Object.keys(wait).sort():
+      ["action","answer","evidence","progress","scene"]);
     assert.equal(schema.additionalProperties,false);
     assert.deepEqual(schema.properties.action.enum,phase==="live"?["wait","press"]:["wait"]);
   }
@@ -380,7 +383,7 @@ test("continued audio suppresses quiet retry but does not erase a completed asse
   assert.ok(h.request(4700,{quiet:true}));
 });
 
-test("two complete reads stop continuous speech and only the final read can publish newer facts",()=>{
+test("two complete reads during continuous speech require confirmation before hangup",()=>{
   const h=navigation(objective);
   h.hear(forecast,100);
   for (let i=0;i<2;i++) {
@@ -388,10 +391,11 @@ test("two complete reads stop continuous speech and only the final read can publ
     const q=h.request(t);
     h.hear(returningMenu,t+1200);
     h.resolve(q.id,complete("Sunny",1,"replay"),t+3300);
-    assert.equal(h.outcome().ended,i===0?undefined:"goal");
+    assert.equal(h.ended,undefined);
   }
   assert.equal(h.outcome().answered,false);
-  const final=h.finalRequest(20000);
+  const final=h.request(20000);
+  assert.equal(final.phase,"confirm");
   assert.equal(final.segments.length,3);
   h.resolve(final.id,complete("Sunny in Tucson",1,"replay"),23000);
   assert.equal(h.outcome().answer,"Sunny in Tucson");

@@ -6,7 +6,7 @@ Run from `twilio/` on the project's current Node 22 LTS or newer.
 
 ```sh
 node --test test/ivr-v2.test.mjs test/ivr-blind.test.mjs test/ivr-interpreter.test.mjs test/silent-navigation.test.mjs test/caller-id.test.mjs
-node --test test/streaming-ivr.test.mjs
+node --test test/streaming-ivr.test.mjs test/confirmation.test.mjs
 node eval/ivr-v2/replay.mjs
 ```
 
@@ -20,9 +20,21 @@ Only the goal, text so far and simulated tone history go to Terra. A fixed recor
 
 The controller keeps full updates internally. The request groups consecutive short deltas into at most 96 characters without merging across selection, send, or playback. A group keeps its last ID. Citations must occur in that request. For a subsequent tone the interpreter must identify the beginning of the entire option, so an option spanning dispatch belongs to the old menu.
 
-Only the first pre-key person judgment without a recorded answer gets a brief opportunity for more speech. If the text stands alone, stop on the first tick at least 1.7 seconds after the last incoming speech or text and 500 ms after the decision. New text gets an ordinary read. Two consecutive complete assessments of growing snapshots stop the call even during continuing speech. An unseen tail requires the single reserved read-only assessment before publishing. Failure or an incomplete final assessment withholds the answer.
+Only the first pre-key person judgment without a recorded answer gets a brief opportunity for more speech. If the text stands alone, stop on the first tick at least 1.7 seconds after the last incoming speech or text and 500 ms after the decision. New text gets an ordinary read.
 
-### Results from the streaming prompt
+### Confirmation before hangup
+
+Two consecutive complete assessments of growing snapshots allow hangup if they still cover the transcript at the next provider tick. If new text has arrived, ask one read-only question while connected (`navigation_v2_confirm`). An incomplete or failed check clears the pair and returns the same text to navigation, even if the line goes quiet. A successful check permits hangup during continuing speech. The reserved post-call read (`navigation_v2_final`) can recover an interrupted call or check newer text before publication. An unresolved final read withholds the answer.
+
+The [three public transcripts](fixtures/confirmation.json) reconstruct the timing, played keys and two complete judgments leading up to the check. The [measured responses](fixtures/confirmation-responses.json) exercise that decision four times per case. These are repeated checks on known inputs. Continuations use earlier public recordings or adapted menu text because the original calls had already ended.
+
+| Case | Fresh check | Follow-up replay |
+| --- | --- | --- |
+| Tucson | 4/4 complete | Retained the first two forecast periods. The longer historical trace stopped at 54.5 s during the forecast. |
+| Longmont | 4/4 incomplete | The longer Spanish trace stopped at 51.5 s and captured the accompaniment rule for minors. This exceeds the former 51 s target by 0.5 s. |
+| Foot & Ankle | 4/4 incomplete | Navigation selected the patient option in all four trials, once after the quiet retry. The simulated continuation provided online instructions. |
+
+### Earlier results before live confirmation
 
 The [response tapes](fixtures/streaming-responses.json) contain 96 production Terra decisions with measured latency and usage. All 96 returned within eight seconds. The offline tests replay them through the actual inspection wrapper and simulated keypad. Times below are reconstructed and include the final read separately. No new phone calls were made.
 
@@ -70,7 +82,7 @@ These earlier replays have short stage cutoffs and simulated transcript timing. 
 * Keep every meaningful transcript update in order. Freeze each request with the goal, transcript segments and simulated tone history. Each tone tracks what had arrived at selection, send and playback.
 * Ask one interpreter about the current scene, how the decision differs from the previous one, a public action if available, and the answer so far. The interpreter cites segment IDs. The controller does no language or punctuation matching and runs no verifier.
 * Require a matching mark before another live decision. A mark establishes playback only. A later press also needs a distinct question or set of choices with an offer after dispatch. Repeated digits are allowed. The host may request one quiet retry for a still unresolved menu after 1.7 seconds.
-* End early on two consecutive complete assessments over growing snapshots. A returned menu can coexist with a complete answer. Audio alone cannot invalidate that answer. New text can require the final read described above.
+* Check the latest transcript before committing a complete pair to hangup. A returned menu can coexist with a complete answer. Audio alone cannot invalidate that answer. Read-only confirmation uses the live request budget and has no keypad access.
 * Report recorded facts separately from the stop reason and from playback. An already current complete answer survives a disconnect. An unresolved end allows at most one read-only assessment of the final transcript. The host supplies the cutoff and chooses whether to request this assessment. The simulation allows 8 presses and 119 live requests plus one final request.
 
 ## What the comparison measures
@@ -103,7 +115,7 @@ The CLI counts interpreter reads, diagnostic monitor requests, final reads and s
 
 1. Can Terra reliably cite the active offer, recognize a new decision and reject a different subject? Run paired blind inference on the captured `payloads` and fresh holdouts. Keep timeouts, errors, wrong digits and false completions in the denominator. Measure token use and latency.
 2. A segment ID proves where text arrived. It cannot prove the offer's meaning or original audio time. Test a real submenu arriving before the mark and delayed old speech arriving after it. Both now depend on identifying the new decision by meaning. The earlier pilot used the mark as the lower bound for an eligible segment.
-3. Continuous new text can defer early hangup until cutoff. A spoken correction without transcribed text can also arrive too late. Measure both with real streaming timings.
+3. Measure confirmation latency and how often a correction arrives after the confirmation snapshot. Only text received before the final read can affect the published answer.
 4. Before any live trial, validate the existing transport, authorization, call lifecycle and end-of-call transcript handling with the chosen controller. Keep ordinary conversation, hybrid handoff, voicemail and notetaking separate.
 
 ## Reporting and resumption
