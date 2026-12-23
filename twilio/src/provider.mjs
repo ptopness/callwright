@@ -165,6 +165,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
     if (type === "session.input_transcript.delta") {
       if (thisCall?.inputAudio) thisCall.inputAudio.transcriptDeltas++;
+      thisCall?.audioTalk?.transcriptDelta(now);
       probe.lastUserAt = now;
       if (active && !active.callerSpokeAt) active.callerSpokeAt = now;
       if (typeof event.delta === "string") hangup.onUserText(event.delta, now);
@@ -356,7 +357,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   function watchCallerAudio(provider, conversationId, call, now) {
     const ws = provider.calls?.get?.(conversationId)?.twilioWs;
     if (!ws) { note("talkover_audio.unavailable"); return; }
-    call.audioTalk = createAudioTalkOver({ startMs: now, callerRms: CALLER_SPEECH_RMS });
+    call.audioTalk = createAudioTalkOver({ startMs: now, callerRms: CALLER_SPEECH_RMS,
+      timeline: Boolean(call.menuInspection?.finishNavigation) });
     if (call.direction === "outbound") call.openingAudio = createOpeningAudio();
     if (shouldRecordOtherSide(call, { enabled: RECORD_OWNER_CALLS, allowed: allowedNumbers() })) {
       call.callerRecorder = createAgentRecorder({ startMs: now });
@@ -895,7 +897,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       })(),
       transcript,
       talkOver: countTalkOver(transcript),   // agent started before they finished a sentence
-      talkOverAudio: (() => { try { return call.audioTalk?.result() ?? null; } catch { return null; } })(),
+      talkOverAudio: (() => { try { return call.audioTalk?.result(Date.now()) ?? null; } catch { return null; } })(),
       analysis: null,
       inbound_message: null,
       handoff: call.handoff || undefined,

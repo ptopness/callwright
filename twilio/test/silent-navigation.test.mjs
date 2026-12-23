@@ -161,6 +161,25 @@ test("late inference cannot send, and a failed final read never invents an answe
   assert.equal(h.inputs.length,2);
 });
 
+for (const gap of ["wait","error"]) test(`pickup after an intervening ${gap} stops once on quiet without dialing`,async()=>{
+  const h=setup(({silentNavigation:q})=>{
+    if(q.id!==2) return {...wait,scene:"person"};
+    if(gap==="error") throw Error("timeout");
+    return {...wait,scene:"unknown"};
+  });
+  for (const [at,text] of [[1,"Hello"],[801,", front desk"],[1601,", can I help you?"]]) {
+    h.hear(text,at);
+    h.menu.tick(at+500);
+    await drain();
+  }
+  assert.equal(h.menu.tick(3300),null);
+  assert.equal(h.menu.tick(3301),"hangup.menu_inspection_stopped");
+  h.menu.tick(4000);
+  assert.equal(h.events.filter(e=>e.evt==="phone_menu.human_answered").length,1);
+  assert.equal(h.inputs.length,3);
+  assert.deepEqual(h.digits,[]);
+});
+
 test("opening suspicion stops on quiet and logs the pickup exactly once",async()=>{
   const h=setup(()=>({...wait,scene:"person"}));
   h.hear("Hello");

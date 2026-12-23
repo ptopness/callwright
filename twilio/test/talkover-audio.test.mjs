@@ -6,6 +6,34 @@ import { createSegmentTrack, computeOverlaps, createAudioTalkOver } from "../src
 const LOUD = 0x10, QUIET = 0xff;            // 0x10 decodes loud; 0xff is mu-law silence
 const chunk = (ms, byte) => Buffer.alloc(ms * 8, byte).toString("base64");
 
+test("silent IVR: separate quiet frames, missing media and audio without transcript text", () => {
+  const m = createAudioTalkOver({ startMs: 10000, timeline: true });
+  for (let t = 20; t <= 5000; t += 20) m.callerChunk(chunk(20, LOUD), 10000 + t);
+  m.transcriptDelta(14999);
+  m.transcriptDelta(15000);
+  for (let t = 5020; t <= 10000; t += 20) m.callerChunk(chunk(20, QUIET), 10000 + t);
+  m.agentChunk(chunk(20, LOUD), 22000);
+  m.callerChunk(chunk(20, LOUD), 25020);
+  m.callerChunk(chunk(20, LOUD), 610020);
+  assert.deepEqual(m.result().callerTimeline, [
+    { startMs: 0, receivedMs: 5000, nearSilentMs: 0, loudMs: 5000, transcriptDeltas: 1 },
+    { startMs: 5000, receivedMs: 5000, nearSilentMs: 5000, loudMs: 0, transcriptDeltas: 1 },
+    { startMs: 10000, receivedMs: 0, nearSilentMs: 0, loudMs: 0, transcriptDeltas: 0 },
+    { startMs: 15000, receivedMs: 20, nearSilentMs: 0, loudMs: 20, transcriptDeltas: 0 },
+  ]);
+  assert.equal(createAudioTalkOver({startMs:0}).result().callerTimeline, undefined);
+});
+
+test("silent IVR: trailing media loss is visible up to the ten minute cap", () => {
+  const m = createAudioTalkOver({ startMs: 1000, timeline: true });
+  m.callerChunk(chunk(20, LOUD), 1020);
+  const snapshot = m.result(11000).callerTimeline;
+  assert.equal(snapshot.length, 2);
+  assert.equal(snapshot[1].receivedMs, 0);
+  assert.equal(m.result(800000).callerTimeline.length, 120);
+  assert.equal(snapshot.length, 2);
+});
+
 test("segments merge across short gaps and split on long ones", () => {
   const t = createSegmentTrack({ gapMs: 250 });
   t.add(0, 100, true); t.add(200, 100, true);     // 100 ms gap: same segment

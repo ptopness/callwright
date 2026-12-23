@@ -85,8 +85,10 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
       log.result = candidate ? "answered" : "unresolved";
       return null;
     }
+    // Only consecutive person reads confirm pickup during a continuing welcome.
+    // The current read is already logged. Any intervening wait or error resets suspicion.
     if (d.scene === "person" && !tones.length && !candidate &&
-        !decisions.some(read=>read.result==="opening_person")) {
+        decisions.at(-2)?.result !== "opening_person") {
       log.result="opening_person";
       return null;
     }

@@ -12,6 +12,8 @@
 import { mulawRms } from "./audio.mjs";
 
 const BYTES_PER_MS = 8;   // 8 kHz mu-law
+const WINDOW_MS = 5000;
+const MAX_WINDOWS = 120; // ten minutes
 
 export function createSegmentTrack({ gapMs = 250 } = {}) {
   const segments = [];
@@ -27,12 +29,27 @@ export function createSegmentTrack({ gapMs = 250 } = {}) {
   };
 }
 
-export function createAudioTalkOver({ startMs, agentRms = 300, callerRms = 500, gapMs = 250 } = {}) {
+export function createAudioTalkOver({ startMs, agentRms = 300, callerRms = 500, gapMs = 250, timeline = false } = {}) {
   const agent = createSegmentTrack({ gapMs });
   const caller = createSegmentTrack({ gapMs });
   const callerLevels = [];
+  // Five-second windows on the same local clock as transcript arrivals.
+  const windows = timeline ? [] : null;
+  function windowAt(at) {
+    if (!windows) return;
+    const index = Math.floor(Math.max(0, at - startMs) / WINDOW_MS);
+    if (index >= MAX_WINDOWS) return;
+    while (windows.length <= index) {
+      windows.push({ startMs: windows.length * WINDOW_MS, receivedMs: 0, nearSilentMs: 0, loudMs: 0, transcriptDeltas: 0 });
+    }
+    return windows[index];
+  }
   let playEnd = 0;   // when the agent audio already queued at Twilio finishes playing
   return {
+    transcriptDelta(now) {
+      const w = windowAt(now);
+      if (w) w.transcriptDeltas++;
+    },
     agentChunk(base64, now = Date.now()) {
       const bytes = Buffer.byteLength(String(base64 || ""), "base64");
       if (!bytes) return;
@@ -46,12 +63,21 @@ export function createAudioTalkOver({ startMs, agentRms = 300, callerRms = 500, 
       if (!bytes) return;
       const dur = bytes / BYTES_PER_MS;
       const rms = mulawRms(base64);
+      // Attribute each inbound packet to its estimated start (normally 20 ms).
+      const w = windowAt(now - dur);
+      if (w) {
+        w.receivedMs += dur;
+        if (rms <= 8) w.nearSilentMs += dur;
+        if (rms >= callerRms) w.loudMs += dur;
+      }
       if (callerLevels.length < 30000) callerLevels.push(rms);   // ~10 min of 20 ms chunks
       caller.add(now - dur - startMs, dur, rms >= callerRms);
       return rms >= callerRms ? dur : 0;
     },
-    result() {
-      return { ...computeOverlaps(agent.segments, caller.segments), callerRmsThreshold: callerRms, callerLevels: levels(callerLevels) };
+    result(endMs) {
+      if (windows && endMs > startMs) windowAt(Math.min(endMs, startMs + MAX_WINDOWS * WINDOW_MS) - 1);
+      return { ...computeOverlaps(agent.segments, caller.segments), callerRmsThreshold: callerRms,
+        callerLevels: levels(callerLevels), ...(windows && { callerTimeline: windows.map(w => ({ ...w })) }) };
     },
   };
 }

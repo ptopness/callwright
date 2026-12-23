@@ -218,6 +218,29 @@ test("the first pre-key person verdict can follow an inconclusive read",()=>{
   assert.equal(h.outcome().decisions.length,2);
 });
 
+test("Tucson: interrupted pickup suspicion cannot stop the recorded welcome",()=>{
+  const h=navigation(objective);
+  const person={...wait,scene:"person"};
+  // The call logged two intervening waits, without their exact scenes.
+  h.hear(" Hello.",0);
+  read(h,person,500);
+  h.hear(" You have reached the National",1700);
+  read(h,{...wait,scene:"unknown"},2200);
+  h.hear(" Weather Service information line",3300);
+  read(h,{...wait,scene:"recording"},3800);
+  h.hear(" for Tucson, Arizona. For",5100);
+  read(h,person,5600);
+  assert.equal(h.ended,undefined);
+  assert.deepEqual(h.outcome().tones,[]);
+  h.audio(6700);
+  assert.equal(h.request(7200),null);
+  assert.equal(h.ended,undefined);
+  // Continue with the menu captured on the earlier successful call.
+  h.hear(" current weather observations, press one. For lower elevation and desert forecasts, press two.",7800);
+  assert.equal(read(h,choice("2","desert forecasts",5,"initial"),8300)?.key,"2");
+  assert.equal(h.outcome().tones.length,1);
+});
+
 test("a second live greeting confirms pickup even while more speech arrives",()=>{
   const h=navigation(generalGoal);
   h.hear("Hello",1000);
