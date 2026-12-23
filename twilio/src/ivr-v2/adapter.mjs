@@ -91,7 +91,7 @@ export function createSilentNavigation({
     // A disconnected write may have no queued event. Compare every intent
     // with its own matched playback, independent of the final read.
     const { answer, tones } = state.outcome();
-    return { answer, source: "navigation_v2", recovered: Boolean(q),
+    return { answer, source: "navigation_v2", recovered: Boolean(q) && state.decisionResult === "answered",
       playbackConfirmed: tones.every(tone => tone.playedAt != null) };
   }
 

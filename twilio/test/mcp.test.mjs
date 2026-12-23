@@ -261,6 +261,13 @@ test("connect_inbound_call only dials the configured owner number", async () => 
   assert.equal(ok.call_id, "CA1");
 });
 
+test("place_call advertises goal-only silent navigation with explicit restrictions", async () => {
+  const { client } = await connect();
+  const place = (await client.listTools()).tools.find((tool) => tool.name === "place_call");
+  assert.match(place.description, /information goal alone/);
+  assert.match(place.inputSchema.properties.constraints.description, /explicit user restrictions verbatim/);
+});
+
 test("watch_call serves the inline card and speaker-labeled transcript without timestamps", async () => {
   const { client, provider } = await connect();
   const uri = "ui://callwright/live-transcript.html";

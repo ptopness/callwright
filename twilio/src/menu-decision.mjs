@@ -187,9 +187,10 @@ export async function decideMenu({ silentNavigation, navigation, hybrid: wantsHa
     schema.properties.livePerson = { type: "boolean" };
     schema.required = [...schema.required, "livePerson"];
   }
+  const deadline = AbortSignal.timeout(navigating && silentNavigation?.phase === "final" ? 20000 : 8000);
   const response = await fetchImpl("https://api.openai.com/v1/responses", {
     method: "POST",
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000),
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model,

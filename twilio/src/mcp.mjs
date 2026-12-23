@@ -360,6 +360,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       description:
         "Place a call on the user's behalf via GPT-Live + Twilio. DRY-RUN by default: returns a read-back and does NOT dial. Review it with the user, then call again with confirm:true. " +
         "State what should be achieved in request.success_when, with named typed captures for values the user wants back. Set request.goal_type to booking when authorized to book. Ordinary calls automatically route through relevant recorded menus. Set scenario_details.phone_menu_mode to off to disable routing. For an approved one-key menu inspection, set scenario_details.phone_menu_mode to inspect and describe the caller goal in request.summary. Limits: one call at a time, English (German via the experimental speak option), no automatic retry. " +
+        "For silent recorded information, set scenario_details.phone_menu_mode to navigate. Put the information goal alone in request.summary and repeat it in opening_ask. Preserve explicit restrictions in constraints. Do not add boilerplate or guess a route. " +
         "The server's dial policy decides which numbers are allowed (see get_setup_status); always show the dry-run read-back to the user and get their explicit yes before confirm:true. Fire-and-forget: read the result later with get_call_outcome. " +
         "Optional notify.sms texts the user when the call finishes, and only when outbound SMS is enabled.",
       inputSchema: {
@@ -391,7 +392,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         scenario_details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional()
           .describe("Default phone_menu_mode auto listens for recorded keypad choices in the background and routes toward the call goal, one digit per menu. Set off to disable navigation. For menu-first listening, set inquiry or supply phone_menu_option for an approved destination. Set phone_keypad_prompt to an approved exact 'press any key' prompt together with one phone_keypad_digit. For an approved one-key menu inspection, set phone_menu_mode to inspect instead and describe the goal in request.summary. For a silent exact inspection, also set phone_menu_key to one approved digit string and phone_menu_prompt to the complete final option including that digit. This sends at most one tone and never speaks. For multiple steps through a recorded menu, use phone_menu_mode navigate. Include phone_menu_sequence only for an approved value, and set phone_menu_sequence_type to phone_number when the approved value is a phone number. For an expressly requested test that should say only Sorry, wrong number to a live person and hang up, set phone_menu_exit to wrong_number on a conversational menu call. In English conversational calls, opening_disclosure on_request introduces the full principal name when supplied and discloses AI if asked. Set principal.anonymous to true to omit the name and go straight to the question."),
         preferences: z.array(z.string()).optional(),
-        constraints: z.array(z.string()).optional(),
+        constraints: z.array(z.string()).optional()
+          .describe("Keep explicit user restrictions verbatim. For silent navigation omit this field unless the user supplies restrictions or required facts."),
         must_confirm: z.array(z.string()).optional(),
         overrides: z.object({ time_flexibility_minutes: z.number().int().optional() }).optional(),
         if_they_call_back: z.array(z.string().max(200)).max(5).optional()

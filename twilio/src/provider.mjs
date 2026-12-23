@@ -15,7 +15,7 @@ import {
 } from "twilio-agent-connect";
 import { liveSessionConfig } from "./live-session.mjs";
 import { sendKeypadFrame } from "./keypad-action.mjs";
-import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome, MENU_INSPECT_INSTRUCTIONS, MENU_INQUIRY_INSTRUCTIONS, MENU_NAVIGATE_INSTRUCTIONS, MENU_WRONG_NUMBER_INSTRUCTIONS } from "./menu-inspection.mjs";
+import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome, menuObjectives, MENU_INSPECT_INSTRUCTIONS, MENU_INQUIRY_INSTRUCTIONS, MENU_NAVIGATE_INSTRUCTIONS, MENU_WRONG_NUMBER_INSTRUCTIONS } from "./menu-inspection.mjs";
 import { decideMenu } from "./menu-decision.mjs";
 import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -1473,7 +1473,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           call,
           silentIvrV2: config.silentIvrV2 === true,
           stateful: true, information, mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
-          objective: [job.request.summary, job.request.opening_ask, ...(job.constraints ?? [])].filter(Boolean).join("\n"),
+          ...menuObjectives(job),
           onDraft: provider => { if (!hybrid) requestVoicemail(call, provider); },
           onVoicemail: hybrid ? () => endActive("handoff.voicemail") :
             (mode === "inquiry" || mode === "auto") && !wrongNumber ? (provider, prepared) => leaveOutboundVoicemail(call, provider, prepared) : undefined,

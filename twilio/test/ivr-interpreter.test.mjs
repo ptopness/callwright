@@ -88,14 +88,19 @@ test("fresh controls retain real keypad offers and distinguish a requested domai
   }
 });
 
-test("streaming replays pin both evaluated system prompts and retain the historical output contract",async()=>{
+test("navigation replays pin the live and read-only prompts and retain the historical output contract",async()=>{
   const {interpretationRequest}=await import("../src/ivr-v2/interpretation.mjs");
   const tested=JSON.parse(await readFile(new URL("../eval/ivr-v2/fixtures/check-request.json",import.meta.url)));
-  const streaming=JSON.parse(await readFile(new URL("../eval/ivr-v2/fixtures/streaming-request.json",import.meta.url)));
+  const streaming=JSON.parse(await readFile(new URL("../eval/ivr-v2/fixtures/navigation-request.json",import.meta.url)));
   for(const tones of [[],[{sentThrough:1}]]){
     const {input,schema}=interpretationRequest({phase:"live",goal:"Example",segments:[],tones});
     assert.equal(input[0].content,tones.length?streaming.afterTone:streaming.initial);
     assert.deepEqual(schema,tested.schema);
+    for(const phase of ["confirm","final"]){
+      const check=interpretationRequest({phase,goal:"Example",segments:[],tones});
+      assert.equal(check.input[0].content,streaming.readOnly);
+      assert.deepEqual(check.schema.properties.action.enum,["wait"]);
+    }
   }
 });
 

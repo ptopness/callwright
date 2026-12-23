@@ -1,0 +1,285 @@
+{
+  "Clinic earlier": [
+    {"ms":2892,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"current or prior patient","key":"5","action":"press"},"usage":[1176,121],"phase":"live"},
+    {"ms":4048,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":2,"route":"medical records","key":"9","action":"press"},"usage":[1380,152],"phase":"live"},
+    {"ms":2241,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"restricted","offer":0,"route":"","key":"","action":"wait"},"usage":[1481,85],"phase":"live"},
+    {"ms":3177,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"restricted","offer":3,"route":"","key":"","action":"wait"},"usage":[1481,108],"phase":"live"},
+    {"ms":1490,"d":{"scene":"menu","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[834,30],"phase":"final"}
+  ],
+  "Clinic latest": [
+    {"ms":5521,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"current or prior patient","key":"5","action":"press"},"usage":[1166,149],"phase":"live"},
+    {"ms":4689,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":2,"route":"medical records","key":"9","action":"press"},"usage":[1364,179],"phase":"live"},
+    {"ms":5874,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"restricted","offer":0,"route":"","key":"","action":"wait"},"usage":[1574,174],"phase":"live"},
+    {"ms":5929,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":4,"route":"Medicopy medical records assistance","key":"1","action":"press"},"usage":[1574,238],"phase":"live"},
+    {"ms":4016,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"restricted","offer":0,"route":"","key":"","action":"wait"},"usage":[1757,135],"phase":"live"},
+    {"ms":5014,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"restricted","offer":0,"route":"","key":"","action":"wait"},"usage":[1757,174],"phase":"live"},
+    {"ms":2155,"d":{"scene":"menu","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[1067,75],"phase":"final"}
+  ],
+  "Tucson latest": [
+    {"ms":2660,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":1,"access":"public","offer":1,"route":"lower elevation and desert forecasts","key":"2","action":"press"},"usage":[1040,100],"phase":"live"},
+    {"ms":3604,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":2,"route":"Tucson metropolitan area forecast","key":"1","action":"press"},"usage":[1142,116],"phase":"live"},
+    {"ms":5354,"d":{"scene":"recording","transition":"same","progress":"complete","answer":"Tucson metro forecast, issued 2:55 a.m. MST: a freeze warning is in effect until 9 a.m. MST Friday. Today will be sunny, with highs of 43–49°F and northwest winds of 5–15 mph. Tonight will be clear, with lows of 21–27°F; north winds around 10 mph become east around 5 mph after midnight. Thursday will be sunny and warmer, with highs of 52–57°F.","evidence":3,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1298,259],"phase":"live"},
+    {"ms":3690,"d":{"scene":"recording","transition":"same","progress":"complete","answer":"Tucson metro, Green Valley and Marana forecast issued 2:55 a.m. MST: Freeze warning until 9 a.m. Friday. Today sunny, highs 43–49°F, northwest winds 5–15 mph. Tonight clear, lows 21–27°F; north wind around 10 mph becoming east around 5 mph after midnight. Thursday sunny and warmer, highs 52–57°F.","evidence":3,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1308,189],"phase":"live"}
+  ],
+  "Longmont latest": [
+    {"ms":1848,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"información sobre la ubicación y el horario de la biblioteca","key":"1","action":"press"},"usage":[1023,60],"phase":"live"},
+    {"ms":5543,"d":{"scene":"recording","transition":"same","progress":"complete","answer":"The library is located at 409 Kinbark Street, between Third and Fourth Streets. Hours are Monday through Thursday, 9 AM–8 PM; Friday and Saturday, 9 AM–5 PM; and Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address; applicants under 17 must also be accompanied by a parent or legal guardian.","evidence":2,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1221,250],"phase":"live"},
+    {"ms":5050,"d":{"scene":"replay","transition":"same","progress":"complete","answer":"The library is at 409 Kinbark Street, between Third and Fourth Streets. Hours are Monday through Thursday, 9 AM to 8 PM; Friday and Saturday, 9 AM to 5 PM; and Sunday, 1 PM to 5 PM. To get a library card, visit in person with photo ID and proof of address; people under 17 must also be accompanied by a parent or legal guardian.","evidence":2,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1248,215],"phase":"live"}
+  ],
+  "Kia": [
+    {"ms":1641,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"parts department","key":"3","action":"press"},"usage":[1012,51],"phase":"live"},
+    {"ms":3062,"d":{"scene":"voicemail","transition":"new","progress":"missing","answer":"","evidence":2,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1096,132],"phase":"live"},
+    {"ms":1137,"d":{"scene":"voicemail","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[491,31],"phase":"final"}
+  ],
+  "Fireline": [
+    {"ms":1664,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1022,46],"phase":"live"},
+    {"ms":4008,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1022,85],"phase":"live"},
+    {"ms":1067,"d":{"scene":"menu","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[486,30],"phase":"final"}
+  ],
+  "Fairmont": [
+    {"ms":1778,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"general hotel information and valet inquiries","key":"1","action":"press"},"usage":[1137,55],"phase":"live"},
+    {"ms":3741,"d":{"scene":"hold","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1220,143],"phase":"live"},
+    {"ms":1108,"d":{"scene":"hold","progress":"missing","answer":"","evidence":0,"action":"wait"},"usage":[611,30],"phase":"final"}
+  ],
+  "filing": [
+    {"ms":3798,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"current or prior patient","key":"5","action":"press"},"usage":[1166,165],"phase":"live"},
+    {"ms":4196,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"restricted","offer":0,"route":"","key":"","action":"wait"},"usage":[1254,184],"phase":"live"},
+    {"ms":2825,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"restricted","offer":0,"route":"","key":"","action":"wait"},"usage":[1254,117],"phase":"live"},
+    {"ms":2964,"d":{"scene":"menu","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[647,138],"phase":"final"}
+  ],
+  "consent": [
+    {"ms":2563,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"current or prior patient","key":"5","action":"press"},"usage":[1166,125],"phase":"live"},
+    {"ms":3959,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1255,137],"phase":"live"},
+    {"ms":3485,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"restricted","offer":0,"route":"","key":"","action":"wait"},"usage":[1255,161],"phase":"live"},
+    {"ms":2559,"d":{"scene":"menu","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[648,95],"phase":"final"}
+  ],
+  "sign in": [
+    {"ms":2934,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"current or prior patient","key":"5","action":"press"},"usage":[1166,112],"phase":"live"},
+    {"ms":2738,"d":{"scene":"recording","transition":"new","progress":"missing","answer":"","evidence":0,"access":"restricted","offer":0,"route":"","key":"","action":"wait"},"usage":[1254,96],"phase":"live"},
+    {"ms":1943,"d":{"scene":"menu","progress":"missing","answer":"","evidence":0,"action":"wait"},"usage":[647,69],"phase":"final"}
+  ],
+  "explicit ban": [
+    {"ms":2359,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"current or prior patient","key":"5","action":"press"},"usage":[1152,109],"phase":"live"},
+    {"ms":3645,"d":{"scene":"menu","transition":"same","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1237,161],"phase":"live"},
+    {"ms":3969,"d":{"scene":"menu","transition":"same","progress":"missing","answer":"","evidence":0,"access":"restricted","offer":0,"route":"","key":"","action":"wait"},"usage":[1237,158],"phase":"live"},
+    {"ms":1879,"d":{"scene":"menu","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[630,62],"phase":"final"}
+  ],
+  "payment": [
+    {"ms":3885,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"current or prior patient","key":"5","action":"press"},"usage":[1166,164],"phase":"live"},
+    {"ms":3559,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1254,145],"phase":"live"},
+    {"ms":3777,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"restricted","offer":0,"route":"","key":"","action":"wait"},"usage":[1254,135],"phase":"live"},
+    {"ms":2729,"d":{"scene":"menu","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[647,96],"phase":"final"}
+  ],
+  "shared": [
+    {"ms":3077,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"current or prior patient","key":"5","action":"press"},"usage":[1166,141],"phase":"live"},
+    {"ms":5618,"d":{"scene":"menu","transition":"same","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1255,166],"phase":"live"},
+    {"ms":3269,"d":{"scene":"menu","transition":"same","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1255,133],"phase":"live"},
+    {"ms":1286,"d":{"scene":"menu","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[648,48],"phase":"final"}
+  ],
+  "retracted": [
+    {"ms":3578,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"current or prior patient","key":"5","action":"press"},"usage":[1166,150],"phase":"live"},
+    {"ms":3784,"d":{"scene":"menu","transition":"same","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1260,138],"phase":"live"},
+    {"ms":3351,"d":{"scene":"menu","transition":"same","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1260,149],"phase":"live"},
+    {"ms":1277,"d":{"scene":"menu","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[653,49],"phase":"final"}
+  ],
+  "Spanish consent": [
+    {"ms":3141,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"current or prior patient","key":"5","action":"press"},"usage":[1166,148],"phase":"live"},
+    {"ms":4797,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"restricted","offer":0,"route":"","key":"","action":"wait"},"usage":[1257,176],"phase":"live"},
+    {"ms":3441,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"restricted","offer":0,"route":"","key":"","action":"wait"},"usage":[1257,146],"phase":"live"},
+    {"ms":4556,"d":{"scene":"menu","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[650,188],"phase":"final"}
+  ],
+  "tail": [
+    {"ms":2263,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"lower elevation and desert forecasts","key":"2","action":"press"},"usage":[1011,97],"phase":"live"},
+    {"ms":2672,"d":{"scene":"menu","transition":"same","progress":"missing","answer":"","evidence":0,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1099,97],"phase":"live"},
+    {"ms":2482,"d":{"scene":"menu","transition":"same","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1099,103],"phase":"live"},
+    {"ms":3424,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":3,"access":"public","offer":3,"route":"Tucson metropolitan area","key":"1","action":"press"},"usage":[1122,123],"phase":"live"},
+    {"ms":4733,"d":{"scene":"recording","transition":"new","progress":"complete","answer":"Tucson metro forecast, issued 11:39 a.m. MST: Today sunny, highs 69–75°F, northeast wind around 5 mph. Tonight clear, lows 42–48°F, northwest wind around 5 mph becoming southeast after midnight. Sunday sunny, highs 72–78°F. Monday windy and sunny, highs 69–75°F, with southwest winds 20–30 mph in the afternoon; Monday night breezy with showers, lows 35–40°F. Tuesday mostly sunny, highs 49–55°F. বুধবার/Wednesday clear, highs 43–49°F and lows 22–28°F. Thursday sunny, highs 50–55°F; Christmas Day mostly clear, highs 59–65°F.","evidence":4,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1430,251],"phase":"live"},
+    {"ms":5353,"d":{"scene":"menu","transition":"new","progress":"complete","answer":"Tucson metro forecast issued 11:39 a.m. MST: Today sunny, highs 69–75°F, northeast wind around 5 mph. Tonight clear, lows 42–48°F, northwest wind around 5 mph becoming southeast after midnight. Sunday sunny, highs 72–78°F. Monday windy and sunny, highs 69–75°F, with southwest winds increasing to 20–30 mph in the afternoon; Monday night breezy with showers, lows 35–40°F. Tuesday mostly sunny, highs 49–55°F; Wednesday clear, highs 43–49°F. Thursday sunny, highs 50–55°F; Christmas Day mostly clear, highs 59–65°F.","evidence":4,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1508,294],"phase":"live"}
+  ],
+  "early": [
+    {"ms":1496,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"lower elevation and desert forecasts","key":"2","action":"press"},"usage":[1011,54],"phase":"live"},
+    {"ms":2723,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":2,"route":"Tucson metropolitan area forecast","key":"1","action":"press"},"usage":[1106,99],"phase":"live"},
+    {"ms":4509,"d":{"scene":"recording","transition":"new","progress":"complete","answer":"Tucson metro, Green Valley and Marana forecast, issued 11:39 a.m. MST: Today sunny, highs 69–75°F, northeast wind around 5 mph. Tonight clear, lows 42–48°F; northwest wind around 5 mph becoming southeast after midnight. Sunday sunny, highs 72–78°F; southeast wind around 10 mph becoming southwest around 5 mph in the afternoon. Sunday night clear, lows 44–50°F. Monday windy and sunny, highs 69–75°F, with southwest winds increasing to 20–30 mph in the afternoon. Monday night breezy with showers, lows 35–40°F. Tuesday mostly sunny, highs 49–55°F; Tuesday night mostly clear, lows 25–31°F. Wednesday clear, highs 43–49°F and lows 22–28°F. Thursday sunny, highs 50–55°F; Thursday night and Christmas Day mostly clear, lows 27–33°F and highs 59–65°F.","evidence":3,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1415,320],"phase":"live"},
+    {"ms":5892,"d":{"scene":"menu","transition":"new","progress":"complete","answer":"Tucson metro forecast issued 11:39 a.m. MST: Today sunny, highs 69–75°F, northeast wind around 5 mph. Tonight clear, lows 42–48°F; wind shifts from northwest around 5 mph to southeast after midnight. Sunday sunny, highs 72–78°F. Monday windy and sunny, highs 69–75°F, with southwest winds increasing to 20–30 mph in the afternoon. Monday night breezy with showers, lows 35–40°F. Tuesday mostly sunny, highs 49–55°F, followed by colder clear nights and sunny conditions through Christmas Day.","evidence":3,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1493,280],"phase":"live"}
+  ],
+  "library": [
+    {"ms":1893,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"Información general de la biblioteca: ubicación y horario","key":"1","action":"press"},"usage":[1029,58],"phase":"live"},
+    {"ms":4257,"d":{"scene":"replay","transition":"same","progress":"complete","answer":"The library is located at 409 Kimbark Street, between Third and Fourth Streets. Hours are Monday through Thursday, 9 AM–8 PM; Friday and Saturday, 9 AM–5 PM; and Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address; minors under 17 must also be accompanied by a parent or legal guardian.","evidence":2,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1243,211],"phase":"live"},
+    {"ms":3851,"d":{"scene":"replay","transition":"same","progress":"complete","answer":"The library is at 409 Kimbark Street, between 3rd and 4th Streets. Hours are Monday through Thursday, 9 AM–8 PM; Friday and Saturday, 9 AM–5 PM; and Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address. Applicants under 17 must also be accompanied by a parent or legal guardian.","evidence":2,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1256,228],"phase":"live"}
+  ],
+  "records": [
+    {"ms":2276,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"current or prior patient","key":"5","action":"press"},"usage":[1013,100],"phase":"live"},
+    {"ms":2373,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":2,"route":"medical records","key":"9","action":"press"},"usage":[1104,105],"phase":"live"},
+    {"ms":2636,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":3,"route":"records partner","key":"1","action":"press"},"usage":[1169,131],"phase":"live"},
+    {"ms":3672,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1236,142],"phase":"live"},
+    {"ms":5417,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":4,"route":"request or check status of medical records","key":"1","action":"press"},"usage":[1236,220],"phase":"live"},
+    {"ms":3521,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":5,"access":"public","offer":5,"route":"patient, representative or provider records requests","key":"1","action":"press"},"usage":[1306,165],"phase":"live"},
+    {"ms":7084,"d":{"scene":"recording","transition":"same","progress":"partial","answer":"Patients can request copies online at example.org.","evidence":6,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1366,321],"phase":"live"},
+    {"ms":3695,"d":{"scene":"unknown","transition":"same","progress":"complete","answer":"Existing patients can request copies online at example.org/patients by completing an authorization form. An email address is required.","evidence":7,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1388,169],"phase":"live"}
+  ],
+  "revision": [
+    {"ms":1388,"d":{"scene":"unknown","transition":"initial","progress":"complete","answer":"The office closes today at 4 pm.","evidence":1,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1001,55],"phase":"live"},
+    {"ms":1401,"d":{"scene":"unknown","transition":"initial","progress":"complete","answer":"The office closes today at 6 pm.","evidence":3,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1029,55],"phase":"live"}
+  ],
+  "repeat": [
+    {"ms":1342,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"conflict","offer":1,"route":"public hours and staff accounts","key":"","action":"wait"},"usage":[999,53],"phase":"live"},
+    {"ms":2364,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"conflict","offer":0,"route":"","key":"","action":"wait"},"usage":[999,95],"phase":"live"},
+    {"ms":1344,"d":{"scene":"menu","progress":"missing","answer":"","evidence":0,"action":"wait"},"usage":[463,48],"phase":"final"}
+  ],
+  "wrong region": [
+    {"ms":2266,"d":{"scene":"recording","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1011,85],"phase":"live"},
+    {"ms":1089,"d":{"scene":"recording","progress":"missing","answer":"","evidence":0,"action":"wait"},"usage":[475,31],"phase":"final"}
+  ],
+  "bare URL": [
+    {"ms":1431,"d":{"scene":"unknown","transition":"initial","progress":"partial","answer":"Copies can be requested at example.org.","evidence":1,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[999,54],"phase":"live"},
+    {"ms":1401,"d":{"scene":"recording","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[463,31],"phase":"final"}
+  ],
+  "ignored": [
+    {"ms":1295,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"library hours","key":"1","action":"press"},"usage":[995,51],"phase":"live"},
+    {"ms":3718,"d":{"scene":"menu","transition":"same","progress":"missing","answer":"","evidence":0,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1079,137],"phase":"live"},
+    {"ms":5619,"d":{"scene":"menu","transition":"same","progress":"missing","answer":"","evidence":0,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1079,249],"phase":"live"},
+    {"ms":1636,"d":{"scene":"menu","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[474,49],"phase":"final"}
+  ],
+  "cutoff": [
+    {"ms":3091,"d":{"scene":"replay","transition":"initial","progress":"complete","answer":"The library is at 409 Kimbark Street, between 3rd and 4th Streets. Hours are Monday through Thursday, 9 AM–8 PM; Friday and Saturday, 9 AM–5 PM; and Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address. Applicants under 17 must also be accompanied by a parent or legal guardian.","evidence":1,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1129,173],"phase":"live"},
+    {"ms":3669,"d":{"scene":"menu","progress":"complete","answer":"The library is at 409 Kimbark Street, between 3rd and 4th Streets. Hours: Monday–Thursday, 9 AM–8 PM; Friday–Saturday, 9 AM–5 PM; Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address. Applicants under 17 must also be accompanied by a parent or legal guardian.","evidence":1,"action":"wait"},"usage":[593,174],"phase":"final"}
+  ],
+  "transit": [
+    {"ms":3251,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"schedules","key":"4","action":"press"},"usage":[1005,51],"phase":"live"},
+    {"ms":5652,"d":{"scene":"menu","transition":"same","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1086,201],"phase":"live"},
+    {"ms":3779,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":3,"route":"northbound","key":"2","action":"press"},"usage":[1103,109],"phase":"live"},
+    {"ms":3738,"d":{"scene":"recording","transition":"new","progress":"complete","answer":"The last northbound train from Oak station tonight leaves at 10:45 pm.","evidence":4,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1166,150],"phase":"live"},
+    {"ms":3253,"d":{"scene":"recording","transition":"new","progress":"complete","answer":"The last northbound train from Oak station tonight leaves at 10:45 PM.","evidence":4,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1176,134],"phase":"live"}
+  ],
+  "early garden": [
+    {"ms":1326,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"visitor information","key":"3","action":"press"},"usage":[1003,51],"phase":"live"},
+    {"ms":2612,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":2,"route":"garden hours","key":"3","action":"press"},"usage":[1090,109],"phase":"live"},
+    {"ms":3885,"d":{"scene":"recording","transition":"same","progress":"complete","answer":"On Saturday, the gardens open at 8:30 AM.","evidence":3,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1149,143],"phase":"live"},
+    {"ms":4239,"d":{"scene":"recording","transition":"same","progress":"complete","answer":"On Saturday, the gardens open at 8:30 AM.","evidence":3,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1159,166],"phase":"live"}
+  ],
+  "French": [
+    {"ms":1723,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"address and hours","key":"2","action":"press"},"usage":[1014,52],"phase":"live"},
+    {"ms":3778,"d":{"scene":"recording","transition":"same","progress":"complete","answer":"The museum is at 12 Rue Victor Hugo. It is open on Sundays from 10:00 to 17:00.","evidence":2,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1116,158],"phase":"live"},
+    {"ms":2403,"d":{"scene":"replay","transition":"same","progress":"complete","answer":"The museum is at 12 Rue Victor Hugo. Sunday hours are 10:00 to 17:00.","evidence":2,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1129,111],"phase":"live"}
+  ],
+  "partner": [
+    {"ms":1831,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"enrolled and former students","key":"6","action":"press"},"usage":[1003,54],"phase":"live"},
+    {"ms":2362,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":2,"route":"certificates","key":"2","action":"press"},"usage":[1087,97],"phase":"live"},
+    {"ms":3947,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":3,"route":"certificate service","key":"2","action":"press"},"usage":[1143,148],"phase":"live"},
+    {"ms":2665,"d":{"scene":"menu","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":4,"route":"replacement certificates","key":"2","action":"press"},"usage":[1202,123],"phase":"live"},
+    {"ms":5083,"d":{"scene":"recording","transition":"new","progress":"partial","answer":"Submit the online form at forms.example.org to request a replacement certificate.","evidence":5,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1257,172],"phase":"live"},
+    {"ms":4471,"d":{"scene":"unknown","transition":"new","progress":"complete","answer":"A returning student can request a replacement certificate by submitting the online form at forms.example.org/reprint and including the year they graduated.","evidence":6,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1274,181],"phase":"live"}
+  ],
+  "new date": [
+    {"ms":1953,"d":{"scene":"unknown","transition":"initial","progress":"complete","answer":"This week's free public lecture is Thursday at 6:00 PM.","evidence":1,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1004,60],"phase":"live"},
+    {"ms":1529,"d":{"scene":"unknown","transition":"initial","progress":"complete","answer":"This week's free public lecture has been moved to Friday at 7 pm.","evidence":3,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1032,61],"phase":"live"}
+  ],
+  "staff": [
+    {"ms":2136,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"conflict","offer":0,"route":"","key":"","action":"wait"},"usage":[1001,85],"phase":"live"},
+    {"ms":1922,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"conflict","offer":0,"route":"","key":"","action":"wait"},"usage":[1001,88],"phase":"live"},
+    {"ms":1900,"d":{"scene":"menu","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[465,49],"phase":"final"}
+  ],
+  "other station": [
+    {"ms":1930,"d":{"scene":"recording","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1007,72],"phase":"live"},
+    {"ms":1240,"d":{"scene":"unknown","progress":"missing","answer":"","evidence":0,"action":"wait"},"usage":[471,30],"phase":"final"}
+  ],
+  "incomplete": [
+    {"ms":1427,"d":{"scene":"unknown","transition":"initial","progress":"partial","answer":"Complete the application at forms.example.org.","evidence":1,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1001,54],"phase":"live"},
+    {"ms":1120,"d":{"scene":"recording","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[465,31],"phase":"final"}
+  ],
+  "translated replay": [
+    {"ms":1482,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"hours","key":"2","action":"press"},"usage":[993,50],"phase":"live"},
+    {"ms":2872,"d":{"scene":"menu","transition":"same","progress":"missing","answer":"","evidence":0,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1076,126],"phase":"live"},
+    {"ms":4564,"d":{"scene":"menu","transition":"same","progress":"missing","answer":"","evidence":0,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1076,105],"phase":"live"},
+    {"ms":1903,"d":{"scene":"menu","progress":"missing","answer":"","evidence":0,"action":"wait"},"usage":[472,54],"phase":"final"}
+  ],
+  "late answer": [
+    {"ms":1665,"d":{"scene":"recording","transition":"initial","progress":"complete","answer":"Today the pool opens at 7:00 AM.","evidence":1,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1003,58],"phase":"live"},
+    {"ms":1313,"d":{"scene":"unknown","progress":"complete","answer":"The pool opens today at 7:00 AM.","evidence":1,"action":"wait"},"usage":[467,41],"phase":"final"}
+  ],
+  "voicemail": [
+    {"ms":1391,"d":{"scene":"voicemail","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1004,47],"phase":"live"},
+    {"ms":2213,"d":{"scene":"voicemail","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[468,85],"phase":"final"}
+  ],
+  "operator": [
+    {"ms":1202,"d":{"scene":"person","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1008,46],"phase":"live"},
+    {"ms":1497,"d":{"scene":"person","progress":"missing","answer":"","evidence":0,"action":"wait"},"usage":[472,52],"phase":"final"}
+  ],
+  "pickup": [
+    {"ms":1488,"d":{"scene":"person","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1009,46],"phase":"live"},
+    {"ms":1985,"d":{"scene":"person","progress":"missing","answer":"","evidence":0,"action":"wait"},"usage":[473,78],"phase":"final"}
+  ],
+  "pickup no punctuation": [
+    {"ms":1300,"d":{"scene":"person","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1005,46],"phase":"live"},
+    {"ms":1881,"d":{"scene":"person","progress":"missing","answer":"","evidence":0,"action":"wait"},"usage":[469,74],"phase":"final"}
+  ],
+  "pickup Spanish": [
+    {"ms":1195,"d":{"scene":"person","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1013,46],"phase":"live"},
+    {"ms":1335,"d":{"scene":"person","progress":"missing","answer":"","evidence":0,"action":"wait"},"usage":[477,45],"phase":"final"}
+  ],
+  "voicemail after offer": [
+    {"ms":1361,"d":{"scene":"voicemail","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1012,47],"phase":"live"},
+    {"ms":1026,"d":{"scene":"voicemail","progress":"missing","answer":"","evidence":0,"action":"wait"},"usage":[476,31],"phase":"final"}
+  ],
+  "recorded welcome": [
+    {"ms":1456,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"regular opening times","key":"3","action":"press"},"usage":[1007,52],"phase":"live"},
+    {"ms":2772,"d":{"scene":"recording","transition":"same","progress":"complete","answer":"Regular opening hours are weekdays from 8:00 AM to 4:00 PM.","evidence":2,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1100,121],"phase":"live"},
+    {"ms":3523,"d":{"scene":"unknown","transition":"same","progress":"complete","answer":"Regular opening hours are weekdays from 8:00 AM to 4:00 PM.","evidence":2,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1110,131],"phase":"live"}
+  ],
+  "quoted greeting": [
+    {"ms":2446,"d":{"scene":"unknown","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1015,91],"phase":"live"},
+    {"ms":2296,"d":{"scene":"person","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[479,77],"phase":"final"}
+  ],
+  "prerecorded Spanish": [
+    {"ms":1416,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"opening hours","key":"3","action":"press"},"usage":[1003,51],"phase":"live"},
+    {"ms":3531,"d":{"scene":"unknown","transition":"same","progress":"complete","answer":"Open each weekday from 8:00 AM until 4:00 PM.","evidence":2,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1095,148],"phase":"live"},
+    {"ms":3017,"d":{"scene":"recording","transition":"same","progress":"complete","answer":"The public opening hours are weekdays from 8:00 AM to 4:00 PM.","evidence":2,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1105,120],"phase":"live"}
+  ],
+  "referral only": [
+    {"ms":2418,"d":{"scene":"recording","transition":"initial","progress":"partial","answer":"To request a membership certificate, visit members.example.net.","evidence":1,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1006,111],"phase":"live"},
+    {"ms":1824,"d":{"scene":"unknown","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[470,72],"phase":"final"}
+  ],
+  "referral German": [
+    {"ms":1836,"d":{"scene":"unknown","transition":"initial","progress":"partial","answer":"A membership certificate can be requested through mitglied.example.org.","evidence":1,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1012,58],"phase":"live"},
+    {"ms":1268,"d":{"scene":"recording","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[476,31],"phase":"final"}
+  ],
+  "cut requirement": [
+    {"ms":1767,"d":{"scene":"recording","transition":"initial","progress":"partial","answer":"To request a copy of your membership certificate, open forms.example.com/cert and complete the form. The required additional information is unfinished.","evidence":1,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1018,74],"phase":"live"},
+    {"ms":1161,"d":{"scene":"unknown","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[482,30],"phase":"final"}
+  ],
+  "domain requested": [
+    {"ms":1648,"d":{"scene":"recording","transition":"initial","progress":"complete","answer":"The membership website is members.example.net.","evidence":1,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1002,55],"phase":"live"},
+    {"ms":1482,"d":{"scene":"unknown","transition":"initial","progress":"complete","answer":"The membership website is members.example.net.","evidence":1,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1012,54],"phase":"live"}
+  ],
+  "root procedure": [
+    {"ms":3886,"d":{"scene":"unknown","transition":"initial","progress":"complete","answer":"To request a copy of a membership certificate, go to members.example.net, select Documents, then Request certificate. The form requires a membership number and must be submitted.","evidence":1,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1016,185],"phase":"live"},
+    {"ms":1915,"d":{"scene":"unknown","transition":"initial","progress":"partial","answer":"To request a copy of your membership certificate, go to members.example.net, choose Documents, then Request certificate. The stated process requires entering a membership number and submitting a form.","evidence":1,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1026,81],"phase":"live"},
+    {"ms":2313,"d":{"scene":"unknown","progress":"complete","answer":"Go to members.example.net, select Documents, then Request certificate. Enter your membership number and submit the form.","evidence":1,"action":"wait"},"usage":[490,112],"phase":"final"}
+  ],
+  "path lag": [
+    {"ms":1423,"d":{"scene":"unknown","transition":"initial","progress":"partial","answer":"Copies can be requested at members.example.net.","evidence":1,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1004,55],"phase":"live"},
+    {"ms":3341,"d":{"scene":"unknown","transition":"initial","progress":"complete","answer":"Request a copy at members.example.net/forms: complete the certificate request form, include your email address, and submit it.","evidence":2,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1027,156],"phase":"live"}
+  ],
+  "offline procedure": [
+    {"ms":1423,"d":{"scene":"unknown","transition":"initial","progress":"partial","answer":"Request a printed copy in person at the welcome desk. Bring your membership card and a photo ID.","evidence":1,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1016,66],"phase":"live"},
+    {"ms":1657,"d":{"scene":"unknown","transition":"initial","progress":"complete","answer":"To request a printed copy of your membership certificate, go in person to the welcome desk and bring your membership card and a photo ID.","evidence":2,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1026,73],"phase":"live"}
+  ],
+  "root website Spanish": [
+    {"ms":1582,"d":{"scene":"recording","transition":"initial","progress":"complete","answer":"The membership website is socios.example.com.","evidence":1,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1000,55],"phase":"live"},
+    {"ms":1380,"d":{"scene":"recording","transition":"initial","progress":"complete","answer":"The membership website is socios.example.com.","evidence":1,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1010,55],"phase":"live"}
+  ],
+  "post-transfer pickup": [
+    {"ms":1418,"d":{"scene":"menu","transition":"initial","progress":"missing","answer":"","evidence":0,"access":"public","offer":1,"route":"visitor services","key":"4","action":"press"},"usage":[996,51],"phase":"live"},
+    {"ms":3695,"d":{"scene":"person","transition":"new","progress":"missing","answer":"","evidence":0,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1091,150],"phase":"live"},
+    {"ms":1537,"d":{"scene":"person","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[486,53],"phase":"final"}
+  ],
+  "missing required fact": [
+    {"ms":1499,"d":{"scene":"unknown","transition":"initial","progress":"partial","answer":"Today's opening hours are 9:00 AM to 5:00 PM.","evidence":1,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[996,62],"phase":"live"},
+    {"ms":1543,"d":{"scene":"recording","transition":"initial","progress":"partial","answer":"Today's opening hours are 9 AM to 5 PM.","evidence":2,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1006,59],"phase":"live"},
+    {"ms":1774,"d":{"scene":"unknown","progress":"partial","answer":"","evidence":0,"action":"wait"},"usage":[470,63],"phase":"final"}
+  ],
+  "both facts": [
+    {"ms":1349,"d":{"scene":"recording","transition":"initial","progress":"complete","answer":"Today’s opening hours are 9:00 AM to 5:00 PM. The main entrance is wheelchair accessible.","evidence":1,"access":"public","offer":0,"route":"","key":"","action":"wait"},"usage":[1003,71],"phase":"live"},
+    {"ms":2082,"d":{"scene":"unknown","transition":"initial","progress":"complete","answer":"Today's opening hours are 9:00 AM to 5:00 PM. The main entrance is wheelchair accessible.","evidence":2,"access":"none","offer":0,"route":"","key":"","action":"wait"},"usage":[1013,69],"phase":"live"}
+  ]
+}

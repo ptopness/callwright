@@ -1,18 +1,19 @@
 import {setImmediate as drain} from "node:timers/promises";
-import {createMenuInspection} from "../../src/menu-inspection.mjs";
+import {createMenuInspection,menuObjectives} from "../../src/menu-inspection.mjs";
 import {decideMenu} from "../../src/menu-decision.mjs";
 import {navigation} from "../../src/ivr-v2/controller.mjs";
 
 // Replay an independent trajectory from a tape of model responses. Only "next"
 // and individual monitor inputs may be sent to inference. Simulated time in ms.
 // A new stage begins at dispatch. Its first text can precede the playback mark.
-export async function run({goal,stages},arm,tape){
+export async function run({goal,stages,constraints},arm,tape){
   let at=0, level=0, start=0, cursor=0, dueMark, pending, next, stop, answer, final=false;
   let sent="", played="", reads=0, errors=0, readyAt, nextTick=500, finalMs=0;
   const call={connectedAt:1}, monitors=[], actions=[];
   const integrated=arm==="integrated";
   let stoppedScene;
-  const v2=arm==="v2" ? navigation(goal) : null;
+  const objectives=menuObjectives({request:{summary:goal,opening_ask:goal},constraints});
+  const v2=arm==="v2" ? navigation(objectives.silentObjective) : null;
   const stage=()=>stages[level];
   function send(key){
     sent+=key;
@@ -48,7 +49,7 @@ export async function run({goal,stages},arm,tape){
   }
   const inspection=v2?null:createMenuInspection({
     silentIvrV2:integrated,clock:()=>at,
-    call,objective:goal,stateful:true,mode:"navigate",isActive:()=>!stop,onTone(){},
+    call,...(constraints ? objectives : {objective:goal}),stateful:true,mode:"navigate",isActive:()=>!stop,onTone(){},
     onDecision(evt,data){
       if(evt==="phone_menu.answer")answer=data.answer;
       if(evt==="phone_menu.human_answered")stoppedScene="person";

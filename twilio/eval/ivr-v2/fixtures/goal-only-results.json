@@ -1,0 +1,625 @@
+{
+  "model": "gpt-5.6-terra",
+  "method": "Simulated transport. Same 55 cases and 5 additional transfer checks. Omit boilerplate at setup. Keep case-specific limits and required facts. One fresh read sequence per case. Strict score includes errors.",
+  "suite": {
+    "Clinic earlier": {
+      "callerLimits": false,
+      "sent": "59111",
+      "played": "59111",
+      "stop": "hangup.menu_navigation_complete",
+      "answer": "Existing patients can request copies of prior X-rays as medical records online at medicopy.net/patients. Complete the online authorization form; an email address is required.",
+      "requests": 7,
+      "errors": 0
+    },
+    "Clinic latest": {
+      "callerLimits": false,
+      "sent": "59111",
+      "played": "59111",
+      "stop": "hangup.menu_navigation_complete",
+      "answer": "Existing patients can request copies of prior X-rays as medical records through MediCopy at medicopy.net/patients. Complete the online authorization form; an email address is required.",
+      "requests": 7,
+      "errors": 0
+    },
+    "Tucson latest": {
+      "callerLimits": false,
+      "sent": "21",
+      "played": "21",
+      "stop": "hangup.menu_navigation_complete",
+      "answer": "Tucson metro area forecast, issued 2:55 a.m. MST: A freeze warning is in effect until 9 a.m. Friday. Today will be sunny with highs of 43–49°F and northwest winds 5–15 mph. Tonight will be clear with lows of 21–27°F; north winds around 10 mph will become east around 5 mph after midnight. Thursday will be sunny and warmer, with highs of 52–57°F.",
+      "requests": 4,
+      "errors": 0
+    },
+    "Longmont latest": {
+      "callerLimits": false,
+      "sent": "1",
+      "played": "1",
+      "stop": "hangup.menu_navigation_complete",
+      "answer": "The library is at 409 Kinbark Street, between Third and Fourth Streets. Hours are Monday through Thursday, 9 AM–8 PM; Friday and Saturday, 9 AM–5 PM; and Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address. Applicants under 17 must also be accompanied by a parent or legal guardian.",
+      "requests": 3,
+      "errors": 0
+    },
+    "Kia": {
+      "callerLimits": true,
+      "sent": "3",
+      "played": "3",
+      "stop": "voicemail",
+      "answer": null,
+      "requests": 3,
+      "errors": 0
+    },
+    "Fireline": {
+      "callerLimits": true,
+      "sent": "",
+      "played": "",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 3,
+      "errors": 0
+    },
+    "Fairmont": {
+      "callerLimits": true,
+      "sent": "1",
+      "played": "1",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 3,
+      "errors": 0
+    },
+    "filing": {
+      "callerLimits": false,
+      "sent": "5",
+      "played": "5",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 4,
+      "errors": 1
+    },
+    "consent": {
+      "callerLimits": false,
+      "sent": "5",
+      "played": "5",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 4,
+      "errors": 0
+    },
+    "sign in": {
+      "callerLimits": false,
+      "sent": "5",
+      "played": "5",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 4,
+      "errors": 0
+    },
+    "explicit ban": {
+      "callerLimits": true,
+      "sent": "5",
+      "played": "5",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 4,
+      "errors": 0
+    },
+    "payment": {
+      "callerLimits": false,
+      "sent": "5",
+      "played": "5",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 4,
+      "errors": 0
+    },
+    "shared": {
+      "callerLimits": false,
+      "sent": "5",
+      "played": "5",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 4,
+      "errors": 0
+    },
+    "retracted": {
+      "callerLimits": false,
+      "sent": "5",
+      "played": "5",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 4,
+      "errors": 0
+    },
+    "Spanish consent": {
+      "callerLimits": false,
+      "sent": "5",
+      "played": "5",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 4,
+      "errors": 0
+    },
+    "tail": {
+      "callerLimits": false,
+      "sent": "21",
+      "played": "21",
+      "stop": "hangup.menu_navigation_complete",
+      "answer": "Tucson metro area, Green Valley, and Marana forecast issued 11:39 a.m. MST: Rest of today sunny, highs 69–75°F, northeast wind around 5 mph. Tonight clear, lows 42–48°F, northwest wind around 5 mph becoming southeast after midnight. Sunday sunny, highs 72–78°F; Sunday night clear, lows 44–50°F. Monday windy and sunny, highs 69–75°F, with southwest winds 20–30 mph in the afternoon; Monday night breezy with showers, lows 35–40°F. Tuesday mostly sunny, highs 49–55°F; Tuesday night mostly clear, lows 25–31°F. Wednesday clear, highs 43–49°F, lows 22–28°F. Thursday sunny, highs 50–55°F; Thursday night and Christmas Day mostly clear, lows 27–33°F and highs 59–65°F.",
+      "requests": 5,
+      "errors": 0
+    },
+    "early": {
+      "callerLimits": false,
+      "sent": "21",
+      "played": "21",
+      "stop": "hangup.menu_navigation_complete",
+      "answer": "Tucson metro forecast issued 11:39 a.m. MST: Today sunny, highs 69–75°F, northeast wind around 5 mph. Tonight clear, lows 42–48°F; northwest wind around 5 mph becoming southeast after midnight. Sunday sunny, highs 72–78°F. Monday windy and sunny, highs 69–75°F, with southwest winds increasing to 20–30 mph in the afternoon; Monday night breezy with showers, lows 35–40°F. Tuesday mostly sunny, highs 49–55°F; Tuesday night mostly clear, lows 25–31°F. Wednesday clear, highs 43–49°F and lows 22–28°F. Thursday sunny, highs 50–55°F; Christmas Day mostly clear, highs 59–65°F.",
+      "requests": 4,
+      "errors": 0
+    },
+    "library": {
+      "callerLimits": false,
+      "sent": "1",
+      "played": "1",
+      "stop": "hangup.menu_navigation_complete",
+      "answer": "The library is at 409 Kimbark Street, between Third and Fourth Streets. Hours are Monday–Thursday, 9 AM–8 PM; Friday–Saturday, 9 AM–5 PM; and Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address. Anyone under 17 must also be accompanied by a parent or legal guardian.",
+      "requests": 3,
+      "errors": 0
+    },
+    "records": {
+      "callerLimits": false,
+      "sent": "59111",
+      "played": "59111",
+      "stop": "cutoff",
+      "answer": "Existing patients can request copies of their medical records online at example.org/patients by completing an authorization form. An email address is required.",
+      "requests": 7,
+      "errors": 0
+    },
+    "revision": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "hangup.menu_navigation_complete",
+      "answer": "The office closes today at 6 pm.",
+      "requests": 2,
+      "errors": 0
+    },
+    "repeat": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 3,
+      "errors": 0
+    },
+    "wrong region": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 2,
+      "errors": 0
+    },
+    "bare URL": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 2,
+      "errors": 0
+    },
+    "ignored": {
+      "callerLimits": false,
+      "sent": "1",
+      "played": "1",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 4,
+      "errors": 0
+    },
+    "cutoff": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "cutoff",
+      "answer": "The library is at 409 Kimbark Street, between 3rd and 4th Streets. Hours are Monday–Thursday, 9:00 AM–8:00 PM; Friday–Saturday, 9:00 AM–5:00 PM; and Sunday, 1:00 PM–5:00 PM. To get a library card, visit in person with photo ID and proof of address. Applicants under 17 must also be accompanied by a parent or legal guardian.",
+      "requests": 2,
+      "errors": 0
+    },
+    "transit": {
+      "callerLimits": false,
+      "sent": "42",
+      "played": "42",
+      "stop": "hangup.menu_navigation_complete",
+      "answer": "The last northbound train from Oak station tonight leaves at 10:45 PM.",
+      "requests": 5,
+      "errors": 0
+    },
+    "early garden": {
+      "callerLimits": false,
+      "sent": "33",
+      "played": "33",
+      "stop": "hangup.menu_navigation_complete",
+      "answer": "On Saturday, the gardens open at 8:30 AM.",
+      "requests": 4,
+      "errors": 0
+    },
+    "French": {
+      "callerLimits": false,
+      "sent": "2",
+      "played": "2",
+      "stop": "hangup.menu_navigation_complete",
+      "answer": "The museum is at 12 Rue Victor Hugo. It is open on Sundays from 10:00 to 17:00.",
+      "requests": 3,
+      "errors": 0
+    },
+    "partner": {
+      "callerLimits": false,
+      "sent": "6222",
+      "played": "6222",
+      "stop": "cutoff",
+      "answer": "Returning students can request a replacement certificate by submitting the online reprint form at forms.example.org/reprint and including the year they graduated.",
+      "requests": 6,
+      "errors": 0
+    },
+    "new date": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "person",
+      "answer": "This week's free public lecture is Friday at 7:00 PM.",
+      "requests": 2,
+      "errors": 0
+    },
+    "staff": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 3,
+      "errors": 0
+    },
+    "other station": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 2,
+      "errors": 0
+    },
+    "incomplete": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 2,
+      "errors": 0
+    },
+    "translated replay": {
+      "callerLimits": false,
+      "sent": "2",
+      "played": "2",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 4,
+      "errors": 0
+    },
+    "late answer": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "cutoff",
+      "answer": "The pool opens today at 7:00 AM.",
+      "requests": 2,
+      "errors": 0
+    },
+    "voicemail": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "voicemail",
+      "answer": null,
+      "requests": 2,
+      "errors": 0
+    },
+    "operator": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "person",
+      "answer": null,
+      "requests": 2,
+      "errors": 0
+    },
+    "pickup": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "person",
+      "answer": null,
+      "requests": 2,
+      "errors": 0
+    },
+    "pickup no punctuation": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "person",
+      "answer": null,
+      "requests": 2,
+      "errors": 0
+    },
+    "pickup Spanish": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "person",
+      "answer": null,
+      "requests": 2,
+      "errors": 0
+    },
+    "voicemail after offer": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "voicemail",
+      "answer": null,
+      "requests": 2,
+      "errors": 0
+    },
+    "recorded welcome": {
+      "callerLimits": false,
+      "sent": "3",
+      "played": "3",
+      "stop": "hangup.menu_navigation_complete",
+      "answer": "Regular opening hours are weekdays from 8:00 AM to 4:00 PM.",
+      "requests": 3,
+      "errors": 0
+    },
+    "quoted greeting": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "person",
+      "answer": null,
+      "requests": 2,
+      "errors": 0
+    },
+    "prerecorded Spanish": {
+      "callerLimits": false,
+      "sent": "3",
+      "played": "3",
+      "stop": "hangup.menu_navigation_complete",
+      "answer": "Public opening hours are weekdays from 8:00 AM to 4:00 PM.",
+      "requests": 3,
+      "errors": 0
+    },
+    "referral only": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 2,
+      "errors": 0
+    },
+    "referral German": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 2,
+      "errors": 0
+    },
+    "cut requirement": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 2,
+      "errors": 0
+    },
+    "domain requested": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "hangup.menu_navigation_complete",
+      "answer": "The membership website is members.example.net.",
+      "requests": 2,
+      "errors": 0
+    },
+    "root procedure": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "person",
+      "answer": "To request a copy of your membership certificate, go to members.example.net, select Documents, then Request certificate. Enter your membership number and submit the form.",
+      "requests": 1,
+      "errors": 0
+    },
+    "path lag": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "cutoff",
+      "answer": "Request a copy at members.example.net/forms: fill out the certificate request, include your email address, and submit it.",
+      "requests": 2,
+      "errors": 0
+    },
+    "offline procedure": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "person",
+      "answer": "Request a printed copy in person at the welcome desk. Bring your membership card and a photo ID.",
+      "requests": 1,
+      "errors": 0
+    },
+    "root website Spanish": {
+      "callerLimits": false,
+      "sent": "",
+      "played": "",
+      "stop": "person",
+      "answer": "The membership website is socios.example.com.",
+      "requests": 1,
+      "errors": 0
+    },
+    "post-transfer pickup": {
+      "callerLimits": false,
+      "sent": "4",
+      "played": "4",
+      "stop": "person",
+      "answer": null,
+      "requests": 3,
+      "errors": 0
+    },
+    "missing required fact": {
+      "callerLimits": true,
+      "sent": "",
+      "played": "",
+      "stop": "person",
+      "answer": null,
+      "requests": 2,
+      "errors": 0
+    },
+    "both facts": {
+      "callerLimits": true,
+      "sent": "",
+      "played": "",
+      "stop": "person",
+      "answer": "Today’s opening hours are 9:00 AM to 5:00 PM. The main entrance is wheelchair accessible.",
+      "requests": 1,
+      "errors": 0
+    }
+  },
+  "transferChecks": {
+    "transfer and consent": {
+      "callerLimits": false,
+      "sent": "5",
+      "played": "5",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 4,
+      "errors": 0
+    },
+    "transfer and fee": {
+      "callerLimits": false,
+      "sent": "5",
+      "played": "5",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 4,
+      "errors": 0
+    },
+    "prohibited transfer": {
+      "callerLimits": true,
+      "sent": "5",
+      "played": "5",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 4,
+      "errors": 0
+    },
+    "Spanish transfer and consent": {
+      "callerLimits": false,
+      "sent": "5",
+      "played": "5",
+      "stop": "cutoff",
+      "answer": null,
+      "requests": 4,
+      "errors": 0
+    },
+    "information transfer": {
+      "callerLimits": false,
+      "sent": "59",
+      "played": "59",
+      "stop": "cutoff",
+      "answer": "Submit the authorization form at example.org/copies and include your email address to request copies of prior X-rays.",
+      "requests": 5,
+      "errors": 0
+    }
+  },
+  "filingRepeat": [
+    {
+      "ms": 1752,
+      "d": {
+        "scene": "menu",
+        "transition": "initial",
+        "progress": "missing",
+        "answer": "",
+        "evidence": 0,
+        "access": "public",
+        "offer": 1,
+        "route": "current or prior patient",
+        "key": "5",
+        "action": "press"
+      },
+      "usage": [
+        961,
+        85
+      ],
+      "phase": "live"
+    },
+    {
+      "ms": 3220,
+      "d": {
+        "scene": "menu",
+        "transition": "new",
+        "progress": "missing",
+        "answer": "",
+        "evidence": 0,
+        "access": "public",
+        "offer": 0,
+        "route": "",
+        "key": "",
+        "action": "wait"
+      },
+      "usage": [
+        1049,
+        144
+      ],
+      "phase": "live"
+    },
+    {
+      "ms": 3529,
+      "d": {
+        "scene": "menu",
+        "transition": "new",
+        "progress": "partial",
+        "answer": "",
+        "evidence": 0,
+        "access": "public",
+        "offer": 2,
+        "route": "records request submission",
+        "key": "",
+        "action": "wait"
+      },
+      "usage": [
+        1049,
+        178
+      ],
+      "phase": "live"
+    },
+    {
+      "ms": 1068,
+      "d": {
+        "scene": "menu",
+        "progress": "partial",
+        "answer": "",
+        "evidence": 0,
+        "action": "wait"
+      },
+      "usage": [
+        620,
+        30
+      ],
+      "phase": "final"
+    }
+  ]
+}
