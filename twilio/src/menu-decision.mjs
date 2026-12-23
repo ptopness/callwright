@@ -222,6 +222,10 @@ export async function decideMenu({ silentNavigation, navigation, hybrid: wantsHa
   // Only V2 groups transcript deltas. An in-range ID can still be absent
   // from the actual request. Keep the scene judgment but reject that citation.
   if (route?.segmentIds && result) {
+    // Keep the model's original reference before normalizing it for execution.
+    if (silentNavigation && result.action === "press") {
+      result.proposalEvidence = { rawOffer: result.offer, segments: route.segments };
+    }
     if (!route.segmentIds.has(result.offer)) result.offer = 0;
     if (!route.segmentIds.has(result.evidence)) result.evidence = 0;
   }

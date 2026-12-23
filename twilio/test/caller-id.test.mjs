@@ -759,6 +759,13 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.equal(record.analysis.custom_analysis_data.recorded_answer, answer);
       assert.equal(record.analysis.outcome.successful, true);
       assert.equal(record.events.filter(e=>e.evt==="phone_menu.playback_mark").length, 2);
+      assert.deepEqual(record.navigationProposals.map(p=>[p.request,p.digit,p.route,p.reason,p.segments]),[
+        [1,"2","desert","queued",requests[0].input.segments],
+        [2,"1","Tucson","queued",requests[1].input.segments],
+      ]);
+      assert.equal(record.navigationProposals[1].expectedTransition,"new");
+      assert.equal(record.navigationProposals[1].sentThrough,1);
+      assert.ok(record.events.every(e=>!e.segments && !e.route && !e.navigationProposals));
       assert.deepEqual(record.talkOverAudio.callerTimeline, [
         {startMs:0, receivedMs:20, nearSilentMs:20, loudMs:0, transcriptDeltas:4},
       ]);

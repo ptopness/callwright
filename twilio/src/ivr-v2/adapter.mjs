@@ -40,9 +40,24 @@ export function createSilentNavigation({
     if (!final && (state.ended || !isActive() || now - call.connectedAt >= timeout)) return;
     const intent = state.resolve(q.id, d, now);
     let reason = state.decisionResult;
+    // Private call record only. Operational events are logged and can be
+    // forwarded to clients. Never include the route or menu text there.
+    let proposalLog;
+    if (q.phase === "live" && d?.action === "press") {
+      const prior = q.tones.at(-1);
+      proposalLog = {
+        request: q.id, digit: d.key, route: d.route, scene: d.scene, access: d.access, progress: d.progress,
+        transition: d.transition, expectedTransition: prior ? "new" : "initial", sentThrough: prior?.sentThrough ?? 0,
+        rawOffer: d.proposalEvidence?.rawOffer ?? d.offer, offer: d.offer,
+        segments: d.proposalEvidence?.segments ?? q.segments.map(({id,text}) => ({id,text})),
+        failures: state.decisionFailures ?? [reason], reason, elapsedMs,
+      };
+      (call.navigationProposals ??= []).push(proposalLog);
+    }
     if (intent) {
       // Use the original socket capability. Never retry an ambiguous write.
       reason = await send(intent.key, () => onDecision("phone_menu.key_requested"));
+      if (proposalLog) proposalLog.reason = reason;
       if (reason !== "queued") {
         state.end("transport");
         onDecision("phone_menu.tone_failed", { reason });

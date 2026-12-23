@@ -22,8 +22,50 @@ function setup(decide,extra={},write=cb=>cb()){
     decide:input=>{inputs.push(input);return decide(input);},...extra});
   const hear=(text,now=1)=>menu.transcript(now,provider,"stream",text);
   const close=()=>{active=false;return menu.finishNavigation();};
-  return {menu,hear,close,events,inputs,digits,provider};
+  return {menu,hear,close,events,inputs,digits,provider,call};
 }
+
+test("Tucson: explain each proposed 1 against the exact model snapshot without changing execution",async()=>{
+  for (const [offer,transition,access,failures] of [
+    [1,"initial","public",["offer_not_in_snapshot"]],
+    [2,"new","public",["transition_mismatch"]],
+    [1,"new","public",["transition_mismatch","offer_not_in_snapshot"]],
+    [2,"initial","restricted",["non_public"]],
+    [2,"initial","public",[]],
+  ]) {
+    const response=Promise.withResolvers();
+    let sent;
+    const h=setup(input=>decideMenu(input,{model:"offline",apiKey:"offline",fetchImpl:async(_,opts)=>{
+      sent=JSON.parse(JSON.parse(opts.body).input[1].content);
+      return response.promise;
+    }}));
+    h.hear("For current weather ");
+    h.hear("observations, press 1.");
+    h.menu.tick(501);
+    h.hear(" For lower elevation and desert forecasts, press 2.",650);
+    response.resolve({ok:true,json:async()=>({output_text:JSON.stringify({
+      ...choice,key:"1",route:"current observations",offer,transition,access
+    })})});
+    await drain();
+    assert.deepEqual(h.digits,failures.length?[]:["1"]);
+    const result=h.events.find(e=>e.evt==="phone_menu.decision_result");
+    assert.equal(result.reason,failures.length?(access==="restricted"?"ineligible":"no_new_offer"):"queued");
+    assert.doesNotMatch(JSON.stringify(h.events),/current observations|current weather|desert forecasts/);
+    assert.deepEqual(sent.segments,[{id:2,text:"For current weather observations, press 1."}]);
+    assert.equal(h.call.navigationProposals.length,1);
+    const [p]=h.call.navigationProposals;
+    assert.deepEqual(p.segments,sent.segments);
+    assert.equal(p.request,result.request);
+    assert.equal(p.reason,result.reason);
+    assert.equal(p.digit,"1");
+    assert.equal(p.route,"current observations");
+    assert.equal(p.transition,transition);
+    assert.equal(p.expectedTransition,"initial");
+    assert.equal(p.rawOffer,offer);
+    assert.equal(p.offer,offer===1?0:2);
+    assert.deepEqual(p.failures,failures);
+  }
+});
 
 test("Foot & Ankle: separate the information goal from caller limits in all three Terra reads",async()=>{
   const summary="Learn how an existing patient can request copies of prior X-rays.";
