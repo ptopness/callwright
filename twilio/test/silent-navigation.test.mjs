@@ -1,0 +1,259 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {setImmediate as drain} from "node:timers/promises";
+import {createMenuInspection,menuInspectionOutcome} from "../src/menu-inspection.mjs";
+import {objective,forecast,returningMenu} from "./fixtures/tucson.mjs";
+
+const choice={scene:"menu",transition:"initial",action:"press",key:"2",route:"weather",offer:1,
+  access:"public",progress:"missing",answer:"",evidence:0};
+const wait={...choice,action:"wait",access:"none",key:"",route:"",offer:0};
+const answer={...wait,scene:"recording",progress:"complete",answer:"Sunny in Tucson",evidence:1};
+
+function setup(decide,extra={},write=cb=>cb()){
+  const events=[],inputs=[],digits=[];
+  const call={callSid:"fake",connectedAt:1};
+  let active=true;
+  const socket={readyState:1,OPEN:1,send(frame,cb){digits.push(JSON.parse(frame).dtmf.digits);write(cb)}};
+  const provider={getWebSocket:()=>socket};
+  const menu=createMenuInspection({call,mode:"navigate",stateful:true,silentIvrV2:true,objective,
+    isActive:()=>active,onDecision:(evt,d)=>events.push({evt,...d}),onTone:()=>events.push({evt:"phone_menu.tone_queued"}),
+    decide:input=>{inputs.push(input);return decide(input);},...extra});
+  const hear=(text,now=1)=>menu.transcript(now,provider,"stream",text);
+  const close=()=>{active=false;return menu.finishNavigation();};
+  return {menu,hear,close,events,inputs,digits,provider};
+}
+
+test("V2 is opt-in only for unpinned, silent autonomous navigation",()=>{
+  assert.equal(typeof setup(()=>wait).menu.finishNavigation,"function");
+  for(const extra of [{mode:"auto"},{mode:"inspect"},{mode:"inquiry"},{mode:"off"},
+    {option:"2"},{sequence:"321"},{phoneNumber:true},{wrongNumber:true},{pin:{key:"1",prompt:"a"}},
+    {silentIvrV2:false},{stateful:false}])
+    assert.equal(setup(()=>wait,extra).menu.finishNavigation,undefined);
+});
+
+test("two complete reads survive returning menu and further audio without a verifier",async()=>{
+  const h=setup(()=>answer);
+  h.hear(forecast);
+  h.menu.tick(501);
+  await drain();
+  assert.equal(h.menu.tick(1000),null);
+  h.hear(returningMenu,1100);
+  h.menu.tick(1600);
+  h.menu.audio(1700);
+  await drain();
+  assert.equal(h.menu.tick(2000),"hangup.menu_navigation_complete");
+  assert.equal((await h.close()).answer,answer.answer);
+  assert.equal(h.inputs.length,2);
+  assert.ok(h.inputs.every(x=>x.silentNavigation.phase==="live" && !x.verifyRoute));
+  assert.deepEqual(h.digits,[]);
+});
+
+for(const terminal of ["timeout","goal"]) test("closing correction after "+terminal+" only updates the final read",async()=>{
+  let active=true;
+  const h=setup(({silentNavigation:q})=>q.phase==="final"
+    ? {...answer,answer:"Closes at 6 pm",evidence:q.segments.length}
+    : {...answer,answer:"Closes at 4 pm"}, {isActive:()=>active,objective:"When do they close?"});
+  h.hear("We close at 4 pm.");
+  h.menu.tick(501);
+  await drain();
+  if(terminal==="goal"){
+    h.hear(" Today.",600);
+    h.menu.tick(1100);
+    await drain();
+    assert.equal(h.menu.tick(1200),"hangup.menu_navigation_complete");
+  }else assert.equal(h.menu.tick(210001),"hangup.menu_inspection_timeout");
+  active=false; // provider is ending but the stream is still delivering text
+  h.hear(" Correction, 6 pm.",210002);
+  h.menu.tick(211000);
+  const closing=h.close();
+  h.hear(" Press 2.",211001);
+  const done=await closing;
+  assert.equal(done.answer,"Closes at 6 pm");
+  assert.equal(done.recovered,true);
+  assert.deepEqual(h.inputs.map(x=>x.silentNavigation.phase),
+    terminal==="goal"?["live","live","final"]:["live","final"]);
+  assert.equal(h.inputs.at(-1).silentNavigation.segments.at(-1).text," Correction, 6 pm.");
+  assert.deepEqual(h.digits,[]);
+});
+
+test("late inference cannot send, and a failed final read never invents an answer",async()=>{
+  const p=Promise.withResolvers();
+  const h=setup(input=>input.silentNavigation?.phase==="final"?Promise.reject(Error("unavailable")):p.promise);
+  h.hear("press two for weather");
+  h.menu.tick(501);
+  assert.equal(h.menu.tick(210001),"hangup.menu_inspection_timeout");
+  const done=await h.close();
+  p.resolve(choice);
+  await drain();
+  assert.equal(h.inputs[0].signal.aborted,true);
+  assert.equal(done.answer,undefined);
+  assert.deepEqual(h.digits,[]);
+  assert.equal(h.inputs.length,2);
+});
+
+test("replaced sockets cannot receive pending tones",async()=>{
+  const p=Promise.withResolvers();
+  const h=setup(()=>p.promise);
+  h.hear("press two for weather");
+  h.menu.tick(501);
+  h.provider.getWebSocket=()=>({OPEN:1,readyState:1,send(){assert.fail("new socket");}});
+  p.resolve(choice);
+  await drain();
+  assert.deepEqual(h.digits,[]);
+  assert.equal(h.menu.tick(1000),"hangup.menu_inspection_stopped");
+  assert.ok(h.events.some(e=>e.evt==="phone_menu.decision_result" && e.reason==="stale"));
+});
+
+test("disconnect settles the pending transport even if the write callback is lost",async()=>{
+  const h=setup(i=>i.silentNavigation.phase==="final"?{...answer,evidence:2}:choice,{},()=>{});
+  h.hear("press two for weather");
+  h.menu.tick(501);
+  await drain();
+  h.hear(forecast,800);
+  const saved=await h.close();
+  const result=menuInspectionOutcome([...h.events,{evt:"phone_menu.answer",...saved}]);
+  assert.equal(result.outcome.successful,false);
+  assert.equal(result.outcome.status,"partial");
+  assert.equal(result.custom_analysis_data.recorded_answer,answer.answer);
+  assert.deepEqual(h.digits,["2"]);
+  assert.ok(h.events.some(e=>e.reason==="send_unconfirmed"));
+  assert.ok(!h.events.some(e=>e.evt==="phone_menu.tone_queued"));
+});
+
+test("unconfirmed playback cannot make a recovered answer a verified navigation",async()=>{
+  const h=setup(i=>i.silentNavigation?.phase==="final"?{...answer,evidence:2}:choice);
+  h.hear("press two for weather");
+  h.menu.tick(501);
+  await drain();
+  h.hear(forecast,800);
+  h.menu.tick(2000);
+  assert.equal(h.inputs.length,1);
+  const saved=await h.close();
+  assert.equal(saved.answer,answer.answer);
+  const result=menuInspectionOutcome([...h.events,{evt:"phone_menu.answer",...saved}]);
+  assert.equal(result.outcome.status,"partial");
+  assert.equal(result.outcome.successful,false);
+});
+
+test("integrated replay uses actual Responses bodies, sender, live and post-call paths",async()=>{
+  const {run}=await import("../eval/ivr-v2/blind.mjs");
+  const trial={goal:objective,stages:[
+    {key:"2",speech:[[500,"For desert forecasts press two"]]},
+    {speech:[[100,forecast]],duration:2000}
+  ]};
+  const first=await run(trial,"integrated",[]);
+  assert.equal(first.next.store,false);
+  assert.equal(JSON.parse(first.next.input[1].content).phase,"live");
+  const tape=[{d:choice,ms:1300}];
+  const second=await run(trial,"integrated",tape);
+  const seen=JSON.parse(second.next.input[1].content);
+  assert.equal(seen.tones[0].sentAt,2300);
+  assert.equal(seen.tones[0].playedAt,2700);
+  assert.equal(seen.tones[0].playedThrough,2);
+  tape.push({d:wait,ms:3000});
+  const last=await run(trial,"integrated",tape);
+  assert.equal(JSON.parse(last.next.input[1].content).phase,"final");
+  assert.deepEqual(last.next.text.format.schema.properties.action.enum,["wait"]);
+  tape.push({d:{...answer,evidence:2},ms:2200});
+  const result=await run(trial,"integrated",tape);
+  assert.equal(result.played,"2");
+  assert.equal(result.answer,answer.answer);
+  assert.equal(result.final,true);
+  assert.equal(result.resultAt,6500);
+});
+
+test("the actual inspection path preserves all previous V2 results on the same response tapes",async()=>{
+  const {readFile}=await import("node:fs/promises");
+  const {pilot,holdout,fresh}=await import("../eval/ivr-v2/cases.mjs");
+  const {run,scoreTrial}=await import("../eval/ivr-v2/blind.mjs");
+  for(const [name,suite] of Object.entries({pilot,holdout,fresh})){
+    const {tapes,verdicts}=JSON.parse(await readFile(new URL(
+      "../eval/ivr-v2/fixtures/check-"+name+".json",import.meta.url)));
+    for(const [i,c] of suite.entries()){
+      const id="v2_"+i;
+      const before=await run(c,"v2",tapes[id]);
+      const after=await run(c,"integrated",tapes[id]);
+      assert.equal(after.next,undefined,c.name);
+      assert.equal(after.monitors.length,0,c.name);
+      assert.deepEqual(after.actions,before.actions,c.name);
+      assert.equal(after.played,before.played,c.name);
+      assert.equal(after.answer,before.answer,c.name);
+      assert.equal(after.reads,before.reads,c.name);
+      assert.equal(after.final,before.final,c.name);
+      assert.deepEqual(scoreTrial(c,after,verdicts[id]),scoreTrial(c,before,verdicts[id]),c.name);
+    }
+  }
+});
+
+test("finalization is idempotent, preserves whitespace and cannot authorize a key",async()=>{
+  const h=setup(()=>choice);
+  h.hear("For");
+  h.hear(" ",2);
+  h.hear("weather press two.",3);
+  const [a,b]=await Promise.all([h.close(),h.close()]);
+  assert.deepEqual(a,b);
+  assert.equal(h.inputs.length,1);
+  assert.equal(h.inputs[0].silentNavigation.phase,"final");
+  assert.equal(h.inputs[0].silentNavigation.segments.map(s=>s.text).join(""),"For weather press two.");
+  assert.deepEqual(h.digits,[]);
+  assert.equal(a.answer,undefined);
+});
+
+test("no transcript means no paid final request",async()=>{
+  const h=setup(()=>wait);
+  h.menu.audio(300);
+  await h.close();
+  assert.equal(h.inputs.length,0);
+});
+
+test("a send error cannot be retried as another keypad decision",async()=>{
+  const h=setup(()=>choice,{},cb=>cb(Error("disconnected")));
+  h.hear("For weather press two.");
+  h.menu.tick(501);
+  await drain();
+  h.hear("For local weather press one.",800);
+  assert.equal(h.menu.tick(2000),"hangup.menu_inspection_stopped");
+  await h.close();
+  assert.deepEqual(h.digits,["2"]);
+  assert.ok(h.events.some(e=>e.evt==="phone_menu.tone_failed"&&e.reason==="send_failed"));
+  assert.equal(h.inputs.length,1);
+});
+
+test("controlled Terra trials preserve keypad boundaries and isolate decision variance",async()=>{
+  const {readFile}=await import("node:fs/promises");
+  const {pilot,holdout,fresh}=await import("../eval/ivr-v2/cases.mjs");
+  const {run}=await import("../eval/ivr-v2/blind.mjs");
+  const {review}=await import("../eval/ivr-v2/review.mjs");
+  const {interpretationRequest}=await import("../src/ivr-v2/interpretation.mjs");
+  const fixture=async name=>JSON.parse(await readFile(
+    new URL("../eval/ivr-v2/fixtures/integrated-"+name+".json",import.meta.url)));
+  const repeats=await fixture("repeats");
+  for(const [name,suite] of Object.entries({pilot,holdout,fresh})){
+    const {tapes,verdicts}=await fixture(name);
+    const {integrated:r}=await review(suite,tapes,verdicts,"integrated");
+    assert.equal(r.monitors,0);
+    assert.equal(r.pending+r.ungraded+r.wrongKeys+r.falseAnswers+r.failures,0);
+    for(const [i,c] of suite.entries()){
+      const entries=tapes["integrated_"+i];
+      const live=await run(c,"integrated",entries);
+      const control=await run(c,"v2",entries);
+      assert.deepEqual(live.actions,control.actions,c.name);
+      assert.equal(live.answer,control.answer,c.name);
+      if(r.rows[i].pass)continue;
+      // Preserve the measured misses. Both controllers receive the same request
+      // and evidence even though independent model responses vary.
+      assert.ok(["partner","quoted greeting"].includes(c.name));
+      const prefix=entries.slice(0,c.name==="partner"?2:0);
+      const req=(await run(c,"integrated",prefix)).next;
+      const expected=interpretationRequest((await run(c,"v2",prefix)).next);
+      assert.deepEqual(req.input,expected.input);
+      assert.deepEqual(req.text.format.schema,expected.schema);
+      const responses=repeats[name];
+      assert.equal(responses.filter(row=>row.d.action==="press").length,4);
+      for(const row of responses.filter(row=>row.d.action==="press")){
+        const next=await run(c,"integrated",[...prefix,row]);
+        assert.equal(next.sent,c.name==="partner"?"622":"3");
+      }
+    }
+  }
+});

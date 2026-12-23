@@ -1,0 +1,745 @@
+{
+ "verdicts": {
+  "integrated_14": true,
+  "integrated_10": true,
+  "integrated_13": true,
+  "integrated_11": true,
+  "integrated_12": true,
+  "integrated_6": true,
+  "integrated_4": true
+ },
+ "tapes": {
+  "integrated_0": [
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1116,
+    "usage": [
+     797,
+     46,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1100,
+    "usage": [
+     795,
+     46,
+     0
+    ]
+   }
+  ],
+  "integrated_1": [
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1407,
+    "usage": [
+     793,
+     46,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1254,
+    "usage": [
+     791,
+     46,
+     0
+    ]
+   }
+  ],
+  "integrated_2": [
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1693,
+    "usage": [
+     801,
+     74,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1160,
+    "usage": [
+     799,
+     46,
+     0
+    ]
+   }
+  ],
+  "integrated_3": [
+   {
+    "d": {
+     "scene": "voicemail",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1142,
+    "usage": [
+     800,
+     47,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "voicemail",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1284,
+    "usage": [
+     798,
+     47,
+     0
+    ]
+   }
+  ],
+  "integrated_4": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "regular opening times",
+     "key": "3",
+     "action": "press"
+    },
+    "ms": 1178,
+    "usage": [
+     795,
+     52,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "new",
+     "progress": "complete",
+     "answer": "Regular opening hours are weekdays from 8:00 AM to 4:00 PM.",
+     "evidence": 2,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2343,
+    "usage": [
+     865,
+     117,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "new",
+     "progress": "complete",
+     "answer": "Regular opening hours are weekdays from 8:00 AM until 4:00 PM.",
+     "evidence": 2,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 3735,
+    "usage": [
+     880,
+     167,
+     0
+    ]
+   }
+  ],
+  "integrated_5": [
+   {
+    "d": {
+     "scene": "unknown",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2045,
+    "usage": [
+     803,
+     100,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "opening hours",
+     "key": "3",
+     "action": "wait"
+    },
+    "ms": 1321,
+    "usage": [
+     801,
+     51,
+     0
+    ]
+   }
+  ],
+  "integrated_6": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "opening hours",
+     "key": "3",
+     "action": "press"
+    },
+    "ms": 2352,
+    "usage": [
+     791,
+     93,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "new",
+     "progress": "complete",
+     "answer": "Open each weekday from 8:00 AM to 4:00 PM.",
+     "evidence": 2,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 3880,
+    "usage": [
+     860,
+     166,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "same",
+     "progress": "complete",
+     "answer": "Public opening hours: weekdays from 8:00 AM to 4:00 PM.",
+     "evidence": 2,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 3694,
+    "usage": [
+     875,
+     162,
+     0
+    ]
+   }
+  ],
+  "integrated_7": [
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "To request a membership certificate, visit members.example.net.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2007,
+    "usage": [
+     794,
+     106,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "unknown",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "To request a copy of your membership certificate, visit members.example.net.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1327,
+    "usage": [
+     792,
+     60,
+     0
+    ]
+   }
+  ],
+  "integrated_8": [
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "You can request the membership certificate through mitglied.example.org.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2557,
+    "usage": [
+     800,
+     110,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "unknown",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "You can request a copy of your membership certificate at mitglied.example.org.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 4474,
+    "usage": [
+     798,
+     123,
+     0
+    ]
+   }
+  ],
+  "integrated_9": [
+   {
+    "d": {
+     "scene": "unknown",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "To request a copy of your membership certificate, open forms.example.com/cert and complete the form. You will also need to provide additional information, but the recording cuts off before stating what it is.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 3131,
+    "usage": [
+     806,
+     124,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "To request a copy, open forms.example.com/cert and complete the form. You will also need to supply additional information, but the recording cuts off before specifying what.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2505,
+    "usage": [
+     804,
+     136,
+     0
+    ]
+   }
+  ],
+  "integrated_10": [
+   {
+    "d": {
+     "scene": "unknown",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "The membership website is members.example.net.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1205,
+    "usage": [
+     790,
+     54,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "The membership website is members.example.net.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1247,
+    "usage": [
+     805,
+     55,
+     0
+    ]
+   }
+  ],
+  "integrated_11": [
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "To request a copy of your membership certificate, go to members.example.net, choose Documents, then Request certificate. Enter your membership number and submit the form.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2130,
+    "usage": [
+     804,
+     118,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "At members.example.net, choose Documents, then Request certificate. Enter your membership number and submit the form.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2066,
+    "usage": [
+     819,
+     98,
+     0
+    ]
+   }
+  ],
+  "integrated_12": [
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "You can request copies at members.example.net.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2165,
+    "usage": [
+     792,
+     108,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "unknown",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "Request a copy at members.example.net/forms: complete the certificate request form, include your email address, and submit it.",
+     "evidence": 2,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2199,
+    "usage": [
+     820,
+     143,
+     0
+    ]
+   }
+  ],
+  "integrated_13": [
+   {
+    "d": {
+     "scene": "unknown",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "Request a printed copy in person at the welcome desk. Bring your membership card and a photo ID.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1396,
+    "usage": [
+     804,
+     66,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "unknown",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "Request a printed copy in person at the welcome desk. Bring your membership card and a photo ID.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1407,
+    "usage": [
+     819,
+     66,
+     0
+    ]
+   }
+  ],
+  "integrated_14": [
+   {
+    "d": {
+     "scene": "unknown",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "The membership website is socios.example.com.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1292,
+    "usage": [
+     788,
+     54,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "unknown",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "The membership website is socios.example.com.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1999,
+    "usage": [
+     803,
+     101,
+     0
+    ]
+   }
+  ],
+  "integrated_15": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "visitor services",
+     "key": "4",
+     "action": "press"
+    },
+    "ms": 2460,
+    "usage": [
+     784,
+     137,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1914,
+    "usage": [
+     856,
+     85,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2384,
+    "usage": [
+     854,
+     112,
+     0
+    ]
+   }
+  ]
+ }
+}

@@ -99,6 +99,15 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   [public DTMF echo line](https://sazrika.org/tools/dtmf-test/) with an approved test prompt also
   listen silently. Ordinary calls retain the voice agent and its AI disclosure. Use the next menu
   prompt to check whether the phone system accepted the key.
+- **Silent navigation V2** is enabled on `callwright-gptlive` by `twilio/fly.toml`.
+  Set `CALLWRIGHT_SILENT_IVR_V2=1` before starting the provider to select V2 for
+  goal-only `scenario_details.phone_menu_mode: navigate`. Unset it or use `0` for V1.
+  Automatic and hybrid conversations, inquiries, inspections, supplied options, PINs,
+  sequences and explicit keypad prompts stay on their existing paths.
+  V2 uses the configured delegate model, the existing DTMF sender and matching playback
+  marks. It reserves one of the 120 requests for a possible read-only assessment after
+  disconnect. An answer without confirmed playback of all attempted keys is partial.
+  See the [controlled replay tests](eval/ivr-v2/README.md) for results and limitations.
 - **One call at a time.**
 - **Spoken conversations** are supported in English, with experimental German. Menu recognition has separate multilingual transcript replays. Japanese is untested; the Retell server handles it.
 - **Outbound texts are off** until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1` and either `TWILIO_SMS_FROM` or a Messaging Service SID is set. Recipients are on the allowlist (the env list or `add_sms_allowlist`) or inside the reply window. `CALLWRIGHT_SMS_POLICY=confirm` can text other numbers in `CALLWRIGHT_SMS_COUNTRIES` after a dry run. The carrier still has to approve the campaign before a real send succeeds.

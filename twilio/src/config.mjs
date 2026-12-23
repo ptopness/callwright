@@ -57,6 +57,7 @@ export const config = {
     publicDomain: env.TWILIO_VOICE_PUBLIC_DOMAIN,
   },
   openaiKey: env.OPENAI_API_KEY,
+  silentIvrV2: env.CALLWRIGHT_SILENT_IVR_V2 === "1",
 
   models: {
     live: env.CALLWRIGHT_LIVE_MODEL || "gpt-live-1",

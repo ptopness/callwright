@@ -1,0 +1,211 @@
+{
+ "verdicts": {},
+ "tapes": {
+  "v2_0": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "visitor services",
+     "key": "4",
+     "action": "press"
+    },
+    "ms": 2167,
+    "usage": [
+     784,
+     110,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2537,
+    "usage": [
+     856,
+     98,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2293,
+    "usage": [
+     854,
+     112,
+     0
+    ]
+   }
+  ],
+  "v2_1": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "visitor services",
+     "key": "4",
+     "action": "press"
+    },
+    "ms": 2202,
+    "usage": [
+     784,
+     100,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2980,
+    "usage": [
+     856,
+     127,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2264,
+    "usage": [
+     854,
+     114,
+     0
+    ]
+   }
+  ],
+  "v2_2": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2534,
+    "usage": [
+     784,
+     123,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "visitor services",
+     "key": "4",
+     "action": "press"
+    },
+    "ms": 1986,
+    "usage": [
+     784,
+     110,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2241,
+    "usage": [
+     856,
+     91,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1275,
+    "usage": [
+     854,
+     46,
+     0
+    ]
+   }
+  ]
+ }
+}

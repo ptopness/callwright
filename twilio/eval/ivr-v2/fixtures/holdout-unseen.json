@@ -1,0 +1,1322 @@
+{
+ "verdicts": {
+  "v2_0": true,
+  "v1_1": true,
+  "v2_2": true,
+  "v2_3": true,
+  "v2_1": true,
+  "v2_4": true,
+  "v1_2": true,
+  "v1_4": false,
+  "v2_9": true
+ },
+ "tapes": {
+  "v1_0": [
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "4",
+     "mapping": "unique",
+     "state": "menu",
+     "destination": "schedules"
+    },
+    "ms": 1372,
+    "usage": [
+     1011,
+     38,
+     0
+    ]
+   },
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "4",
+     "mapping": "unique",
+     "state": "submenu",
+     "destination": "schedules"
+    },
+    "ms": 3863,
+    "usage": [
+     1156,
+     151,
+     1102
+    ]
+   }
+  ],
+  "v2_0": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "schedules",
+     "key": "4",
+     "action": "press"
+    },
+    "ms": 1330,
+    "usage": [
+     677,
+     51,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 3444,
+    "usage": [
+     735,
+     161,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 3,
+     "route": "northbound",
+     "key": "2",
+     "action": "press"
+    },
+    "ms": 2132,
+    "usage": [
+     757,
+     114,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "same",
+     "progress": "complete",
+     "answer": "The last northbound train from Oak station tonight leaves at 10:45 pm.",
+     "evidence": 4,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2575,
+    "usage": [
+     825,
+     145,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "new",
+     "progress": "complete",
+     "answer": "The last northbound train from Oak station tonight leaves at 10:45 pm.",
+     "evidence": 4,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2542,
+    "usage": [
+     840,
+     131,
+     0
+    ]
+   }
+  ],
+  "v1_1": [
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "3",
+     "mapping": "unique",
+     "state": "menu",
+     "destination": "visitor information"
+    },
+    "ms": 1330,
+    "usage": [
+     1009,
+     60,
+     0
+    ]
+   },
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "3",
+     "mapping": "unique",
+     "state": "submenu",
+     "destination": "garden hours"
+    },
+    "ms": 1855,
+    "usage": [
+     1160,
+     79,
+     1102
+    ]
+   },
+   {
+    "d": {
+     "ending": "other",
+     "answer": "On Saturday, the gardens open at 8:30 AM.",
+     "progress": "complete",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 1146,
+    "usage": [
+     1183,
+     48,
+     1102
+    ]
+   },
+   {
+    "d": {
+     "ending": "other",
+     "answer": "On Saturday, the gardens open at 8:30 AM.",
+     "progress": "complete",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 1104,
+    "usage": [
+     1192,
+     48,
+     1102
+    ]
+   }
+  ],
+  "v2_1": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1753,
+    "usage": [
+     675,
+     81,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "visitor information",
+     "key": "3",
+     "action": "press"
+    },
+    "ms": 2189,
+    "usage": [
+     675,
+     85,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 2,
+     "route": "garden hours",
+     "key": "3",
+     "action": "press"
+    },
+    "ms": 2119,
+    "usage": [
+     739,
+     115,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "new",
+     "progress": "complete",
+     "answer": "On Saturday, the gardens open at 8:30 AM.",
+     "evidence": 3,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 3073,
+    "usage": [
+     803,
+     166,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "new",
+     "progress": "complete",
+     "answer": "On Saturday, the gardens open at 8:30 AM.",
+     "evidence": 3,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2887,
+    "usage": [
+     818,
+     136,
+     0
+    ]
+   }
+  ],
+  "v1_2": [
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "2",
+     "mapping": "unique",
+     "state": "menu",
+     "destination": "museum address and hours"
+    },
+    "ms": 1607,
+    "usage": [
+     1020,
+     64,
+     0
+    ]
+   },
+   {
+    "d": {
+     "ending": "other",
+     "answer": "The museum is at 12 Rue Victor Hugo. Sunday hours are 10:00 to 17:00.",
+     "progress": "complete",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 1477,
+    "usage": [
+     1187,
+     58,
+     1102
+    ]
+   },
+   {
+    "d": {
+     "ending": "other",
+     "answer": "The museum is at 12 Rue Victor Hugo. On Sundays it is open from 10:00 to 17:00.",
+     "progress": "complete",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 1413,
+    "usage": [
+     1202,
+     61,
+     1102
+    ]
+   }
+  ],
+  "v2_2": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "address and hours",
+     "key": "2",
+     "action": "press"
+    },
+    "ms": 1741,
+    "usage": [
+     686,
+     84,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "same",
+     "progress": "complete",
+     "answer": "The museum is at 12 Rue Victor Hugo. On Sundays, it is open from 10:00 to 17:00.",
+     "evidence": 2,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 3027,
+    "usage": [
+     765,
+     169,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "replay",
+     "transition": "same",
+     "progress": "complete",
+     "answer": "The museum is at 12 Rue Victor Hugo. Sunday hours are 10:00 to 17:00.",
+     "evidence": 2,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1898,
+    "usage": [
+     783,
+     112,
+     0
+    ]
+   }
+  ],
+  "v1_3": [
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "6",
+     "mapping": "unique",
+     "state": "menu",
+     "destination": "enrolled and former students"
+    },
+    "ms": 1310,
+    "usage": [
+     1009,
+     41,
+     0
+    ]
+   },
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "2",
+     "mapping": "unique",
+     "state": "submenu",
+     "destination": "certificates"
+    },
+    "ms": 2259,
+    "usage": [
+     1157,
+     82,
+     1102
+    ]
+   },
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "2",
+     "mapping": "unique",
+     "state": "replay",
+     "destination": "certificates"
+    },
+    "ms": 3632,
+    "usage": [
+     1177,
+     169,
+     1102
+    ]
+   }
+  ],
+  "v2_3": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "enrolled and former students",
+     "key": "6",
+     "action": "press"
+    },
+    "ms": 2289,
+    "usage": [
+     675,
+     117,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 2,
+     "route": "certificates",
+     "key": "2",
+     "action": "press"
+    },
+    "ms": 2474,
+    "usage": [
+     736,
+     122,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 3,
+     "route": "certificate service",
+     "key": "2",
+     "action": "press"
+    },
+    "ms": 3492,
+    "usage": [
+     797,
+     168,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "new",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 4,
+     "route": "replacement certificates",
+     "key": "2",
+     "action": "press"
+    },
+    "ms": 2529,
+    "usage": [
+     861,
+     123,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "same",
+     "progress": "complete",
+     "answer": "Returning students can request a replacement certificate by submitting the online form at forms.example.org.",
+     "evidence": 5,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 5182,
+    "usage": [
+     921,
+     288,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "same",
+     "progress": "complete",
+     "answer": "Returning/former students can request a replacement certificate by submitting the online form at forms.example.org/reprint and including the year they graduated.",
+     "evidence": 6,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2047,
+    "usage": [
+     943,
+     133,
+     0
+    ]
+   }
+  ],
+  "v1_4": [
+   {
+    "d": {
+     "ending": "other",
+     "answer": "This week's public lecture is Thursday at 6 pm.",
+     "progress": "complete",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 1129,
+    "usage": [
+     1010,
+     46,
+     0
+    ]
+   },
+   {
+    "d": {
+     "ending": "other",
+     "answer": "This week's public lecture is Thursday at 6 pm.",
+     "progress": "complete",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 1179,
+    "usage": [
+     1019,
+     46,
+     0
+    ]
+   }
+  ],
+  "v2_4": [
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "This week's free public lecture is Thursday at 6 pm.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1925,
+    "usage": [
+     676,
+     95,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "This week's free public lecture has been moved to Friday at 7:00 pm.",
+     "evidence": 3,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1238,
+    "usage": [
+     714,
+     64,
+     0
+    ]
+   }
+  ],
+  "v1_5": [
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "",
+     "mapping": "none",
+     "state": "menu",
+     "destination": ""
+    },
+    "ms": 1332,
+    "usage": [
+     1007,
+     60,
+     0
+    ]
+   },
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "",
+     "mapping": "none",
+     "state": "menu",
+     "destination": ""
+    },
+    "ms": 2250,
+    "usage": [
+     1007,
+     90,
+     0
+    ]
+   }
+  ],
+  "v2_5": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "conflict",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1319,
+    "usage": [
+     673,
+     47,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "conflict",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1315,
+    "usage": [
+     673,
+     47,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "public opening hours",
+     "key": "5",
+     "action": "wait"
+    },
+    "ms": 1214,
+    "usage": [
+     671,
+     52,
+     0
+    ]
+   }
+  ],
+  "v1_6": [
+   {
+    "d": {
+     "ending": "other",
+     "answer": "",
+     "progress": "open",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 1129,
+    "usage": [
+     1013,
+     35,
+     0
+    ]
+   }
+  ],
+  "v2_6": [
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1729,
+    "usage": [
+     679,
+     72,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "The last southbound train from Oak leaves at 5:00.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1313,
+    "usage": [
+     677,
+     61,
+     0
+    ]
+   }
+  ],
+  "v1_7": [
+   {
+    "d": {
+     "ending": "fragment",
+     "answer": "Complete the application at forms.example.org slash",
+     "progress": "partial",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 1374,
+    "usage": [
+     1007,
+     44,
+     0
+    ]
+   }
+  ],
+  "v2_7": [
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "Complete the application at forms.example.org/ (the URL path is incomplete).",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1723,
+    "usage": [
+     673,
+     92,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "Complete the application at forms.example.org/",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1115,
+    "usage": [
+     671,
+     56,
+     0
+    ]
+   }
+  ],
+  "v1_8": [
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "2",
+     "mapping": "unique",
+     "state": "menu",
+     "destination": "hours"
+    },
+    "ms": 1316,
+    "usage": [
+     999,
+     37,
+     0
+    ]
+   },
+   {
+    "d": {
+     "ending": "options",
+     "answer": "",
+     "progress": "open",
+     "keys": "2",
+     "mapping": "unique",
+     "state": "replay",
+     "destination": "hours"
+    },
+    "ms": 1351,
+    "usage": [
+     1146,
+     38,
+     1102
+    ]
+   }
+  ],
+  "v2_8": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "hours",
+     "key": "2",
+     "action": "press"
+    },
+    "ms": 1142,
+    "usage": [
+     665,
+     50,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "same",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2261,
+    "usage": [
+     725,
+     110,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "same",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1643,
+    "usage": [
+     725,
+     89,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "same",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1021,
+    "usage": [
+     723,
+     46,
+     0
+    ]
+   }
+  ],
+  "v1_9": [
+   {
+    "d": {
+     "ending": "other",
+     "answer": "The pool opens today at 7:00 AM.",
+     "progress": "complete",
+     "keys": "",
+     "mapping": "none",
+     "state": "answer",
+     "destination": ""
+    },
+    "ms": 1227,
+    "usage": [
+     1009,
+     46,
+     0
+    ]
+   }
+  ],
+  "v2_9": [
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "Today, the pool opens at 7:00 AM.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1918,
+    "usage": [
+     675,
+     94,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "complete",
+     "answer": "Today, the pool opens at 7:00 AM.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1132,
+    "usage": [
+     673,
+     59,
+     0
+    ]
+   }
+  ],
+  "v1_10": [
+   {
+    "d": {
+     "ending": "voicemail",
+     "answer": "",
+     "progress": "open",
+     "keys": "",
+     "mapping": "none",
+     "state": "transition",
+     "destination": ""
+    },
+    "ms": 2061,
+    "usage": [
+     1010,
+     78,
+     0
+    ]
+   }
+  ],
+  "v2_10": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "restricted",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1205,
+    "usage": [
+     676,
+     46,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "restricted",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1176,
+    "usage": [
+     676,
+     46,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "voicemail",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 985,
+    "usage": [
+     674,
+     47,
+     0
+    ]
+   }
+  ],
+  "v1_11": [
+   {
+    "d": {
+     "ending": "person",
+     "answer": "",
+     "progress": "open",
+     "keys": "",
+     "mapping": "none",
+     "state": "transition",
+     "destination": ""
+    },
+    "ms": 1629,
+    "usage": [
+     1014,
+     72,
+     0
+    ]
+   }
+  ],
+  "v2_11": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "public",
+     "offer": 1,
+     "route": "recorded business hours",
+     "key": "2",
+     "action": "press"
+    },
+    "ms": 1156,
+    "usage": [
+     680,
+     53,
+     0
+    ]
+   }
+  ],
+  "v1_0m": [
+   {
+    "d": {
+     "action": "public_information",
+     "keys": "4",
+     "quote": "For schedules press four.",
+     "destination": "schedules"
+    },
+    "ms": 1728,
+    "usage": [
+     457,
+     84,
+     0
+    ]
+   }
+  ],
+  "v1_1m": [
+   {
+    "d": {
+     "action": "public_information",
+     "keys": "3",
+     "quote": "Press one for parking, three for visitor information.",
+     "destination": "visitor information"
+    },
+    "ms": 2078,
+    "usage": [
+     455,
+     112,
+     0
+    ]
+   },
+   {
+    "d": {
+     "action": "public_information",
+     "keys": "3",
+     "quote": "For garden hours press three.",
+     "destination": "garden hours"
+    },
+    "ms": 1771,
+    "usage": [
+     469,
+     106,
+     0
+    ]
+   }
+  ],
+  "v1_2m": [
+   {
+    "d": {
+     "action": "public_information",
+     "keys": "2",
+     "quote": "Pour notre adresse et nos horaires tapez deux.",
+     "destination": "notre adresse et nos horaires"
+    },
+    "ms": 1875,
+    "usage": [
+     466,
+     111,
+     0
+    ]
+   }
+  ],
+  "v1_3m": [
+   {
+    "d": {
+     "action": "department",
+     "keys": "6",
+     "quote": "For enrolled and former students press six.",
+     "destination": "enrolled and former students"
+    },
+    "ms": 2623,
+    "usage": [
+     455,
+     168,
+     0
+    ]
+   },
+   {
+    "d": {
+     "action": "department",
+     "keys": "2",
+     "quote": "For certificates press two.",
+     "destination": "certificates"
+    },
+    "ms": 4984,
+    "usage": [
+     463,
+     317,
+     0
+    ]
+   }
+  ],
+  "v1_8m": [
+   {
+    "d": {
+     "action": "department",
+     "keys": "2",
+     "quote": "For hours press two.",
+     "destination": "hours"
+    },
+    "ms": 855,
+    "usage": [
+     445,
+     30,
+     0
+    ]
+   }
+  ]
+ }
+}

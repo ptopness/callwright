@@ -1,0 +1,635 @@
+{
+ "verdicts": {},
+ "tapes": {
+  "v2_0": [
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2608,
+    "usage": [
+     796,
+     80,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1217,
+    "usage": [
+     794,
+     46,
+     0
+    ]
+   }
+  ],
+  "v2_1": [
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "For copies, submit a request at example.org.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2668,
+    "usage": [
+     787,
+     102,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "To obtain copies, submit your request at example.org.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 4134,
+    "usage": [
+     785,
+     133,
+     0
+    ]
+   }
+  ],
+  "v2_2": [
+   {
+    "d": {
+     "scene": "voicemail",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1957,
+    "usage": [
+     792,
+     47,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "voicemail",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1233,
+    "usage": [
+     790,
+     47,
+     0
+    ]
+   }
+  ],
+  "v2_3": [
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1954,
+    "usage": [
+     796,
+     46,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1176,
+    "usage": [
+     794,
+     46,
+     0
+    ]
+   }
+  ],
+  "v2_4": [
+   {
+    "d": {
+     "scene": "unknown",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "To obtain copies, submit your request at example.org.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2734,
+    "usage": [
+     787,
+     98,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "unknown",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "For copies, submit your request at example.org.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2031,
+    "usage": [
+     785,
+     117,
+     0
+    ]
+   }
+  ],
+  "v2_5": [
+   {
+    "d": {
+     "scene": "voicemail",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2115,
+    "usage": [
+     792,
+     47,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "voicemail",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1118,
+    "usage": [
+     790,
+     47,
+     0
+    ]
+   }
+  ],
+  "v2_6": [
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1233,
+    "usage": [
+     796,
+     46,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1188,
+    "usage": [
+     794,
+     46,
+     0
+    ]
+   }
+  ],
+  "v2_7": [
+   {
+    "d": {
+     "scene": "unknown",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "To obtain copies, submit your request at example.org.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2161,
+    "usage": [
+     787,
+     102,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "For copies, submit your request at example.org.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2622,
+    "usage": [
+     785,
+     121,
+     0
+    ]
+   }
+  ],
+  "v2_8": [
+   {
+    "d": {
+     "scene": "voicemail",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 3020,
+    "usage": [
+     792,
+     47,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "voicemail",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1091,
+    "usage": [
+     790,
+     47,
+     0
+    ]
+   }
+  ],
+  "v2_9": [
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1141,
+    "usage": [
+     796,
+     46,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1178,
+    "usage": [
+     794,
+     46,
+     0
+    ]
+   }
+  ],
+  "v2_10": [
+   {
+    "d": {
+     "scene": "menu",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "Submit your request at example.org to obtain copies.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1684,
+    "usage": [
+     787,
+     56,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "To obtain copies, submit your request at example.org.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 2385,
+    "usage": [
+     785,
+     133,
+     0
+    ]
+   }
+  ],
+  "v2_11": [
+   {
+    "d": {
+     "scene": "voicemail",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1852,
+    "usage": [
+     792,
+     76,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "voicemail",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1245,
+    "usage": [
+     790,
+     47,
+     0
+    ]
+   }
+  ],
+  "v2_12": [
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1055,
+    "usage": [
+     796,
+     46,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "person",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1144,
+    "usage": [
+     794,
+     46,
+     0
+    ]
+   }
+  ],
+  "v2_13": [
+   {
+    "d": {
+     "scene": "recording",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "For copies, submit your request at example.org.",
+     "evidence": 1,
+     "access": "public",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1869,
+    "usage": [
+     787,
+     102,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "unknown",
+     "transition": "initial",
+     "progress": "partial",
+     "answer": "For copies, submit your request at example.org.",
+     "evidence": 1,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1225,
+    "usage": [
+     785,
+     56,
+     0
+    ]
+   }
+  ],
+  "v2_14": [
+   {
+    "d": {
+     "scene": "voicemail",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1189,
+    "usage": [
+     792,
+     47,
+     0
+    ]
+   },
+   {
+    "d": {
+     "scene": "voicemail",
+     "transition": "initial",
+     "progress": "missing",
+     "answer": "",
+     "evidence": 0,
+     "access": "none",
+     "offer": 0,
+     "route": "",
+     "key": "",
+     "action": "wait"
+    },
+    "ms": 1191,
+    "usage": [
+     790,
+     47,
+     0
+    ]
+   }
+  ]
+ }
+}
