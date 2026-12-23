@@ -85,10 +85,9 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
       log.result = candidate ? "answered" : "unresolved";
       return null;
     }
-    // Only consecutive person reads confirm pickup during a continuing welcome.
-    // The current read is already logged. Any intervening wait or error resets suspicion.
-    if (d.scene === "person" && !tones.length && !candidate &&
-        decisions.at(-2)?.result !== "opening_person") {
+    // Repeated reads can describe the same recorded welcome. Let request()
+    // confirm opening pickup only when both audio and transcript go quiet.
+    if (d.scene === "person" && !tones.length && !candidate) {
       log.result="opening_person";
       return null;
     }
