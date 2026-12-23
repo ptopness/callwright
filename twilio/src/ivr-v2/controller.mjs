@@ -17,11 +17,17 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
   }
 
   function request(at,{quiet=false}={}) {
+    // A recorded welcome can resume before the next transcript arrives.
+    // Speech only extends this opening check, never a key or a complete answer.
+    const last = decisions.at(-1);
+    if (!ended && last?.result === "opening_person" && segments.length === lastRead) {
+      if (at >= Math.max(last.resolvedAt + 500, lastActivity + 1700)) end("person");
+      return null;
+    }
     if (ended || pending || issued >= requestLimit-1 || !segments.length ||
         (lastTone() && lastTone().playedAt == null)) return null;
     // The host reports quiet. A retry cannot manufacture a second complete read.
     if (segments.length === lastRead) {
-      const last = decisions.at(-1);
       if (!quiet || at-lastActivity < 1700 || retried === lastRead || last?.result !== "wait" ||
           last.scene !== "menu" || last.progress !== "missing") return null;
       retried = lastRead;
@@ -69,13 +75,20 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
       log.result = candidate ? "answered" : "unresolved";
       return null;
     }
+    if (d.scene === "person" && !tones.length && !candidate &&
+        !decisions.some(read=>read.result==="opening_person")) {
+      log.result="opening_person";
+      return null;
+    }
     if (d.scene === "person" || d.scene === "voicemail") {
       log.result="stop";
       end(d.scene);
       return null;
     }
     if (candidate) {
-      if (previous && previous.through < candidate.through && currentAnswer()) {
+      // Stop listening on two growing complete reads. Publication still
+      // requires currentAnswer(), including any correction in the tail.
+      if (previous && previous.through < candidate.through) {
         log.result="goal";
         end("goal");
       } else log.result="provisional";

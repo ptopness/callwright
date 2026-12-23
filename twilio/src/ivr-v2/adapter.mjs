@@ -67,6 +67,10 @@ export function createSilentNavigation({
     }
     if (pending || !transport || now < readyAt) return null;
     const q = state.request(now, { quiet: true });
+    if (state.ended === "person") {
+      onDecision("phone_menu.human_answered");
+      return "hangup.menu_inspection_stopped";
+    }
     if (q) {
       readyAt = undefined;
       pending = evaluate(q, keypad.open(transport)).finally(() => { pending = undefined; });

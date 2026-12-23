@@ -218,6 +218,12 @@ export async function decideMenu({ silentNavigation, navigation, hybrid: wantsHa
   const body = await response.json();
   const raw = body.output_text ?? body.output?.flatMap((item) => item.content ?? []).find((part) => part.type === "output_text")?.text;
   const result = JSON.parse(raw);
+  // Only V2 groups transcript deltas. An in-range ID can still be absent
+  // from the actual request. Keep the scene judgment but reject that citation.
+  if (route?.segmentIds && result) {
+    if (!route.segmentIds.has(result.offer)) result.offer = 0;
+    if (!route.segmentIds.has(result.evidence)) result.evidence = 0;
+  }
   if (confirmationQuote) return result?.action === "voicemail"
     ? { action: "voicemail", quote: confirmationQuote } : { action: "wait" };
   return answerOnly ? resolveAnswer(passages, result) : result;

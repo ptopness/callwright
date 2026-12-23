@@ -91,6 +91,37 @@ test("late inference cannot send, and a failed final read never invents an answe
   assert.equal(h.inputs.length,2);
 });
 
+test("opening suspicion stops on quiet and logs the pickup exactly once",async()=>{
+  const h=setup(()=>({...wait,scene:"person"}));
+  h.hear("Hello");
+  h.menu.tick(501);
+  await drain();
+  assert.equal(h.menu.tick(1100),null);
+  assert.equal(h.menu.tick(2500),"hangup.menu_inspection_stopped");
+  h.menu.tick(3000);
+  assert.equal(h.events.filter(e=>e.evt==="phone_menu.human_answered").length,1);
+  assert.equal(h.inputs.length,1);
+  assert.deepEqual(h.digits,[]);
+});
+
+test("Longmont: continuing Spanish speech ends on two full assessments, no stale fallback on final error",async()=>{
+  const h=setup(async input=>{
+    if(input.silentNavigation.phase==="final")throw Error("unavailable");
+    return answer;
+  });
+  h.hear("La biblioteca se ubica en cuatrocientos nueve");
+  h.menu.tick(501);
+  h.hear(" Este mensaje se repite.",510);
+  await drain();
+  h.menu.tick(1100);
+  h.hear(" La biblioteca se ubica",1120);
+  await drain();
+  assert.equal(h.menu.tick(1600),"hangup.menu_navigation_complete");
+  assert.equal((await h.close()).answer,undefined);
+  assert.deepEqual(h.inputs.map(x=>x.silentNavigation.phase),["live","live","final"]);
+  assert.deepEqual(h.digits,[]);
+});
+
 test("replaced sockets cannot receive pending tones",async()=>{
   const p=Promise.withResolvers();
   const h=setup(()=>p.promise);
@@ -197,6 +228,25 @@ test("finalization is idempotent, preserves whitespace and cannot authorize a ke
   assert.equal(h.inputs[0].silentNavigation.segments.map(s=>s.text).join(""),"For weather press two.");
   assert.deepEqual(h.digits,[]);
   assert.equal(a.answer,undefined);
+});
+
+test("a hidden compacted ID cannot authorize a tone or publish an answer",async()=>{
+  const {decideMenu}=await import("../src/menu-decision.mjs");
+  for(const invented of [choice,answer]){
+    const h=setup(input=>decideMenu(input,{
+      model:"offline",apiKey:"offline",fetchImpl:async(_,opts)=>{
+        const body=JSON.parse(opts.body);
+        assert.deepEqual(JSON.parse(body.input[1].content).segments.map(s=>s.id),[2]);
+        return {ok:true,json:async()=>({output_text:JSON.stringify(invented)})};
+      }
+    }));
+    h.hear("For weather");
+    h.hear(" press two.",100);
+    h.menu.tick(501);
+    await drain();
+    assert.deepEqual(h.digits,[]);
+    assert.equal((await h.close()).answer,undefined);
+  }
 });
 
 test("no transcript means no paid final request",async()=>{

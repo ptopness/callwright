@@ -6,12 +6,50 @@ Run from `twilio/` on the project's current Node 22 LTS or newer.
 
 ```sh
 node --test test/ivr-v2.test.mjs test/ivr-blind.test.mjs test/ivr-interpreter.test.mjs test/silent-navigation.test.mjs test/caller-id.test.mjs
+node --test test/streaming-ivr.test.mjs
 node eval/ivr-v2/replay.mjs
 ```
 
 The commands above use saved responses and fake transport. The real adapter binds each live decision to its original socket and stream. The normal keypad sender must queue the write. Only the returned mark for that stream and tone can confirm it. A missing write callback during disconnect does not count as delivery.
 
-## Controlled integration results
+## Streaming replay
+
+The [fixed inputs](fixtures/streaming.json) retain the three public recordings as text, plus a separate historical Tucson reconstruction. Timing is approximate. For the clinic and library, interpolate words between transcript polls. Tucson's seven-second excerpt ends in the welcome. Allow the simulation to reach 12 seconds to detect a false pickup. The fourth trace removes a wrong-region detour from a previous Tucson call and supplies an estimated timeline. It tests answer recognition separately.
+
+Only the goal, text so far and simulated tone history go to Terra. A fixed recording cannot react to keys. Score playback, stopping, and answer quality separately. In particular, a recorded return to the previous menu cannot prove whether a different key time would have transferred the call.
+
+The controller keeps full updates internally. The request groups consecutive short deltas into at most 96 characters without merging across selection, send, or playback. A group keeps its last ID. Citations must occur in that request. For a subsequent tone the interpreter must identify the beginning of the entire option, so an option spanning dispatch belongs to the old menu.
+
+Only the first pre-key person judgment without a recorded answer gets a brief opportunity for more speech. If the text stands alone, stop on the first tick at least 1.7 seconds after the last incoming speech or text and 500 ms after the decision. New text gets an ordinary read. Two consecutive complete assessments of growing snapshots stop the call even during continuing speech. An unseen tail requires the single reserved read-only assessment before publishing. Failure or an incomplete final assessment withholds the answer.
+
+### Results from the streaming prompt
+
+The [response tapes](fixtures/streaming-responses.json) contain 96 production Terra decisions with measured latency and usage. All 96 returned within eight seconds. The offline tests replay them through the actual inspection wrapper and simulated keypad. Times below are reconstructed and include the final read separately. No new phone calls were made.
+
+| Trace | Keys | Stop | Result ready | Requests | Finding |
+| --- | --- | ---: | ---: | ---: | --- |
+| Tucson welcome | None | 12 s cutoff | 13.3 s | 4 | First person judgment corrected to recording. No forecast in this excerpt. |
+| Longmont | 1 | 35.5 s | 42.0 s | 11 | Location, hours and basic card requirements. The transcript mishears the street name and the answer omits the rule for minors. |
+| Foot & Ankle | 591 | 210 s cutoff | 214.6 s | 65 | No duplicate attempt or false answer. The recording returns to the previous menu. |
+| Separate historical Tucson reconstruction | 21 | 51 s | 54.8 s | 16 | Forecast captured during continued speech, including the freeze warning and overnight and Wednesday temperatures. |
+
+The clinic transfer tone moved from 110.1 s live to 103.5 s simulated. Its repeated menu still cost 65 requests versus 47 live. The clinic recording never gives the requested procedure. Separate negative probes also withheld credit for the wrong region, dates beyond the recording, a pending correction and an unsupported referral.
+
+An earlier compact prototype proposed a second key on Longmont when the account option spanned dispatch. Changing the reference to the beginning of the whole option yielded waits on three repeats of that prefix. This is model evidence, not a guarantee. The controller still checks the supplied reference against the displayed IDs and previous tone.
+
+### Input size and timing
+
+Paired probes used identical words split into word-sized deltas, low reasoning effort, the same response schema and an eight-second cutoff. Each prefix ran three times in each format, interleaving the two arms. These measurements compare production Terra responses to the deployed prompt and a compact prototype, before later changes to progress and post-tone instructions. They exclude transport to Fly. The timed-out request counts at the cutoff.
+
+| Snapshot | Original input tokens | Compact input tokens | Original median | Compact median |
+| --- | ---: | ---: | ---: | ---: |
+| Clinic patient menu | 2,458 | 996 | 3.37 s | 2.09 s |
+| Library recording | 2,527 | 1,060 | 5.67 s | 4.40 s |
+| Clinic transfer | 4,278 | 1,347 | 5.46 s | 3.54 s |
+
+Overall medians were 4.47 and 3.54 seconds. One original request timed out. Two of nine pairs were slower in compact form. Input size fell 63% across the three prefixes, but reasoning, output length and cache hits varied. Faster responses can also trigger more reads per minute.
+
+## Earlier controlled integration results
 
 The integrated replay ran the actual inspection wrapper, decision client up to the HTTP boundary, controller and keypad sender. The API bodies were processed in memory via Fly using production Terra with storage disabled. Only public and synthetic text was used. The driver injected the responses at the measured latencies and simulated socket writes and playback marks. A separate provider test mocked Twilio and the model to exercise mute, mark correlation, disconnect and persisted outcomes. No real calls were placed.
 
@@ -25,14 +63,14 @@ These 38 scenarios were previously seen. The new inference run used 107 requests
 
 The certificate transfer stalled after 62, before the next 2. On a menu quoting a receptionist, the model chose to wait. Both requests matched the offline interpreter's input and schema exactly. Each produced four correct proposals and one wait on [five additional trials](fixtures/integrated-repeats.json). The repeats are separate from the scores. With identical saved responses and delays, integrated and offline V2 made the same choices and captured the same answers on all 38 cases.
 
-Keep the switch off for normal use pending a live transport trial and a decision on the remaining variability. The replay has short stage cutoffs and simulated transcript timing. It does not measure transcription or carrier behavior.
+These earlier replays have short stage cutoffs and simulated transcript timing. They do not measure transcription or carrier behavior. The older response tapes test controller behavior and are not fresh judgments of the streaming prompt.
 
 ## What changes
 
 * Keep every meaningful transcript update in order. Freeze each request with the goal, transcript segments and simulated tone history. Each tone tracks what had arrived at selection, send and playback.
 * Ask one interpreter about the current scene, how the decision differs from the previous one, a public action if available, and the answer so far. The interpreter cites segment IDs. The controller does no language or punctuation matching and runs no verifier.
 * Require a matching mark before another live decision. A mark establishes playback only. A later press also needs a distinct question or set of choices with an offer after dispatch. Repeated digits are allowed. The host may request one quiet retry for a still unresolved menu after 1.7 seconds.
-* End early on two consecutive complete assessments over growing snapshots, with the latest text covered. A returned menu can coexist with a complete answer. Audio alone cannot invalidate that answer. A newer transcript update postpones early termination because it might contain a correction.
+* End early on two consecutive complete assessments over growing snapshots. A returned menu can coexist with a complete answer. Audio alone cannot invalidate that answer. New text can require the final read described above.
 * Report recorded facts separately from the stop reason and from playback. An already current complete answer survives a disconnect. An unresolved end allows at most one read-only assessment of the final transcript. The host supplies the cutoff and chooses whether to request this assessment. The simulation allows 8 presses and 119 live requests plus one final request.
 
 ## What the comparison measures
