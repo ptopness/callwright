@@ -110,12 +110,18 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     // The mark alone is insufficient. Require a different decision supported
     // by a post-send offer. The matching mark gates the request, not the
     // speech. A fast IVR can start its submenu while the mark is in flight.
-    const fresh = d.transition === (prior ? "new" : "initial") &&
-      Number.isInteger(d.offer) && d.offer > (prior?.sentThrough ?? 0) && d.offer <= q.segments.length;
-    if (!fresh || d.scene !== "menu" || d.access !== "public" ||
-        !["missing","partial"].includes(d.progress) || typeof d.key !== "string" ||
-        d.key.length !== 1 || !"123456789".includes(d.key) ||
-        typeof d.route !== "string" || !d.route.trim() || tones.length >= actionLimit) {
+    const failures = log.failures = [];
+    if (d.transition !== (prior ? "new" : "initial")) failures.push("transition_mismatch");
+    if (!Number.isInteger(d.offer) || d.offer <= 0 || d.offer > q.segments.length) failures.push("offer_not_in_snapshot");
+    else if (d.offer <= (prior?.sentThrough ?? 0)) failures.push("offer_before_send");
+    const fresh = failures.length === 0;
+    if (d.scene !== "menu") failures.push("not_menu");
+    if (d.access !== "public") failures.push("non_public");
+    if (!["missing","partial"].includes(d.progress)) failures.push("invalid_progress");
+    if (typeof d.key !== "string" || d.key.length !== 1 || !"123456789".includes(d.key)) failures.push("invalid_digit");
+    if (typeof d.route !== "string" || !d.route.trim()) failures.push("missing_route");
+    if (tones.length >= actionLimit) failures.push("action_limit");
+    if (failures.length) {
       log.result = fresh ? "ineligible" : "no_new_offer";
       return null;
     }
@@ -149,6 +155,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
   }
   return {audio,hear,request,finalRequest,mark,resolve,commitGoal,end,outcome,
     get ended(){return ended;},
+    get decisionFailures(){return decisions.at(-1)?.failures?.slice();},
     get decisionResult(){return decisions.at(-1)?.result;}
   };
 }

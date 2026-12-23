@@ -46,6 +46,7 @@ test("Longmont: an option spanning dispatch belongs to the prior menu even if th
   // The start of the entire offer, rather than the word for five, is its evidence.
   assert.equal(read(h,choice("5","information",2),12500),null);
   assert.equal(h.decisionResult,"no_new_offer");
+  assert.deepEqual(h.decisionFailures,["offer_before_send"]);
   assert.equal(h.outcome().played,"1");
 });
 

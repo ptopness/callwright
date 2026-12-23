@@ -53,6 +53,7 @@ export function interpretationRequest({phase, goal: objective, segments, tones})
     } else grouped.push({id,text});
   }
   return {
+    segments:grouped,
     segmentIds:new Set(grouped.map(s=>s.id)),
     input:[{role:"system",content:system+(limits?" "+limits:"")},{role:"user",content:JSON.stringify({phase,goal,segments:grouped,...(live && {tones}),caller_constraints})}],
     schema:{type:"object",additionalProperties:false,properties,required:Object.keys(properties)}

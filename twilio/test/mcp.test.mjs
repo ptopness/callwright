@@ -406,9 +406,11 @@ test("menu decision summaries expose only routing diagnostics", async () => {
   const { client, provider } = await connect();
   const diagnostic = { request: 1, mode: "auto", source: "model", action: "press", reason: "queued", elapsedMs: 412 };
   provider.getOutcome = () => ({ ready: true, record: { callSid: "CAmenu", direction: "outbound", finalStatus: "completed",
+    navigationProposals: [{route:"private route",segments:[{id:1,text:"private menu"}]}],
     events: [{ evt: "phone_menu.request", used: 120 }, { evt: "phone_menu.decision_result", ...diagnostic, quote: "private", keys: "12345" }] } });
   const result = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAmenu" } }));
   assert.deepEqual(result.menu_decisions, [diagnostic]);
+  assert.doesNotMatch(JSON.stringify(result), /navigationProposals|private route|private menu/);
   assert.deepEqual(result.menu_budget, { used: 120, limit: 120, exhausted: true });
 });
 
