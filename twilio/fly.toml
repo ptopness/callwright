@@ -11,6 +11,8 @@ primary_region = 'iad'   # pick a region near you / your callers
   PORT = '8080'
   CALLWRIGHT_RESULTS_DIR = '/data/results'
   CALLWRIGHT_DISCLOSURE = 'on_request'
+  # Goal-only silent navigation. Set to '0' to return to V1.
+  CALLWRIGHT_SILENT_IVR_V2 = '1'
   CALLWRIGHT_NOTES_CLIENTS = 'default,grok'
   CALLWRIGHT_OWNER_OBJECT_PRONOUN = 'him'
   # Agent's own voice only (never the other party), to /data/results/audio/<call_id>.wav.
