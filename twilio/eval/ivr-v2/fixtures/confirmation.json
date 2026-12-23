@@ -1,0 +1,130 @@
+[
+  {
+    "name": "Tucson",
+    "goal": "Get the latest weather forecast for the Tucson metropolitan area.",
+    "text": "Hello. You have reached the National Weather Service Information Line for Tucson, Arizona. For current weather observations, press one. For lower elevation and desert forecasts, press two For higher elevation and mountain forecasts, press. For the Tucson metro area, press one. For Sierra Vista and Benson, press two For Nogales and the forecast for the Tucson metro area, Green Valley and Marana, issued at one fifty-eight p.m. Mountain Standard Time. Freeze warning in effect from eleven p.m. this evening to nine a.m. Mountain Standard Time Friday. Tonight, breezy, clear, much colder. Lows twenty-four to thirty. West wind fifteen to twenty-five miles per hour decreasing to ten to fifteen miles per hour after midnight. Wednesday, sunny, highs forty-three to forty-nine. Northwest wind around ten miles per hour. Wednesday night, clear, lows",
+    "marks": [
+      401,
+      398
+    ],
+    "history": [
+      {
+        "key": "2",
+        "route": "lower elevation and desert forecasts",
+        "selected": 187,
+        "sent": 232,
+        "sentAt": 19190,
+        "elapsed": 1913
+      },
+      {
+        "key": "1",
+        "route": "Tucson metro area",
+        "selected": 288,
+        "sent": 317,
+        "sentAt": 27790,
+        "elapsed": 2516
+      }
+    ],
+    "pair": [
+      774,
+      827
+    ],
+    "pairAt": [
+      64300,
+      67800
+    ],
+    "pairMs": [
+      3139,
+      2412
+    ]
+  },
+  {
+    "name": "Longmont",
+    "goal": "Get the library’s recorded general information in Spanish for an English summary.",
+    "text": "Para información sobre la ubicación y el horario de la biblioteca, presione 1. Para información de su cuenta e información general, presione 2 La biblioteca se ubica en cuatrocientos nueve en la calle Kingbark entre la calle tres y la cuatro. Estamos abiertos de lunes a jueves de las nueve hasta las ocho, viernes y sábado de las nueve hasta las cinco y domingo de la una hasta las cinco. Para obtener una tarjeta de la biblioteca, por favor visítenos en persona y presente su identificación con foto y un comprobante de domicilio. Para menores de diecisiete años, también, por favor venga acompañado por un",
+    "marks": [
+      440
+    ],
+    "history": [
+      {
+        "key": "1",
+        "route": "ubicación y horario de la biblioteca",
+        "selected": 78,
+        "sent": 120,
+        "sentAt": 8390,
+        "elapsed": 1640
+      }
+    ],
+    "pair": [
+      406,
+      501
+    ],
+    "pairAt": [
+      24200,
+      28750
+    ],
+    "pairMs": [
+      4236,
+      5079
+    ],
+    "continuation": " padre, madre, o guardián legal. Para dejar un recado, por favor marque el número dos. Este mensaje se repite."
+  },
+  {
+    "name": "Foot and Ankle",
+    "goal": "Learn how an existing patient can request copies of prior X-rays.",
+    "text": "Thank you for calling Foot and Ankle Specialists of the Mid-Atlantic, a division of U.S. Foot and Ankle Specialists. If this is a medical emergency, please hang up and dial 9-1-1. Your call may be monitored or recorded for quality assurance, training, and compliance purposes. To route your call efficiently and to ensure we match you correctly with our specialists, we encourage you to listen to all prompts before selecting an option. If you know your party's extension, please press 1. For clinic information including address and fax numbers, please press 2. If you are a medical professional calling on behalf of a patient, please press 3. If you are a new patient, press 4. If you are a current or prior patient, press 5. For all non-patient inquiries, press 6. To repeat this menu, press. To improve your future call and experience, please ask our team to update your contact information. To schedule, reschedule, or confirm an appointment, please press 3. For Rx refills, please press 4. For clinical and post-op questions, please press 5. For surgery scheduling, please press 6. To follow up on orthotics or diabetic shoe orders, please press 7. To make a payment on your bill or questions about a bill, please press 8. For medical records, please press 9. To repeat this menu, press 0. To go to the main menu, Foot and Ankle Specialists of the Mid-Atlantic has partnered with Medicopy to assist with medical records and form requests. To transfer your call to Medicopy, please press 1. To return to the prior menu, please press 2 or remain on the line. Please hold while we transfer your call to Medicopy. Thank you for calling Medicopy. Please listen closely as menu options have changed. Para español, por favor presione 6. For quality and training purposes, this call will be recorded. If you know your party's three digit extension, you may dial it now. If you would like to request or check the status of your medical record request, press 1. If you would like to submit, make payment for, or check status of your FMLA paperwork or disability form, press 2. For our contact information and phone hours, press 3. To make a payment on your Medicopy invoice, press 4 If you are a patient, healthcare representative, or provider, press 1. If you are a third party, press 2",
+    "marks": [
+      387,
+      393,
+      398,
+      391
+    ],
+    "history": [
+      {
+        "key": "5",
+        "route": "current or prior patient",
+        "selected": 766,
+        "sent": 794,
+        "sentAt": 50410,
+        "elapsed": 2430
+      },
+      {
+        "key": "9",
+        "route": "medical records",
+        "selected": 1294,
+        "sent": 1321,
+        "sentAt": 84540,
+        "elapsed": 2042
+      },
+      {
+        "key": "1",
+        "route": "transfer to Medicopy",
+        "selected": 1494,
+        "sent": 1562,
+        "sentAt": 99260,
+        "elapsed": 2177
+      },
+      {
+        "key": "1",
+        "route": "request or check the status of medical records",
+        "selected": 2110,
+        "sent": 2161,
+        "sentAt": 148360,
+        "elapsed": 3139
+      }
+    ],
+    "pair": [
+      2178,
+      2230
+    ],
+    "pairAt": [
+      149270,
+      157270
+    ],
+    "pairMs": [
+      7516,
+      5066
+    ],
+    "continuation": " MediCopy processes medical records requests on behalf of your health care provider. Patients can conveniently request their medical records online at medicopy.net/patients, where you will be guided through completing an online authorization form that requires an email address."
+  }
+]

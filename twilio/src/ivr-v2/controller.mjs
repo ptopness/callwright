@@ -26,6 +26,9 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     }
     if (ended || pending || issued >= requestLimit-1 || !segments.length ||
         (lastTone() && lastTone().playedAt == null)) return null;
+    // A read-only check never consumes a menu offer. Leave lastRead at
+    // the previous live snapshot so even a silent menu gets another turn.
+    if (last?.result === "complete_pair" && !currentAnswer()) return snapshot(at,"confirm");
     // The host reports quiet. A retry cannot manufacture a second complete read.
     if (segments.length === lastRead) {
       if (!quiet || at-lastActivity < 1700 || retried === lastRead || last?.result !== "wait" ||
@@ -85,13 +88,13 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
       end(d.scene);
       return null;
     }
+    if (q.phase === "confirm") {
+      log.result = candidate ? "confirmed" : "resume";
+      if (candidate) end("goal");
+      return null;
+    }
     if (candidate) {
-      // Stop listening on two growing complete reads. Publication still
-      // requires currentAnswer(), including any correction in the tail.
-      if (previous && previous.through < candidate.through) {
-        log.result="goal";
-        end("goal");
-      } else log.result="provisional";
+      log.result = previous && previous.through < candidate.through ? "complete_pair" : "provisional";
       return null;
     }
     if (d.action !== "press") { log.result="wait"; return null; }
@@ -115,6 +118,14 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     return {id:t.id,key:t.key};
   }
 
+  // The provider may receive new text between resolve() and its next tick.
+  // Only commit the fast path at that tick. A completed read-only check
+  // already authorized hangup and must not chase a continuing recording.
+  function commitGoal() {
+    if (!ended && decisions.at(-1)?.result === "complete_pair" && currentAnswer()) end("goal");
+    return ended === "goal";
+  }
+
   function end(reason) {
     if (ended) return;
     ended=reason;
@@ -128,7 +139,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     const played = tones.filter(t=>t.playedAt != null).map(t=>t.key).join("");
     return structuredClone({ended,answered:Boolean(answer),answer,tones,played,decisions});
   }
-  return {audio,hear,request,finalRequest,mark,resolve,end,outcome,
+  return {audio,hear,request,finalRequest,mark,resolve,commitGoal,end,outcome,
     get ended(){return ended;},
     get decisionResult(){return decisions.at(-1)?.result;}
   };

@@ -91,7 +91,8 @@ export async function run({goal,stages},arm,tape){
     nextTick+=500;
     if(inspection)stop=inspection.tick(at);
     else {
-      stop=v2.outcome().ended;
+      v2.commitGoal();
+      stop=v2.ended;
       if(!stop && !pending && (readyAt===undefined || at>=readyAt)){
         const q=v2.request(at,{quiet:true});
         if(q)readyAt=undefined;

@@ -69,10 +69,14 @@ function baseline(goal) {
 
 function challenger(goal) {
   const h=navigation(goal),inputs=[],payloads=[];
-  let pending,finals=0;
+  let pending,finals=0,nextCheck;
   return {
     digits:()=>h.outcome().tones.map(t=>t.key).join(""),
     step(at,kind,value) {
+      if(at>=nextCheck){
+        h.commitGoal();
+        nextCheck=undefined;
+      }
       switch(kind){
         case "audio": h.audio(at); break;
         case "hear": h.hear(value,at); break;
@@ -82,7 +86,11 @@ function challenger(goal) {
           payloads.push(interpretationRequest(pending));
           inputs.push(pending.segments.map(s=>s.text).join(""));
           break;
-        case "resolve": h.resolve(pending.id,value,at); pending=null; break;
+        case "resolve":
+          h.resolve(pending.id,value,at);
+          pending=null;
+          nextCheck=(Math.floor(at/500)+1)*500;
+          break;
         case "mark": if(!h.mark(value,at))throw Error("Wrong V2 route before mark "+value); break;
         case "end": h.end(value); break;
         case "final": {
@@ -93,6 +101,7 @@ function challenger(goal) {
       }
     },
     result(){
+      h.commitGoal();
       const {tones,played,ended,answered,answer}=h.outcome();
       return {digits:tones.map(t=>t.key).join(""),played,ended,inputs,payloads,monitors:0,finals,answered,answer};
     }

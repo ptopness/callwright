@@ -76,6 +76,27 @@ for(const terminal of ["timeout","goal"]) test("closing correction after "+termi
   assert.deepEqual(h.digits,[]);
 });
 
+test("speech between the second complete decision and the hangup tick is checked while still connected",async()=>{
+  const h=setup(({silentNavigation:q})=>q.phase==="confirm"
+    ? {...wait,scene:"recording",progress:"partial"}
+    : {...answer,answer:"Closes at 4 pm"});
+  h.hear("We close at 4 pm.");
+  h.menu.tick(501);
+  await drain();
+  h.hear(" Today.",600);
+  h.menu.tick(1100);
+  await drain();
+  h.hear(" Correction, the new closing time is",1250);
+  assert.equal(h.menu.tick(1600),null);
+  assert.equal(h.menu.tick(1800),null);
+  await drain();
+  assert.deepEqual(h.inputs.map(x=>x.silentNavigation.phase),["live","live","confirm"]);
+  assert.ok(h.events.some(e=>e.source==="navigation_v2_confirm"&&e.reason==="resume"));
+  assert.equal(h.menu.tick(2300),null);
+  assert.equal(h.inputs.at(-1).silentNavigation.phase,"live");
+  assert.deepEqual(h.digits,[]);
+});
+
 test("late inference cannot send, and a failed final read never invents an answer",async()=>{
   const p=Promise.withResolvers();
   const h=setup(input=>input.silentNavigation?.phase==="final"?Promise.reject(Error("unavailable")):p.promise);
@@ -104,9 +125,9 @@ test("opening suspicion stops on quiet and logs the pickup exactly once",async()
   assert.deepEqual(h.digits,[]);
 });
 
-test("Longmont: continuing Spanish speech ends on two full assessments, no stale fallback on final error",async()=>{
+test("Longmont: no hangup on confirmation error, recovery remains available on disconnect",async()=>{
   const h=setup(async input=>{
-    if(input.silentNavigation.phase==="final")throw Error("unavailable");
+    if(input.silentNavigation.phase!=="live")throw Error("unavailable");
     return answer;
   });
   h.hear("La biblioteca se ubica en cuatrocientos nueve");
@@ -116,10 +137,43 @@ test("Longmont: continuing Spanish speech ends on two full assessments, no stale
   h.menu.tick(1100);
   h.hear(" La biblioteca se ubica",1120);
   await drain();
-  assert.equal(h.menu.tick(1600),"hangup.menu_navigation_complete");
+  assert.equal(h.menu.tick(1700),null);
+  await drain();
+  assert.ok(h.events.some(e=>e.source==="navigation_v2_confirm"&&e.reason==="error"));
+  assert.equal(h.menu.tick(2200),null);
+  await drain();
+  h.hear(" Corrección.",2300);
   assert.equal((await h.close()).answer,undefined);
-  assert.deepEqual(h.inputs.map(x=>x.silentNavigation.phase),["live","live","final"]);
+  assert.deepEqual(h.inputs.map(x=>x.silentNavigation.phase),["live","live","confirm","live","final"]);
   assert.deepEqual(h.digits,[]);
+});
+
+test("disconnect aborts the in-call confirmation, with a single independent recovery read",async()=>{
+  const pending=Promise.withResolvers();
+  const h=setup(({silentNavigation:q})=>{
+    if(q.phase==="confirm")return pending.promise;
+    if(q.phase==="final")return {...answer,answer:"Final forecast",evidence:q.segments.length};
+    return answer;
+  });
+  h.hear(forecast);
+  h.menu.tick(501);
+  await drain();
+  h.hear(returningMenu,600);
+  h.menu.tick(1100);
+  h.hear(" Wednesday night",1200);
+  await drain();
+  assert.equal(h.menu.tick(1700),null);
+  assert.equal(h.inputs.at(-1).silentNavigation.phase,"confirm");
+  const result=await h.close();
+  assert.equal(result.answer,"Final forecast");
+  assert.equal(result.recovered,true);
+  assert.equal(h.inputs[2].signal.aborted,true);
+  assert.equal(h.inputs[3].signal,undefined);
+  pending.resolve(choice);
+  await drain();
+  assert.deepEqual(await h.close(),result);
+  assert.deepEqual(h.digits,[]);
+  assert.deepEqual(h.inputs.map(x=>x.silentNavigation.phase),["live","live","confirm","final"]);
 });
 
 test("replaced sockets cannot receive pending tones",async()=>{

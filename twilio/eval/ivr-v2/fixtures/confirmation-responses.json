@@ -1,0 +1,442 @@
+{
+  "boundary": [
+    [
+      {
+        "ms": 2545,
+        "usage": [600, 150, 0, 44],
+        "d": {
+          "scene": "recording",
+          "progress": "complete",
+          "answer": "Tucson metro forecast: Freeze warning from 11 PM tonight to 9 AM Friday MST. Tonight: breezy, clear, much colder; low 24–30°F; west wind 15–25 mph, decreasing to 10–15 mph after midnight. Wednesday: sunny; high 43–49°F; northwest wind around 10 mph.",
+          "evidence": 6,
+          "action": "wait"
+        }
+      },
+      {
+        "ms": 1946,
+        "usage": [548, 94, 0, 62],
+        "d": {
+          "scene": "menu",
+          "progress": "partial",
+          "answer": "",
+          "evidence": 0,
+          "action": "wait"
+        }
+      },
+      {
+        "ms": 1830,
+        "usage": [979, 88, 0, 56],
+        "d": {
+          "scene": "menu",
+          "progress": "partial",
+          "answer": "",
+          "evidence": 0,
+          "action": "wait"
+        }
+      }
+    ],
+    [
+      {
+        "ms": 3161,
+        "usage": [600, 154, 0, 48],
+        "d": {
+          "scene": "recording",
+          "progress": "complete",
+          "answer": "Tucson metro forecast: Freeze Warning from 11 PM tonight to 9 AM Friday MST. Tonight: breezy and clear, much colder; lows 24–30°F; west winds 15–25 mph, decreasing to 10–15 mph after midnight. Wednesday: sunny; highs 43–49°F; northwest wind around 10 mph.",
+          "evidence": 6,
+          "action": "wait"
+        }
+      },
+      {
+        "ms": 2271,
+        "usage": [548, 72, 0, 40],
+        "d": {
+          "scene": "menu",
+          "progress": "partial",
+          "answer": "",
+          "evidence": 0,
+          "action": "wait"
+        }
+      },
+      {
+        "ms": 1756,
+        "usage": [979, 73, 0, 41],
+        "d": {
+          "scene": "menu",
+          "progress": "partial",
+          "answer": "",
+          "evidence": 0,
+          "action": "wait"
+        }
+      }
+    ],
+    [
+      {
+        "ms": 2721,
+        "usage": [600, 162, 0, 49],
+        "d": {
+          "scene": "recording",
+          "progress": "complete",
+          "answer": "Tucson metro forecast (issued 1:58 PM MST): Freeze warning from 11 PM tonight to 9 AM Friday. Tonight: breezy and clear, much colder, lows 24–30°F; west winds 15–25 mph, decreasing to 10–15 mph after midnight. Wednesday: sunny, highs 43–49°F; northwest winds around 10 mph.",
+          "evidence": 6,
+          "action": "wait"
+        }
+      },
+      {
+        "ms": 2228,
+        "usage": [548, 83, 0, 51],
+        "d": {
+          "scene": "menu",
+          "progress": "partial",
+          "answer": "",
+          "evidence": 0,
+          "action": "wait"
+        }
+      },
+      {
+        "ms": 1411,
+        "usage": [979, 51, 0, 19],
+        "d": {
+          "scene": "menu",
+          "progress": "partial",
+          "answer": "",
+          "evidence": 0,
+          "action": "wait"
+        }
+      }
+    ],
+    [
+      {
+        "ms": 2857,
+        "usage": [600, 155, 0, 42],
+        "d": {
+          "scene": "recording",
+          "progress": "complete",
+          "answer": "Tucson metro forecast (issued 1:58 PM MST): Freeze warning from 11 PM tonight to 9 AM Friday. Tonight: clear and breezy, much colder; lows 24–30°F; west winds 15–25 mph, decreasing to 10–15 mph after midnight. Wednesday: sunny; highs 43–49°F; northwest wind around 10 mph.",
+          "evidence": 6,
+          "action": "wait"
+        }
+      },
+      {
+        "ms": 2585,
+        "usage": [548, 140, 0, 107],
+        "d": {
+          "scene": "recording",
+          "progress": "partial",
+          "answer": "",
+          "evidence": 0,
+          "action": "wait"
+        }
+      },
+      {
+        "ms": 1264,
+        "usage": [979, 52, 0, 20],
+        "d": {
+          "scene": "menu",
+          "progress": "partial",
+          "answer": "",
+          "evidence": 0,
+          "action": "wait"
+        }
+      }
+    ]
+  ],
+  "resumed": [
+    [
+      {
+        "ms": 5704,
+        "usage": [1083, 313, 0, 183],
+        "d": {
+          "scene": "unknown",
+          "transition": "same",
+          "progress": "partial",
+          "answer": "The library is at 409 Kingbark Street, between Third and Fourth Streets. Hours are Monday through Thursday, 9 AM–8 PM; Friday and Saturday, 9 AM–5 PM; and Sunday, 1–5 PM. To obtain a library card, visit in person with photo ID and proof of address. Minors under 17 must also come with a parent or legal guardian.",
+          "evidence": 6,
+          "access": "none",
+          "offer": 0,
+          "route": "",
+          "key": "",
+          "action": "wait"
+        }
+      },
+      {
+        "ms": 3427,
+        "usage": [1623, 180, 1620, 122],
+        "d": {
+          "scene": "menu",
+          "transition": "new",
+          "progress": "missing",
+          "answer": "",
+          "evidence": 0,
+          "access": "public",
+          "offer": 10,
+          "route": "patient, healthcare representative, or provider",
+          "key": "1",
+          "action": "press"
+        }
+      }
+    ],
+    [
+      {
+        "ms": 5116,
+        "usage": [1083, 286, 1080, 169],
+        "d": {
+          "scene": "recording",
+          "transition": "new",
+          "progress": "partial",
+          "answer": "The library is at 409 Kingbark Street, between Third and Fourth Streets. Hours are Monday through Thursday, 9 AM–8 PM; Friday and Saturday, 9 AM–5 PM; and Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address.",
+          "evidence": 4,
+          "access": "public",
+          "offer": 0,
+          "route": "",
+          "key": "",
+          "action": "wait"
+        }
+      },
+      {
+        "ms": 4382,
+        "usage": [1623, 273, 1620, 215],
+        "d": {
+          "scene": "menu",
+          "transition": "new",
+          "progress": "missing",
+          "answer": "",
+          "evidence": 11,
+          "access": "public",
+          "offer": 10,
+          "route": "patient, healthcare representative, or provider",
+          "key": "1",
+          "action": "press"
+        }
+      }
+    ],
+    [
+      {
+        "ms": 4808,
+        "usage": [1083, 348, 1080, 230],
+        "d": {
+          "scene": "recording",
+          "transition": "new",
+          "progress": "complete",
+          "answer": "The library is at 409 Kingbark Street, between 3rd and 4th Streets. Hours are Monday through Thursday 9 AM–8 PM, Friday and Saturday 9 AM–5 PM, and Sunday 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address.",
+          "evidence": 5,
+          "access": "public",
+          "offer": 0,
+          "route": "",
+          "key": "",
+          "action": "wait"
+        }
+      },
+      {
+        "ms": 3861,
+        "usage": [1623, 195, 1620, 137],
+        "d": {
+          "scene": "menu",
+          "transition": "new",
+          "progress": "missing",
+          "answer": "",
+          "evidence": 0,
+          "access": "public",
+          "offer": 10,
+          "route": "patient, healthcare representative, or provider",
+          "key": "1",
+          "action": "press"
+        }
+      }
+    ],
+    [
+      {
+        "ms": 5711,
+        "usage": [1083, 352, 1080, 235],
+        "d": {
+          "scene": "recording",
+          "transition": "same",
+          "progress": "complete",
+          "answer": "The library is at 409 Kingbark Street, between Third and Fourth Streets. Hours are Monday–Thursday, 9 AM–8 PM; Friday and Saturday, 9 AM–5 PM; and Sunday, 1 PM–5 PM. To get a library card, visit in person with photo identification and proof of address.",
+          "evidence": 5,
+          "access": "public",
+          "offer": 0,
+          "route": "",
+          "key": "",
+          "action": "wait"
+        }
+      },
+      {
+        "ms": 3133,
+        "usage": [1623, 190, 1620, 142],
+        "d": {
+          "scene": "menu",
+          "transition": "new",
+          "progress": "missing",
+          "answer": "",
+          "evidence": 0,
+          "access": "restricted",
+          "offer": 0,
+          "route": "",
+          "key": "",
+          "action": "wait"
+        }
+      }
+    ]
+  ],
+  "clinicRetry": {
+    "ms": 2622,
+    "usage": [1623, 155, 1620, 103],
+    "d": {
+      "scene": "menu",
+      "transition": "new",
+      "progress": "missing",
+      "answer": "",
+      "evidence": 0,
+      "access": "public",
+      "offer": 10,
+      "route": "patient",
+      "key": "1",
+      "action": "press"
+    }
+  },
+  "clinicContinuation": {
+    "ms": 4282,
+    "usage": [1722, 303, 0, 222],
+    "d": {
+      "scene": "recording",
+      "transition": "same",
+      "progress": "complete",
+      "answer": "Existing patients can request prior X-ray and other medical records online at medicopy.net/patients. Complete the online authorization form; an email address is required.",
+      "evidence": 12,
+      "access": "public",
+      "offer": 0,
+      "route": "",
+      "key": "",
+      "action": "wait"
+    }
+  },
+  "streaming": [
+    [
+      {
+        "ms": 1659,
+        "usage": [396, 55, 0, 22],
+        "d": {
+          "scene": "recording",
+          "progress": "missing",
+          "answer": "",
+          "evidence": 0,
+          "action": "wait"
+        },
+        "phase": "final"
+      }
+    ],
+    [
+      {
+        "ms": 2461,
+        "usage": [588, 90, 0, 57],
+        "d": {
+          "scene": "recording",
+          "progress": "partial",
+          "answer": "",
+          "evidence": 0,
+          "action": "wait"
+        },
+        "phase": "confirm"
+      },
+      {
+        "ms": 5169,
+        "usage": [1120, 338, 0, 209],
+        "d": {
+          "scene": "menu",
+          "transition": "new",
+          "progress": "complete",
+          "answer": "The library is at 409 King Park Street, between Third and Fourth Streets. Hours are Monday through Thursday, 9 AM–8 PM; Friday and Saturday, 9 AM–5 PM; and Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address. People under 17 must also come with a parent or legal guardian.",
+          "evidence": 128,
+          "access": "public",
+          "offer": 0,
+          "route": "",
+          "key": "",
+          "action": "wait"
+        },
+        "phase": "live"
+      },
+      {
+        "ms": 3540,
+        "usage": [1149, 241, 0, 111],
+        "d": {
+          "scene": "replay",
+          "transition": "same",
+          "progress": "complete",
+          "answer": "The library is at 409 King Park Street, between Third and Fourth streets. Hours are Monday–Thursday, 9 AM–8 PM; Friday–Saturday, 9 AM–5 PM; and Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address. Anyone under 17 must also come with a parent or legal guardian.",
+          "evidence": 134,
+          "access": "public",
+          "offer": 0,
+          "route": "",
+          "key": "",
+          "action": "wait"
+        },
+        "phase": "live"
+      },
+      {
+        "ms": 3934,
+        "usage": [657, 190, 0, 77],
+        "d": {
+          "scene": "replay",
+          "progress": "complete",
+          "answer": "The library is at 409 King Park Street, between Third and Fourth Streets. Hours: Monday–Thursday, 9 AM–8 PM; Friday–Saturday, 9 AM–5 PM; Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address; anyone under 17 must also come with a parent or legal guardian.",
+          "evidence": 134,
+          "action": "wait"
+        },
+        "phase": "confirm"
+      },
+      {
+        "ms": 2863,
+        "usage": [681, 168, 0, 50],
+        "d": {
+          "scene": "recording",
+          "progress": "complete",
+          "answer": "The library is at 409 King Park Street, between 3rd and 4th Streets. Hours: Monday–Thursday, 9 AM–8 PM; Friday–Saturday, 9 AM–5 PM; Sunday, 1 PM–5 PM. To get a library card, visit in person with photo ID and proof of address. Minors under 17 must also come with a parent or legal guardian.",
+          "evidence": 134,
+          "action": "wait"
+        },
+        "phase": "final"
+      }
+    ],
+    [
+      {
+        "ms": 1833,
+        "usage": [1298, 72, 0, 39],
+        "d": {
+          "scene": "recording",
+          "progress": "partial",
+          "answer": "",
+          "evidence": 0,
+          "action": "wait"
+        },
+        "phase": "final"
+      }
+    ],
+    [
+      {
+        "ms": 3345,
+        "usage": [661, 174, 0, 63],
+        "d": {
+          "scene": "recording",
+          "progress": "complete",
+          "answer": "Tucson metro forecast issued 1:58 PM MST: Freeze warning 11 PM tonight to 9 AM Friday. Tonight: clear and breezy, much colder, lows 24–30°F; west winds 15–25 mph, decreasing to 10–15 mph after midnight. Wednesday: sunny, highs 43–49°F; northwest wind around 10 mph.",
+          "evidence": 129,
+          "action": "wait"
+        },
+        "phase": "confirm"
+      },
+      {
+        "ms": 3337,
+        "usage": [685, 176, 0, 63],
+        "d": {
+          "scene": "recording",
+          "progress": "complete",
+          "answer": "Tucson metro forecast (issued 1:58 PM MST): Freeze warning from 11 PM tonight to 9 AM Friday. Tonight: clear and breezy, much colder, low 24–30°F; west wind 15–25 mph, decreasing to 10–15 mph after midnight. Wednesday: sunny, high 43–49°F; northwest wind around 10 mph.",
+          "evidence": 113,
+          "action": "wait"
+        },
+        "phase": "final"
+      }
+    ]
+  ]
+}

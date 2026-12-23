@@ -24,7 +24,9 @@ export function createSilentNavigation({
   async function evaluate(q, send) {
     const final = q.phase === "final";
     const started = clock();
-    const meta = { request: q.id, mode: "navigate", source: final ? "navigation_v2_final" : "navigation_v2" };
+    const source = final ? "navigation_v2_final" :
+      q.phase === "confirm" ? "navigation_v2_confirm" : "navigation_v2";
+    const meta = { request: q.id, mode: "navigate", source };
     onDecision("phone_menu.decision_requested", meta);
     let d;
     try {
@@ -58,7 +60,7 @@ export function createSilentNavigation({
 
   function tick(now, transport) {
     if (!isActive()) return null;
-    if (state.ended === "goal") return "hangup.menu_navigation_complete";
+    if (state.commitGoal()) return "hangup.menu_navigation_complete";
     if (state.ended && state.ended !== "timeout") return "hangup.menu_inspection_stopped";
     if (now - call.connectedAt >= timeout) {
       state.end("timeout");
@@ -73,7 +75,8 @@ export function createSilentNavigation({
     }
     if (q) {
       readyAt = undefined;
-      pending = evaluate(q, keypad.open(transport)).finally(() => { pending = undefined; });
+      const send = q.phase === "live" ? keypad.open(transport) : undefined;
+      pending = evaluate(q, send).finally(() => { pending = undefined; });
     }
     return null;
   }
