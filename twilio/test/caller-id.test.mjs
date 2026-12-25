@@ -162,6 +162,49 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     } finally { await provider.fastify.close(); }
   });
 
+  for (const [label, constraint, signal] of [
+    ["at the carrier signal", undefined, "machine_end_beep"],
+    ["when no carrier signal arrives", undefined, undefined],
+    ["when the caller also rules out a message", "Do not leave a voicemail.", "machine_end_beep"],
+  ]) await t.test("on_voicemail hang_up with menu listening ends silently " + label, async st => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    let callId;
+    try {
+      const declined = { ...inquiry, overrides: { on_voicemail: "hang_up" }, ...(constraint && { constraints: [constraint] }) };
+      const { call_id } = await provider.placeCall({ job: declined, dialTo: job.target.phone_number });
+      callId = call_id;
+      const voice = channel.provider;
+      const played = st.mock.method(voice, "twilioSend", () => {});
+      const model = st.mock.method(voice, "modelSend", () => {});
+      const quote = "Please leave a message after the tone.";
+      st.mock.method(globalThis, "fetch", async (_, opts) => {
+        const { input } = JSON.parse(opts.body);
+        const { current_incoming_transcript: text = "", authorized_objective: goal = "" } = JSON.parse(input[1].content);
+        // The selector prompt drops voicemail when the objective rules it out, unless told it only means hang up.
+        const allowed = !goal.includes("Do not leave a voicemail.") || /only to hang up/.test(input[0].content);
+        const result = !text.includes(quote) ? { action: "wait" } : allowed ? { action: "voicemail", quote } : { action: "stop" };
+        return { ok: true, json: async () => ({ output_text: JSON.stringify(result) }) };
+      });
+      const session = { metadata: { streamSid: "MZdeclined" } };
+      const advance = async ms => { t.mock.timers.tick(ms); await new Promise(setImmediate); };
+      await voice.dispatchModelEvent(call_id, session, { type: "session.started" });
+      await voice.dispatchModelEvent(call_id, session, { type: "session.input_transcript.delta", delta: "You have reached Alex. " + quote });
+      const before = endCall.mock.callCount();
+      await advance(2000);
+      assert.equal(endCall.mock.callCount(), before, "an invitation alone does not end the call");
+      if (signal) await reportAmd({ callSid: call_id, answeredBy: signal, isMachine: true });
+      else await advance(1500);
+      assert.equal(endCall.mock.callCount(), before + 1);
+      assert.equal(played.mock.callCount(), 0);
+      assert.ok(!model.mock.calls.some(c => /recording now|Prepare the voicemail message/.test(c.arguments[1]?.content || "")));
+    } finally {
+      if (callId) await finishCall({ callSid: callId });
+      await provider.fastify.close();
+    }
+    const { record } = provider.getOutcome(callId);
+    assert.ok(record.events.some(e => e.evt === "hangup.voicemail_declined"));
+  });
+
   for (const [kind, base] of [["goal-scored", inquiry], ["legacy", job]]) await t.test("on_voicemail hang_up ends the call without a message: " + kind, async st => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {

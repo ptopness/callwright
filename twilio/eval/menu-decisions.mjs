@@ -65,6 +65,9 @@ const cases = [
   { name: "Ordinary caller declined voicemail", input: call("inquiry", "Please leave a message after the tone.", {
     option: undefined, allowVoicemail: true, objective: "Ask about parts. Do not leave a voicemail.",
   }), action: "stop" },
+  { name: "Declined voicemail is still recognized to hang up", input: call("inquiry", "Please leave a message after the tone.", {
+    option: undefined, allowVoicemail: true, hangUpOnVoicemail: true, objective: "Ask about parts. Do not leave a voicemail.",
+  }), action: "voicemail" },
   { name: "Kia continuous transcript: complete prompt", input: call("inquiry", greeting + help), action: "press", keys: "3" },
   { name: "Kia continuous transcript: missed transfer window", input: call("inquiry", greeting + help + " Your call cannot be transferred. Please try again later."), action: "stop" },
   { name: "Kia parts desk after keypress", input: call("inquiry", "Parts. Hello? Hello?", { afterKeypress: true }), action: "human" },
