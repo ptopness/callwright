@@ -175,7 +175,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   // An invitation holds the mute until a human or a new route. Only the
   // current transcript version can authorize leaving a message.
   let voicemailVersion;
-  let voicemailTurn;
+  let wordsTurn;   // audio turn of the latest transcribed words
   let lastMutedSpeech = -Infinity;
   let draining = false;
   let transport;
@@ -467,7 +467,6 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       case "voicemail":
         if (!onVoicemail || !quote) return;
         voicemailVersion = transcriptVersion;
-        voicemailTurn = audioTurn;
         prepareVoicemail();
         speakToVoicemail();
         break;
@@ -815,6 +814,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (auto && !spoken) replySuppressed = replyDelivered = false;
       if (!observeAfter) observeAfter = now + OBSERVE_INTERVAL_MS;
       latestText = now;
+      wordsTurn = audioTurn;
       if (routing) {
         candidateAnswer = undefined;
         transcriptTurn = audioTurn;
@@ -866,7 +866,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       const quietMs = now - Math.max(latestAudio, latestText);
       checkPickup(now);
       if (hangUpOnVoicemail && voicemailVersion === transcriptVersion &&
-          quietMs >= (voicemailTurn === audioTurn ? VOICEMAIL_QUIET_MS : VOICEMAIL_SOUND_QUIET_MS)) {
+          quietMs >= (wordsTurn === audioTurn ? VOICEMAIL_QUIET_MS : VOICEMAIL_SOUND_QUIET_MS)) {
         recordingReady = true;
         speakToVoicemail();
         return null;
