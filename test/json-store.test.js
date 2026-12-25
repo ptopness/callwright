@@ -13,6 +13,15 @@ test("a missing file is empty, a damaged file is an error, and writes leave no t
   writeJson(file, { a: 1 });
   assert.deepEqual(readJson(file, {}), { a: 1 });
   assert.deepEqual(fs.readdirSync(dir), ["config.json"]);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  fs.chmodSync(file, 0o640);
+  writeJson(file, { a: 1 });
+  assert.equal(fs.statSync(file).mode & 0o777, 0o640);
+  t.mock.method(fs, "renameSync", () => { throw Object.assign(new Error("busy"), { code: "EBUSY" }); });
+  assert.throws(() => writeJson(file, { a: 2 }), /Mount its directory/);
+  t.mock.restoreAll();
+  assert.deepEqual(readJson(file, {}), { a: 1 });
+  assert.deepEqual(fs.readdirSync(dir), ["config.json"]);
   fs.writeFileSync(file, '{"a": ');
   assert.throws(() => readJson(file, {}), /not valid JSON/);
   assert.equal(fs.readFileSync(file, "utf8"), '{"a": ');

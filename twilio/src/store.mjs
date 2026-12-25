@@ -4,11 +4,13 @@
 //
 // Load .env before RESULTS_DIR is chosen. This module can be imported before
 // config.mjs finishes, and dotenv does not override variables already set.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 
+const { atomicWrite } = createRequire(import.meta.url)("../../json-store.js");
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 dotenv.config({ path: [path.resolve(".env"), path.join(repoRoot, ".env")], quiet: true });
 
@@ -23,14 +25,14 @@ export function saveCall(record) {
   if (record.attached) {
     mkdirSync(BRIDGE_NOTES, { recursive: true });
     const file = path.join(BRIDGE_NOTES, encodeURIComponent(record.callSid) + ".json");
-    writeFileSync(file, JSON.stringify(record));
+    atomicWrite(file, JSON.stringify(record));
     return file;
   }
   mkdirSync(RESULTS_DIR, { recursive: true });
   // A notetaker updates the same metadata record from dialing through discard.
   const time = record.notetaker ? record.startedAt : record.endedAt;
   const file = path.join(RESULTS_DIR, `${stamp(time)}_${record.callSid}.json`);
-  writeFileSync(file, JSON.stringify(record, null, 2));
+  atomicWrite(file, JSON.stringify(record, null, 2));
   return file;
 }
 

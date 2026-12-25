@@ -181,8 +181,8 @@ test("hybrid readback and confirmation are explicit, Start Notes needs prior con
 });
 
 test("auth: token required when set; proxied requests refused without one", () => {
-  const direct = { headers: {}, ip: "127.0.0.1" };
-  const viaNgrok = { headers: { "x-forwarded-for": "203.0.113.9" }, ip: "127.0.0.1" };
+  const direct = { headers: { host: "localhost:8080" }, ip: "127.0.0.1" };
+  const viaNgrok = { headers: { host: "localhost:8080", "x-forwarded-for": "203.0.113.9" }, ip: "127.0.0.1" };
   assert.equal(mcpAuthOk(direct, ""), true);
   assert.equal(mcpAuthOk(viaNgrok, ""), false);           // ngrok traffic looks like loopback
   assert.equal(mcpAuthOk({ headers: {}, ip: "203.0.113.9" }, ""), false);

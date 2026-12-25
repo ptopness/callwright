@@ -203,6 +203,8 @@ test("matchProfile: exact names win, and shared words or fragments do not match"
   assert.equal(L.matchProfile(profiles, "dentist_emergency"), "dentist_emergency");
   assert.equal(L.matchProfile(profiles, "dentist_appointment"), "dentist");
   assert.equal(L.matchProfile(profiles, "Dental Cleaning"), "dentist");
+  assert.equal(L.matchProfile(profiles, "table_reservation"), "restaurant_reservation");
+  assert.equal(L.matchProfile(profiles, "hotel_reservation"), null);
   assert.equal(L.matchProfile(profiles, "cleaning"), "dentist");
   assert.equal(L.matchProfile(profiles, "airport_transfer_to_haneda"), "hotel_transport_inquiry");
 });

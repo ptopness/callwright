@@ -154,6 +154,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const finishing = finishCall({ callSid: call_id, metadata: { transcript } });
       assert.deepEqual(getCall(call_id).transcript, transcript);
       assert.equal(provider.getOutcome(call_id).ready, false);
+      assert.match(getCall(call_id).analysis.outcome.reason, /interrupted/);
       respond({ ok: true, json: async () => ({ output_text: '{"status":"completed","call_successful":true}' }) });
       await finishing;
       assert.equal(getCall(call_id).analysisPending, undefined);
@@ -164,7 +165,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   await t.test("on_voicemail hang_up ends the call without a message", async st => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
-      const declined = { ...job, overrides: { on_voicemail: "hang_up" }, scenario_details: { ...job.scenario_details, phone_menu_mode: "off" } };
+      const declined = { ...inquiry, overrides: { on_voicemail: "hang_up" }, scenario_details: { ...job.scenario_details, phone_menu_mode: "off" } };
       const { call_id } = await provider.placeCall({ job: declined, dialTo: job.target.phone_number });
       const instructions = dial.mock.calls.at(-1).arguments[0].sessionConfig.instructions;
       assert.match(instructions, /Do not leave a message/);
@@ -177,6 +178,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.ok(!model.mock.calls.some(c => /voicemail/i.test(c.arguments[1]?.content || "")));
       endCall.mock.resetCalls();
       await finishCall({ callSid: call_id });
+      assert.equal(provider.getOutcome(call_id).record.analysis.outcome.status, "voicemail");
     } finally { await provider.fastify.close(); }
   });
 

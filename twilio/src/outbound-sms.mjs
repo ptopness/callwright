@@ -383,7 +383,7 @@ export function isOptedOut(to, { file } = {}) {
 export function formatOutboundSms(body) {
   let text = String(body ?? "").trim();
   const name = smsProgramName();
-  if (name && !text.toLowerCase().startsWith(name.toLowerCase())) {
+  if (name && !text.toLowerCase().startsWith(`${name.toLowerCase()}:`)) {
     text = `${name}: ${text}`;
   }
   // Only a real opt-out instruction suppresses the footer. "stop by" or "Stop & Shop" still gets it.

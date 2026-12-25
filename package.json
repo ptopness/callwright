@@ -19,6 +19,7 @@
     "server.js",
     "init.js",
     "json-store.js",
+    "local-request.js",
     "profile-match.js",
     "dispatch-core.js",
     "dispatch.js",

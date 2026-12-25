@@ -735,8 +735,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   }
 
   function leaveOutboundVoicemail(call, provider, prepared = false) {
+    call.voicemailAt = Date.now();   // also tells the analysis that voicemail was reached
     if (call.brief?.hangUpOnVoicemail) return endActive("hangup.voicemail_declined");
-    call.voicemailAt = Date.now();
     if (!prepared) requestVoicemail(call, provider);
     note("voicemail.instructed", { prepared });
   }
@@ -913,7 +913,13 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     try { record.bothSidesAudio = saveBothSides(RESULTS_DIR, call.callSid, call.recorder, call.callerRecorder) || undefined; }
     catch (err) { log(`[callwright] two-sided audio not saved: ${err.message}`); }
     // Keep the transcript on disk while analysis runs. A restart must not lose the call.
-    try { saveCall({ ...record, analysisPending: true, analysis: { error: "Post-call analysis did not finish." } }); }
+    const withoutAnalysis = (error, reason) => ({
+      error,
+      ...(call.direction === "outbound" && { outcome: { status: "unknown", successful: null, reason } }),
+      ...(call.brief?.plan && !call.brief.plan.legacy && { goals: scoreGoals(call.brief.plan) }),
+    });
+    const interrupted = "Post-call analysis was interrupted. The transcript was saved.";
+    try { saveCall({ ...record, analysisPending: true, analysis: withoutAnalysis(interrupted, interrupted) }); }
     catch (err) { log(`[callwright] early save failed: ${err.message}`); }
     try {
       if (call.direction === "inbound") {
@@ -940,11 +946,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         });
       }
     } catch (err) {
-      record.analysis = { error: String(err.message || err) };
-      if (call.brief?.plan && !call.brief.plan.legacy) {
-        record.analysis.outcome = { status: "unknown", successful: null, reason: "Post-call analysis was unavailable." };
-        record.analysis.goals = scoreGoals(call.brief.plan);
-      }
+      record.analysis = withoutAnalysis(String(err.message || err), "Post-call analysis was unavailable.");
     }
     if (call.menuObserver) await call.menuObserver.settleKeypadSend();
     if (call.navigationProposals?.length) record.navigationProposals = call.navigationProposals;

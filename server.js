@@ -49,6 +49,7 @@ const lang = require("./lang-core");
 const learn = require("./learn-core");
 const retry = require("./retry-core");
 const { readJson, writeJson } = require("./json-store");
+const { isLocalRequest } = require("./local-request");
 const notify = require("./notify-core");
 const outcome = require("./outcome-core");
 const routine = require("./routine-core");
@@ -754,10 +755,7 @@ app.use(express.json({
 // unset, allow only loopback.
 function authOk(req) {
   if (!AUTH_TOKEN) {
-    // Tunnels and reverse proxies also connect from loopback, so a forwarded request is not local.
-    const h = req.headers;
-    if (["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "ngrok-trace-id", "fly-client-ip", "cf-connecting-ip"].some((n) => h[n])) return false;
-    return ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket?.remoteAddress || "");
+    return isLocalRequest({ headers: req.headers, address: req.socket?.remoteAddress });
   }
   const h = req.headers["authorization"] || "";
   if (h === `Bearer ${AUTH_TOKEN}`) return true;

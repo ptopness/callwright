@@ -50,6 +50,8 @@ test("without a token only a direct local request is accepted", async () => {
   for (const header of ["x-forwarded-for", "x-forwarded-host", "ngrok-trace-id"]) {
     assert.equal((await post("/mcp", list, { [header]: "127.0.0.1" })).status, 401, header);
   }
+  assert.equal((await post("/mcp", list, { host: "evil.example" })).status, 401);
+  assert.equal((await post("/mcp", list, { host: "localhost:8787" })).status, 200);
 });
 
 test("a repeated call_ended event schedules one redial", async () => {

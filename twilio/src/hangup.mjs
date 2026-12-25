@@ -25,7 +25,7 @@ const ACK_WORDS = new Set([
 const MAX_WORDS_AFTER_GOODBYE = 12;
 
 export function isGoodbye(text) {
-  const matches = [...String(text || "").matchAll(new RegExp(GOODBYE.source, "gi"))];
+  const matches = [...String(text || "").replace(/\s+/g, " ").matchAll(new RegExp(GOODBYE.source, "gi"))];
   const last = matches.at(-1);
   if (!last) return false;
   const rest = last.input.slice(last.index + last[0].length);

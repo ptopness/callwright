@@ -1300,3 +1300,11 @@ test("without a program name nothing is sent and setup reports not ready", async
     client: { messages: { create: async () => assert.fail("nothing may be sent") } } });
   assert.deepEqual(result, { ok: false, reason: "no_program_name" });
 });
+
+test("only the full program name counts as the prefix", (t) => {
+  const saved = process.env.CALLWRIGHT_SMS_PROGRAM_NAME;
+  t.after(() => { process.env.CALLWRIGHT_SMS_PROGRAM_NAME = saved; });
+  process.env.CALLWRIGHT_SMS_PROGRAM_NAME = "Home";
+  assert.ok(formatOutboundSms("Homework is complete").startsWith("Home: Homework"));
+  assert.ok(formatOutboundSms("home: done").startsWith("home: done"));
+});

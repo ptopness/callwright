@@ -27,8 +27,10 @@ import {
   SMS_ALLOWLIST_LABEL_MAX, SMS_ALLOWLIST_NOTE_MAX, smsProgramName, SMS_REPLY_WINDOW_HOURS_DEFAULT,
   addSmsAllowlist, listSmsAllowlist, outboundSmsStatus, planCallNotify, removeSmsAllowlist, sendOutboundSms, smsAllowlistPath,
 } from "./outbound-sms.mjs";
+import { createRequire } from "node:module";
 import { createHandoffRules } from "./handoff-rules.mjs";
 
+const { isLocalRequest } = createRequire(import.meta.url)("../../local-request.js");
 const PKG = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
 const TRANSCRIPT_UI = "ui://callwright/live-transcript.html";
 const TRANSCRIPT_UI_TYPE = "text/html;profile=mcp-app";
@@ -57,10 +59,7 @@ export function mcpAuthClient(req, tokens) {
     const presented = bearer || req.query?.key || req.query?.token;
     return presented && Object.prototype.hasOwnProperty.call(map, presented) ? map[presented] : null;
   }
-  const proxied = Boolean(h["x-forwarded-for"] || h["x-forwarded-host"] || h["x-real-ip"] || h["ngrok-trace-id"] || h["x-forwarded-proto"] || h["fly-client-ip"]);
-  const ip = req.ip || req.socket?.remoteAddress || "";
-  const loopback = ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
-  return loopback && !proxied ? "local" : null;
+  return isLocalRequest({ headers: h, address: req.ip || req.socket?.remoteAddress }) ? "local" : null;
 }
 
 export const mcpAuthOk = (req, tokens) => mcpAuthClient(req, tokens) !== null;
@@ -377,6 +376,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           anonymous: z.boolean().optional(),
           facts: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional()
             .describe("MINIMAL per-call PII the agent shares only if asked."),
+          facts_from_store: z.array(z.string()).optional()
+            .describe("Names of saved fact keys to share only if asked, for keys the matched profile does not recommend. Send names, never values."),
         }).optional(),
         request: z.object({
           ...goalRequestFields,

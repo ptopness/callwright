@@ -43,6 +43,7 @@ test("never hangs up on silence alone (holds are safe)", () => {
 
 test("take care of something is not a goodbye, even when it arrives in pieces", () => {
   assert.ok(!isGoodbye("I can take care of that for you."));
+  assert.ok(!isGoodbye("I'll take care  of\nthat for you."));
   assert.ok(isGoodbye("Take care of yourself."));
   assert.ok(isGoodbye("Thanks, take care!"));
   assert.ok(!isGoodbye("Have a great day. Actually, what time do you close?"));

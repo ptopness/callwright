@@ -302,7 +302,7 @@ From a cloned repo, use `node init.js` and `node server.js` instead.
 Check setup anytime: `callwright-init status` (or `node init.js status`).
 Place a call from the CLI (bypassing MCP): `node dispatch.js <job.json> --go`.
 
-> For **local** use, `MCP_AUTH_TOKEN` is optional — with it unset the server accepts loopback connections only. Set it once you expose the server beyond localhost (see [Deploy the Retell server](#deploy-the-retell-server-single-user)).
+> For **local** use, `MCP_AUTH_TOKEN` is optional — with it unset the server accepts loopback connections only, addressed as `localhost`, `127.0.0.1` or `[::1]`. Set it once you expose the server beyond localhost (see [Deploy the Retell server](#deploy-the-retell-server-single-user)).
 
 ### Deploy the Retell server (single-user)
 

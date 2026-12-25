@@ -7,7 +7,7 @@
 
 const GENERIC = new Set([
   "appointment", "booking", "call", "car", "cleaning", "confirmation", "inquiry", "repair",
-  "request", "reservation", "service", "table",
+  "request", "reservation", "service",
 ]);
 
 const words = (s) => String(s || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
