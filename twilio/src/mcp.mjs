@@ -106,7 +106,8 @@ function toInboundMessage(r) {
 export function toOutcome(r, { smsReadEnabled = false } = {}) {
   const analysis = inspectionAwareAnalysis(r);
   const events = r.events ?? [];
-  const used = events.findLast(e => e.evt === "phone_menu.request")?.used;
+  // Calls saved before the limit was recorded all used the shared one.
+  const { used, limit: menuLimit = MENU_REQUEST_LIMIT } = events.findLast(e => e.evt === "phone_menu.request") ?? {};
   const monitors = new Map(events.filter(e => e.evt === "phone_menu.monitor_result" && Number.isInteger(e.request))
     .map(e => [e.request, e.proposal]));
   const playback = new Map(events.filter(e => e.evt === "phone_menu.playback_mark" && Number.isInteger(e.tone))
@@ -150,7 +151,7 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     navigation_digits: events.filter(e => e.evt === "phone_menu.tone_queued" && Number.isInteger(e.tone)
         && typeof e.digit === "string" && /^[0-9]$/.test(e.digit))
       .map(({ tone, digit }) => ({ tone, digit, playback_ms: playback.get(tone) ?? null })),
-    menu_budget: Number.isInteger(used) ? { used, limit: MENU_REQUEST_LIMIT, exhausted: used >= MENU_REQUEST_LIMIT } : undefined,
+    menu_budget: Number.isInteger(used) ? { used, limit: menuLimit, exhausted: used >= menuLimit } : undefined,
     menu_loop_ended: events.some(e => e.evt === "hangup.phone_menu_loop") || undefined,
     menu_decisions: (r.events ?? []).filter(e => e.evt === "phone_menu.decision_result")
       .map(({ request, mode, source, action, reason, staleCause, elapsedMs, proposal }) => ({

@@ -105,7 +105,8 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   Automatic and hybrid conversations, inquiries, inspections, supplied options, PINs,
   sequences and explicit keypad prompts stay on their existing paths.
   V2 uses the configured delegate model, the existing DTMF sender and matching playback
-  marks. It reserves one of the 120 requests for a possible read-only assessment after
+  marks. Each call has 300 seconds and 180 model requests, with a warning at 144.
+  It reserves one request for a possible read-only assessment after
   disconnect. An answer without confirmed playback of all attempted keys is partial.
   Once an answer is confirmed, words that arrive during hangup can correct or qualify it but never delete it.
   If they cannot be checked, or begin a correction that is cut off, the result is
