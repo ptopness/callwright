@@ -1355,3 +1355,18 @@ test("inbound prompt asks the realtime voice to connect, and stays a message-tak
   assert.match(off, /Follow any per-call handoff instructions/);
   assert.doesNotMatch(off, /Connecting you to Phil now/);
 });
+
+test("an accepted handoff is not declined while the briefing finishes, and never hangs forever", () => {
+  const pending = {
+    ...initialHandoffState({ attemptId: "a", callSid: "CA1", principalName: "Phil", source: "screened_caller", realtimeAlive: true, timing }),
+    phase: "screening", startedAt: 0, screeningStartedAt: 1000, acceptPending: true,
+  };
+  const waiting = reduceHandoff(pending, { type: "tick", now: 21100 });
+  assert.equal(waiting.state.phase, "screening");
+  assert.equal(waiting.state.outcome, pending.outcome);
+  const later = reduceHandoff(waiting.state, { type: "tick", now: 60000 });
+  assert.equal(later.state.phase, "introducing");
+  assert.notEqual(later.state.outcome, "declined");
+  const undecided = reduceHandoff({ ...pending, acceptPending: false }, { type: "tick", now: 21100 });
+  assert.equal(undecided.state.outcome, "declined");
+});

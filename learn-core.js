@@ -6,6 +6,8 @@
 // The one invariant (docs/profile-learning-spec.md): a profile stores SCHEMA
 // (field keys), never VALUES. Every guard here serves that invariant.
 
+const { matchProfile } = require("./profile-match");
+
 // ---- agent-uncertainty signals (the agent deferring instead of answering) ----
 const DEFER_PATTERNS = [
   /i'?m not sure/i, /i'?ll check with/i, /i will check with/i, /follow up/i,
@@ -109,16 +111,6 @@ function detectGaps(call) {
   return gaps;
 }
 
-// #2 (first pass): existing fuzzy name/alias match.
-function matchProfile(profiles, callType) {
-  const ct = String(callType || "").toLowerCase();
-  for (const [name, p] of Object.entries(profiles || {})) {
-    const keys = [name, ...((p && p.aliases) || [])].map((s) => s.toLowerCase());
-    if (keys.some((k) => ct === k || ct.includes(k) || k.includes(ct))) return name;
-  }
-  return null;
-}
-
 // Enrich an existing profile from gaps. value-rejection guard (#3) applied.
 // minCount (#4/#5): only PROMOTE a field to recommended_details once it has been
 // seen >= minCount times (across this profile's learned history + this call).
@@ -133,8 +125,15 @@ function enrichProfile(profile, gaps, callId, { minCount = 1 } = {}) {
   }
   // Prior occurrence counts from history.
   const counts = {};
-  for (const e of profile.learned) if (e.mapped_field) counts[e.mapped_field] = (counts[e.mapped_field] || 0) + 1;
+  const counted = new Set();
+  for (const e of profile.learned) {
+    const once = `${e.call_id}|${e.mapped_field}`;
+    if (!e.mapped_field || (e.call_id && counted.has(once))) continue;
+    counted.add(once);
+    counts[e.mapped_field] = (counts[e.mapped_field] || 0) + 1;
+  }
   const added = [];
+  const seen = new Set();   // one call counts once per field, however often it came up
   for (const g of gaps || []) {
     const map = mapQuestionToField(g.question);
     const key = map && map.key;
@@ -147,6 +146,8 @@ function enrichProfile(profile, gaps, callId, { minCount = 1 } = {}) {
       continue;
     }
     profile.learned.push({ call_id: callId, question: g.question, mapped_field: key, at: new Date().toISOString() });
+    if (seen.has(key)) continue;
+    seen.add(key);
     counts[key] = (counts[key] || 0) + 1;
     if (!profile.recommended_details[key] && counts[key] >= minCount) {
       profile.recommended_details[key] = map.why;

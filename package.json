@@ -18,6 +18,8 @@
     "twilio/fly.toml",
     "server.js",
     "init.js",
+    "json-store.js",
+    "profile-match.js",
     "dispatch-core.js",
     "dispatch.js",
     "get-call.js",

@@ -24,10 +24,10 @@ function buildEmail(call) {
   const emoji = { booked: "✅", failed: "❌", voicemail: "📭",
     callback_needed: "↩️", escalated: "⚠️" }[status] || "📞";
 
-  const subject = `${emoji} [${status}] ${business} — ${objective}`;
+  const subject = `${emoji} [${status}] ${business} — ${objective}`.replace(/\s+/g, " ");
 
   const callIdLink = call.call_id
-    ? `<a href="https://dashboard.retellai.com/call-history?history=${call.call_id}" style="color:#0066cc;text-decoration:none">${call.call_id}</a>`
+    ? `<a href="https://dashboard.retellai.com/call-history?history=${encodeURIComponent(call.call_id)}" style="color:#0066cc;text-decoration:none">${escapeHtml(call.call_id)}</a>`
     : null;
 
   const rows = [
@@ -42,21 +42,22 @@ function buildEmail(call) {
     ["Unanswered questions", c.unanswered_questions],
     ["Duration", dur],
     ["Disconnect", call.disconnection_reason],
-    ["Call ID", callIdLink],
-  ].filter(([, val]) => val !== undefined && val !== null && val !== "");
+  ].filter(([, val]) => val !== undefined && val !== null && val !== "")
+    .map(([k, val]) => [k, escapeHtml(val)]);
+  if (callIdLink) rows.push(["Call ID", callIdLink]);   // the only markup built here
 
   const tableRows = rows
     .map(([k, val]) => `<tr><td style="padding:4px 10px;color:#666">${k}</td><td style="padding:4px 10px"><b>${val}</b></td></tr>`)
     .join("");
 
-  const summary = a.call_summary ? `<p style="margin:12px 0">${a.call_summary}</p>` : "";
+  const summary = a.call_summary ? `<p style="margin:12px 0">${escapeHtml(a.call_summary)}</p>` : "";
   const transcript = call.transcript
     ? `<details><summary style="cursor:pointer;color:#666">Transcript</summary><pre style="white-space:pre-wrap;font-size:13px;background:#f6f6f6;padding:10px;border-radius:6px">${escapeHtml(call.transcript)}</pre></details>`
     : "";
 
   const html = `<div style="font-family:system-ui,sans-serif;max-width:560px">
-    <h2 style="margin:0 0 6px">${emoji} ${objective}</h2>
-    <div style="color:#666;margin-bottom:10px">${business}</div>
+    <h2 style="margin:0 0 6px">${emoji} ${escapeHtml(objective)}</h2>
+    <div style="color:#666;margin-bottom:10px">${escapeHtml(business)}</div>
     ${summary}
     <table style="border-collapse:collapse;font-size:14px">${tableRows}</table>
     <div style="margin-top:14px">${transcript}</div>
@@ -94,12 +95,14 @@ module.exports = async (req, res) => {
   try {
     const { subject, html } = buildEmail(call);
     const resend = new Resend(process.env.RESEND_API_KEY);
-    await resend.emails.send({
+    // Resend reports API failures in `error` instead of throwing.
+    const { error } = await resend.emails.send({
       from: process.env.EMAIL_FROM,
       to: process.env.EMAIL_TO,
       subject,
       html,
     });
+    if (error) throw new Error(error.message || "Resend rejected the email");
     return res.status(200).json({ emailed: true });
   } catch (e) {
     // Return 200 so Retell doesn't retry forever on a mail error; log for visibility.

@@ -4,7 +4,7 @@
 // CALLWRIGHT_RECORD_AGENT_AUDIO=1.
 //
 // Exception, for testing: with CALLWRIGHT_RECORD_OWNER_CALLS=1, calls with the owner's own phone
-// (a number in CALLWRIGHT_ALLOWED_NUMBERS) also save the caller's side, as a stereo file. The
+// (CALLWRIGHT_HANDOFF_TARGET) also save the caller's side, as a stereo file. The
 // provider checks the number; nobody else is ever recorded.
 //
 // Audio is G.711 mu-law, 8 kHz, mono (TWILIO_AUDIO_FORMAT_FOR_GPT_LIVE). The file follows
@@ -64,10 +64,10 @@ export function mulawWav(audio) {
 
 // Record the other party only when the setting is on AND they are the owner's own phone.
 const digits = (n) => String(n || "").replace(/\D/g, "");
-export function shouldRecordOtherSide(call, { enabled, allowed = [] }) {
+export function shouldRecordOtherSide(call, { enabled, ownerNumber = "" }) {
   if (!enabled || !call) return false;
   const other = digits(call.direction === "inbound" ? call.callerId : call.dialTo);
-  return other.length >= 7 && allowed.some((a) => digits(a) === other);
+  return other.length >= 7 && digits(ownerNumber) === other;
 }
 
 // Two-channel mu-law WAV: left = agent, right = caller, sample-interleaved, same clock.

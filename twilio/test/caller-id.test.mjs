@@ -129,6 +129,79 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
   }
 
+  await t.test("an answered call that drops before media frees the line", async () => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      const { call_id } = await provider.placeCall({ job: inquiry, dialTo: job.target.phone_number });
+      await reportStatus({ callSid: call_id, callStatus: "completed" });
+      assert.equal(provider.getOutcome(call_id).ready, true);
+      const next = await provider.placeCall({ job: inquiry, dialTo: job.target.phone_number });
+      await reportStatus({ callSid: next.call_id, callStatus: "no-answer" });
+    } finally { await provider.fastify.close(); }
+  });
+
+  await t.test("the transcript is on disk before analysis returns, and the call still reads as in progress", async st => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      const { getCall } = await import("../src/store.mjs");
+      const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
+      let respond;
+      st.mock.method(globalThis, "fetch", (_url, { signal }) => {
+        assert.ok(signal, "analysis needs a time limit");
+        return new Promise((resolve) => { respond = resolve; });
+      });
+      const transcript = [{ role: "user", text: "Yes, open until five." }];
+      const finishing = finishCall({ callSid: call_id, metadata: { transcript } });
+      assert.deepEqual(getCall(call_id).transcript, transcript);
+      assert.equal(provider.getOutcome(call_id).ready, false);
+      respond({ ok: true, json: async () => ({ output_text: '{"status":"completed","call_successful":true}' }) });
+      await finishing;
+      assert.equal(getCall(call_id).analysisPending, undefined);
+      assert.equal(provider.getOutcome(call_id).ready, true);
+    } finally { await provider.fastify.close(); }
+  });
+
+  await t.test("on_voicemail hang_up ends the call without a message", async st => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      const declined = { ...job, overrides: { on_voicemail: "hang_up" }, scenario_details: { ...job.scenario_details, phone_menu_mode: "off" } };
+      const { call_id } = await provider.placeCall({ job: declined, dialTo: job.target.phone_number });
+      const instructions = dial.mock.calls.at(-1).arguments[0].sessionConfig.instructions;
+      assert.match(instructions, /Do not leave a message/);
+      const voice = channel.provider;
+      const model = st.mock.method(voice, "modelSend", () => {});
+      await voice.dispatchModelEvent(call_id, { metadata: { streamSid: "MZvm" } }, { type: "session.started" });
+      endCall.mock.resetCalls();
+      await reportAmd({ callSid: call_id, answeredBy: "machine_end_beep" });
+      assert.deepEqual(endCall.mock.calls.map(c => c.arguments), [[call_id]]);
+      assert.ok(!model.mock.calls.some(c => /voicemail/i.test(c.arguments[1]?.content || "")));
+      endCall.mock.resetCalls();
+      await finishCall({ callSid: call_id });
+    } finally { await provider.fastify.close(); }
+  });
+
+  await t.test("an inbound call while an outbound call is being dialed gets the busy reply", async st => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      let answer;
+      dial.mock.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+      const placing = provider.placeCall({ job: inquiry, dialTo: job.target.phone_number });
+      while (!answer) await new Promise(setImmediate);
+      const params = { CallSid: "CA" + "9".repeat(32), From: "+12025550188", To: primary };
+      const url = "/twiml";
+      const { default: twilioSdk } = await import("twilio");
+      const reply = await provider.fastify.inject({ method: "POST", url, payload: new URLSearchParams(params).toString(), headers: {
+        host: "voice.example.test", "x-forwarded-proto": "https", "content-type": "application/x-www-form-urlencoded",
+        "x-twilio-signature": twilioSdk.getExpectedTwilioSignature("test-auth-placeholder", "https://voice.example.test" + url, params),
+      } });
+      assert.match(reply.body, /on another call right now/);
+      answer({ callSid: "CAdialed" });
+      const { call_id } = await placing;
+      assert.equal(provider.getLiveTranscript().call_id, call_id);
+      await reportStatus({ callSid: call_id, callStatus: "no-answer" });
+    } finally { await provider.fastify.close(); }
+  });
+
   await t.test("SF end_call suppresses a new spoken summary while the closing audio drains", async st => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {

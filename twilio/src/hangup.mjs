@@ -6,7 +6,7 @@
 // does not cancel it; a substantive reply (new words beyond pleasantries) does.
 // Never fires on silence alone, so holds are safe.
 
-const GOODBYE = /\b(good ?bye|bye(-bye)?|have a (great|good|nice|wonderful|lovely) (day|evening|night|weekend|one)|take care)\b|auf wiederh[öo]ren|auf wiedersehen|tsch[üu]ss?\b|sch[öo]nen (tag|abend|feierabend|wochenende)/i;
+const GOODBYE = /\b(good ?bye|bye(-bye)?|have a (great|good|nice|wonderful|lovely) (day|evening|night|weekend|one)|take care(?! of\b(?! yoursel(?:f|ves)\b)))\b|auf wiederh[öo]ren|auf wiedersehen|tsch[üu]ss?\b|sch[öo]nen (tag|abend|feierabend|wochenende)/i;
 
 // Words that make up pleasantries/acks; anything else counts as substance.
 const ACK_WORDS = new Set([
@@ -20,8 +20,16 @@ const ACK_WORDS = new Set([
   "abend", "alles", "gute", "klar", "genau", "super", "prima",
 ]);
 
+// The goodbye has to close the utterance. A question or a longer explanation
+// after it means the agent is still talking.
+const MAX_WORDS_AFTER_GOODBYE = 12;
+
 export function isGoodbye(text) {
-  return GOODBYE.test(String(text || ""));
+  const matches = [...String(text || "").matchAll(new RegExp(GOODBYE.source, "gi"))];
+  const last = matches.at(-1);
+  if (!last) return false;
+  const rest = last.input.slice(last.index + last[0].length);
+  return !rest.includes("?") && rest.split(/\s+/).filter(Boolean).length <= MAX_WORDS_AFTER_GOODBYE;
 }
 
 export function isSubstantive(text) {
@@ -39,7 +47,8 @@ export function createHangupWatcher({ silenceMs = 5000 } = {}) {
   return {
     onAgentText(delta, t) {
       agentRun += delta;
-      if (goodbyeAt === null && isGoodbye(agentRun)) {
+      if (!isGoodbye(agentRun)) goodbyeAt = null;   // "take care" became "take care of that"
+      else if (goodbyeAt === null) {
         goodbyeAt = t;
         userSinceGoodbye = "";
       }

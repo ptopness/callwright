@@ -43,17 +43,17 @@ test("writes a valid mu-law WAV (format 7, 8 kHz mono) only when there's audio",
   assert.equal(readFileSync(path.join(dir, "audio", "CA1.wav")).length, 58 + 8000);
 });
 
-test("records the other side only for the owner's own allowlisted phone, and only when enabled", async () => {
+test("records the other side only for the owner's own phone, and only when enabled", async () => {
   const { shouldRecordOtherSide } = await import("../src/agentaudio.mjs");
-  const allowed = ["+15550001673"];
-  const on = { enabled: true, allowed };
+  const ownerNumber = "+15550001673";
+  const on = { enabled: true, ownerNumber };
   assert.equal(shouldRecordOtherSide({ direction: "inbound", callerId: "+15550001673" }, on), true);
   assert.equal(shouldRecordOtherSide({ direction: "outbound", dialTo: "+1 (555) 000-1673" }, on), true);
   assert.equal(shouldRecordOtherSide({ direction: "inbound", callerId: "+14255551313" }, on), false);   // anyone else
   assert.equal(shouldRecordOtherSide({ direction: "outbound", dialTo: "+14254551313" }, on), false);  // a business
   assert.equal(shouldRecordOtherSide({ direction: "inbound", callerId: "anonymous" }, on), false);
-  assert.equal(shouldRecordOtherSide({ direction: "inbound", callerId: "+15550001673" }, { enabled: false, allowed }), false);
-  assert.equal(shouldRecordOtherSide({ direction: "inbound", callerId: "+15550001673" }, { enabled: true, allowed: [] }), false);
+  assert.equal(shouldRecordOtherSide({ direction: "inbound", callerId: "+15550001673" }, { enabled: false, ownerNumber }), false);
+  assert.equal(shouldRecordOtherSide({ direction: "inbound", callerId: "+15550001673" }, { enabled: true, ownerNumber: null }), false);
 });
 
 test("stereo file: agent left, caller right, same clock", async () => {

@@ -414,8 +414,9 @@ export function validate(job, { lang = "en" } = {}) {
   return { ok: errors.length === 0, errors };
 }
 
-export function voicemailOptions({ plan, disclosureMode, vars } = {}) {
+export function voicemailOptions({ plan, disclosureMode, vars, hangUpOnVoicemail } = {}) {
   return {
+    hangUp: hangUpOnVoicemail,
     deliver: plan?.type === "message",
     greeting: disclosureMode === "on_request"
       ? fillTemplate(onRequestGreeting(Boolean(vars?.principal_name)), vars) : undefined,
@@ -432,7 +433,7 @@ Wait silently through keypad-only menus, holds, announcements and voicemail. Fol
 
 `;
 
-function callTemplate(lang, plan, disclosureMode, vars, menuMode) {
+function callTemplate(lang, plan, disclosureMode, vars, menuMode, hangUpOnVoicemail) {
   const auto = menuMode === "auto";
   const template = applyOpening(loadPromptTemplate(lang), disclosureMode, Boolean(vars.principal_name))
     .replace(/## Golden rule for ALL automated systems[\s\S]*?(?=## Interactive automation loop guard)/, section => auto ? AUTO_MENU : section)
@@ -447,7 +448,7 @@ function callTemplate(lang, plan, disclosureMode, vars, menuMode) {
     .replace(/## Before ending — confirm ONCE[\s\S]*?(?=\n## )/, "## Before ending\nOnce the applicable goals are answered, thank them and wrap up. If the business gives you a reference number, say it back only once.\n")
     .replace("NEVER accept terms beyond the goal and acceptable windows above.", "NEVER accept terms on this call.");
   // Keep caller data out of the template until the final substitution.
-  const voicemail = voicemailScript("{{voicemail_message}}", voicemailOptions({ plan, disclosureMode, vars: {
+  const voicemail = voicemailScript("{{voicemail_message}}", voicemailOptions({ plan, disclosureMode, hangUpOnVoicemail, vars: {
     principal_name: vars.principal_name && "{{principal_name}}",
     principal_first_name: vars.principal_first_name && "{{principal_first_name}}",
     callback_number: vars.callback_number && "{{callback_number}}",
@@ -477,6 +478,7 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
     if (information && plan.legacy && !job.must_confirm?.length) composed.vars.must_confirm = job.request.summary;
     if (plan.type === "booking") composed.vars.must_confirm = plan.confirmations.join(", ");
     composed.vars.principal_first_name = principalFirstName(job.principal);
+    const hangUpOnVoicemail = job.overrides?.on_voicemail === "hang_up";
     composed.vars.voicemail_message = plan.type === "message" ? composed.vars.objective : composed.vars.opening_ask;
     const partyLimit = plan.type === "booking" ? Number(composed.vars.max_party_size) : 0;
     const booking = plan.type === "booking" ? {
@@ -499,12 +501,13 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
     if (disclosureMode === "on_request" && composed.vars.principal_name) {
       composed.vars.booking_name_line = "If the business needs the booking name, use **" + composed.vars.principal_name + "**.";
     }
-    const instructions = applyDisclosure(fillTemplate(callTemplate(lang, plan, disclosureMode, composed.vars, menuMode), composed.vars), disclosureMode) + goals + partyInstruction + "\n" + fillTemplate(platformNote(information, menuMode === "auto"), platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
+    const instructions = applyDisclosure(fillTemplate(callTemplate(lang, plan, disclosureMode, composed.vars, menuMode, hangUpOnVoicemail), composed.vars), disclosureMode) + goals + partyInstruction + "\n" + fillTemplate(platformNote(information, menuMode === "auto"), platformNoteVars(composed.vars)) + localTimeNote(job.target, now, process.env, { speak }) + languageNote(speak);
     const unfilled = instructions.match(/\{\{\s*\w+\s*\}\}/g) || [];
     return {
       instructions: information ? instructions + INQUIRY_FALLBACK : instructions,
       information,
       disclosureMode,
+      hangUpOnVoicemail,
       vars: composed.vars,
       plan,
       booking,

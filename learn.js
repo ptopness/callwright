@@ -5,7 +5,7 @@
 //
 // Env: RETELL_API_KEY
 
-const fs = require("fs");
+const { readJson: loadJson, writeJson } = require("./json-store");
 const { PROFILES_PATH, CANDIDATES_PATH } = require("./paths");
 const L = require("./learn-core");
 
@@ -19,7 +19,6 @@ if (!callId || !callType) {
   process.exit(1);
 }
 
-function loadJson(p, fb) { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return fb; } }
 
 async function getCall() {
   const r = await fetch(`https://api.retellai.com/v2/get-call/${callId}`, {
@@ -45,7 +44,7 @@ async function getCall() {
 
   if (profKey) {
     const r = L.enrichProfile(profiles[profKey], gaps, callId);
-    fs.writeFileSync(PROFILES_PATH, JSON.stringify(profiles, null, 2) + "\n");
+    writeJson(PROFILES_PATH, profiles);
     console.log(`\nProfile "${profKey}" enriched (${r.added.length} new field(s): ${r.added.join(", ") || "none"}).`);
     return;
   }
@@ -54,7 +53,7 @@ async function getCall() {
   const { general } = L.generalizeCallType(callType);
   const candidates = loadJson(CANDIDATES_PATH, {});
   const { candidate, ready } = L.stageCandidate(candidates, general, { callId, variant: callType, gaps }, 2);
-  fs.writeFileSync(CANDIDATES_PATH, JSON.stringify(candidates, null, 2) + "\n");
+  writeJson(CANDIDATES_PATH, candidates);
   console.log(`\nNo profile matches "${callType}". Staged candidate "${general}" (seen ${candidate.count}x).`);
   if (ready) {
     const proposal = L.buildProposal(general, candidate, 2);

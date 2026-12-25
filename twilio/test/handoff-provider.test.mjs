@@ -6,6 +6,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import twilio from "twilio";
 import { TACConfig } from "twilio-agent-connect";
 
+process.env.CALLWRIGHT_SMS_PROGRAM_NAME = "Example Personal Assistant";
+
 test("a saved match falls back and releases the call slot if media never arrives", { timeout: 5000 }, async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-handoff-provider-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

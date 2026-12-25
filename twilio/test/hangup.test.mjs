@@ -40,3 +40,15 @@ test("never hangs up on silence alone (holds are safe)", () => {
   w.onAgentAudio(500); w.onAgentText("Of course, thank you.", 500);
   assert.equal(w.shouldHangUp(600000), false);
 });
+
+test("take care of something is not a goodbye, even when it arrives in pieces", () => {
+  assert.ok(!isGoodbye("I can take care of that for you."));
+  assert.ok(isGoodbye("Take care of yourself."));
+  assert.ok(isGoodbye("Thanks, take care!"));
+  assert.ok(!isGoodbye("Have a great day. Actually, what time do you close?"));
+  const w = createHangupWatcher({ silenceMs: 5000 });
+  w.onAgentAudio(0);
+  w.onAgentText("Sure, I'll take care", 0);
+  w.onAgentText(" of that. One moment.", 200);
+  assert.equal(w.shouldHangUp(20000), false);
+});

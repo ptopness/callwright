@@ -17,8 +17,8 @@ primary_region = 'iad'   # pick a region near you / your callers
   CALLWRIGHT_OWNER_OBJECT_PRONOUN = 'him'
   # Agent's own voice only (never the other party), to /data/results/audio/<call_id>.wav.
   CALLWRIGHT_RECORD_AGENT_AUDIO = '1'
-  # Both sides, but only on calls with a number in CALLWRIGHT_ALLOWED_NUMBERS (the owner's test phone).
-  CALLWRIGHT_RECORD_OWNER_CALLS = '1'
+  # Registered campaign name that starts every outbound text. CHANGE this to your own.
+  CALLWRIGHT_SMS_PROGRAM_NAME = 'Phil Topness Personal Assistant'
 
 # Always on: inbound calls/texts can arrive any time, and a live call holds
 # WebSockets open, so the machine must never auto-stop.
