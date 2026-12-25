@@ -25,8 +25,13 @@ const MAX_NAVIGATION_ACTIONS = 8;
 export const MENU_REQUEST_LIMIT = 120;
 // Silent V2 only. A records menu with a transfer needs over 200 seconds, and
 // V2 reads about every 2.5 seconds, so both limits have to rise together.
-const SILENT_NAVIGATION_TIMEOUT_MS = 300000;
+export const SILENT_NAVIGATION_TIMEOUT_MS = 300000;
 const SILENT_REQUEST_LIMIT = 180;
+
+// Shared with the dialer, which must give these calls a longer carrier limit.
+export function usesSilentV2({ silentIvrV2, mode, option, sequence, pin, phoneNumber, wrongNumber }) {
+  return Boolean(silentIvrV2 && mode === "navigate" && !option && !sequence && !pin && !phoneNumber && !wrongNumber);
+}
 const AUTO_INTERVAL_MS = 5000;
 const SPEECH_GAP_MS = 700;
 
@@ -189,7 +194,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     },
   });
 
-  const silentV2 = silentIvrV2 && routing && !phoneNumber && !wrongNumber;
+  const silentV2 = stateful && usesSilentV2({ silentIvrV2, mode, option, sequence, pin, phoneNumber, wrongNumber });
   const requestLimit = silentV2 ? SILENT_REQUEST_LIMIT : MENU_REQUEST_LIMIT;
   const requestWarning = silentV2 ? SILENT_REQUEST_LIMIT * 0.8 : MENU_WARNING;
 

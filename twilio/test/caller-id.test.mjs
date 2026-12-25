@@ -71,6 +71,21 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   const createCall = t.mock.fn(async () => ({ sid: `CAfake${createCall.mock.callCount()}` }));
   t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({ calls: { create: createCall } }));
   const dial = t.mock.method(VoiceChannel.prototype, "initiateOutboundConversation");
+  // Twilio must not hang up before the call's own time limit. Other modes keep their caps.
+  const navigation = { ...job, request: { ...job.request, summary: objective, opening_ask: objective }, scenario_details: { phone_menu_mode: "navigate" } };
+  for (const [silentIvrV2, callJob, timeLimit] of [
+    [true, navigation, 315],
+    [false, navigation, 225],
+    [true, { ...navigation, scenario_details: { phone_menu_mode: "navigate", phone_menu_sequence: "1234" } }, 225],
+    [true, inquiry, 600],
+  ]) {
+    const provider = await createGptLiveProvider({ ...config, silentIvrV2, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const { call_id } = await provider.placeCall({ job: callJob, dialTo: callJob.target.phone_number });
+    assert.equal(dial.mock.calls.at(-1).arguments[0].callOptions.timeLimit, timeLimit);
+    assert.equal(createCall.mock.calls.at(-1).arguments[0].timeLimit, timeLimit);
+    await reportStatus({ callSid: call_id, callStatus: "no-answer" });
+    await provider.fastify.close();
+  }
   for (const [defaultFrom, fromNumber, expected, callJob] of [
     [undefined, undefined, primary, job],
     [tollFree, undefined, tollFree, job],

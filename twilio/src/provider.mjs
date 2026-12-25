@@ -15,7 +15,7 @@ import {
 } from "twilio-agent-connect";
 import { liveSessionConfig } from "./live-session.mjs";
 import { sendKeypadFrame } from "./keypad-action.mjs";
-import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome, menuObjectives, MENU_INSPECT_INSTRUCTIONS, MENU_INQUIRY_INSTRUCTIONS, MENU_NAVIGATE_INSTRUCTIONS, MENU_WRONG_NUMBER_INSTRUCTIONS } from "./menu-inspection.mjs";
+import { createMenuInspection, usesSilentV2, SILENT_NAVIGATION_TIMEOUT_MS, inspectionAwareAnalysis, menuInspectionOutcome, menuObjectives, MENU_INSPECT_INSTRUCTIONS, MENU_INQUIRY_INSTRUCTIONS, MENU_NAVIGATE_INSTRUCTIONS, MENU_WRONG_NUMBER_INSTRUCTIONS } from "./menu-inspection.mjs";
 import { decideMenu } from "./menu-decision.mjs";
 import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -1430,13 +1430,18 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         : wrongNumber ? sessionConfig(MENU_WRONG_NUMBER_INSTRUCTIONS)
           : inspect ? sessionConfig(MENU_INSPECT_INSTRUCTIONS)
             : sessionConfig(mode === "inquiry" ? `${MENU_INQUIRY_INSTRUCTIONS}\n\n${brief.instructions}` : brief.instructions, { listenOnly });
+      const silentV2 = usesSilentV2({
+        silentIvrV2: config.silentIvrV2 === true, mode, option: keypadRoute?.option, sequence, pin, phoneNumber, wrongNumber,
+      });
+      // Twilio's cap is a backstop. Leave 15 seconds for our own hangup first.
+      const navigateLimit = silentV2 ? SILENT_NAVIGATION_TIMEOUT_MS / 1000 + 15 : 225;
       const request = {
         to: dialTo,
         from,
         sessionConfig: voiceConfig,
         // DetectMessageEnd: Twilio reports a machine only after the greeting/beep, so
         // the voicemail message is left at the right moment (not over the greeting).
-        callOptions: { machineDetection: "DetectMessageEnd", asyncAmd: true, timeLimit: navigate ? 225 : listenOnly || inspect ? 75 : 600, timeout: 30 },
+        callOptions: { machineDetection: "DetectMessageEnd", asyncAmd: true, timeLimit: navigate ? navigateLimit : listenOnly || inspect ? 75 : 600, timeout: 30 },
       };
       let callSid;
       dialing = true;
