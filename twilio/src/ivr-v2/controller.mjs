@@ -12,11 +12,15 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
   }
   function hear(text, at) {
     // Closing text may invalidate a provisional answer, never reopen actions.
-    if (ended && (finalIssued || (ended !== "timeout" && ended !== "goal"))) return;
+    // A confirmed answer still needs its closing words after a person or
+    // voicemail takes over.
+    if (ended && (finalIssued || (ended !== "timeout" && ended !== "goal" && !confirmed()))) return;
     if (!text?.trim()) return;
     audio(at);
     segments.push(Object.freeze({id:segments.length+1,at,text}));
   }
+
+  const confirmed = () => decisions.at(-1)?.phase === "confirm" && Boolean(candidate);
 
   function request(at,{quiet=false}={}) {
     // A recorded welcome can resume before the next transcript arrives.
@@ -46,7 +50,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     finalIssued = true;
     // A confirmed answer stands even if a person or voicemail then ended the
     // call. Only ask what the closing words change.
-    const accepted = decisions.at(-1)?.phase === "confirm" && candidate
+    const accepted = confirmed()
       ? Object.freeze({answer:candidate.answer,through:candidate.through}) : undefined;
     return snapshot(at,"final",accepted);
   }
@@ -71,8 +75,11 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     const stage = decisions.findLast(entry => entry.id === before?.request)?.result;
     const intent = assess(d, at);
     const log = decisions.at(-1);
-    if (before && !retained && (!candidate || log.result === "corrected")) {
-      discarded.push({request:before.request,discardedBy:id,stage,reason:log.result,answer:before.answer});
+    // Live reads reword the same answer often. Only a final read's different
+    // answer counts as a replacement.
+    const replaced = log.result === "answered" && candidate.answer !== before?.answer;
+    if (before && !retained && (!candidate || replaced || log.result === "corrected")) {
+      discarded.push({request:before.request,discardedBy:id,stage,reason:replaced ? "replaced" : log.result,answer:before.answer});
     }
     return intent;
   }
@@ -82,7 +89,8 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
   function review(q, d, log) {
     const {answer, through} = q.accepted;
     log.change = d?.change;
-    if (d?.change === "none") {
+    // A "none" that also offers a different answer contradicts itself.
+    if (d?.change === "none" && typeof d.answer === "string" && ["",answer].includes(d.answer.trim())) {
       retained = {answer,verified:true};
       log.result = "unchanged";
     } else if (d?.change === "corrected" && typeof d.answer === "string" && d.answer.trim() &&

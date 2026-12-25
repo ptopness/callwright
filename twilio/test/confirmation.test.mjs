@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {navigation} from "../src/ivr-v2/controller.mjs";
+import {menuInspectionOutcome} from "../src/menu-inspection.mjs";
 import {interpretationRequest} from "../src/ivr-v2/interpretation.mjs";
 import {reachConfirmation} from "../eval/ivr-v2/confirmation.mjs";
 
@@ -85,6 +86,8 @@ test("Tucson: closing words can correct or question a confirmed forecast, never 
     [{change:"unfinished",answer:"",evidence:0},"retained_unverified",false],
     [{change:"corrected",answer:"",evidence:99},"retained_unverified",false],
     [{change:"corrected",answer:"Cites only earlier words",evidence:1},"retained_unverified",false],
+    [{change:"none",answer:"A different forecast",evidence:0},"retained_unverified",false],
+    [{change:"none",answer:forecast,evidence:2},"unchanged",true],
     [incomplete,"retained_unverified",false],
     [null,"retained_unverified",false],
     [undefined,"retained_after_error",false],
@@ -108,8 +111,17 @@ test("a confirmed answer survives a person or voicemail taking over",()=>{
     assert.equal(h.ended,scene);
     h.hear(" Hello?",at+2);
     const last=h.finalRequest(at+3);
-    if(last)h.resolve(last.id,{change:"none",answer:"",evidence:0},at+4);
+    assert.deepEqual(last.accepted,{answer:"Sunny",through:q.segments.length});
+    h.resolve(last.id,{change:"none",answer:"",evidence:0},at+4);
     assert.equal(h.outcome().answer,"Sunny");
+    assert.equal(h.outcome().verified,true);
+  }
+  for(const scene of ["person","voicemail"]){
+    const {h,q,at}=start(0);
+    h.resolve(q.id,{scene,action:"wait",progress:"missing",evidence:0,answer:""},at+1);
+    const through=q.segments.length;
+    h.hear(" Hello?",at+2);
+    assert.equal(h.finalRequest(at+3).segments.length,through);
   }
 });
 
@@ -139,6 +151,26 @@ test("an answer rejected before confirmation is recorded with the reason, not re
   assert.equal(answer,undefined);
   assert.equal(verified,undefined);
   assert.deepEqual(discarded.map(d=>[d.stage,d.reason,d.answer]),[["complete_pair","resume","Prior complete assessment"]]);
+});
+
+test("a final read that replaces an unconfirmed answer keeps the old one on record",()=>{
+  for(const [answer,discarded] of [
+    ["Closes at 6 pm",[["complete_pair","replaced","Prior complete assessment"]]],
+    ["Prior complete assessment",[]],
+  ]){
+    const {h,at}=start(1);
+    h.end("disconnect");
+    const last=h.finalRequest(at+1);
+    h.resolve(last.id,{...incomplete,progress:"complete",answer,evidence:1},at+2);
+    assert.equal(h.outcome().answer,answer);
+    assert.deepEqual(h.outcome().discarded.map(d=>[d.stage,d.reason,d.answer]),discarded);
+  }
+});
+
+test("a discarded answer says whether its check failed or rejected it",()=>{
+  const reason=(...reasons)=>menuInspectionOutcome(reasons.map(reason=>({evt:"phone_menu.answer_discarded",reason}))).outcome.reason;
+  assert.match(reason("resume","error"),/check to confirm it failed/);
+  assert.match(reason("error","unresolved"),/later check did not support it/);
 });
 
 test("disconnect during confirmation invalidates its reply and reserves exactly one recovery",()=>{

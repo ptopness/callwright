@@ -107,7 +107,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   V2 uses the configured delegate model, the existing DTMF sender and matching playback
   marks. It reserves one of the 120 requests for a possible read-only assessment after
   disconnect. An answer without confirmed playback of all attempted keys is partial.
-  Once an answer is confirmed, words that arrive during hangup can correct it but never delete it.
+  Once an answer is confirmed, words that arrive during hangup can correct or qualify it but never delete it.
   If they cannot be checked, or begin a correction that is cut off, the result is
   `answered_unverified` with `successful: null` and the answer in `analysis.recorded_answer`.
   Answers dropped by a later check are kept with the reason in `navigationDiscardedAnswers` in

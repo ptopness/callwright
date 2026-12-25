@@ -1344,11 +1344,12 @@ export function menuInspectionOutcome(events) {
   const tonesVerified = (queued === 0 || marks >= queued) &&
     (captured?.source !== "navigation_v2" || captured.playbackConfirmed === true);
   const verified = routeReached && (navigated ? tonesVerified : marks > 0);
-  // The answer was confirmed during the call, but not against its last words.
+  // The answer was kept, but the closing check failed or left it in doubt.
   const unverified = verified && navigated && captured.verified === false;
   const status = unverified ? "answered_unverified" : verified ? "completed" : routeReached ? "partial" : "failed";
+  const lost = events.findLast(({ evt }) => evt === "phone_menu.answer_discarded");
   const callSummary = unverified
-    ? "Navigated the recorded menu and captured an answer. The last words of the recording could not be checked against it, so it is not fully verified."
+    ? "Navigated the recorded menu and captured an answer. The closing words put it in doubt or could not be checked, so it is not fully verified."
     : verified
     ? navigated ? "Navigated the recorded menu and captured the requested answer."
       : "Sent one menu key, confirmed its playback, captured the next announcement, and ended the call."
@@ -1356,7 +1357,8 @@ export function menuInspectionOutcome(events) {
       : has("phone_menu.human_answered") ? "A live person answered. No automated route was verified."
         : has("hangup.menu_inspection_timeout") && queued
           ? "The call timed out after " + queued + " keypad actions without capturing the requested answer."
-          : has("phone_menu.answer_discarded") ? "Heard a possible answer, but a later check did not support it."
+          : lost ? lost.reason === "error" ? "Heard a possible answer, but the check to confirm it failed."
+            : "Heard a possible answer, but a later check did not support it."
             : queued && marks >= queued ? "Confirmed " + queued + " keypad action(s), but no usable answer was captured."
               : "The inspection ended without verifying a menu route.";
   return {
