@@ -107,6 +107,11 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   V2 uses the configured delegate model, the existing DTMF sender and matching playback
   marks. It reserves one of the 120 requests for a possible read-only assessment after
   disconnect. An answer without confirmed playback of all attempted keys is partial.
+  Once an answer is confirmed, words that arrive during hangup can correct it but never delete it.
+  If they cannot be checked, or begin a correction that is cut off, the result is
+  `answered_unverified` with `successful: null` and the answer in `analysis.recorded_answer`.
+  Answers dropped by a later check are kept with the reason in `navigationDiscardedAnswers` in
+  the private call record.
   See the [controlled replay tests](eval/ivr-v2/README.md) for results and limitations.
 - **One call at a time.**
 - **Spoken conversations** are supported in English, with experimental German. Menu recognition has separate multilingual transcript replays. Japanese is untested; the Retell server handles it.
@@ -442,7 +447,8 @@ verified value. In the example, a yes and offers of 6:45 PM or 8:00 PM yield `in
 with `table_available` set to `true` and `offered_times` set to `["18:45", "20:00"]`.
 A clear no also completes the inquiry and makes the time goal `not_applicable`. A yes
 with no confirmed time is `partial` and the time goal is `unverified`. Other results
-include `message_left`, `booked`, `voicemail`, `no_answer`, and `needs_follow_up`.
+include `message_left`, `booked`, `voicemail`, `no_answer`, `needs_follow_up`, and, for silent
+navigation, `answered_unverified`.
 
 ## Configuration
 

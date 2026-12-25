@@ -1344,17 +1344,23 @@ export function menuInspectionOutcome(events) {
   const tonesVerified = (queued === 0 || marks >= queued) &&
     (captured?.source !== "navigation_v2" || captured.playbackConfirmed === true);
   const verified = routeReached && (navigated ? tonesVerified : marks > 0);
-  const status = verified ? "completed" : routeReached ? "partial" : "failed";
-  const callSummary = verified
+  // The answer was confirmed during the call, but not against its last words.
+  const unverified = verified && navigated && captured.verified === false;
+  const status = unverified ? "answered_unverified" : verified ? "completed" : routeReached ? "partial" : "failed";
+  const callSummary = unverified
+    ? "Navigated the recorded menu and captured an answer. The last words of the recording could not be checked against it, so it is not fully verified."
+    : verified
     ? navigated ? "Navigated the recorded menu and captured the requested answer."
       : "Sent one menu key, confirmed its playback, captured the next announcement, and ended the call."
     : routeReached ? "Captured a later announcement and ended the call. Twilio did not confirm tone playback."
       : has("phone_menu.human_answered") ? "A live person answered. No automated route was verified."
         : has("hangup.menu_inspection_timeout") && queued
           ? "The call timed out after " + queued + " keypad actions without capturing the requested answer."
-          : "The inspection ended without verifying a menu route.";
+          : has("phone_menu.answer_discarded") ? "Heard a possible answer, but a later check did not support it."
+            : queued && marks >= queued ? "Confirmed " + queued + " keypad action(s), but no usable answer was captured."
+              : "The inspection ended without verifying a menu route.";
   return {
-    outcome: { status, successful: verified, source: "menu_inspection", reason: callSummary },
+    outcome: { status, successful: unverified ? null : verified, source: "menu_inspection", reason: callSummary },
     custom_analysis_data: { status, call_summary: callSummary, recorded_answer: answer },
   };
 }

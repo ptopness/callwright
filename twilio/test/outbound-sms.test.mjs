@@ -33,6 +33,7 @@ test("call notifications distinguish reaching voicemail from a delivered message
   const record = (status) => ({ job: { business_name: "Test Shop" }, analysis: { outcome: { status } } });
   assert.equal(buildCallNotifyBody(record("voicemail")), "Test Shop: reached voicemail.");
   assert.equal(buildCallNotifyBody(record("message_left")), "Test Shop: message left.");
+  assert.equal(buildCallNotifyBody(record("answered_unverified")), "Test Shop: answered, not fully verified.");
 });
 const PREFIX = `${SMS_PROGRAM_NAME}: `;
 

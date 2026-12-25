@@ -2,7 +2,8 @@
 // playback mark confirms a key intent and unlocks the next decision.
 export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
   const segments = [], tones = [], decisions = [];
-  let retainedAnswer;
+  const discarded = [];
+  let retained;
   let issued = 0, lastRead = 0, retried = 0, pending, ended, candidate, finalIssued = false;
   const lastTone = () => tones.at(-1);
   let lastActivity = 0;
@@ -43,11 +44,15 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
   function finalRequest(at) {
     if (!ended || finalIssued || !segments.length || currentAnswer()) return null;
     finalIssued = true;
-    return snapshot(at,"final");
+    // A confirmed answer stands even if a person or voicemail then ended the
+    // call. Only ask what the closing words change.
+    const accepted = decisions.at(-1)?.phase === "confirm" && candidate
+      ? Object.freeze({answer:candidate.answer,through:candidate.through}) : undefined;
+    return snapshot(at,"final",accepted);
   }
 
-  function snapshot(at,phase) {
-    pending = Object.freeze({id:++issued,at,phase,goal,segments:Object.freeze([...segments]),
+  function snapshot(at,phase,accepted) {
+    pending = Object.freeze({id:++issued,at,phase,goal,...(accepted && {accepted}),segments:Object.freeze([...segments]),
       tones:Object.freeze(tones.map(t=>Object.freeze({...t})))});
     return pending;
   }
@@ -59,27 +64,61 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     return true;
   }
 
+  // Keep every assessed answer that a later read takes away, with the reason.
   function resolve(id, d, at) {
     if (!pending || pending.id !== id) return null;
+    const before = candidate;
+    const stage = decisions.findLast(entry => entry.id === before?.request)?.result;
+    const intent = assess(d, at);
+    const log = decisions.at(-1);
+    if (before && !retained && (!candidate || log.result === "corrected")) {
+      discarded.push({request:before.request,discardedBy:id,stage,reason:log.result,answer:before.answer});
+    }
+    return intent;
+  }
+
+  // Closing words can replace a confirmed answer, or leave it in doubt. They
+  // never delete it. A correction must cite words received after the answer.
+  function review(q, d, log) {
+    const {answer, through} = q.accepted;
+    log.change = d?.change;
+    if (d?.change === "none") {
+      retained = {answer,verified:true};
+      log.result = "unchanged";
+    } else if (d?.change === "corrected" && typeof d.answer === "string" && d.answer.trim() &&
+        Number.isInteger(d.evidence) && d.evidence > through && d.evidence <= log.through) {
+      candidate = {request:q.id,through:log.through,answer:d.answer.trim()};
+      log.result = "corrected";
+    } else {
+      retained = {answer,verified:false};
+      log.result = d === undefined ? "retained_after_error" : "retained_unverified";
+    }
+    return null;
+  }
+
+  function assess(d, at) {
     const q = pending;
     pending = null;
-    const log = {id,phase:q.phase,requestedAt:q.at,resolvedAt:at,through:q.segments.length,
+    const log = {id:q.id,phase:q.phase,requestedAt:q.at,resolvedAt:at,through:q.segments.length,
       receivedThrough:segments.length,scene:d?.scene,transition:d?.transition,
       progress:d?.progress,offer:d?.offer,evidence:d?.evidence,action:d?.action,key:d?.key,access:d?.access};
     decisions.push(log);
     const previous = candidate;
     candidate = undefined;
+    if (q.accepted) return review(q, d, log);
     if (!d) {
-      // Only a committed goal survives an unavailable final read. A real
-      // assessment of the tail, even a partial one, always takes precedence.
-      if (q.phase === "final" && ended === "goal" && d === undefined) retainedAnswer = previous?.answer;
-      log.result = retainedAnswer ? "retained_after_error" : "error";
+      // A pair that never reached confirmation survives only an unavailable
+      // final read. A real assessment of the tail takes precedence.
+      if (q.phase === "final" && ended === "goal" && d === undefined && previous) {
+        retained = {answer:previous.answer,verified:false};
+      }
+      log.result = retained ? "retained_after_error" : "error";
       return null;
     }
     // A recording may have supplied everything even as the menu resumes.
     if (d.progress === "complete" && typeof d.answer === "string" && d.answer.trim() &&
         Number.isInteger(d.evidence) && d.evidence > 0 && d.evidence <= log.through) {
-      candidate = {through:log.through, answer:d.answer.trim()};
+      candidate = {request:q.id, through:log.through, answer:d.answer.trim()};
     }
     if (q.phase === "final") {
       log.result = candidate ? "answered" : "unresolved";
@@ -149,9 +188,11 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     return candidate?.through === segments.length ? candidate.answer : undefined;
   }
   function outcome() {
-    const answer = ended ? currentAnswer() ?? retainedAnswer : undefined;
+    const current = ended ? currentAnswer() : undefined;
+    const answer = current ?? (ended ? retained?.answer : undefined);
+    const verified = current ? true : answer ? retained.verified : undefined;
     const played = tones.filter(t=>t.playedAt != null).map(t=>t.key).join("");
-    return structuredClone({ended,answered:Boolean(answer),answer,tones,played,decisions});
+    return structuredClone({ended,answered:Boolean(answer),answer,verified,discarded,tones,played,decisions});
   }
   return {audio,hear,request,finalRequest,mark,resolve,commitGoal,end,outcome,
     get ended(){return ended;},

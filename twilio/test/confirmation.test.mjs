@@ -69,9 +69,76 @@ test("Tucson: the forecast can finish while the recording continues",()=>{
   assert.equal(h.request(at+3000),null);
   const recovery=h.finalRequest(at+3100);
   assert.equal(recovery.phase,"final");
-  h.resolve(recovery.id,{...summary,answer:"Updated forecast",evidence:recovery.segments.length},at+4000);
+  assert.deepEqual(recovery.accepted,{answer:summary.answer,through:q.segments.length});
+  h.resolve(recovery.id,{change:"corrected",answer:"Updated forecast",evidence:recovery.segments.length},at+4000);
   assert.equal(h.outcome().answer,"Updated forecast");
+  assert.equal(h.outcome().verified,true);
+  assert.deepEqual(h.outcome().discarded,[{request:q.id,discardedBy:recovery.id,stage:"confirmed",
+    reason:"corrected",answer:summary.answer}]);
   assert.equal(h.finalRequest(at+5000),null);
+});
+
+test("Tucson: closing words can correct or question a confirmed forecast, never delete it",()=>{
+  const forecast="Tonight clear, lows 33 to 39. Saturday sunny, highs 64 to 70.";
+  for(const [reply,result,verified] of [
+    [{change:"none",answer:"",evidence:0},"unchanged",true],
+    [{change:"unfinished",answer:"",evidence:0},"retained_unverified",false],
+    [{change:"corrected",answer:"",evidence:99},"retained_unverified",false],
+    [{change:"corrected",answer:"Cites only earlier words",evidence:1},"retained_unverified",false],
+    [incomplete,"retained_unverified",false],
+    [null,"retained_unverified",false],
+    [undefined,"retained_after_error",false],
+  ]){
+    const {h,q,at}=start(0);
+    h.resolve(q.id,{scene:"recording",action:"wait",progress:"complete",evidence:q.segments.length,answer:forecast},at+1688);
+    h.hear(" Saturday night, clear. Lows 36 to 42",at+1700);
+    const last=h.finalRequest(at+2000);
+    h.resolve(last.id,reply,at+5213);
+    assert.equal(h.decisionResult,result);
+    assert.equal(h.outcome().answer,forecast);
+    assert.equal(h.outcome().verified,verified);
+    assert.deepEqual(h.outcome().discarded,[]);
+  }
+});
+
+test("a confirmed answer survives a person or voicemail taking over",()=>{
+  for(const scene of ["person","voicemail"]){
+    const {h,q,at}=start(0);
+    h.resolve(q.id,{scene,action:"wait",progress:"complete",evidence:q.segments.length,answer:"Sunny"},at+1);
+    assert.equal(h.ended,scene);
+    h.hear(" Hello?",at+2);
+    const last=h.finalRequest(at+3);
+    if(last)h.resolve(last.id,{change:"none",answer:"",evidence:0},at+4);
+    assert.equal(h.outcome().answer,"Sunny");
+  }
+});
+
+test("the closing question separates later words from the confirmed answer and cannot press",()=>{
+  const {h,q,at}=start(0);
+  h.resolve(q.id,{scene:"recording",action:"wait",progress:"complete",evidence:q.segments.length,answer:"Sunny"},at+1);
+  h.hear(" Lows",at+2);
+  h.hear(" 36",at+3);
+  const last=h.finalRequest(at+4);
+  const {input,schema,segments}=interpretationRequest(last);
+  const data=JSON.parse(input[1].content);
+  assert.equal(data.accepted_answer,"Sunny");
+  assert.equal(data.accepted_through,q.segments.length);
+  assert.ok(segments.some(s=>s.id===q.segments.length));
+  assert.equal(segments.at(-1).text," Lows 36");
+  assert.deepEqual(schema.required.slice().sort(),["answer","change","evidence"]);
+});
+
+test("an answer rejected before confirmation is recorded with the reason, not reported",()=>{
+  const {h,q,at}=start(2);
+  h.resolve(q.id,incomplete,at+1000);
+  h.end("disconnect");
+  const last=h.finalRequest(at+1100);
+  assert.equal(last.accepted,undefined);
+  h.resolve(last.id,incomplete,at+2000);
+  const {answer,verified,discarded}=h.outcome();
+  assert.equal(answer,undefined);
+  assert.equal(verified,undefined);
+  assert.deepEqual(discarded.map(d=>[d.stage,d.reason,d.answer]),[["complete_pair","resume","Prior complete assessment"]]);
 });
 
 test("disconnect during confirmation invalidates its reply and reserves exactly one recovery",()=>{
