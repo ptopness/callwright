@@ -2703,19 +2703,20 @@ for (const loss of ["closed", "replaced", "stream"]) test("pending send is uncon
   assert.deepEqual(r.frames, ["3"]);
 });
 
-for (const stale of [false, true]) test("hang_up without a carrier signal waits for the words of anyone who speaks after the invitation" +
-    (stale ? " during the check" : ""), async t => {
+for (const [stale, sound] of [[false, 3500], [true, 3500], [false, 1500]]) test("hang_up without a carrier signal waits for the words of anyone who speaks after the invitation" +
+    (stale ? " during the check" : sound === 1500 ? " with no gap" : ""), async t => {
   const first = Promise.withResolvers();
   let checks = 0;
   const quote = "Please leave a message after the tone.";
   const r = replay(t, { mode: "auto", allowVoicemail: true, hangUpOnVoicemail: true, decide: ({ transcript }) =>
     transcript.includes("Hello?") ? { action: "human", quote: "Hello?" }
       : stale && ++checks === 1 ? first.promise : { action: "voicemail", quote } });
+  r.menu.audio(900);
   r.hear(quote, 1000);
-  await r.tick(2800);
-  r.menu.audio(3500);
+  if (sound > 2800) await r.tick(2800);
+  r.menu.audio(sound);
   first.resolve({ action: "voicemail", quote });
-  for (let now = 3600; now <= 7000; now += 200) await r.tick(now);
+  for (let now = sound + 100; now <= 7000; now += 200) await r.tick(now);
   assert.ok(!r.speech.includes("confirmed voicemail"), "delayed text must have time to arrive");
   r.hear("Hello?", 7100);
   await r.tick(9000);
