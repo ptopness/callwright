@@ -85,7 +85,8 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
   }
 
   // Closing words can replace a confirmed answer, or leave it in doubt. They
-  // never delete it. A correction must cite words received after the answer.
+  // never delete it. A correction must differ from the
+  // answer and cite words received after it.
   function review(q, d, log) {
     const {answer, through} = q.accepted;
     log.change = d?.change;
@@ -94,7 +95,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
       retained = {answer,verified:true};
       log.result = "unchanged";
     } else if (d?.change === "corrected" && typeof d.answer === "string" && d.answer.trim() &&
-        Number.isInteger(d.evidence) && d.evidence > through && d.evidence <= log.through) {
+        d.answer.trim() !== answer && Number.isInteger(d.evidence) && d.evidence > through && d.evidence <= log.through) {
       candidate = {request:q.id,through:log.through,answer:d.answer.trim()};
       log.result = "corrected";
     } else {

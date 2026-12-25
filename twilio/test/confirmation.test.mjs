@@ -88,6 +88,7 @@ test("Tucson: closing words can correct or question a confirmed forecast, never 
     [{change:"corrected",answer:"Cites only earlier words",evidence:1},"retained_unverified",false],
     [{change:"none",answer:"A different forecast",evidence:0},"retained_unverified",false],
     [{change:"none",answer:forecast,evidence:2},"unchanged",true],
+    [{change:"corrected",answer:forecast,evidence:"last"},"retained_unverified",false],
     [incomplete,"retained_unverified",false],
     [null,"retained_unverified",false],
     [undefined,"retained_after_error",false],
@@ -96,7 +97,7 @@ test("Tucson: closing words can correct or question a confirmed forecast, never 
     h.resolve(q.id,{scene:"recording",action:"wait",progress:"complete",evidence:q.segments.length,answer:forecast},at+1688);
     h.hear(" Saturday night, clear. Lows 36 to 42",at+1700);
     const last=h.finalRequest(at+2000);
-    h.resolve(last.id,reply,at+5213);
+    h.resolve(last.id,reply?.evidence === "last" ? {...reply,evidence:last.segments.length} : reply,at+5213);
     assert.equal(h.decisionResult,result);
     assert.equal(h.outcome().answer,forecast);
     assert.equal(h.outcome().verified,verified);
