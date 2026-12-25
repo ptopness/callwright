@@ -162,10 +162,10 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     } finally { await provider.fastify.close(); }
   });
 
-  await t.test("on_voicemail hang_up ends the call without a message", async st => {
+  for (const [kind, base] of [["goal-scored", inquiry], ["legacy", job]]) await t.test("on_voicemail hang_up ends the call without a message: " + kind, async st => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
-      const declined = { ...inquiry, overrides: { on_voicemail: "hang_up" }, scenario_details: { ...job.scenario_details, phone_menu_mode: "off" } };
+      const declined = { ...base, overrides: { on_voicemail: "hang_up" }, scenario_details: { ...job.scenario_details, phone_menu_mode: "off" } };
       const { call_id } = await provider.placeCall({ job: declined, dialTo: job.target.phone_number });
       const instructions = dial.mock.calls.at(-1).arguments[0].sessionConfig.instructions;
       assert.match(instructions, /Do not leave a message/);

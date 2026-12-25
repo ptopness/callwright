@@ -262,7 +262,9 @@ export async function analyzeCall({
   }
   if (!(transcript || []).some((turn) => String(turn.text || "").trim())) {
     if (scored) return scoredCall(plan, null, transport);
-    const custom = { status: "failed", unmet_items: "Empty transcript (no conversation captured)." };
+    const custom = voicemail
+      ? { status: "voicemail", unmet_items: "Reached voicemail. No conversation was captured." }
+      : { status: "failed", unmet_items: "Empty transcript (no conversation captured)." };
     return { custom_analysis_data: custom, call_successful: false, outcome: resolveOutcome({ call_analysis: { custom_analysis_data: custom, call_successful: false } }) };
   }
   const system = scored
