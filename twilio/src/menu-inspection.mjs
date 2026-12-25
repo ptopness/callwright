@@ -27,6 +27,8 @@ const AUTO_INTERVAL_MS = 5000;
 const SPEECH_GAP_MS = 700;
 // Without a carrier signal, this much quiet after a confirmed invitation means it is recording.
 const VOICEMAIL_QUIET_MS = 3000;
+// Later sound may be a beep or a person whose words are not transcribed yet. Allow time for the text.
+const VOICEMAIL_SOUND_QUIET_MS = 6000;
 
 // Only public, single-digit routes. Use the same allowlist at event
 // creation and when reading persisted calls. Never copy model text into logs.
@@ -173,6 +175,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   // An invitation holds the mute until a human or a new route. Only the
   // current transcript version can authorize leaving a message.
   let voicemailVersion;
+  let voicemailTurn;
   let lastMutedSpeech = -Infinity;
   let draining = false;
   let transport;
@@ -464,6 +467,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       case "voicemail":
         if (!onVoicemail || !quote) return;
         voicemailVersion = transcriptVersion;
+        voicemailTurn = audioTurn;
         prepareVoicemail();
         speakToVoicemail();
         break;
@@ -861,7 +865,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (!auto && now - call.connectedAt >= (mode === "inspect" ? INSPECT_TIMEOUT_MS : NAVIGATION_TIMEOUT_MS)) return endReason("timeout");
       const quietMs = now - Math.max(latestAudio, latestText);
       checkPickup(now);
-      if (hangUpOnVoicemail && voicemailVersion === transcriptVersion && quietMs >= VOICEMAIL_QUIET_MS) {
+      if (hangUpOnVoicemail && voicemailVersion === transcriptVersion &&
+          quietMs >= (voicemailTurn === audioTurn ? VOICEMAIL_QUIET_MS : VOICEMAIL_SOUND_QUIET_MS)) {
         recordingReady = true;
         speakToVoicemail();
         return null;
@@ -1216,6 +1221,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
                 prepareVoicemail();
                 if (!invitation) nextCheck = Date.now() + 500;
               } else if (recordingReady) nextCheck = 0;
+            }
+            // A beep during the check adds sound but no words. Classify the same greeting again.
+            if (hangUpOnVoicemail && action === "voicemail" && quote && !listening && epoch === generation && isActive() && !humanAt) {
+              spoken = (transcript + spoken).slice(-4000);
+              considered = -1;
             }
             if (auto && !listening && action === "incomplete" && isActive() && !ended && !humanAt && !voicemail &&
                 latestText - requestedTextAt <= 8000) spoken = (transcript + spoken).slice(-4000);

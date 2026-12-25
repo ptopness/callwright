@@ -195,7 +195,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       if (signal) await reportAmd({ callSid: call_id, answeredBy: signal, isMachine: true });
       else await advance(1500);
       assert.equal(endCall.mock.callCount(), before + 1);
-      assert.equal(played.mock.callCount(), 0);
+      await voice.dispatchModelEvent(call_id, session, { type: "session.output_audio.delta", delta: "AAAAAA==" });
+      assert.equal(played.mock.callCount(), 0, "stay silent while the hang-up completes");
       assert.ok(!model.mock.calls.some(c => /recording now|Prepare the voicemail message/.test(c.arguments[1]?.content || "")));
     } finally {
       if (callId) await finishCall({ callSid: callId });
@@ -218,6 +219,9 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       endCall.mock.resetCalls();
       await reportAmd({ callSid: call_id, answeredBy: "machine_end_beep" });
       assert.deepEqual(endCall.mock.calls.map(c => c.arguments), [[call_id]]);
+      const played = st.mock.method(voice, "twilioSend", () => {});
+      await voice.dispatchModelEvent(call_id, { metadata: { streamSid: "MZvm" } }, { type: "session.output_audio.delta", delta: "AAAAAA==" });
+      assert.equal(played.mock.callCount(), 0);
       assert.ok(!model.mock.calls.some(c => /voicemail/i.test(c.arguments[1]?.content || "")));
       endCall.mock.resetCalls();
       await finishCall({ callSid: call_id });

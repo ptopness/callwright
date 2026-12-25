@@ -83,7 +83,8 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   For menu-first listening, set `scenario_details.phone_menu_mode: inquiry` or supply
   `scenario_details.phone_menu_option: parts` for an approved destination. In auto and inquiry modes,
   voicemail requires both a recorded invitation and the carrier's end-of-greeting signal.
-  With `overrides.on_voicemail: hang_up`, 3 seconds of quiet after the invitation also counts.
+  With `overrides.on_voicemail: hang_up`, 3 seconds of quiet after the invitation
+  also counts, or 6 seconds if there was further sound, such as an unreported beep.
   The key is sent via [Twilio Media Streams](https://www.twilio.com/docs/voice/media-streams/websocket-messages#send-a-dtmf-message).
   For a silent one-key inspection, set `phone_menu_mode: inspect` with both
   `phone_menu_key: "2"` and `phone_menu_prompt: "For office hours, press two"`

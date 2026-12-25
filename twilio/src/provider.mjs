@@ -144,7 +144,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const thisCall = active?.callSid === conversationId ? active : null;
     if (liveConference?.onModelEvent(thisCall?.liveRoom, event)) return;
     const menu = thisCall?.menuObserver ?? thisCall?.menuInspection;
-    const muteAgent = thisCall?.inquiryClosed || thisCall?.listenOnly || menu?.speechAllowed === false;
+    const muteAgent = thisCall?.inquiryClosed || thisCall?.listenOnly || menu?.speechAllowed === false ||
+      // Hanging up on voicemail is asynchronous. Nothing may play until it completes.
+      (thisCall?.ending && Boolean(thisCall.voicemailAt) && thisCall.brief?.hangUpOnVoicemail);
     const speech = type === "session.output_audio.delta" && isSpeech(event.delta);
     if (speech) menu?.agentAudio(muteAgent);
     // Ignore generated speech on exact-prompt tests so it cannot interrupt the

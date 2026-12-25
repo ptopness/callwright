@@ -415,7 +415,7 @@ function classified(choice, destination = choice.quote?.split(/[ ,]/u)[0]) {
   return { ...choice, action: "public_information", destination };
 }
 
-function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective, decide, verify, sendDone = cb => cb(), information = false, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false } = {}) {
+function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective, decide, verify, sendDone = cb => cb(), information = false, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false, hangUpOnVoicemail } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
   const frames = [];
   const requests = [];
@@ -427,7 +427,7 @@ function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective,
   let active = true;
   let proposed;
   const menu = createMenuInspection({
-    call, isActive: () => active, information, objective, mode, pin, phoneNumber, sequence, wrongNumber,
+    call, isActive: () => active, information, objective, mode, pin, phoneNumber, sequence, wrongNumber, hangUpOnVoicemail,
     async decide(input) {
       // Existing timing replays simulate agreement unless testing a veto.
       if (input.verifyRoute) {
@@ -2701,4 +2701,37 @@ for (const loss of ["closed", "replaced", "stream"]) test("pending send is uncon
   await new Promise(setImmediate);
   assert.ok(!r.events.some(e => e.evt === "tone" || e.reason === "queued"));
   assert.deepEqual(r.frames, ["3"]);
+});
+
+test("hang_up without a carrier signal waits for the words of anyone who speaks after the invitation", async t => {
+  const quote = "Please leave a message after the tone.";
+  const r = replay(t, { mode: "auto", allowVoicemail: true, hangUpOnVoicemail: true, decide: ({ transcript }) =>
+    transcript.includes("Hello?") ? { action: "human", quote: "Hello?" } : { action: "voicemail", quote } });
+  r.hear(quote, 1000);
+  await r.tick(2800);
+  r.menu.audio(3500);
+  await r.tick(7000);
+  assert.ok(!r.speech.includes("confirmed voicemail"), "delayed text must have time to arrive");
+  r.hear("Hello?", 7100);
+  await r.tick(9000);
+  await r.tick(20000);
+  assert.ok(!r.speech.includes("confirmed voicemail"));
+});
+
+test("hang_up rechecks the greeting when an unreported beep makes the first check stale", async t => {
+  const quote = "Please leave a message after the tone.";
+  const first = Promise.withResolvers();
+  let checks = 0;
+  const r = replay(t, { mode: "auto", allowVoicemail: true, hangUpOnVoicemail: true,
+    decide: () => ++checks === 1 ? first.promise : { action: "voicemail", quote } });
+  r.hear(quote, 1000);
+  await r.tick(2800);
+  r.menu.audio(3000);
+  first.resolve({ action: "voicemail", quote });
+  await r.tick(3200);
+  assert.ok(!r.speech.includes("confirmed voicemail"));
+  await r.tick(5000);
+  await r.tick(6100);
+  assert.equal(checks, 2);
+  assert.ok(r.speech.includes("confirmed voicemail"));
 });
