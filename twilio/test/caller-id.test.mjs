@@ -704,6 +704,39 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
   });
 
+  await t.test("silent V2 saves an answer that a later check drops in the private record only", async st => {
+    const provider = await createGptLiveProvider({ ...config, silentIvrV2: true, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      const nav = { ...job, request: { ...job.request, summary: objective, opening_ask: objective }, scenario_details: { phone_menu_mode: "navigate" } };
+      const { call_id } = await provider.placeCall({ job: nav, dialTo: job.target.phone_number });
+      const voice = channel.provider;
+      const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send(_, cb) { cb?.(); } });
+      st.mock.method(voice, "getWebSocket", () => socket);
+      const dropped = "Unsupported forecast";
+      st.mock.method(globalThis, "fetch", async (_, opts) => {
+        const { phase } = JSON.parse(JSON.parse(opts.body).input[1].content);
+        const d = phase === "live"
+          ? { scene: "recording", action: "wait", progress: "complete", answer: dropped, evidence: 1 }
+          : { scene: "recording", action: "wait", progress: "partial", answer: "", evidence: 0 };
+        return { ok: true, json: async () => ({ output_text: JSON.stringify(d) }) };
+      });
+      const session = { metadata: { streamSid: "MZdropped" } };
+      voice.calls.set(call_id, { twilioWs: socket });
+      const emit = (type, delta) => voice.dispatchModelEvent(call_id, session, { type, delta });
+      await emit("session.started");
+      await emit("session.input_transcript.delta", "The forecast for Tucson.");
+      t.mock.timers.tick(1000);
+      await new Promise(setImmediate);
+      await emit("session.input_transcript.delta", " Correction,");
+      await finishCall({ callSid: call_id });
+      const { record } = provider.getOutcome(call_id);
+      assert.deepEqual(record.navigationDiscardedAnswers.map(d => [d.stage, d.reason, d.answer]),
+        [["provisional", "unresolved", dropped]]);
+      assert.equal(record.analysis.outcome.status, "failed");
+      assert.doesNotMatch(JSON.stringify([record.events, record.analysis]), /Unsupported forecast/);
+    } finally { await provider.fastify.close(); }
+  });
+
   await t.test("silent V2 observes playback, stays muted and saves a final answer after disconnect", async st => {
     const provider = await createGptLiveProvider({ ...config, silentIvrV2: true, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {

@@ -945,6 +945,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
     if (call.menuObserver) await call.menuObserver.settleKeypadSend();
     if (call.navigationProposals?.length) record.navigationProposals = call.navigationProposals;
+    if (call.navigationDiscardedAnswers?.length) record.navigationDiscardedAnswers = call.navigationDiscardedAnswers;
     const file = saveCall(record);
     log(`[callwright] result written: ${file}`);
     if (onCallFinished) { try { onCallFinished(record); } catch { /* never affect call handling */ } }
@@ -976,7 +977,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
     const outcome = r.analysis?.outcome;
     if (outcome?.status && !outcome.successful && !["booked", "completed"].includes(outcome.status) && !openItems.length) {
-      openItems.push(`The original question wasn't answered (${outcome.status})`);
+      openItems.push(outcome.status === "answered_unverified" ? "The answer from the original call was not fully verified"
+        : `The original question wasn't answered (${outcome.status})`);
     }
     for (const extra of r.job?.if_they_call_back || []) openItems.push(extra);
     const objective = r.job?.objective || r.job?.call_type || "a phone inquiry";

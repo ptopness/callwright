@@ -98,7 +98,8 @@ test("Foot & Ankle: separate the information goal from caller limits in all thre
       assert.deepEqual(data.caller_constraints,[limit,"Never select billing."]);
       assert.equal(b.input[0].content.includes(limit),false);
       assert.equal(b.input[0].content.includes(summary),false);
-      if(data.phase!=="live")assert.deepEqual(b.text.format.schema.properties.action.enum,["wait"]);
+      if(data.phase==="final")assert.equal(b.text.format.schema.properties.action,undefined);
+      if(data.phase==="confirm")assert.deepEqual(b.text.format.schema.properties.action.enum,["wait"]);
     }
     assert.deepEqual(h.digits,[]);
   }
@@ -259,15 +260,16 @@ test("only the post-call V2 read can wait 20 seconds",async t=>{
 });
 
 const guardian="Under 17, come with a parent or legal guardian.";
-for(const last of ["timeout","unavailable","partial","missing","corrected","invalid"]){
+for(const last of ["timeout","unavailable","partial","missing","unchanged","unfinished","corrected","invalid"]){
   test("Longmont: repeated recording after confirmation, final read "+last,async()=>{
     const h=setup(({silentNavigation:q})=>{
       if(q.phase==="live")return {...answer,answer:"Earlier summary"};
       if(q.phase==="confirm")return {...answer,answer:guardian,evidence:3};
       if(last==="timeout")throw new DOMException("Timed out","TimeoutError");
       if(last==="unavailable")throw Error("Menu decision HTTP 503");
-      if(last==="invalid")return {...answer,evidence:999};
-      if(last==="corrected")return {...answer,answer:"Updated eligibility",evidence:4};
+      if(last==="invalid")return {change:"corrected",answer:"Unsupported",evidence:999};
+      if(last==="unchanged"||last==="unfinished")return {change:last==="unchanged"?"none":last,answer:"",evidence:0};
+      if(last==="corrected")return {change:"corrected",answer:"Updated eligibility",evidence:4};
       return {...wait,progress:last};
     },{objective:generalGoal});
     h.hear("Para obtener una tarjeta de la biblioteca, por favor visítenos en persona");
@@ -283,15 +285,17 @@ for(const last of ["timeout","unavailable","partial","missing","corrected","inva
     assert.equal(h.menu.tick(2400),"hangup.menu_navigation_complete");
     const result=await h.close();
     const failed=last==="timeout"||last==="unavailable";
-    assert.equal(result.answer,failed?guardian:last==="corrected"?"Updated eligibility":undefined);
+    assert.equal(result.answer,last==="corrected"?"Updated eligibility":guardian);
+    assert.equal(result.verified,["unchanged","corrected"].includes(last));
+    assert.equal(result.recovered,last==="corrected");
+    const scored=menuInspectionOutcome([...h.events,{evt:"phone_menu.answer",...result}]);
+    assert.equal(scored.outcome.status,result.verified?"completed":"answered_unverified");
+    assert.equal(scored.outcome.successful,result.verified?true:null);
+    assert.equal(scored.custom_analysis_data.recorded_answer,result.answer);
     assert.deepEqual(h.inputs.map(i=>i.silentNavigation.phase),["live","live","confirm","final"]);
     assert.deepEqual(h.digits,[]);
     if(failed){
-      assert.equal(result.recovered,false);
       assert.ok(h.events.some(e=>e.source==="navigation_v2_final"&&e.reason==="retained_after_error"));
-      const scored=menuInspectionOutcome([...h.events,{evt:"phone_menu.answer",...result}]);
-      assert.equal(scored.outcome.successful,true);
-      assert.equal(scored.custom_analysis_data.recorded_answer,guardian);
     }
   });
 }
@@ -317,6 +321,34 @@ test("only a committed pair can survive a closing fragment and unavailable recov
     assert.equal(result.recovered,false);
     assert.equal(h.inputs.filter(i=>i.silentNavigation.phase==="final").length,1);
   }
+});
+
+test("clinic: a pair that never passed confirmation is dropped, saved privately and explained",async()=>{
+  const wrong="Press 1 for records.";
+  const h=setup(({silentNavigation:q})=>q.phase==="final"
+    ? {...wait,progress:"partial"} : {...answer,answer:wrong});
+  h.hear("If you are a patient, press one.");
+  h.menu.tick(501);
+  await drain();
+  h.hear(" If you are a third party,",600);
+  h.menu.tick(1100);
+  await drain();
+  assert.equal(h.menu.tick(1600),"hangup.menu_navigation_complete");
+  h.hear(" press two",1700);
+  const result=await h.close();
+  assert.equal(result.answer,undefined);
+  assert.deepEqual(h.call.navigationDiscardedAnswers.map(d=>[d.stage,d.reason,d.answer]),[["complete_pair","unresolved",wrong]]);
+  assert.ok(h.events.some(e=>e.evt==="phone_menu.answer_discarded"&&e.reason==="unresolved"));
+  assert.doesNotMatch(JSON.stringify(h.events),/Press 1 for records/);
+  const {outcome}=menuInspectionOutcome(h.events);
+  assert.equal(outcome.status,"failed");
+  assert.equal(outcome.reason,"Heard a possible answer, but a later check did not support it.");
+});
+
+test("a failed call with confirmed keys no longer says that the route was unverified",()=>{
+  const {outcome}=menuInspectionOutcome([{evt:"phone_menu.tone_queued"},{evt:"phone_menu.playback_mark"}]);
+  assert.equal(outcome.status,"failed");
+  assert.equal(outcome.reason,"Confirmed 1 keypad action(s), but no usable answer was captured.");
 });
 
 test("Longmont: no hangup on confirmation error, recovery remains available on disconnect",async()=>{

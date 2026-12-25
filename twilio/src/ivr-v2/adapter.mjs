@@ -68,7 +68,7 @@ export function createSilentNavigation({
       ? { digit: d.key } : undefined;
     onDecision("phone_menu.decision_result", {
       ...meta, reason, elapsedMs, ...(reason === "stop" && { scene: state.ended }),
-      action: proposal ? "press" : d?.progress === "complete" ? "found" : "wait",
+      action: proposal ? "press" : d?.progress === "complete" || ["none","corrected"].includes(d?.change) ? "found" : "wait",
       ...(proposal && { proposal }),
     });
   }
@@ -100,13 +100,17 @@ export function createSilentNavigation({
     state.end("disconnect");
     live.abort();
     if (keypad.disconnect()) await pending;
-    if (state.ended === "transport") return {};
-    const q = state.finalRequest(clock());
+    const q = state.ended === "transport" ? null : state.finalRequest(clock());
     if (q) await evaluate(q);
     // A disconnected write may have no queued event. Compare every intent
     // with its own matched playback, independent of the final read.
-    const { answer, tones } = state.outcome();
-    return { answer, source: "navigation_v2", recovered: Boolean(q) && state.decisionResult === "answered",
+    const { answer, verified, discarded, tones } = state.outcome();
+    // Answer text stays in the private call record. Events carry only why.
+    if (discarded.length) call.navigationDiscardedAnswers = discarded;
+    for (const { answer: _, ...entry } of discarded) onDecision("phone_menu.answer_discarded", entry);
+    if (state.ended === "transport") return {};
+    return { answer, verified, source: "navigation_v2",
+      recovered: Boolean(q) && ["answered","corrected"].includes(state.decisionResult),
       playbackConfirmed: tones.every(tone => tone.playedAt != null) };
   }
 

@@ -20,7 +20,10 @@ async function replay(index){
     const {next}=await run(input,"integrated",tape);
     const request=JSON.parse(next.input[1].content);
     assert.equal(request.phase,response.phase);
-    if(request.phase!=="live")assert.deepEqual(next.text.format.schema.properties.action.enum,["wait"]);
+    // Saved final replies answer the older whole-answer question. They have no
+    // change field, so the confirmed answer is kept as not fully verified.
+    if(request.accepted_answer)assert.equal(next.text.format.schema.properties.action,undefined);
+    else if(request.phase!=="live")assert.deepEqual(next.text.format.schema.properties.action.enum,["wait"]);
     tape.push(response);
   }
   assert.equal(input.stages[0].speech.map(([,s])=>s).join(""),rec.text);
