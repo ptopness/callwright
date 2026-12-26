@@ -1477,6 +1477,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         const menu = createMenuInspection({
           call,
           silentIvrV2: config.silentIvrV2 === true,
+          recordStopRules: config.recordStopRules === true,
           stateful: true, information, mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
           ...menuObjectives(job),
           onDraft: provider => { if (!hybrid) requestVoicemail(call, provider); },

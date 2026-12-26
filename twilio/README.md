@@ -112,7 +112,22 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   `answered_unverified` with `successful: null` and the answer in `analysis.recorded_answer`.
   Answers dropped by a later check are kept with the reason in `navigationDiscardedAnswers` in
   the private call record.
-  See the [controlled replay tests](eval/ivr-v2/README.md) for results and limitations.
+- **Recorded stop rules** (`CALLWRIGHT_RECORD_STOP_RULES=1`, on in `twilio/fly.toml`) note when a silent V2 call
+  could have ended for a reason other than the clock. They never hang up, press a key or change a result.
+  A call with no confirmed answer gets one extra model read after it ends, which can add up to 8 seconds
+  before its result is ready. `get_call_outcome` lists them in `menu_stop_rules`:
+
+  | `rule` | Recorded when | `would` |
+  |---|---|---|
+  | `repeat` | The menu or recording has played twice since the last key, or starts again after a complete answer | `choose_once_or_hang_up` or `accept_answer` |
+  | `silence` | No sound for 30 seconds | `hang_up` |
+  | `waiting` | 2 minutes of ringing, hold music or hold announcements without anything new | `hang_up` |
+  | `dead_end` | The last office reached said it is closed, or sent the caller elsewhere | `report_closed` or `report_referred` |
+
+  `at_ms` is when the rule applied and `ended_ms` when the call really ended, both from connection. `later` is the
+  strongest thing that followed: `answer`, `key`, `words` or `none`. A `hang_up` followed by `answer` or `key`
+  means the rule would have cut off a useful call.
+- **Silent navigation replays.** See the [controlled replay tests](eval/ivr-v2/README.md) for results and limitations.
 - **One call at a time.**
 - **Spoken conversations** are supported in English, with experimental German. Menu recognition has separate multilingual transcript replays. Japanese is untested; the Retell server handles it.
 - **Outbound texts are off** until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1` and either `TWILIO_SMS_FROM` or a Messaging Service SID is set. Recipients are on the allowlist (the env list or `add_sms_allowlist`) or inside the reply window. `CALLWRIGHT_SMS_POLICY=confirm` can text other numbers in `CALLWRIGHT_SMS_COUNTRIES` after a dry run. The carrier still has to approve the campaign before a real send succeeds.
