@@ -57,7 +57,7 @@ test("a repeated menu is recorded once, with what the call did next",()=>{
   say(menu,50000);
   say(menu,80000);
   const [only,...rest]=r.finish(90000);
-  assert.deepEqual(only,{rule:"repeat",would:"choose_once_or_hang_up",atMs:49500,later:"words",endedMs:89000});
+  assert.deepEqual(only,{rule:"repeat",would:"choose_once_or_hang_up",atMs:49400,later:"words",endedMs:89000});
   assert.deepEqual(rest,[]);
   r.pressed(91000);
   assert.equal(r.finish(92000)[0].later,"key");
@@ -78,8 +78,26 @@ test("a repeat accepts only an answer the controller still holds",()=>{
   say(library.slice(0,120),25000);
   assert.deepEqual(r.finish(26000),[]);
   r.decided(complete,27000,{through:through(),usable:true});
-  r.tick(27500);
   assert.deepEqual(names(r.finish(30000)),[["repeat","accept_answer"]]);
+});
+
+test("a repeat is kept when the same decision presses a key",()=>{
+  const {r}=line();
+  r.hear(menu+menu,1000,1);
+  r.decided(menuScene,2000,{through:1,usable:false});
+  r.pressed(2000);
+  assert.deepEqual(r.finish(3000).map(h=>[h.would,h.later]),[["choose_once_or_hang_up","key"]]);
+});
+
+test("a new menu is not waiting while its decision is still pending",()=>{
+  const {r,say,quiet,through}=line();
+  say(" Please hold.",1000,{...recording,scene:"hold"});
+  quiet(2000,WAITING_MS,true);
+  r.hear(main,WAITING_MS,through()+1);
+  quiet(WAITING_MS+500,WAITING_MS+5000,true);
+  r.decided(menuScene,WAITING_MS+5000,{through:through()+1,usable:false});
+  quiet(WAITING_MS+5500,WAITING_MS+8000,true);
+  assert.deepEqual(r.finish(WAITING_MS+8000),[]);
 });
 
 test("each menu level is compared only with itself",()=>{
@@ -203,6 +221,21 @@ test("a fault while saving the record leaves the call's result alone",async()=>{
   const h=await play({onDecision:evt=>{if(evt==="phone_menu.stop_rule")throw Error("disk full");}});
   assert.deepEqual(h.result,clean.result);
   assert.deepEqual(live(h.events),live(clean.events));
+});
+
+test("an answer that arrives as a person picks up still counts as later",async()=>{
+  const found={scene:"person",transition:"initial",action:"wait",key:"",route:"",offer:0,access:"none",progress:"complete",answer:"Open 9 to 5",evidence:2};
+  const h=setup({decide:input=>input.silentNavigation.segments.length>1?found:{...found,scene:"hold",progress:"missing",answer:"",evidence:0}});
+  h.hear(" Please hold for the next available representative.",1000);
+  h.tick(1501);
+  await drain();
+  h.tick(40000);
+  h.hear(" We are open 9 to 5. This is the front desk, how can I help you?",41000);
+  h.tick(41501);
+  await drain();
+  const result=await h.close();
+  assert.equal(result.answer,"Open 9 to 5");
+  assert.deepEqual(rules(h.events).map(e=>[e.rule,e.later]),[["silence","answer"]]);
 });
 
 test("only a call still missing an answer asks how it ended",async()=>{

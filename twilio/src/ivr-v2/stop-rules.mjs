@@ -38,11 +38,11 @@ export function repeatedPassage(text) {
 export function createStopRules(connectedAt) {
   const hits = [], log = [];
   let frame, sound = connectedAt, progress = connectedAt;
-  let text = "", fresh = [], check = false, answered = false, waiting = false;
+  let text = "", fresh = [], answered = false, waiting = false;
   let repeated = false, silent = false, stalled = false;
 
   function hit(rule, would, at) {
-    hits.push({ rule, would, at });
+    hits.push({ rule, would, at, logged: log.length });
   }
   function heard(at) {
     sound = Math.max(sound, at);
@@ -69,7 +69,6 @@ export function createStopRules(connectedAt) {
     // `usable` is the controller's own judgment that it now holds an answer.
     // `through` is the last segment the decision saw.
     decided(d, at, { through, usable }) {
-      check = true;
       answered = usable;
       if (!d) return;
       waiting = d.scene === "hold" || d.scene === "transfer";
@@ -79,6 +78,13 @@ export function createStopRules(connectedAt) {
         advance(at);
       }
       fresh = fresh.filter(s => s.id > through);
+      // Now, because this decision may press a key or end the call.
+      if (repeated) return;
+      const { started, complete } = repeatedPassage(text);
+      if (started && (answered || complete)) {
+        repeated = true;
+        hit("repeat", answered ? "accept_answer" : "choose_once_or_hang_up", at);
+      }
     },
     // Each menu level is compared only with itself.
     pressed(at) {
@@ -89,21 +95,14 @@ export function createStopRules(connectedAt) {
       advance(at);
     },
     tick(at) {
-      if (!repeated && check) {
-        check = false;
-        const { started, complete } = repeatedPassage(text);
-        if (started && (answered || complete)) {
-          repeated = true;
-          hit("repeat", answered ? "accept_answer" : "choose_once_or_hang_up", at);
-        }
-      }
       const watched = frame !== undefined && at - frame < 2000;
       if (watched && !silent && at - sound >= SILENCE_MS) {
         silent = true;
         hit("silence", "hang_up", at);
       }
-      // Something was still playing. A dead line is the silence rule's.
-      if (!stalled && at - progress >= WAITING_MS && at - sound < SILENCE_MS) {
+      // Something was still playing. A dead line is the silence rule's. Words
+      // not yet read could be a new menu.
+      if (!stalled && !fresh.length && at - progress >= WAITING_MS && at - sound < SILENCE_MS) {
         stalled = true;
         hit("waiting", "hang_up", at);
       }
@@ -114,7 +113,8 @@ export function createStopRules(connectedAt) {
       const all = ending ? [...hits, { rule: "dead_end", would: ending.type === "closed" ? "report_closed" : "report_referred", at: ending.at }] : hits;
       const ms = t => Math.max(0, Math.round(t - connectedAt));
       return all.map(h => {
-        const after = what => log.some(e => e.what === what && e.at > h.at);
+        // Order decides for live hits. A dead end is only known by its time.
+        const after = what => log.some((e, i) => e.what === what && (h.logged === undefined ? e.at > h.at : i >= h.logged));
         const later = answerAt > h.at ? "answer" : after("key") ? "key" : after("words") ? "words" : "none";
         return { rule: h.rule, would: h.would, atMs: ms(h.at), later, endedMs: ms(at) };
       });
