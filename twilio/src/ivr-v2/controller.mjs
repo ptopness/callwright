@@ -49,10 +49,13 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
       end(suspect.scene);
       return null;
     }
-    if (!ended && !pending.size && last?.result === "opening_person" && segments.length === lastRead) {
-      if (at < Math.max(last.resolvedAt + 500, lastActivity + 1700)) return null;
+    if (!ended && !pending.size && ["opening_person","opening_voicemail"].includes(last?.result) && segments.length === lastRead) {
+      // Speech always means the welcome is still playing. Softer sound may only
+      // be a noisy room, so it cannot hold this up for long.
+      const soft = suspect ? Math.min(lastSound + 1700, suspect.at + 5000) : 0;
+      if (at < Math.max(last.resolvedAt + 500, lastActivity + 1700, soft)) return null;
       if (suspect && !suspect.agreed) return snapshot(at,"live");
-      end("person");
+      end(suspect?.scene ?? "person");
       return null;
     }
     if (ended || issued >= requestLimit-1 || !segments.length ||
@@ -185,6 +188,12 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
       // Two failed looks since the first one leave its word standing, even if
       // new words arrived between them.
       if (suspect && q.phase === "live" && ++suspect.failures > 1 && !pending.size) {
+        // Before the first key, request() still waits for the welcome to end.
+        if (!tones.length) {
+          suspect.agreed = true;
+          log.result = "opening_" + suspect.scene;
+          return null;
+        }
         log.result = "stop";
         end(suspect.scene);
       }
@@ -200,10 +209,10 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
       return null;
     }
     // Repeated reads can describe the same recorded welcome. Let request()
-    // confirm opening pickup only when both audio and transcript go quiet.
-    if (d.scene === "person" && !tones.length && !candidate) {
+    // confirm an opening pickup or voicemail only when both audio and transcript go quiet.
+    if (!tones.length && !candidate && (d.scene === "person" || (confirmStop && d.scene === "voicemail"))) {
       if (confirmStop) suspect = {scene:d.scene, at, failures:0, agreed:Boolean(suspect)};
-      log.result="opening_person";
+      log.result="opening_" + d.scene;
       return null;
     }
     if (d.scene === "person" || d.scene === "voicemail") {

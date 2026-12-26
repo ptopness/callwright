@@ -973,6 +973,46 @@ test("a person who answers before any key gets a second look, and a recorded wel
   assert.equal(w.menu.tick(9100),null);
 });
 
+test("before any key, two agreeing reads still wait for speech and soft sound to end",async()=>{
+  for(const [first,second] of [["person","person"],["voicemail","voicemail"],["person","voicemail"]]){
+    const h=overlapping();
+    await h.at(1,"Hello.");
+    await h.at(600);
+    await h.answer(1,{...wait,scene:first});
+    await h.at(1000," You have reached");
+    await h.at(1600);
+    await h.answer(2,{...wait,scene:second});
+    assert.deepEqual(h.reasons().at(-1),[2,"opening_"+second]);
+    h.menu.audio(2400);
+    assert.equal(h.menu.tick(3000),null);
+    h.menu.frame(4000,true);
+    assert.equal(h.menu.tick(4200),null);
+    // Constant background noise does not hold the line open.
+    h.menu.frame(6500,true);
+    assert.equal(h.menu.tick(6599),null);
+    assert.equal(h.menu.tick(6600),"hangup.menu_inspection_stopped");
+    assert.equal(h.events.findLast(e=>e.reason==="stop").scene,second);
+    assert.equal(h.reads.length,2);
+  }
+});
+
+test("failed looks before any key also wait for the welcome to end",async()=>{
+  const h=overlapping();
+  await h.at(1,"Hello.");
+  await h.at(600);
+  await h.answer(1,{...wait,scene:"voicemail"});
+  await h.at(1000," You have reached");
+  await h.at(1600);
+  await h.answer(2,Error("unavailable"));
+  await h.at(2100);
+  await h.answer(3,Error("unavailable"));
+  h.menu.audio(2500);
+  assert.equal(h.menu.tick(4100),null);
+  assert.equal(h.menu.tick(4200),"hangup.menu_inspection_stopped");
+  assert.equal(h.events.findLast(e=>e.reason==="stop").scene,"voicemail");
+  assert.equal(h.reads.length,3);
+});
+
 test("a suspicion ends the call and reports why when no request is left for a second look",async()=>{
   for(const scene of ["person","voicemail"]){
     const h=overlapping({clock:undefined});
@@ -985,7 +1025,7 @@ test("a suspicion ends the call and reports why when no request is left for a se
     await answered({...wait,scene});
     const event=()=>h.events.findLast(e=>e.evt==="phone_menu.decision_result");
     assert.equal(h.reads.length,179);
-    assert.equal(event().reason,scene==="person"?"opening_person":"stop_unconfirmed");
+    assert.equal(event().reason,"opening_"+scene);
     assert.equal(h.menu.tick(now+3000),"hangup.menu_inspection_stopped");
     assert.equal(event().reason,"stop");
     assert.equal(event().scene,scene);

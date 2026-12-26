@@ -111,9 +111,9 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   After the first key, a read with newer words can start 2 seconds after a slow one, up to 3 at once.
   The newest finished read wins and older ones are reported as `superseded`. A failed read is retried once.
   A person or voicemail ends the call only when a second read agrees, because a recorded notice can sound like
-  either. The first is reported as `stop_unconfirmed`. The second starts after 1.7 seconds of quiet, new words,
-  or at most about 5 seconds. Before the first key, both a second read and quiet are needed. If the second look
-  fails twice, the first one stands. With an answer in hand one read is enough.
+  either. The first is reported as `stop_unconfirmed`, or `opening_person` and `opening_voicemail` before
+  the first key. The second starts after 1.7 seconds of quiet, new words, or at most about 5 seconds. Before the
+  first key, both a second read and quiet are needed. If the second look fails twice, the first one stands. With an answer in hand one read is enough.
   It reserves one request for a possible read-only assessment after
   disconnect. An answer without confirmed playback of all attempted keys is partial.
   Once an answer is confirmed, words that arrive during hangup can correct or qualify it but never delete it.
