@@ -110,6 +110,10 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   marks. Each call has 300 seconds, 12 keys and 180 model requests, with a warning at 144.
   After the first key, a read with newer words can start 2 seconds after a slow one, up to 3 at once.
   The newest finished read wins and older ones are reported as `superseded`. A failed read is retried once.
+  A person or voicemail ends the call only when a second read agrees, because a recorded notice can sound like
+  either. The first is reported as `stop_unconfirmed`, or `opening_person` and `opening_voicemail` before
+  the first key. The second starts after 1.7 seconds of quiet, new words, or at most about 5 seconds. Before the
+  first key, both a second read and quiet are needed. If the second look fails twice, the first one stands. With an answer in hand one read is enough.
   It reserves one request for a possible read-only assessment after
   disconnect. An answer without confirmed playback of all attempted keys is partial.
   Once an answer is confirmed, words that arrive during hangup can correct or qualify it but never delete it.
@@ -118,7 +122,8 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   Answers dropped by a later check are kept with the reason in `navigationDiscardedAnswers` in
   the private call record.
 - **Recorded stop rules** (`CALLWRIGHT_RECORD_STOP_RULES=1`, on in `twilio/fly.toml`) note when a silent V2 call
-  could have ended for a reason other than the clock. They never hang up, press a key or change a result.
+  could have ended for a reason other than the clock. They never hang up or press a key.
+  Only `dead_end` can label a result, as described below.
   A call with no confirmed answer gets one extra model read after it ends, which can add up to 8 seconds
   before its result is ready. `get_call_outcome` lists them in `menu_stop_rules`:
 
@@ -132,6 +137,9 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   `at_ms` is when the rule applied and `ended_ms` when the call really ended, both from connection. `later` is the
   strongest thing that followed: `answer` (words supporting the reported answer), `key`, `words` or `none`. A `hang_up` followed by `answer` or `key`
   means the rule would have cut off a useful call.
+
+  When the last office reached said it is closed, no key followed and there is no answer, the result is `closed` with
+  `successful: false`. `analysis.callback_note` holds what the notice said about calling back, if anything.
 - **Silent navigation replays.** See the [controlled replay tests](eval/ivr-v2/README.md) for results and limitations.
 - **One call at a time.**
 - **Spoken conversations** are supported in English, with experimental German. Menu recognition has separate multilingual transcript replays. Japanese is untested; the Retell server handles it.
@@ -473,7 +481,7 @@ with `table_available` set to `true` and `offered_times` set to `["18:45", "20:0
 A clear no also completes the inquiry and makes the time goal `not_applicable`. A yes
 with no confirmed time is `partial` and the time goal is `unverified`. Other results
 include `message_left`, `booked`, `voicemail`, `no_answer`, `needs_follow_up`, and, for silent
-navigation, `answered_unverified`.
+navigation, `answered_unverified` and `closed`.
 
 ## Configuration
 

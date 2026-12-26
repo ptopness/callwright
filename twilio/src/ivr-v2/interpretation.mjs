@@ -91,9 +91,10 @@ function endingRequest(objective, segments) {
       "Return closed when it says that office is closed or unavailable now and to try again later. Return referred when it says to use another number, website or channel instead and offers nothing more on this call.",
       "Return none when it answers the whole goal, offers a relevant option, is still transferring or on hold, invites a message, or was cut off before saying either. A closed notice followed by usable menu options is none.",
       "For closed and referred set evidence to the last segment ID of that statement. For none use 0.",
+      "For closed, set message to one short English sentence with what it said about when or how to call back, such as its hours. Include only finished facts. Leave out hours that were cut off. Use an empty string when it gave none, and for none and referred.",
     ].join(" ")},{role:"user",content:JSON.stringify({goal,caller_constraints,segments:list})}],
     schema:{type:"object",additionalProperties:false,properties:{
-      ending:{type:"string",enum:["none","closed","referred"]}, evidence:{type:"integer"},
-    },required:["ending","evidence"]}
+      ending:{type:"string",enum:["none","closed","referred"]}, evidence:{type:"integer"}, message:{type:"string"},
+    },required:["ending","evidence","message"]}
   };
 }
