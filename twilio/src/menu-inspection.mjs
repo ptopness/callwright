@@ -25,6 +25,10 @@ const MAX_NAVIGATION_ACTIONS = 8;
 export const MENU_REQUEST_LIMIT = 120;
 const AUTO_INTERVAL_MS = 5000;
 const SPEECH_GAP_MS = 700;
+// Without a carrier signal, this much quiet after a confirmed invitation means it is recording.
+const VOICEMAIL_QUIET_MS = 3000;
+// Later sound may be a beep or a person whose words are not transcribed yet. Allow time for the text.
+const VOICEMAIL_SOUND_QUIET_MS = 6000;
 
 // Only public, single-digit routes. Use the same allowlist at event
 // creation and when reading persisted calls. Never copy model text into logs.
@@ -84,7 +88,7 @@ export function menuObjectives({request, constraints}) {
   };
 }
 
-export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, silentObjective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, onDraft, stateful = false, silentIvrV2 = false, clock }) {
+export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, silentObjective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, hangUpOnVoicemail = false, onDraft, stateful = false, silentIvrV2 = false, clock }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
   const navigate = mode === "navigate";
@@ -269,12 +273,19 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     onDecision("voicemail.prepared");
     transport.provider.modelSend(call.callSid, {
       type: "session.commentary.append", delegation_id: null,
-      content: "Prepare the voicemail message silently. Do not speak at the beep. Wait for Callwright to tell you it is recording. If a person answers, listen to them.",
+      content: hangUpOnVoicemail
+        ? "This may be voicemail. Stay silent and do not leave a message. Callwright ends the call if it is. If a person answers, listen to them."
+        : "Prepare the voicemail message silently. Do not speak at the beep. Wait for Callwright to tell you it is recording. If a person answers, listen to them.",
     });
   }
 
   function speakToVoicemail() {
     if (!onVoicemail || !recordingReady || voicemailVersion !== transcriptVersion || humanAt || voicemail || ended || !isActive()) return;
+    if (hangUpOnVoicemail) {
+      voicemail = true;
+      onVoicemail(transport.provider);
+      return;
+    }
     if (draft) {
       const frames = draft.frames;
       draft = undefined;
@@ -685,7 +696,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       const recordingAt = Date.now();
       // A beep during an invitation can start generation, never playback.
       // A changed transcript still requires a fresh, grounded decision.
-      if (onDraft && answeredBy === "machine_end_beep" && invitation && invitation.turn === audioTurn &&
+      if (onDraft && !hangUpOnVoicemail && answeredBy === "machine_end_beep" && invitation && invitation.turn === audioTurn &&
           voicemailVersion !== transcriptVersion && recordingAt - lastMutedSpeech >= SPEECH_GAP_MS &&
           recordingAt - latestAudio < SPEECH_GAP_MS && recordingAt - invitation.at < AUTO_INTERVAL_MS &&
           autoHistory.includes(invitation.quote) && !menuActive) {
@@ -852,6 +863,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (!auto && now - call.connectedAt >= (mode === "inspect" ? INSPECT_TIMEOUT_MS : NAVIGATION_TIMEOUT_MS)) return endReason("timeout");
       const quietMs = now - Math.max(latestAudio, latestText);
       checkPickup(now);
+      if (hangUpOnVoicemail && voicemailVersion === transcriptVersion &&
+          quietMs >= (latestAudio > latestText ? VOICEMAIL_SOUND_QUIET_MS : VOICEMAIL_QUIET_MS)) {
+        recordingReady = true;
+        speakToVoicemail();
+        return null;
+      }
       if (quietMs >= QUIET_MS) observationController?.abort();
       if (routing && candidateAnswer && quietMs >= QUIET_MS && isActive()) {
         void apply({ action: "found" }, candidateAnswer, spoken);
@@ -1202,6 +1219,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
                 prepareVoicemail();
                 if (!invitation) nextCheck = Date.now() + 500;
               } else if (recordingReady) nextCheck = 0;
+            }
+            // A beep during the check adds sound but no words. Classify the same greeting again.
+            if (hangUpOnVoicemail && action === "voicemail" && quote && !listening && epoch === generation && isActive() && !humanAt) {
+              spoken = (transcript + spoken).slice(-4000);
+              considered = -1;
             }
             if (auto && !listening && action === "incomplete" && isActive() && !ended && !humanAt && !voicemail &&
                 latestText - requestedTextAt <= 8000) spoken = (transcript + spoken).slice(-4000);

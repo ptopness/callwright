@@ -144,7 +144,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const thisCall = active?.callSid === conversationId ? active : null;
     if (liveConference?.onModelEvent(thisCall?.liveRoom, event)) return;
     const menu = thisCall?.menuObserver ?? thisCall?.menuInspection;
-    const muteAgent = thisCall?.inquiryClosed || thisCall?.listenOnly || menu?.speechAllowed === false;
+    const muteAgent = thisCall?.inquiryClosed || thisCall?.listenOnly || menu?.speechAllowed === false ||
+      // Hanging up on voicemail is asynchronous. Nothing may play until it completes.
+      (thisCall?.ending && Boolean(thisCall.voicemailAt) && thisCall.brief?.hangUpOnVoicemail);
     const speech = type === "session.output_audio.delta" && isSpeech(event.delta);
     if (speech) menu?.agentAudio(muteAgent);
     // Ignore generated speech on exact-prompt tests so it cannot interrupt the
@@ -1489,10 +1491,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           silentIvrV2: config.silentIvrV2 === true,
           stateful: true, information, mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
           ...menuObjectives(job),
-          onDraft: provider => { if (!hybrid && !brief.hangUpOnVoicemail) requestVoicemail(call, provider); },
+          hangUpOnVoicemail: !hybrid && brief.hangUpOnVoicemail,
+          onDraft: provider => { if (!hybrid) requestVoicemail(call, provider); },
           onVoicemail: hybrid ? () => endActive("handoff.voicemail") :
             (mode === "inquiry" || mode === "auto") && !wrongNumber ? (provider, prepared) => leaveOutboundVoicemail(call, provider, prepared) : undefined,
-          decide: (input) => decideMenu({ ...input, hybrid }, { apiKey: config.openaiKey, model: config.models.delegate }),
+          decide: (input) => decideMenu({ ...input, hybrid, hangUpOnVoicemail: brief.hangUpOnVoicemail }, { apiKey: config.openaiKey, model: config.models.delegate }),
           isActive: () => call === active && !call.inquiryClosed && !call.ended && !call.ending && !call.finished && !call.voicemailAt,
           onDecision: (event, details) => note(event, { callSid, ...details }, call),
           onTone: (socket, streamSid, key) => {
