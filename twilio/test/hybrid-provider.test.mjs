@@ -6,18 +6,19 @@ import path from "node:path";
 import { GPTLiveProvider, TACConfig, VoiceChannel } from "twilio-agent-connect";
 import { hyatt } from "./fixtures/hyatt.mjs";
 
-for (const earlyReply of [true, false]) test("hybrid rings once and asks to hold after Hyatt pickup, early reply=" + earlyReply, {timeout: 20000}, async t => {
+for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "owner only"], [false, "after losing the stream"]]) test("hybrid rings once and asks to hold after Hyatt pickup, early reply=" + earlyReply + (joins ? ", joined: " + joins : ""), {timeout: 20000}, async t => {
   const greeting = "Front desk, good afternoon";
   const owner = "+12025550111", hotel = "+12025550112", from = "+12025550113";
   process.env.CALLWRIGHT_RESULTS_DIR = mkdtempSync(path.join(tmpdir(), "hybrid-"));
   process.env.CALLWRIGHT_ALLOWED_NUMBERS = [owner, hotel].join(",");
   process.env.OPENAI_API_KEY = "offline";
+  process.env.CALLWRIGHT_SMS_PROGRAM_NAME = "Example Personal Assistant";
   const { createGptLiveProvider } = await import("../src/provider.mjs");
   const secret = "test", domain = "voice.invalid";
   const callSid = "CA" + "4".repeat(32), ownerSid = "CA" + "5".repeat(32);
   const session = { metadata: { streamSid: "stream", transcript: [] } };
   let model, config, request;
-  const dials = [], messages = [];
+  const dials = [], messages = [], texts = [];
   t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
     accountSid: "AC" + "a".repeat(32), authToken: secret, apiKey: "SK" + "b".repeat(32),
     apiSecret: "offline", phoneNumber: from, phoneNumbers: [from], voicePublicDomain: domain,
@@ -29,13 +30,17 @@ for (const earlyReply of [true, false]) test("hybrid rings once and asks to hold
     calls: Object.assign(() => ({ update: async () => {} }), {
       async create(options) { dials.push(options); return { sid: ownerSid }; },
     }),
+    messages: { async create(options) { texts.push(options); return { sid: "SMtest" }; } },
   }));
+  let callEnded;
+  t.mock.method(VoiceChannel.prototype, "onCallEnded", (handler) => { callEnded = handler; });
   t.mock.method(VoiceChannel.prototype, "getConversationSession", () => session);
   t.mock.method(GPTLiveProvider.prototype, "dispatchModelEvent", async () => {});
   t.mock.method(GPTLiveProvider.prototype, "modelSend", (_id, event) => messages.push(event.content));
   t.mock.method(GPTLiveProvider.prototype, "getWebSocket", () => null);
   t.mock.method(globalThis, "fetch", async (_url, { body }) => {
     request = JSON.parse(body);
+    if (request.text.format.name === "call_analysis") return { ok: false, status: 503 };
     const text = JSON.parse(request.input[1].content).current_incoming_transcript;
     const result = { action: "human", quote: text.includes(greeting) ? greeting : text.trim(), livePerson: text.includes(greeting) };
     return { ok: true, json: async () => ({ output_text: JSON.stringify(result) }) };
@@ -44,6 +49,8 @@ for (const earlyReply of [true, false]) test("hybrid rings once and asks to hold
     models: { live: "gpt-live-1", delegate: "test", voice: "marin" },
     port: 0, principalName: "Alex", outboundName: "Alex Example", ownerObjectPronoun: "him",
     handoffTarget: owner, handoffScreenFirst: true,
+    handoffSms: true, outboundSms: true, smsFrom: from, smsAllowlist: [],
+    smsConsentFile: path.join(process.env.CALLWRIGHT_RESULTS_DIR, "consent.json"),
     twilio: { authToken: secret, publicDomain: domain, callerIdOptions: [from], callFrom: from },
   }, { log() {} });
   t.after(() => provider.fastify.close());
@@ -80,6 +87,35 @@ for (const earlyReply of [true, false]) test("hybrid rings once and asks to hold
   if (earlyReply) assert.doesNotMatch(messages.join(" "), /calling on behalf of/);
   assert.doesNotMatch(messages.join(" "), /Connecting you to/);
   assert.doesNotMatch(config.sessionConfig.instructions, /ask them to stay on while you connect/);
+  // The owner's text needs no general allowlist entry, and arrives while the phone rings.
+  assert.match(dials[0].twiml, /<Say>Callwright reached a person at Hotel\. Press one to accept, or two to decline\./);
+  provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "initiated", To: owner }, provider.realtimeHandoff.snapshot().attempt_id);
+  await wait(20);
+  assert.deepEqual(texts.map(({ to, from }) => [to, from]), [[owner, from]]);
+  assert.match(texts[0].body, /Reached a person - Hotel\./);
+  if (joins) {
+    const { realtimeHandoff } = provider, attempt = realtimeHandoff.snapshot().attempt_id;
+    realtimeHandoff.onOwnerKey("1", ownerSid);
+    const join = CallSid => realtimeHandoff.onOwnerConferenceJoin({ StatusCallbackEvent: "participant-join", ConferenceSid: "CF1", CallSid }, attempt);
+    session.callSid = callSid;
+    session.metadata.transcript = [{ role: "user", text: greeting }];
+    const lost = joins === "after losing the stream";
+    if (lost) {
+      await callEnded(session);
+      assert.equal(realtimeHandoff.snapshot().phase, "bridging");
+      assert.equal(provider.isBusy(), true);
+    }
+    join(ownerSid);
+    await wait(20);
+    assert.equal(realtimeHandoff.snapshot().outcome, "bridged");
+    // The caller can still hang up during the announcement, before they join.
+    if (joins !== "owner only") join(callSid);
+    if (!lost) await callEnded(session);
+    realtimeHandoff.onCallerStatus({ CallSid: callSid, CallStatus: "completed" }, attempt);
+    await wait(50);
+    assert.match(request.input[1].content, joins !== "owner only" ? /user accepted and joined the call/ : /user never joined the call/);
+    return;
+  }
   provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "no-answer" }, provider.realtimeHandoff.snapshot().attempt_id);
   assert.equal(provider.realtimeHandoff.snapshot().resumed_message_taking, false);
   assert.ok(messages.some(msg => msg?.includes("end_call")));

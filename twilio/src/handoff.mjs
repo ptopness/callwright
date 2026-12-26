@@ -1,25 +1,24 @@
-// Warm handoff, spoken by the GPT-Live voice.
+// Warm handoff: the pure state machine behind the owner's ring.
 //
-// The Dec 9, 2026 test (about 9:14 PM ET) left the caller's media stream when
-// the handoff started. Twilio then spoke with <Say>: "Connecting you to Phil
-// now.", "Are you still there?", "Thanks for hanging on. Just a moment more.",
-// and "I have you on the line." Those lines are the realtime voice's job.
+// The caller stays with the GPT-Live voice while the owner's phone rings and
+// while they decide. Each caller-facing line before the join is a
+// session.commentary instruction. Twilio <Say> reaches the caller only with
+// fallback:true: when the realtime session is already dead, and for the one
+// line that plays as they move into the conference.
 //
-// The caller stays on the OpenAI realtime media stream the whole time Phil's
-// phone is ringing and while Phil is asked to press 1. Each line is a
-// session.commentary instruction. Twilio <Say> is emitted only with
-// fallback:true, when the realtime session is already dead or never produces
-// the join line. That is the only caller-facing Twilio speech in this path.
-//
-// After Phil presses 1, the realtime voice says "I have you on the line."
-// Once that utterance has played, both legs move into a silent conference and
-// the assistant drops off. It does not stay on the bridged conversation.
-//
-// The press-1 briefing is private: only the owner hears who is calling and why.
-// After they press 1, one introduction is spoken to both sides, then the
-// assistant leaves.
+// Twilio speaks the owner's private brief and takes their key (see
+// handoff-brief.mjs). After they press 1, both legs move into a silent
+// conference and the assistant leaves the call.
 
-import { PRESS_ONE, fallbackIntroLine, introductionInstruction } from "./handoff-brief.mjs";
+// On a hybrid call the assistant is the caller, and it has already reached the
+// person it asked for. Inbound wording here made it ask for them all over again.
+function hybridHoldInstruction(principalName) {
+  const who = principalName || "the person you are calling for";
+  return `You have reached the right person, so that part of your task is done. Do not ask for them, their desk or anyone else again, and do not repeat your request. ` +
+    `They are holding while ${who} is being connected. ${who} cannot hear either of you yet. ` +
+    `If they speak, answer briefly, say you are connecting ${who}, and thank them for holding. Otherwise wait quietly. ` +
+    `Do not say goodbye or claim ${who} has joined until the system confirms it.`;
+}
 
 function stayWithCaller(principalName) {
   const who = principalName || "The person you asked for";
@@ -27,8 +26,6 @@ function stayWithCaller(principalName) {
     `Keep talking with the caller about what they called for. Do not mention the briefing or say that the caller cannot hear it.`;
 }
 
-export const JOIN_MARK = "handoff-join";
-export const BRIEFING_MARK = "handoff-briefing";
 export const CALLER_HOLD_PATH = "/handoff/caller-hold";
 
 export const HANDOFF_WAIT_MS = 6000;
@@ -41,15 +38,11 @@ export function handoffWaitLine(name, index) {
 
 export const DEFAULT_HANDOFF_TIMING = {
   ringTimeoutMs: 45000,
-  acceptTimeoutMs: 20000,
-  introSilenceMs: 1500,
-  introGiveUpMs: 8000,
+  // Backstop. The owner prompt normally hangs up by itself when no key is pressed.
+  acceptTimeoutMs: 60000,
   comfortMs: HANDOFF_WAIT_MS,
-  // Quiet after the join line's audio before asking Twilio to confirm playback.
-  markQuietMs: 400,
-  markAckTimeoutMs: 8000,
-  // Owner answered, but their media stream has not started.
-  streamStartTimeoutMs: 8000,
+  // Owner accepted, but has not joined the conference.
+  joinTimeoutMs: 8000,
 };
 
 export function connectingLine(name) {
@@ -68,11 +61,6 @@ export function hybridHoldLine(principal, config, disclosureMode, { replyStarted
   if (!name) return disclose ? `Hi, I'm an AI assistant. ${request}` : undefined;
   const intro = disclose ? "I'm an AI assistant calling" : "I'm calling";
   return `Hi, ${intro} on behalf of ${name}. ${request}`;
-}
-
-export function screeningLine(name) {
-  const who = String(name || "").trim() || "there";
-  return `Hi ${who}, I have a caller holding for you. Press 1 to accept.`;
 }
 
 export function handoffLineSpoken(text, name) {
@@ -109,15 +97,7 @@ export function conferenceName(attemptId) {
   return `handoff-${String(attemptId || "").replace(/[^a-zA-Z0-9-]/g, "")}`;
 }
 
-// Owner's phone, after they answer. Bidirectional stream, no spoken prompt:
-// the realtime voice asks them to press 1, and this socket carries that audio.
-export function ownerStreamTwiml({ streamUrl, attemptId }) {
-  return `<?xml version="1.0" encoding="UTF-8"?><Response><Connect><Stream url="${xmlEscape(streamUrl)}">` +
-    `<Parameter name="attemptId" value="${xmlEscape(attemptId)}"/></Stream></Connect></Response>`;
-}
-
-// Both people, after the realtime voice has introduced them. No hold music,
-// no beep, no <Say>. Leaving the caller's stream is what drops the assistant.
+// Both people. No hold music, no beep. Leaving the caller's stream is what drops the assistant.
 function conferenceAttrs({ statusCallback } = {}) {
   const attrs = [`beep="false"`, `startConferenceOnEnter="true"`, `endConferenceOnExit="true"`, `waitUrl=""`];
   if (statusCallback) {
@@ -147,10 +127,6 @@ function conferenceStatusUrl(state) {
   return `${origin}/handoff/conference?attempt=${encodeURIComponent(state.attemptId || "")}`;
 }
 
-export function ownerScreenFallbackTwiml(actionUrl) {
-  return `<?xml version="1.0" encoding="UTF-8"?><Response><Gather numDigits="1" timeout="20" action="${xmlEscape(actionUrl)}" method="POST"><Say>A caller is holding. ${PRESS_ONE}</Say></Gather></Response>`;
-}
-
 export function callerHoldTwiml(holdUrl) {
   return `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="20"/><Redirect method="POST">${xmlEscape(holdUrl)}</Redirect></Response>`;
 }
@@ -176,13 +152,7 @@ export function shouldAnchorActivity(previous, resumedAt) {
 }
 
 export function suppressInboundIdle(phase) {
-  return phase === "ringing" || phase === "screening" || phase === "introducing" || phase === "bridging";
-}
-
-// The caller's session is muted only when the same voice is speaking the
-// briefing. A separate briefing session leaves the caller in conversation.
-export function callerMuted(state) {
-  return state?.phase === "screening" && !state.briefingHeard && !state.privateBriefing && !state.fallbackScreen;
+  return phase === "ringing" || phase === "screening" || phase === "bridging";
 }
 
 // Commentary while the realtime session is on the call. Otherwise <Say> and a
@@ -202,7 +172,9 @@ function resume(state, now, outcome, why, phase = "resumed") {
   const commands = [{ type: "hangup_owner" }];
   const line = `${state.principalName || "They"} ${why}.`;
   if (state.realtimeAlive && !state.callerOffStream) commands.push({ type: "commentary", content: state.source === "hybrid"
-    ? "The connection was unsuccessful. Thank the person briefly and use end_call now. Do not offer a message, another call or a retry."
+    ? `${state.principalName || "The person you are calling for"} could not join the call. If the person is speaking, let them finish. ` +
+      "Apologize, tell them plainly that the connection did not work, thank them for holding, then use end_call. " +
+      "Do not ask for anyone again. Do not offer a message, another call or a retry."
     : resumeInstruction(state.principalName, why) });
   else commands.push({ type: "caller_twiml", fallback: true, twiml: fallbackEndTwiml(line), line });
   return { state: next, commands };
@@ -217,23 +189,18 @@ function freeze(state, now) {
   };
 }
 
-// Ask to move both legs. Bridged is committed only after both updates succeed.
-function bridge(state, now, { sayLine, awaitOwnerJoin = false } = {}) {
+// The owner's key press returns their TwiML. The caller moves only once the
+// conference confirms the owner joined.
+function bridge(state, now) {
   const name = conferenceName(state.attemptId);
-  // The Gather response is the owner's only redirect. Its join callback confirms
-  // that leg before the caller is moved and the rule is consumed.
   const statusCallback = conferenceStatusUrl(state);
-  const ownerTwiml = sayLine
-    ? fallbackSayTwiml(sayLine, { conferenceName: name, statusCallback })
-    : conferenceTwiml(name, { statusCallback });
-  const callerTwiml = sayLine
-    ? fallbackSayTwiml(sayLine, { conferenceName: name, statusCallback })
-    : conferenceTwiml(name, { statusCallback });
+  const who = state.principalName || "The person you asked for";
+  const line = `Thanks for holding. ${who[0].toUpperCase()}${who.slice(1)} is on the line now.`;
   return {
-    state: { ...state, phase: "bridging", awaitOwnerJoin, bridgeStartedAt: now, ownerJoined: false },
+    state: { ...state, phase: "bridging", bridgeStartedAt: now },
     commands: [
-      { type: "owner_twiml", twiml: ownerTwiml, bridge: true, fallback: Boolean(sayLine) },
-      { type: "caller_twiml", twiml: callerTwiml, bridge: true, fallback: Boolean(sayLine), line: sayLine },
+      { type: "owner_twiml", twiml: fallbackSayTwiml("Connecting you now.", { conferenceName: name, statusCallback }), bridge: true },
+      { type: "caller_twiml", twiml: fallbackSayTwiml(line, { conferenceName: name, statusCallback }), bridge: true, fallback: true, line },
     ],
   };
 }
@@ -256,30 +223,9 @@ export function initialHandoffState({
     comfortIndex: 0,
     holdUrl,
     callerOffStream: false,
-    ownerPickedUpAt: null,
     screeningStartedAt: null,
-    introPromptedAt: null,
-    introRetried: false,
-    briefingLine: "",
-    introductionLine: "",
-    briefingHeard: false,
-    fallbackScreen: false,
-    briefingLineSeenAt: null,
-    briefingAudioPendingAt: null,
-    briefingAudioAt: null,
-    briefingMarkSent: false,
-    briefingMarkSentAt: null,
-    acceptPending: false,
-    joinLineSeenAt: null,
-    joinAudioPendingAt: null,
-    joinAudioAt: null,
-    markSent: false,
-    markSentAt: null,
-    joinMarkGeneration: 0,
-    callerJoinAck: false,
-    ownerJoinAck: false,
-    joinPlayed: false,
-    lastAgentAudioAt: null,
+    bridgeStartedAt: null,
+    ownerJoined: false,
     durationFrozen: false,
     durationSeconds: 0,
     timing: { ...DEFAULT_HANDOFF_TIMING, ...timing },
@@ -311,31 +257,6 @@ export function handoffSnapshot(state, now = Date.now()) {
   };
 }
 
-function beginIntroduction(state, now) {
-  if (state.realtimeAlive && !state.callerOffStream) {
-    return {
-      state: {
-        ...state, phase: "introducing", introPromptedAt: now, briefingHeard: true,
-        joinLineSeenAt: null, joinAudioAt: null, markSent: false, callerJoinAck: false, ownerJoinAck: false, joinPlayed: false,
-      },
-      commands: [{ type: "commentary", content: introductionInstruction(state.principalName) }],
-    };
-  }
-  // The caller can no longer produce a realtime introduction or a playback mark.
-  // Say the one-line intro and join now, instead of holding and saying it again.
-  return bridge(
-    { ...state, briefingHeard: true, realtimeAlive: false, callerOffStream: true },
-    now,
-    { sayLine: fallbackIntroLine(state.principalName) },
-  );
-}
-
-function finishBriefing(state, now) {
-  const next = { ...state, briefingHeard: true };
-  if (next.acceptPending) return beginIntroduction(next, now);
-  return { state: next, commands: [] };
-}
-
 // Pure transition. Never puts <Say> on a command unless fallback is true.
 export function reduceHandoff(state, event) {
   const now = event.now ?? state.startedAt ?? 0;
@@ -351,9 +272,16 @@ export function reduceHandoff(state, event) {
       const line = state.source === "hybrid" && event.hybridOpening;
       const spoken = speak(next, line || connectingLine(state.principalName));
       next = spoken.state;
+      // One message for the hold line and what follows it. GPT-Live can speak
+      // commentary aloud, so a second message here cut off or continued the line.
+      if (state.source === "hybrid") for (const cmd of spoken.commands) {
+        if (cmd.type === "commentary") cmd.content += ` Guidance for the rest of the hold, never to be read aloud: ${hybridHoldInstruction(state.principalName)}`;
+      }
       commands.push(...spoken.commands);
     }
-    if (next.realtimeAlive && !next.callerOffStream) commands.push({ type: "commentary", content: keepCompanyInstruction(state.principalName) });
+    if (state.source !== "hybrid" && next.realtimeAlive && !next.callerOffStream) {
+      commands.push({ type: "commentary", content: keepCompanyInstruction(state.principalName) });
+    }
     return { state: next, commands };
   }
 
@@ -374,68 +302,28 @@ export function reduceHandoff(state, event) {
   }
 
   // The media websocket closed. The telephone call is still up unless caller_left
-  // already ran. Hold, or finish the introduction with <Say>, and leave the owner leg.
+  // already ran. Hold the caller, and leave the owner leg alone.
   if (event.type === "caller_media_lost") {
-    if (!["ringing", "screening", "introducing"].includes(state.phase)) return { state, commands: [] };
-    if (state.callerOffStream && state.phase !== "introducing") return { state, commands: [] };
-    const dead = { ...state, realtimeAlive: false };
-    if (state.phase === "introducing") {
-      return bridge({ ...dead, callerOffStream: true }, now, { sayLine: fallbackIntroLine(state.principalName) });
-    }
-    if (state.phase === "screening" && !state.briefingHeard && !state.fallbackScreen && !event.keepBriefing) {
-      return reduceHandoff(dead, { type: "screen_fallback", holdCaller: true, now });
-    }
-    return reduceHandoff(dead, { type: "caller_hold", now });
+    // Once the owner has joined, the caller is already being moved to the
+    // conference. A hold sent now could land after that move and undo it.
+    if (state.phase === "bridging" && state.ownerJoined) return { state, commands: [] };
+    if (!["ringing", "screening", "bridging"].includes(state.phase)) return { state, commands: [] };
+    return reduceHandoff({ ...state, realtimeAlive: false }, { type: "caller_hold", now });
   }
 
   if (event.type === "caller_off_stream") {
     return { state: { ...state, callerOffStream: true, realtimeAlive: false }, commands: [] };
   }
 
-  if (event.type === "owner_picked_up") {
-    if (state.phase !== "ringing" || state.ownerPickedUpAt) return { state, commands: [] };
-    return { state: { ...state, ownerPickedUpAt: now }, commands: [] };
-  }
-
   if (event.type === "owner_answered") {
     if (state.phase !== "ringing") return { state, commands: [] };
-    const next = {
-      ...state, phase: "screening", screeningStartedAt: now, briefingHeard: false, acceptPending: false, privateBriefing: false,
+    return {
+      state: { ...state, phase: "screening", screeningStartedAt: now },
+      // A hybrid call already has its hold guidance. Leave that conversation alone.
+      commands: state.source !== "hybrid" && state.realtimeAlive && !state.callerOffStream
+        ? [{ type: "caller_instruction", content: stayWithCaller(state.principalName) }]
+        : [],
     };
-    if (state.realtimeAlive && !state.callerOffStream) {
-      return {
-        state: { ...next, privateBriefing: true },
-        commands: [
-          { type: "private_briefing" },
-          { type: "caller_instruction", content: stayWithCaller(state.principalName) },
-        ],
-      };
-    }
-    // No realtime briefing, so there is no playback mark to wait for.
-    return { state: { ...next, fallbackScreen: true }, commands: [{ type: "owner_screen_fallback", fallback: true }] };
-  }
-
-  if (event.type === "screen_fallback") {
-    if (state.phase !== "screening" || state.briefingHeard || state.fallbackScreen) return { state, commands: [] };
-    let next = { ...state, fallbackScreen: true, privateBriefing: false, screeningStartedAt: now };
-    const commands = [{ type: "owner_screen_fallback", fallback: true }];
-    if (event.holdCaller) {
-      next = { ...next, realtimeAlive: false, callerOffStream: true };
-      if (state.holdUrl) {
-        commands.push({
-          type: "caller_twiml", fallback: true,
-          twiml: fallbackSayTwiml("Thanks for holding. Just a moment.", { holdUrl: state.holdUrl }),
-          line: "Thanks for holding. Just a moment.",
-        });
-      }
-    }
-    if (next.acceptPending) {
-      if (!next.realtimeAlive || next.callerOffStream) {
-        return bridge({ ...next, briefingHeard: true }, now, { sayLine: fallbackIntroLine(state.principalName) });
-      }
-      return beginIntroduction(next, now);
-    }
-    return { state: next, commands };
   }
 
   if (event.type === "caller_hold") {
@@ -452,94 +340,17 @@ export function reduceHandoff(state, event) {
     };
   }
 
-  if (event.type === "gather_accept") {
-    // This digit arrived on the fallback Gather, which never plays a briefing mark.
-    if (state.phase !== "screening") return { state, commands: [] };
-    return bridge({ ...state, fallbackScreen: true, briefingHeard: true }, now, {
-      sayLine: fallbackIntroLine(state.principalName),
-      awaitOwnerJoin: true,
-    });
+  if (event.type === "owner_key") {
+    // A quick key press can arrive before the "answered" callback does.
+    if (state.phase !== "ringing" && state.phase !== "screening") return { state, commands: [] };
+    if (event.digit === "1") return bridge(state, now);
+    if (event.digit === "2") return resume(state, now, "declined", "is unavailable");
+    // Any other key replays the prompt, so its deadline starts over.
+    return { state: state.phase === "screening" ? { ...state, screeningStartedAt: now } : state, commands: [] };
   }
 
-  if (event.type === "dtmf") {
-    if (event.digit === "2" && state.source === "hybrid" && state.phase === "screening") {
-      return resume(state, now, "declined", "is unavailable");
-    }
-    if (event.digit !== "1" || state.phase !== "screening") return { state, commands: [] };
-    // The Gather fallback has no briefing audio and no playback mark. Press 1 joins now.
-    if (state.fallbackScreen) {
-      return bridge({ ...state, briefingHeard: true }, now, { sayLine: fallbackIntroLine(state.principalName) });
-    }
-    // Press 1 during the private briefing: remember it, and introduce both sides
-    // only after that briefing has finished, so the caller never hears it.
-    if (!state.briefingHeard) return { state: { ...state, acceptPending: true }, commands: [] };
-    return beginIntroduction(state, now);
-  }
-
-  if (event.type === "briefing_line") {
-    if (state.phase !== "screening" || state.briefingLineSeenAt) return { state, commands: [] };
-    const next = { ...state, briefingLineSeenAt: now };
-    // The last speech chunk can arrive before this transcript. That chunk still belongs to the line.
-    if (next.briefingAudioAt == null && state.briefingAudioPendingAt != null) next.briefingAudioAt = state.briefingAudioPendingAt;
-    return { state: next, commands: [] };
-  }
-
-  if (event.type === "join_line") {
-    if (state.phase !== "introducing" || state.joinLineSeenAt) return { state, commands: [] };
-    const next = { ...state, joinLineSeenAt: now };
-    if (next.joinAudioAt == null && state.joinAudioPendingAt != null) next.joinAudioAt = state.joinAudioPendingAt;
-    return { state: next, commands: [] };
-  }
-
-  if (event.type === "intro_open") {
-    if (state.phase !== "introducing") return { state, commands: [] };
-    return {
-      state: { ...state, joinLineSeenAt: null, joinAudioPendingAt: null, joinAudioAt: null, markSent: false, callerJoinAck: false, ownerJoinAck: false },
-      commands: [],
-    };
-  }
-
-  if (event.type === "agent_audio") {
-    // The caller keeps talking during the private briefing. That audio is not the briefing.
-    if (event.source === "caller" && state.phase === "screening" && state.privateBriefing && !state.briefingHeard) {
-      // The caller is still talking. That keeps the introduction from using this utterance, and it is not the briefing.
-      return { state: { ...state, lastAgentAudioAt: now }, commands: [] };
-    }
-    // Audio still playing from before the introduction is not the introduction.
-    if (event.source === "carryover") return { state: { ...state, lastAgentAudioAt: now }, commands: [] };
-    const next = { ...state, lastAgentAudioAt: now };
-    if (state.phase === "screening" && !state.briefingHeard) {
-      if (state.briefingLineSeenAt != null && now >= state.briefingLineSeenAt) next.briefingAudioAt = now;
-      else next.briefingAudioPendingAt = now;
-    }
-    // Only audio for the introduction's own words. Earlier caller-session speech does not count.
-    if (state.phase === "introducing") {
-      if (state.joinLineSeenAt != null && now >= state.joinLineSeenAt) {
-        next.joinAudioAt = now;
-        // Marks queued during an earlier pause belong to audio that is no longer the end.
-        if (state.markSent && !state.joinPlayed) {
-          next.markSent = false;
-          next.markSentAt = null;
-          next.callerJoinAck = false;
-          next.ownerJoinAck = false;
-        }
-      } else next.joinAudioPendingAt = now;
-    }
-    return { state: next, commands: [] };
-  }
-
-  if (event.type === "playback_ack") {
-    if (event.name === BRIEFING_MARK && state.phase === "screening" && state.briefingMarkSent && event.source !== "caller") {
-      return finishBriefing(state, now);
-    }
-    if (state.phase !== "introducing" || !state.markSent || event.name !== JOIN_MARK) return { state, commands: [] };
-    if (event.generation != null && event.generation !== state.joinMarkGeneration) return { state, commands: [] };
-    const fromOwner = event.source === "owner";
-    const callerJoinAck = state.callerJoinAck || !fromOwner;
-    const ownerJoinAck = state.ownerJoinAck || fromOwner;
-    const next = { ...state, callerJoinAck, ownerJoinAck };
-    if (callerJoinAck && ownerJoinAck) return bridge({ ...next, joinPlayed: true }, now);
-    return { state: next, commands: [] };
+  if (event.type === "owner_joined") {
+    return { state: state.phase === "bridging" ? { ...state, ownerJoined: true } : state, commands: [] };
   }
 
   if (event.type === "bridge_ok") {
@@ -555,13 +366,13 @@ export function reduceHandoff(state, event) {
 
   if (event.type === "owner_ended") {
     const status = String(event.status || "");
-    const duringIntro = state.phase === "introducing" || state.phase === "bridging";
+    const joining = state.phase === "bridging";
     const outcome = status === "busy" ? "busy"
       : status === "failed" ? "failed"
-        : (state.phase === "screening" || duringIntro) ? "declined"
+        : (state.phase === "screening" || joining) ? "declined"
           : "no_answer";
     const why = outcome === "busy" ? "is on another call"
-      : duringIntro ? "hung up before you were connected"
+      : joining ? "hung up before you were connected"
         : outcome === "declined" ? "didn't accept the call"
           : "didn't pick up";
     return resume(state, now, outcome, why);
@@ -570,67 +381,20 @@ export function reduceHandoff(state, event) {
   if (event.type === "tick") {
     const timing = state.timing;
     if (state.phase === "bridging") {
-      if (state.awaitOwnerJoin && !state.ownerJoined && state.bridgeStartedAt != null &&
-        now - state.bridgeStartedAt >= timing.markAckTimeoutMs) {
-        return resume(state, now, "failed", "could not be connected");
-      }
+      // Only for an owner who never joined. After that, the caller's redirect settles the
+      // bridge, and a failed one puts the caller back before the owner leg ends.
+      if (!state.ownerJoined && now - state.bridgeStartedAt >= timing.joinTimeoutMs) return resume(state, now, "failed", "could not be connected");
       return { state, commands: [] };
-    }
-    if (state.phase === "ringing" && state.ownerPickedUpAt && now - state.ownerPickedUpAt >= timing.streamStartTimeoutMs) {
-      return resume(state, now, "failed", "could not be connected");
     }
     if (state.phase === "ringing" && state.startedAt != null && now - state.startedAt >= timing.ringTimeoutMs) {
       return resume(state, now, "no_answer", "didn't pick up");
     }
     if (state.phase === "screening") {
-      const sinceBriefing = state.briefingAudioAt == null ? Infinity : now - state.briefingAudioAt;
-      if (state.briefingAudioAt && !state.briefingMarkSent && sinceBriefing >= timing.markQuietMs) {
-        return {
-          state: { ...state, briefingMarkSent: true, briefingMarkSentAt: now },
-          commands: [{ type: "send_mark", name: BRIEFING_MARK, target: "owner" }],
-        };
-      }
-      if (state.briefingMarkSent && !state.briefingHeard && now - state.briefingMarkSentAt >= timing.markAckTimeoutMs) {
-        return finishBriefing(state, now);
-      }
-      if (state.acceptPending && state.briefingHeard) return beginIntroduction(state, now);
-      if (state.acceptPending) {
-        // Phil already pressed 1. Never decline that. If playback is never confirmed, go on without it.
-        const limit = timing.acceptTimeoutMs + timing.markAckTimeoutMs;
-        return state.screeningStartedAt != null && now - state.screeningStartedAt >= limit
-          ? finishBriefing(state, now) : { state, commands: [] };
-      }
       if (state.screeningStartedAt != null && now - state.screeningStartedAt >= timing.acceptTimeoutMs) {
         return resume(state, now, "declined", "didn't accept the call");
       }
     }
-    if (state.phase === "introducing") {
-      const sincePrompt = state.introPromptedAt == null ? 0 : now - state.introPromptedAt;
-      const sinceJoin = state.joinAudioAt == null ? Infinity : now - state.joinAudioAt;
-      if (state.joinPlayed) return bridge(state, now);
-      if (state.joinAudioAt && !state.markSent && sinceJoin >= timing.markQuietMs) {
-        const generation = (state.joinMarkGeneration || 0) + 1;
-        return {
-          state: { ...state, markSent: true, markSentAt: now, joinMarkGeneration: generation, callerJoinAck: false, ownerJoinAck: false },
-          commands: [
-            { type: "send_mark", name: JOIN_MARK, target: "caller", generation },
-            { type: "send_mark", name: JOIN_MARK, target: "owner", generation },
-          ],
-        };
-      }
-      if (state.markSent && state.markSentAt != null && now - state.markSentAt >= timing.markAckTimeoutMs) {
-        return bridge(state, now, { sayLine: fallbackIntroLine(state.principalName) });
-      }
-      // A transcript with no audio, or no audio at all, still hits this deadline.
-      if (!state.markSent && sincePrompt >= timing.introGiveUpMs) {
-        if (!state.introRetried && state.realtimeAlive && !state.callerOffStream) {
-          const next = { ...state, introRetried: true, introPromptedAt: now };
-          return { state: next, commands: [{ type: "commentary", content: introductionInstruction(state.principalName) }] };
-        }
-        return bridge(state, now, { sayLine: fallbackIntroLine(state.principalName) });
-      }
-    }
-    if (state.phase === "ringing" && !state.ownerPickedUpAt) {
+    if (state.phase === "ringing") {
       const quiet = event.quietForMs ?? 0;
       const sinceComfort = state.lastComfortAt == null ? Infinity : now - state.lastComfortAt;
       if (quiet >= timing.comfortMs && sinceComfort >= timing.comfortMs) {

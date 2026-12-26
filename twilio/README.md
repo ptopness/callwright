@@ -115,7 +115,22 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   `answered_unverified` with `successful: null` and the answer in `analysis.recorded_answer`.
   Answers dropped by a later check are kept with the reason in `navigationDiscardedAnswers` in
   the private call record.
-  See the [controlled replay tests](eval/ivr-v2/README.md) for results and limitations.
+- **Recorded stop rules** (`CALLWRIGHT_RECORD_STOP_RULES=1`, on in `twilio/fly.toml`) note when a silent V2 call
+  could have ended for a reason other than the clock. They never hang up, press a key or change a result.
+  A call with no confirmed answer gets one extra model read after it ends, which can add up to 8 seconds
+  before its result is ready. `get_call_outcome` lists them in `menu_stop_rules`:
+
+  | `rule` | Recorded when | `would` |
+  |---|---|---|
+  | `repeat` | The menu or recording has played twice since the last key, or starts again after a complete answer | `choose_once_or_hang_up` or `accept_answer` |
+  | `silence` | No sound for 30 seconds | `hang_up` |
+  | `waiting` | 2 minutes of ringing, hold music or hold announcements without anything new | `hang_up` |
+  | `dead_end` | The last office reached said it is closed, or sent the caller elsewhere | `report_closed` or `report_referred` |
+
+  `at_ms` is when the rule applied and `ended_ms` when the call really ended, both from connection. `later` is the
+  strongest thing that followed: `answer` (words supporting the reported answer), `key`, `words` or `none`. A `hang_up` followed by `answer` or `key`
+  means the rule would have cut off a useful call.
+- **Silent navigation replays.** See the [controlled replay tests](eval/ivr-v2/README.md) for results and limitations.
 - **One call at a time.**
 - **Spoken conversations** are supported in English, with experimental German. Menu recognition has separate multilingual transcript replays. Japanese is untested; the Retell server handles it.
 - **Outbound texts are off** until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1` and either `TWILIO_SMS_FROM` or a Messaging Service SID is set. Recipients are on the allowlist (the env list or `add_sms_allowlist`) or inside the reply window. `CALLWRIGHT_SMS_POLICY=confirm` can text other numbers in `CALLWRIGHT_SMS_COUNTRIES` after a dry run. The carrier still has to approve the campaign before a real send succeeds.
@@ -292,7 +307,8 @@ cap. Each must still show you `place_call`'s dry run and get your yes before `co
 ## Warm handoff
 
 For an answered call, Callwright keeps talking to the caller while the owner's phone rings.
-The owner privately hears the screening details and can press **1** to accept or **2** to decline.
+As soon as the owner answers, Twilio privately tells them who it is and why, using the details from caller screening or the saved rule. Without either, it says only that a caller is waiting. They can press **1** to accept or **2** to decline.
+Incoming and outgoing calls share this prompt and the optional text alert. The caller hears one short Twilio line as they join.
 The [incoming callback handoff](#incoming-callback-handoff) section covers caller screening and saved rules.
 
 To enable a live three-way introduction, set up a dedicated TwiML application with this Voice Request URL and the POST method:
@@ -331,7 +347,10 @@ For a **hybrid outbound** call, ask the assistant to navigate to a person and
 connect you. Use `place_call` with `connect_on_human: true`, automatic routing
 and the usual read-back and confirmation. The phone menu classifier must
 identify a live person and ground the latest greeting before the owner rings.
-Press 1 to accept, or hang up to decline. One owner attempt, no redial.
+When you answer, Twilio says who was reached right away. Press 1 to accept, or
+press 2 or hang up to decline. One owner attempt, no redial.
+With handoff text alerts on, a text naming the business arrives while your phone rings.
+A goal to connect you counts as met only if you joined the call.
 The preview includes the named hold request. It uses the public outbound name
 for the owner and `CALLWRIGHT_OWNER_OBJECT_PRONOUN` (default `them`).
 Anonymous calls omit the name. After an audible response to a confirmed
@@ -714,6 +733,6 @@ For unmatched calls, Callwright answers and starts taking a message. Set `CALLWR
 
 To transfer, call `connect_inbound_call` with `call_id`, `target_number` and a stable `idempotency_key`. The target must match the configured owner number. A duplicate returns the existing attempt ID and state. An ambiguous carrier response keeps the attempt reserved because Twilio may already be ringing the owner.
 
-On an answered call, Callwright keeps talking to the caller while Twilio rings the owner on a separate call. The owner hears the private screening message and presses 1 to accept. Callwright then waits briefly for a pause and moves the original call into a private conference. Both people hear a short introduction based on what the caller said. If the owner declines, misses the ring, or voicemail answers, the caller stays on the original message-taking stream.
+On an answered call, Callwright keeps talking to the caller while Twilio rings the owner on a separate call. The owner hears the private screening message and presses 1 to accept. Callwright then moves the original call into a private conference. With the live three-way option, the AI introduces both people. Otherwise the caller hears that the owner is on the line. If the owner declines, misses the ring, or voicemail answers, the caller stays on the original message-taking stream.
 
 The `call.handoff.completed` event includes the attempted phase, outcome, duration when available, and whether message-taking restarted after a failed transfer. Callwright reports `target_unconfirmed` when the mobile leg answers without acceptance and there is no explicit decline.

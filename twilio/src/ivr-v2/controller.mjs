@@ -75,6 +75,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     const stage = decisions.findLast(entry => entry.id === before?.request)?.result;
     const intent = assess(d, at);
     const log = decisions.at(-1);
+    log.held = Boolean(candidate);
     // Live reads reword the same answer often. Only a final read's different
     // answer counts as a replacement.
     const replaced = log.result === "answered" && candidate.answer !== before?.answer;
@@ -206,6 +207,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
   return {audio,hear,request,finalRequest,mark,resolve,commitGoal,end,outcome,
     get ended(){return ended;},
     get decisionFailures(){return decisions.at(-1)?.failures?.slice();},
+    get holdsAnswer(){return Boolean(candidate);},
     get decisionResult(){return decisions.at(-1)?.result;}
   };
 }

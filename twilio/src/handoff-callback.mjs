@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import twilio from "twilio";
+import { ownerBrief, ownerScreenTwiml } from "./handoff-brief.mjs";
+import { ownerAlert } from "./handoff-sms.mjs";
 import { isCanonicalE164 } from "./sms-allowlist.mjs";
 
 const HOUR_MS = 3600000;
@@ -241,15 +243,14 @@ export function createCallbackHandoff({
   }
 
   function screen(token) {
-    const response = new twilio.twiml.VoiceResponse();
     const attempt = tokens.get(token);
     if (attempt?.call.phase === "dialing" && !attempt.outcome && !attempt.accepted) {
-      const name = attempt.label?.trim() || "an incoming caller";
-      const evidence = attempt.rule?.evidence?.trim();
-      const intro = "Callwright is connecting " + name + (evidence ? ". " + evidence : "");
-      response.gather({ input: "dtmf", numDigits: 1, timeout: 4, action: "/handoff/" + token + "/accept" })
-        .say(intro + ". Press one to accept, or two to decline.");
+      return ownerScreenTwiml({
+        brief: ownerBrief({ source: attempt.source, label: attempt.label, evidence: attempt.rule?.evidence }),
+        action: "/handoff/" + token + "/accept",
+      });
     }
+    const response = new twilio.twiml.VoiceResponse();
     response.hangup();
     return response.toString();
   }
@@ -260,6 +261,8 @@ export function createCallbackHandoff({
     if (attempt?.call.phase === "dialing" && !attempt.outcome && digits === "1" && !attempt.declined) {
       if (!attempt.accepted && /^CA[0-9a-f]{32}$/i.test(ownerSid || "")) onAccepted?.(attempt.call, ownerSid);
       attempt.accepted = true;
+    } else if (digits !== "1" && digits !== "2" && !attempt?.declined) {
+      return screen(token);   // any other key repeats the prompt
     } else {
       if (attempt?.call.phase === "dialing" && !attempt.outcome && digits === "2" && !attempt.accepted) attempt.declined = true;
       response.hangup();
@@ -383,7 +386,7 @@ export function createCallbackHandoff({
           a.call.phase !== "dialing" || a.outcome || a.notified ||
           body.ParentCallSid !== a.call.callId || !SID.test(body.CallSid || "") || body.To !== target) return;
       a.notified = true;
-      onOwnerDial({ to: target, source: a.source, callerId: a.call.caller });
+      onOwnerDial(ownerAlert({ to: target, source: a.source, call: { callerId: a.call.caller } }));
     },
     screenFirst: enabled && screenFirst, canConnect, connectScreened, settleWarm,
     warmRoute(token, step, body) {
