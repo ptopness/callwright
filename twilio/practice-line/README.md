@@ -30,6 +30,8 @@ OPENAI_API_KEY=... node twilio/eval/practice-call.mjs records-closed --runs 3
 
 Behind an HTTPS proxy, also set `NODE_USE_ENV_PROXY=1`. Name no scenario to run them all. Calls play in real time, so a records call takes about three minutes. The models read a menu slightly differently each time, so judge a change on several runs.
 
+Add `--script` to leave out the live model on silent scenarios. Callwright then reads the script's own words as they play, and only the text model is real. That suits a network that blocks WebSockets, such as a Claude cloud session, but it cannot show a misheard word or test anything Callwright says.
+
 To see how a call copes when the text model stops answering, add `--stall requester:3`. The first three checks made once the line reaches the `requester` step then get no answer, as on a clinic call of December 26, 2026.
 
 Each result shows the keys the line received, the outcome, who hung up, and the words heard in the last step. `cutOff: true` means that step was still playing. Results and generated speech go in `results/practice/`, which git ignores. Speech is generated once per phrase and then reused.

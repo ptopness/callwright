@@ -3,6 +3,7 @@
 //
 //   node twilio/eval/practice-call.mjs records-closed --runs 3
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -13,6 +14,7 @@ import { createPracticePhone } from "../practice-line/local-call.mjs";
 
 const { values: args, positionals } = parseArgs({ allowPositionals: true, options: {
   runs: { type: "string", default: "1" }, out: { type: "string", default: "results/practice" }, verbose: { type: "boolean" },
+  script: { type: "boolean" }, // hear the script itself, so the live model is not needed
   stall: { type: "string" },   // <step>:<count>, checks that get no answer from that step on
 } });
 const names = positionals.length ? positionals : Object.keys(scenarios);
@@ -21,11 +23,38 @@ const runs = Number(args.runs);
 if (!Number.isInteger(runs) || runs < 1) throw new Error("--runs must be a whole number of at least 1.");
 const [, stallStep, stallCount] = args.stall?.match(/^(\w+):([1-9]\d*)$/) ?? [];
 if (args.stall && !(stallCount && names.every(name => Object.hasOwn(scenarios[name].steps, stallStep)))) throw new Error("--stall takes a step of the scenario and a count, such as requester:3.");
+if (args.script && names.some(name => scenarios[name].mode !== "navigate")) throw new Error("--script only suits silent scenarios, because nothing would speak.");
 if (!process.env.OPENAI_API_KEY) throw new Error("Set OPENAI_API_KEY first.");
+
+// With --script, a stand-in for the live model passes on each word shortly after
+// it plays, as a live transcript would. The text model that decides is still real.
+const TRANSCRIPT_DELAY_MS = 500;
+let ears, heard = "", heardStep;
+const hear = (socket, event) => socket.readyState === 1 && socket.emit("message", Buffer.from(JSON.stringify(event)));
+function passOn(text, entry) {
+  if (entry !== heardStep) { heardStep = entry; heard = ""; }
+  const delta = text.slice(heard.length), socket = ears;
+  if (!delta || !socket) return;
+  if (!heard) setTimeout(() => hear(socket, { type: "session.input_transcript.delta", delta: " " }), TRANSCRIPT_DELAY_MS);
+  heard = text;
+  setTimeout(() => hear(socket, { type: "session.input_transcript.delta", delta }), TRANSCRIPT_DELAY_MS);
+}
 
 // Agent Connect opens its own socket, which ignores HTTPS_PROXY.
 const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
-if (proxy) {
+if (args.script) {
+  const { GPTLiveProvider } = await import("twilio-agent-connect");
+  GPTLiveProvider.prototype.openModelSocket = async () => {
+    heard = "";
+    const socket = ears = Object.assign(new EventEmitter(), { readyState: 1, OPEN: 1,
+      close() { this.readyState = 3; this.emit("close"); },
+      send(data) {
+        const type = { "session.start": "session.started", "session.close": "session.closed" }[JSON.parse(data).type];
+        if (type) setImmediate(() => hear(socket, { type, session: { id: "script" } }));
+      } });
+    return socket;
+  };
+} else if (proxy) {
   const require = createRequire(import.meta.url);
   const WebSocket = require("ws"), { HttpsProxyAgent } = require("https-proxy-agent");
   const { GPTLiveProvider } = await import("twilio-agent-connect");
@@ -85,7 +114,10 @@ for (const name of names) for (const step of Object.values(scenarios[name].steps
 
 let stalled = false;
 const phone = await createPracticePhone({ clip: item => clips.get(clipKey(item)), log: args.verbose ? console.error : undefined,
-  onWords: (_, __, step) => { if (step === stallStep && !stalled) { stalled = true; stalls = Number(stallCount); } } });
+  onWords: (text, entry, step) => {
+    if (args.script) passOn(text, entry);
+    if (step === stallStep && !stalled) { stalled = true; stalls = Number(stallCount); }
+  } });
 for (const name of names) for (let run = 1; run <= runs; run++) {
   const before = { ...usage };
   stalled = false;
@@ -93,7 +125,7 @@ for (const name of names) for (let run = 1; run <= runs; run++) {
   const { line, outcome, record: saved } = await phone.run(scenarios[name]);
   const keys = line.log.map(e => e.digit).filter(Boolean).join("");
   const result = {
-    scenario: name, run, stall: args.stall, expected: scenarios[name].expect, keys, keysMatch: scenarios[name].expect.keys.includes(keys),
+    scenario: name, run, stall: args.stall, ears: args.script ? "script" : "live model", expected: scenarios[name].expect, keys, keysMatch: scenarios[name].expect.keys.includes(keys),
     outcome: outcome.outcome, answer: outcome.analysis?.recorded_answer ?? outcome.analysis,
     line, textModel: Object.fromEntries(Object.entries(usage).map(([k, v]) => [k, v - before[k]])),
   };
