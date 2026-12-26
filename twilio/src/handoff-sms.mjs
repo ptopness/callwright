@@ -20,18 +20,21 @@ function business(value) {
 
 // One to three capitalized words, optionally with a title, that aren't the start
 // of the next sentence ("This is Maria How can I help").
-const NAME_WORD = String.raw`(?!(?:How|May (?:I|we)|Can|What|Who|Thanks?|Good|Hello|Hi|I|Speaking)\b)\p{Lu}[\p{L}\p{M}'’-]*`;
+const NAME_WORD = String.raw`(?!(?:How|May (?:I|we)|Can|What|Who|Thanks?|Good|Hello|Hi|I|Speaking)(?![\p{L}\p{M}]))\p{Lu}[\p{L}\p{M}'’-]*`;
 const NAME = String.raw`((?:(?:Dr|Mr|Ms|Mrs)\.? )?${NAME_WORD}(?: ${NAME_WORD}){0,2})`;
 const INTRODUCTION = new RegExp(
-  String.raw`\b(?:[Tt]his is|[Mm]y name(?: is|['’]s)|I['’]m|I am|[Yy]ou['’]re speaking with) ${NAME}|(?<![\p{L}\p{M}'’-])${NAME} speaking\b`, "gu");
+  String.raw`\b(?:([Tt]his is)|[Mm]y name(?: is|['’]s)|I['’]m|I am|[Yy]ou['’]re speaking with) ${NAME}|(?<![\p{L}\p{M}'’-])${NAME} speaking\b`, "gu");
 
 // How the person who picked up introduced themselves, such as "Maria" or
 // "Front Desk", from the greeting that confirmed a live pickup. Unverified.
 export function introducedAs(greeting, businessName) {
   if (typeof greeting !== "string") return "";
   const plain = (text) => String(text || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  const names = [...greeting.matchAll(INTRODUCTION)].map((match) => label((match[1] || match[2]).replaceAll(".", "")))
-    .filter((name) => name && !` ${plain(businessName)} `.includes(` ${plain(name)} `));
+  const names = [...greeting.matchAll(INTRODUCTION)].map(([, thisIs, introduced, speaking]) => {
+    const name = label((introduced || speaking).replaceAll(".", ""));
+    // "This is Grand Hyatt" names the business. "My name is Joe" at Joe's Pizza is a person.
+    return thisIs && ` ${plain(businessName)} `.includes(` ${plain(name)} `) ? "" : name;
+  }).filter(Boolean);
   return names.at(-1) || "";
 }
 
@@ -60,8 +63,8 @@ export function handoffSmsBody(event) {
     /^\p{L}[\p{L}\p{M}'’ -]*$/u.test(reason) ? reason : "";
   // Append the trusted footer before formatting. Caller content cannot suppress it.
   const format = (...parts) => formatOutboundSms(parts.filter(Boolean).join(" - ").replaceAll("’", "'") + ". " + SMS_STOP_LINE);
-  return [format(base, who, detail), format(base, name, detail), format(base, who),
-    ...(hybrid ? [format(base, organization)] : []), format(base, name), format(base, detail), format(base)].find(text => countSegments(text) === 1);
+  return [format(base, who, detail), ...(hybrid && organization ? [format(base, organization)] : []), format(base, name, detail), format(base, who),
+    format(base, name), format(base, detail), format(base)].find(text => countSegments(text) === 1);
 }
 
 export function createHandoffSms(config, { client, log }) {
