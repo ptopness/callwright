@@ -32,19 +32,30 @@ export function toMulaw(pcm, rate) {
 const silence = ms => Buffer.alloc(ms * BYTES_PER_MS, 0xff);
 const ringing = () => toMulaw(Buffer.from(ringTone()).subarray(44), 8000);
 
-// `clip(item)` returns the mu-law audio for one spoken item.
-export function createLocalLine({ scenario, clip, socket, callSid, streamSid, customParameters = {}, onWords, onEnd }) {
+// `clip(item)` returns the mu-law audio for one spoken item. `timeLimit` is the
+// one asked of Twilio, in seconds: the line hangs up when it is reached.
+export function createLocalLine({ scenario, clip, socket, callSid, streamSid, customParameters = {}, timeLimit, onWords, onEnd }) {
   const log = [];
   const startedAt = Date.now();
   let step, parts, position, playedAt, ended = false, frames = 0;
   let queuedUntil = 0;       // when audio and tones already sent to the line finish
   let agentSpokeAt, agentQuietFrom;
-  const timers = new Set();
+  const pending = new Set(); // digits, marks and speech Twilio has buffered but not played
   const send = message => socket.send(JSON.stringify({ streamSid, ...message }));
-  const later = (ms, run) => {
-    const timer = setTimeout(() => { timers.delete(timer); if (!ended) run(); }, ms);
-    timers.add(timer);
+  const later = (ms, run, onClear) => {
+    const item = { onClear, timer: setTimeout(() => { pending.delete(item); if (!ended) run(); }, ms) };
+    pending.add(item);
   };
+
+  // As Twilio does: drop buffered audio and unsent digits, and return the marks at once.
+  function clear(now) {
+    const dropped = [...pending];
+    pending.clear();
+    for (const { timer } of dropped) clearTimeout(timer);
+    queuedUntil = now;
+    if (agentQuietFrom > now) agentQuietFrom = now;
+    for (const { onClear } of dropped) onClear?.();
+  }
 
   function enter(name, detail) {
     log.push({ ms: Date.now() - startedAt, step: name, ...detail });
@@ -110,19 +121,19 @@ export function createLocalLine({ scenario, clip, socket, callSid, streamSid, cu
     const now = Date.now();
     if (message.event === "media") {
       const ms = Buffer.from(message.media.payload, "base64").length / BYTES_PER_MS;
-      queuedUntil = Math.max(now, queuedUntil) + ms;
-      if (isSpeech(message.media.payload)) {
-        agentSpokeAt ??= now;
-        agentQuietFrom = queuedUntil;
-      }
+      const from = Math.max(now, queuedUntil);
+      queuedUntil = from + ms;
+      // Speech counts once it plays, not when it is queued.
+      if (isSpeech(message.media.payload)) later(from - now, () => { agentSpokeAt ??= from; agentQuietFrom = from + ms; });
     } else if (message.event === "dtmf") {
       for (const digit of message.dtmf.digits) {
         queuedUntil = Math.max(now, queuedUntil) + TONE_MS;
         later(queuedUntil - now, () => press(digit));
       }
     } else if (message.event === "mark") {
-      later(Math.max(0, queuedUntil - now), () => send({ event: "mark", mark: message.mark }));
-    } else if (message.event === "clear") queuedUntil = now;
+      const reply = () => send({ event: "mark", mark: message.mark });
+      later(Math.max(0, queuedUntil - now), reply, reply);
+    } else if (message.event === "clear") clear(now);
   });
   socket.on("close", () => end("callwright"));
 
@@ -135,12 +146,14 @@ export function createLocalLine({ scenario, clip, socket, callSid, streamSid, cu
     // Catch up with the wall clock, so a slow tick never slows the recording down.
     while (!ended && frames * 20 < Date.now() - startedAt) frame();
   }, 20);
+  const limit = timeLimit && setTimeout(() => end("time limit"), timeLimit * 1000);
 
   function end(by) {
     if (ended) return;
     ended = true;
     clearInterval(clock);
-    for (const timer of timers) clearTimeout(timer);
+    clearTimeout(limit);
+    for (const { timer } of pending) clearTimeout(timer);
     const summary = { endedBy: by, seconds: Math.round((Date.now() - startedAt) / 100) / 10, step,
       heardInStep: spoken(), cutOff: playedAt === undefined, log };
     if (socket.readyState === socket.OPEN) { send({ event: "stop", stop: { callSid } }); socket.close(); }

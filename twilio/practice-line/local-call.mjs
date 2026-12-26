@@ -77,6 +77,7 @@ export async function createPracticePhone({ clip, onWords, resultsDir = mkdtempS
     await new Promise((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); });
     line = createLocalLine({
       scenario, clip, socket, callSid: dialed.sid, streamSid: "MZ" + dialed.sid.slice(2), onWords,
+      timeLimit: dialed.params.timeLimit,
       customParameters: Object.fromEntries([...twiml.matchAll(/<Parameter name="([^"]+)" value="([^"]*)"/g)].map(m => [m[1], m[2]])),
       onEnd: result => { summary = result; },
     });

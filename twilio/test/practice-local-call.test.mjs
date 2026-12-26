@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mulawRms } from "../src/audio.mjs";
-import { toMulaw } from "../practice-line/local-line.mjs";
+import { createLocalLine, toMulaw } from "../practice-line/local-line.mjs";
 
 process.env.OPENAI_API_KEY = "offline";
 const { GPTLiveProvider } = await import("twilio-agent-connect");
@@ -14,6 +14,57 @@ test("mu-law conversion keeps the level of a tone", () => {
   const level = mulawRms(toMulaw(pcm, 24000).toString("base64"));
   assert.ok(Math.abs(level - 8000 / Math.SQRT2) < 300, String(level));
   assert.equal(mulawRms(toMulaw(Buffer.alloc(480), 24000).toString("base64")), 0);
+});
+
+function fakeLine(t, steps, options) {
+  const sent = [], socket = Object.assign(new EventEmitter(), { readyState: 1, OPEN: 1, close() {}, send: data => sent.push(JSON.parse(data)) });
+  let summary;
+  const line = createLocalLine({ scenario: { start: "first", steps }, clip: () => Buffer.alloc(80, 0x20), socket, callSid: "CA1", streamSid: "MZ1", onEnd: s => { summary = s; }, ...options });
+  t.after(() => line.hangUp());
+  return { sent, tell: message => socket.emit("message", JSON.stringify(message)), summary: () => summary,
+    marks: () => sent.filter(m => m.event === "mark").map(m => m.mark.name), end: () => { line.hangUp(); return summary; } };
+}
+const speech = seconds => ({ event: "media", media: { payload: Buffer.alloc(8000 * seconds, 0x20).toString("base64") } });
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test("clearing the line drops unsent keys and speech, and returns marks at once", async t => {
+  const line = fakeLine(t, { first: { play: ["Hello."], keys: { 1: "second" }, wait: 5, then: "first" }, second: { play: ["Two."], keys: {}, wait: 5, then: "first" } });
+  line.tell(speech(0.3));
+  line.tell({ event: "dtmf", dtmf: { digits: "1" } });
+  line.tell({ event: "mark", mark: { name: "sent" } });
+  await pause(50);
+  assert.deepEqual(line.marks(), []);
+  line.tell({ event: "clear" });
+  assert.deepEqual(line.marks(), ["sent"]);
+  await pause(900);
+  assert.deepEqual(line.marks(), ["sent"]);
+  assert.deepEqual(line.end().log.map(e => e.step), ["first"]);
+});
+
+test("a key still works after a clear", async t => {
+  const line = fakeLine(t, { first: { play: ["Hello."], keys: { 1: "second" }, wait: 5, then: "first" }, second: { play: ["Two."], keys: {}, wait: 5, then: "first" } });
+  line.tell(speech(5));
+  line.tell({ event: "clear" });
+  line.tell({ event: "dtmf", dtmf: { digits: "1" } });
+  await pause(600);
+  assert.deepEqual(line.end().log.map(e => e.step), ["first", "second"]);
+});
+
+test("speech that never played is not a reply", async t => {
+  const line = fakeLine(t, { first: { play: ["Who is this?"], reply: true, then: "second" }, second: { play: ["Thanks."], keys: {}, wait: 5, then: "first" } });
+  line.tell({ event: "media", media: { payload: Buffer.alloc(8000, 0xff).toString("base64") } });
+  line.tell(speech(1));
+  await pause(500);
+  line.tell({ event: "clear" });
+  await pause(1800);
+  assert.deepEqual(line.end().log.map(e => e.step), ["first"]);
+});
+
+test("the line hangs up at the time limit asked of Twilio", async t => {
+  const line = fakeLine(t, { first: { play: ["Hello."], keys: {}, wait: 5, then: "first" } }, { timeLimit: 0.3 });
+  await pause(500);
+  assert.equal(line.summary().endedBy, "time limit");
+  assert.equal(line.sent.at(-1).event, "stop");
 });
 
 // The real provider runs over a real local socket. Only OpenAI is a stand-in:
