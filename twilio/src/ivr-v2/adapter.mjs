@@ -10,7 +10,7 @@ export function createSilentNavigation({
 }) {
   const state = navigation(objective, { requestLimit, actionLimit,
     // Saved response tapes turn both off, to keep their original read order.
-    overlapMs: overlapReads ? OVERLAP_MS : undefined, confirmStop: overlapReads });
+    overlapMs: overlapReads ? OVERLAP_MS : undefined, confirmStop: overlapReads, reread: overlapReads });
   const live = new AbortController();
   const heard = [];
   let rules;
@@ -45,9 +45,9 @@ export function createSilentNavigation({
   }
 
   async function evaluate(q, { send, read } = {}) {
-    const final = q.phase === "final";
+    const final = q.phase === "final" || q.phase === "reread";
     const started = clock();
-    const source = final ? "navigation_v2_final" :
+    const source = q.phase === "reread" ? "navigation_v2_reread" : final ? "navigation_v2_final" :
       q.phase === "confirm" ? "navigation_v2_confirm" : "navigation_v2";
     const meta = { request: q.id, mode: "navigate", source };
     onDecision("phone_menu.decision_requested", meta);
@@ -102,7 +102,7 @@ export function createSilentNavigation({
       ? { digit: d.key } : undefined;
     onDecision("phone_menu.decision_result", {
       ...meta, reason, elapsedMs, ...(reason === "stop" && { scene: state.ended }), ...(reason === "stop_unconfirmed" && { scene: d.scene }),
-      action: proposal ? "press" : d?.progress === "complete" || ["none","corrected"].includes(d?.change) ? "found" : "wait",
+      action: proposal ? "press" : d?.progress === "complete" || reason === "reread_answered" || ["none","corrected"].includes(d?.change) ? "found" : "wait",
       ...(proposal && { proposal }),
     });
   }
@@ -161,6 +161,8 @@ export function createSilentNavigation({
     const q = state.ended === "transport" ? null : state.finalRequest(clock());
     // An answer already in hand needs no reason for the call to have failed.
     const [ending] = await Promise.all([recording && q && !q.accepted ? findEnding() : undefined, q && evaluate(q)]);
+    const again = state.rereadRequest(clock());
+    if (again) await evaluate(again);
     // A disconnected write may have no queued event. Compare every intent
     // with its own matched playback, independent of the final read.
     const { answer, verified, discarded, tones, decisions } = state.outcome();
@@ -176,7 +178,7 @@ export function createSilentNavigation({
     // A key pressed after the notice means the line went on.
     const closed = !answer && ending?.type === "closed" && !tones.some(tone => tone.sentAt > ending.at);
     return { answer, verified, source: "navigation_v2", ...(closed && { closed: ending.message }),
-      recovered: Boolean(q) && ["answered","corrected"].includes(state.decisionResult),
+      recovered: Boolean(q) && ["answered","corrected","reread_answered"].includes(state.decisionResult),
       playbackConfirmed: tones.every(tone => tone.playedAt != null) };
   }
 
