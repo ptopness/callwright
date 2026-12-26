@@ -532,7 +532,7 @@ async function reread(reply,{final={...wait,progress:"partial"},...extra}={}){
 test("a second look recovers steps the final read missed, and says they are not fully verified",async()=>{
   const {h,result,phases}=await reread(found);
   assert.deepEqual(phases,["final","reread"]);
-  assert.equal(result.answer,found.answer);
+  assert.equal(result.answer,`${found.answer} The recording said: "${recordedSteps.split(". ")[1]}"`);
   assert.equal(result.verified,false);
   assert.equal(result.recovered,true);
   assert.deepEqual(h.digits,[]);
@@ -555,37 +555,21 @@ test("a second look accepts nothing the recording did not say",async()=>{
   assert.equal((await reread(found,{final:null})).result.verified,false);
 });
 
-test("a second look matches a quoted step as it was said",async()=>{
-  for(const [heard,step,quoted] of [
-    ["Start by emailing a signed form.","mailing a signed form",false],
-    ["Pay 2000 at the desk.","Pay $20.00",false],
-    ["Pay $20.00 at the desk.","Pay $2000",false],
-    ["Pay $20.00 at the desk.","pay $20.00 at the desk",true],
-    ["At the desk, pay $20.00.","pay $20.00",true],
-    ["Pay $20.00 at the desk.","Pay $20",false],
-    ["Store the sample at -20°C.","Store the sample at 20°C",false],
-    ["Store the sample at \u221220°C.","20°C",false],
-    ["Store the sample at -20°C.","store the sample at -20°C.",true],
-    ["The fee is $ 20.","20",false],
-    ["Send $.50 in stamps.","50 in stamps",false],
-    ["Pay 20 € at the desk.","Pay 20",false],
-    ["Pay 1 000 at the desk.","Pay 1",false],
-    ["Pay a deposit of 20 %.","a deposit of 20",false],
-    ["Fax it to 555-0100. Allow 5 days.","Fax it to 555-0100",true],
-    ["Fax it to 555-0100. Allow 5 days.","Fax it to 555",false],
-    ["To start, e-mail the signed form.","mail the signed form",false],
-    ["Take 1.5 tablets.",".5 tablets",false],
-    ["Send \u2212$20 to the desk.","$20 to the desk",false],
-    ["Pay 1 / 2 of the fee.","Pay 1",false],
-    ["Pay 20 million.","Pay 20",false],
-    ["Bring the patient\u2019s  form.","the patient's form.",true],
-    ["请在网站填写申请表后提交。","填写申请表",true],
-    ["请在网站填写申请表后提交。","邮寄申请表",false],
-    ["Print the form.","...",false],
+test("a second look shows the whole recorded sentence around its quote",async()=>{
+  for(const [heard,step,sentence] of [
+    ["Our office is closed. Do not send cash. Goodbye.","send cash","Do not send cash."],
+    ["Start by emailing a signed form.","mailing a signed form","Start by emailing a signed form."],
+    ["Take twenty five tablets. Goodbye.","five tablets","Take twenty five tablets."],
+    ["Hello. Pay $20.00 at the desk before 7:00 A.M. on Monday. Goodbye.","PAY  $20","Pay $20.00 at the desk before 7:00 A.M. on Monday."],
+    ["Bring the patient\u2019s form","the patient's form.","Bring the patient\u2019s form"],
+    ["您好。请在网站填写申请表后提交。再见。","填写申请表","请在网站填写申请表后提交。"],
+    ["您好。请在网站填写申请表后提交。再见。","邮寄申请表"],
+    ["Pay 2000 at the desk.","Pay $20.00"],
+    ["Print the form.","..."],
   ]){
     const h=setup(({silentNavigation:q})=>q.phase==="reread"?{...found,step}:{...wait,progress:"partial"});
     h.hear(heard);
-    assert.equal((await h.close()).answer,quoted?found.answer:undefined,step);
+    assert.equal((await h.close()).answer,sentence&&`${found.answer} The recording said: "${sentence}"`,step);
   }
 });
 
@@ -598,7 +582,7 @@ test("a second look never joins words from before and after a key",async()=>{
     assert.deepEqual(h.digits,["2"]);
     h.menu.playback(1,600);
     h.hear(" survey for other services.",700);
-    assert.equal((await h.close()).answer,quotes?found.answer:undefined,step);
+    assert.equal((await h.close()).answer,quotes?`${found.answer} The recording said: "Complete the survey for other services."`:undefined,step);
     const {tones,segments}=h.inputs.at(-1).silentNavigation;
     assert.deepEqual(interpretationRequest({phase:"reread",goal:"x",segments,tones}).segments.map(s=>s.text),
       ["For weather, press two. Complete the"," survey for other services."]);

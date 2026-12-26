@@ -1,28 +1,29 @@
 const MAX_OVERLAP = 3;
 
-// True when text contains the quote as spoken. Only case, spacing, quotation
-// marks and closing punctuation may differ. The quote must start and end between
-// words, and a number at either edge must be a clause edge too, so a sign, amount,
-// unit or word that changes the instruction can't be left out.
-const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}\u3001\u3002\uff01\uff0c\uff1f]/u;
-function quoted(quote, text) {
-  if (typeof quote !== "string") return false;
-  const plain = value => value.normalize("NFC").toLowerCase().replace(/[\u2018\u2019]/g,"'")
-    .replace(/[\u201c\u201d]/g,'"').replace(/\s+/g," ").trim();
-  const step = plain(quote).replace(/[\s.,;:!?\u3002\uff0c\uff01\uff1f]+$/u,"");
-  if (!/[\p{L}\p{N}]/u.test(step)) return false;
-  const heard = plain(text);
-  const number = char => /[\p{N}\p{Sc}%]/u.test(char);
-  const chars = Array.from(step), first = chars[0], last = chars.at(-1);
-  for (let i = heard.indexOf(step); i >= 0; i = heard.indexOf(step,i+1)) {
-    const before = heard.slice(0,i), after = heard.slice(i+step.length);
-    const starts = number(first) || !/[\p{L}\p{M}]/u.test(first) ? /(?:^|[.;:!?,] |[\u3002\uff01\uff0c\uff1f])$/u.test(before)
-      : /(?:^|[ "'(])$/u.test(before) || UNSPACED.test(first) || UNSPACED.test(before.at(-1));
-    const ends = number(last) ? /^(?:$|[.;!?](?: |$)|,(?: (?!\p{N})|$)|[\u3002\uff01\uff0c\uff1f])/u.test(after)
-      : /^(?:$|[ "')]|[.,;:!?](?:[ "')]|$))/u.test(after) || UNSPACED.test(last) || UNSPACED.test(after[0]);
-    if (starts && ends) return true;
+// Find a quote in the transcript and return the whole recorded sentence around
+// it. A quote can leave out a "do not" or part of an amount, and no matching rule
+// catches every case, so the reader is shown the sentence itself. A quote may
+// not span a key.
+function recordedSentence(quote, {segments, tones}) {
+  if (typeof quote !== "string" || !/[\p{L}\p{N}]/u.test(quote)) return "";
+  const plain = value => value.replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').toLowerCase();
+  const pattern = quote.trim().replace(/[\s.,;:!?\u3002\uff0c\uff01\uff1f]+$/u,"").split(/\s+/)
+    .map(part => plain(part).replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("\\s+");
+  const keys = new Set(tones.flatMap(t=>[t.selectedThrough,t.sentThrough,t.playedThrough]));
+  let text = "";
+  const breaks = [];
+  for (const segment of segments) {
+    text += segment.text;
+    if (keys.has(segment.id)) breaks.push(text.length);
   }
-  return false;
+  const found = [...plain(text).matchAll(new RegExp(pattern,"g"))]
+    .find(m => !breaks.some(at => at > m.index && at < m.index + m[0].length));
+  if (!found) return "";
+  // A period after a single letter is usually an abbreviation, such as "A.M.".
+  const ends = [...text.matchAll(/(?<!\b\p{L})[.!?]+(?=\s|$)|[\u3002\uff01\uff1f]/gu)].map(m => m.index + m[0].length);
+  const start = Math.max(0, ...ends.filter(end => end <= found.index));
+  const end = ends.find(at => at >= found.index + found[0].length) ?? text.length;
+  return text.slice(start,end).replace(/\s+/g," ").trim();
 }
 
 // Shared by the silent call adapter and offline replays. Only a matching
@@ -144,25 +145,15 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     return snapshot(at,"reread");
   }
 
-  // What was heard between one key and the next. A quote never spans a key.
-  function stretches({segments, tones}) {
-    const breaks = new Set(tones.flatMap(t=>[t.selectedThrough,t.sentThrough,t.playedThrough]));
-    const list = [""];
-    for (const {id,text} of segments) {
-      list[list.length-1] += text;
-      if (breaks.has(id)) list.push("");
-    }
-    return list;
-  }
-
   // No other read agreed on this answer at the end, so it is never reported as verified.
-  // Only a procedure counts, with a recorded step quoted from the transcript. In
+  // Only a procedure counts, with a recorded step quoted from the transcript.
+  // The answer is a summary, so the recorded sentence goes with it. In
   // replays, plain facts without a quote let through answers nobody had given.
   function assessReread(q, d, log) {
     const usable = d?.source === "facts" && d.finished === true && typeof d.answer === "string" && d.answer.trim() &&
       Number.isInteger(d.evidence) && d.evidence > 0 && d.evidence <= log.through &&
-      d.asks === "procedure" && stretches(q).some(text=>quoted(d.step,text));
-    if (usable) retained = {answer:d.answer.trim(),verified:false};
+      d.asks === "procedure" && recordedSentence(d.step,q);
+    if (usable) retained = {answer:`${d.answer.trim()} The recording said: "${usable}"`,verified:false};
     log.result = d ? usable ? "reread_answered" : "reread_unresolved" : "error";
     return null;
   }
