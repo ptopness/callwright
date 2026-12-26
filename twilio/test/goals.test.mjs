@@ -59,6 +59,18 @@ test("analysis distinguishes spoken digits from keypad tones recorded by the pro
   }
 });
 
+test("the approved greeting's name is not judged as sharing personal details", async () => {
+  const job = { ...inquiry, principal: { name: "Dana Example" }, constraints: ["Do not offer personal details."],
+    scenario_details: { ...inquiry.scenario_details, opening_disclosure: "on_request" } };
+  const prompt = async (job) => (await assess(job, [turn("Yes.")], [])).request.input[1].content;
+  assert.match(await prompt(job), /Greeting approved by the user: "Hi, I'm calling on behalf of Dana Example\."/);
+  assert.doesNotMatch(await prompt({ ...job, principal: { ...job.principal, anonymous: true } }), /Greeting approved|Dana/);
+  // The short AI disclosure never names the user, so nothing was approved.
+  assert.doesNotMatch(await prompt({ ...job, scenario_details: inquiry.scenario_details }), /Greeting approved/);
+  // A wrong-number test says only "Sorry, wrong number".
+  assert.doesNotMatch(await prompt({ ...job, scenario_details: { ...job.scenario_details, phone_menu_option: "Parts", phone_menu_exit: "wrong_number" } }), /Greeting approved/);
+});
+
 test("only Twilio's booking jobs require preferred scheduling details", () => {
   assert.equal(validate(inquiry).ok, true);
   assert.equal(dispatch.validateJob(inquiry).ok, false);

@@ -269,7 +269,7 @@ function scoredCall(plan, parsed, transport) {
 }
 
 export async function analyzeCall({
-  transcript, vars, plan, information = false, booking, finalStatus, voicemail = false, keypadTones, ownerJoined,
+  transcript, vars, plan, information = false, booking, finalStatus, voicemail = false, keypadTones, ownerJoined, namedGreeting,
   apiKey = process.env.OPENAI_API_KEY, model, fetchImpl = fetch,
 }) {
   const analysisModel = model || process.env.CALLWRIGHT_ANALYSIS_MODEL || "gpt-5.6-terra";
@@ -308,6 +308,7 @@ export async function analyzeCall({
       (booking ? `Booking confirmation goal key: ${plan.goals[0].key}\nAuthorized scheduling windows: ${JSON.stringify(booking.windows)}\nBooking details: ${JSON.stringify(booking.details)}\n` : "") +
       (plan.constraints?.length ? `Mandatory ${booking ? "booking" : "call"} constraints: ${JSON.stringify(plan.constraints)}\n` : "") +
       (booking?.name ? `Expected booking name: ${JSON.stringify(booking.name)}\n` : "") +
+      (namedGreeting ? `Greeting approved by the user: ${JSON.stringify(namedGreeting)}. Saying that name, in the greeting or later, does not break a restriction on offering or sharing personal details. Any other personal detail still can, and so does the name if a restriction rules out the name itself.\n` : "") +
       (voicemail ? "The provider detected that a voicemail recording began.\n" : "")
     : `Must confirm: ${vars.must_confirm}\n`;
   const base = !scored ? ANALYSIS_SCHEMA : ownerJoined === undefined ? GOAL_ANALYSIS_SCHEMA : CONNECT_ANALYSIS_SCHEMA;
