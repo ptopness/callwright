@@ -125,7 +125,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   | `dead_end` | The last office reached said it is closed, or sent the caller elsewhere | `report_closed` or `report_referred` |
 
   `at_ms` is when the rule applied and `ended_ms` when the call really ended, both from connection. `later` is the
-  strongest thing that followed: `answer`, `key`, `words` or `none`. A `hang_up` followed by `answer` or `key`
+  strongest thing that followed: `answer` (words supporting the reported answer), `key`, `words` or `none`. A `hang_up` followed by `answer` or `key`
   means the rule would have cut off a useful call.
 - **Silent navigation replays.** See the [controlled replay tests](eval/ivr-v2/README.md) for results and limitations.
 - **One call at a time.**

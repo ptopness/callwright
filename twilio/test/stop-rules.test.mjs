@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {setImmediate as drain} from "node:timers/promises";
 import {createStopRules,repeatedPassage,SILENCE_MS,WAITING_MS} from "../src/ivr-v2/stop-rules.mjs";
 import {createMenuInspection} from "../src/menu-inspection.mjs";
+import {interpretationRequest} from "../src/ivr-v2/interpretation.mjs";
 import {toOutcome} from "../src/mcp.mjs";
 
 // From the December 23 and 25 recordings.
@@ -30,91 +31,132 @@ test("a menu counts as repeated only once its second pass finishes",()=>{
   assert.deepEqual(repeatedPassage(library+library),{started:true,complete:true});
 });
 
-test("a repeated menu is recorded once, with what the call did next",()=>{
-  const r=createStopRules(1000);
-  r.hear(intro+menu,20000);
-  r.tick(20500);
-  r.hear(menu,50000);
-  r.tick(50500);
-  r.tick(51000);
-  r.hear(menu,80000);
-  r.tick(80500);
-  assert.deepEqual(r.finish(90000),[{rule:"repeat",would:"choose_once_or_hang_up",atMs:49500,later:"words",endedMs:89000}]);
-  r.pressed(91000);
-  assert.equal(r.finish(92000)[0].later,"key");
-  assert.equal(r.finish(92000,{answer:"Found later"})[0].later,"answer");
+// Speak, let one decision read it all, then tick, as the adapter does.
+function line(start=0){
+  const r=createStopRules(start);
+  let id=0;
+  const say=(text,at,d=menuScene,usable=false)=>{
+    r.hear(text,at,++id);
+    if(d!==null)r.decided(d,at+400,{through:id,usable});
+    r.frame(at+500,true);
+    r.tick(at+500);
+  };
+  const quiet=(from,to,audible=false)=>{for(let at=from;at<=to;at+=500){r.frame(at,audible);r.tick(at);}};
+  return {r,say,quiet,through:()=>id};
+}
+
+test("menus that share only their greeting are not repeats",()=>{
+  const greeting="Thank you for calling the clinic. Your call may be recorded for quality and training purposes. ";
+  assert.equal(repeatedPassage(greeting+main+greeting+menu).started,false);
+  assert.deepEqual(repeatedPassage(menu+menu.replace("Rx","RX refill").replace("orthotics","orthotic")),{started:true,complete:true});
 });
 
-test("a repeat after a complete answer would accept it as soon as it starts",()=>{
-  const r=createStopRules(0);
-  r.hear(library,20000);
-  r.decided(complete,21000);
-  r.tick(21000);
-  r.hear(library.slice(0,120),25000);
-  r.tick(25500);
+test("a repeated menu is recorded once, with what the call did next",()=>{
+  const {r,say}=line(1000);
+  say(intro+menu,20000);
+  say(menu,50000);
+  say(menu,80000);
+  const [only,...rest]=r.finish(90000);
+  assert.deepEqual(only,{rule:"repeat",would:"choose_once_or_hang_up",atMs:49500,later:"words",endedMs:89000});
+  assert.deepEqual(rest,[]);
+  r.pressed(91000);
+  assert.equal(r.finish(92000)[0].later,"key");
+  assert.equal(r.finish(92000,{answerAt:80000})[0].later,"answer");
+  assert.equal(r.finish(92000,{answerAt:50000})[0].later,"key");
+});
+
+test("a repeat accepts only an answer the controller still holds",()=>{
+  for(const [held,expected] of [[true,[["repeat","accept_answer"]]],[false,[]]]){
+    const {r,say}=line();
+    say(library,20000,complete,true);
+    say(library.slice(0,120),25000,complete,held);
+    assert.deepEqual(names(r.finish(30000)),expected);
+  }
+  // The answer can also arrive after the repeat was already compared.
+  const {r,say,through}=line();
+  say(library,20000);
+  say(library.slice(0,120),25000);
+  assert.deepEqual(r.finish(26000),[]);
+  r.decided(complete,27000,{through:through(),usable:true});
+  r.tick(27500);
   assert.deepEqual(names(r.finish(30000)),[["repeat","accept_answer"]]);
 });
 
 test("each menu level is compared only with itself",()=>{
-  const r=createStopRules(0);
-  r.hear(menu,1000);
-  r.tick(1500);
+  const {r,say}=line();
+  say(menu,1000);
   r.pressed(2000);
-  r.hear(menu,3000);
-  r.tick(3500);
+  say(menu,3000);
   assert.deepEqual(r.finish(4000),[]);
 });
 
-test("true silence is recorded once per quiet spell, and sound without words is not silence",()=>{
-  const r=createStopRules(0);
-  r.hear(" Please hold while we transfer your call.",1000);
-  r.tick(1000+SILENCE_MS-1);
+test("silence is recorded once per quiet spell and needs a working audio feed",()=>{
+  const {r,say,quiet}=line();
+  say(" Please hold while we transfer your call.",1000);
+  quiet(2000,1500+SILENCE_MS-500);
   assert.deepEqual(r.finish(40000),[]);
-  r.tick(1000+SILENCE_MS);
-  r.tick(1000+SILENCE_MS+500);
+  quiet(1500+SILENCE_MS,40000);
   assert.deepEqual(names(r.finish(40000)),[["silence","hang_up"]]);
-  r.audio(50000);
-  r.tick(60000);
-  assert.equal(r.finish(60000).length,1);
-  assert.equal(r.finish(60000)[0].later,"none");
-  r.tick(50000+SILENCE_MS);
-  assert.equal(r.finish(90000).length,2);
+  // Quiet ringing is sound.
+  quiet(40500,90000,true);
+  assert.equal(r.finish(90000).length,1);
+  quiet(90500,130000);
+  assert.equal(r.finish(130000).length,2);
+  const missing=createStopRules(0);
+  missing.hear(" Please hold.",1000,1);
+  for(let at=2000;at<=200000;at+=500)missing.tick(at);
+  assert.deepEqual(missing.finish(200000),[]);
 });
 
-test("hold music and hold announcements do not count as progress, but a new menu does",()=>{
-  const run=end=>{
-    const r=createStopRules(0);
-    r.hear(" Please hold.",1000);
-    r.decided({...recording,scene:"hold"},2000);
-    for(let at=5000;at<=end;at+=5000){
-      r.audio(at);
-      if(at===60000)r.hear(" Your call is important to us.",at);
-      r.tick(at);
-    }
-    return r;
-  };
-  assert.deepEqual(run(WAITING_MS).finish(WAITING_MS),[]);
-  const r=run(WAITING_MS+5000);
+test("a dead line is silence, not waiting",()=>{
+  const {r,quiet}=line();
+  quiet(500,WAITING_MS+10000);
+  assert.deepEqual(names(r.finish(WAITING_MS+10000)),[["silence","hang_up"]]);
+});
+
+test("hold music and repeated announcements are waiting, but a new menu is progress",()=>{
+  const hold={...recording,scene:"hold"};
+  const announcement=" Thank you for your patience. All of our representatives are still helping other callers, so please continue to hold.";
+  const {r,say,quiet}=line();
+  say(" Please hold.",1000,hold);
+  for(let at=20000;at<WAITING_MS;at+=20000){quiet(at-10000,at,true);say(announcement,at,hold);}
+  quiet(WAITING_MS-5000,WAITING_MS+500,true);
+  assert.deepEqual(r.finish(WAITING_MS+500),[]);
+  quiet(WAITING_MS+1000,WAITING_MS+5000,true);
   assert.deepEqual(names(r.finish(WAITING_MS+5000)),[["waiting","hang_up"]]);
-  const p=run(100000);
-  p.hear(main,101000);
-  p.decided(menuScene,102000);
-  for(let at=105000;at<=200000;at+=5000){p.audio(at);p.tick(at);}
-  assert.deepEqual(p.finish(200000),[]);
+  const p=line();
+  p.say(" Please hold.",1000,hold);
+  p.quiet(2000,100000,true);
+  p.say(main,101000);
+  p.quiet(102000,200000,true);
+  assert.deepEqual(p.r.finish(200000),[]);
+});
+
+test("a closed notice reports a key or answer that came after it",()=>{
+  const {r,say}=line();
+  say(closed,1000);
+  const ending={type:"closed",at:1000};
+  assert.equal(r.finish(9000,{ending})[0].later,"none");
+  assert.equal(r.finish(9000,{ending,answerAt:900})[0].later,"none");
+  say(main,2000);
+  assert.equal(r.finish(9000,{ending})[0].later,"words");
+  r.pressed(3000);
+  assert.equal(r.finish(9000,{ending})[0].later,"key");
+  assert.equal(r.finish(9000,{ending,answerAt:4000})[0].later,"answer");
 });
 
 function setup({recordStopRules=true,ending={ending:"none",evidence:0},decide=()=>({scene:"menu",transition:"initial",action:"wait",key:"",route:"",offer:0,
-  access:"none",progress:"missing",answer:"",evidence:0})}={}){
+  access:"none",progress:"missing",answer:"",evidence:0}),onDecision=()=>{}}={}){
   const events=[],inputs=[];
   // The media stream connects after the menu is created.
   const call={callSid:"fake"};
   let active=true;
   const provider={getWebSocket:()=>({readyState:1,OPEN:1,send:(_,cb)=>cb()})};
   const menu=createMenuInspection({call,mode:"navigate",stateful:true,silentIvrV2:true,recordStopRules,objective:"Learn how to request X-rays",
-    isActive:()=>active,onDecision:(evt,d)=>events.push({evt,...d}),onTone:()=>{},
+    isActive:()=>active,onDecision:(evt,d)=>{onDecision(evt);events.push({evt,...d});},onTone:()=>{},
     decide:async input=>{inputs.push(input);return input.silentNavigation.phase==="ending"?(typeof ending==="function"?ending():ending):decide(input);}});
   call.connectedAt=1;
-  return {events,inputs,call,tick:at=>menu.tick(at),hear:(text,at)=>menu.transcript(at,provider,"stream",text),
+  return {events,inputs,call,menu,tick:at=>{menu.frame?.(at,false);return menu.tick(at);},hear:(text,at)=>menu.transcript(at,provider,"stream",text),
     close:()=>{active=false;return menu.finishNavigation();}};
 }
 const live=events=>events.filter(e=>e.evt!=="phone_menu.stop_rule").map(({elapsedMs,...e})=>e);
@@ -154,6 +196,34 @@ test("a failed or unsupported ending read only leaves that rule out",async()=>{
     const h=await play({ending});
     assert.deepEqual(rules(h.events).map(e=>e.rule),["repeat","silence"]);
   }
+});
+
+test("a fault while saving the record leaves the call's result alone",async()=>{
+  const clean=await play({recordStopRules:false});
+  const h=await play({onDecision:evt=>{if(evt==="phone_menu.stop_rule")throw Error("disk full");}});
+  assert.deepEqual(h.result,clean.result);
+  assert.deepEqual(live(h.events),live(clean.events));
+});
+
+test("only a call still missing an answer asks how it ended",async()=>{
+  const found={scene:"recording",transition:"initial",action:"wait",key:"",route:"",offer:0,access:"none",progress:"complete",answer:"Open 9 to 5",evidence:1};
+  const h=setup({decide:()=>found});
+  h.hear(" We are open 9 to 5.",1000);
+  h.tick(1501);
+  await drain();
+  const result=await h.close();
+  assert.equal(result.answer,"Open 9 to 5");
+  assert.ok(h.inputs.every(i=>i.silentNavigation.phase!=="ending"));
+});
+
+test("the ending question keeps the caller's limits and packs small updates",()=>{
+  const goal={goal:"Learn the hours",caller_constraints:["Include wheelchair access."]};
+  const {input,segments,schema}=interpretationRequest({phase:"ending",goal,segments:[" We"," are"," closed."," Call"," back."].map((text,i)=>({id:i+1,text})),tones:[]});
+  const data=JSON.parse(input[1].content);
+  assert.equal(data.goal,goal.goal);
+  assert.deepEqual(data.caller_constraints,goal.caller_constraints);
+  assert.deepEqual(segments,[{id:3,text:" We are closed."},{id:5,text:" Call back."}]);
+  assert.deepEqual(schema.required,["ending","evidence"]);
 });
 
 test("the call outcome lists recorded rules by name and time",()=>{

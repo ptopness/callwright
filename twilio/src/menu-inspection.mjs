@@ -762,6 +762,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         else speechBoundary = boundary;
       }
     },
+    // Recording only: every incoming frame, including quiet ones.
+    ...(v2 && recordStopRules && { frame: v2.frame }),
     audio(now) {
       if (v2) return v2.audio(now);
       if (humanAt || voicemail) return;

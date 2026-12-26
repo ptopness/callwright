@@ -33,7 +33,7 @@ export function createSilentNavigation({
     if (recording) {
       const text = whitespace + delta;
       heard.push({ id: heard.length + 1, at: now, text });
-      if (!state.ended) observe(r => r.hear(text, now));
+      observe(r => r.hear(text, now, heard.length));
     }
     whitespace = "";
     if (!state.ended) readyAt ??= now + 500;
@@ -57,7 +57,8 @@ export function createSilentNavigation({
     const now = q.at + elapsedMs;
     if (!final && (state.ended || !isActive() || now - call.connectedAt >= timeout)) return;
     const intent = state.resolve(q.id, d, now);
-    if (!final) observe(r => r.decided(d, now));
+    if (!final) observe(r => r.decided(d, now, { through: q.segments.length,
+      usable: ["provisional", "complete_pair", "confirmed"].includes(state.decisionResult) }));
     let reason = state.decisionResult;
     // Private call record only. Operational events are logged and can be
     // forwarded to clients. Never include the route or menu text there.
@@ -124,7 +125,7 @@ export function createSilentNavigation({
     try {
       const d = await readEnding({ mode: "navigate", silentNavigation: { phase: "ending", goal: objective, segments: heard, tones: [] } });
       const last = heard.find(s => s.id === d?.evidence);
-      if (last && ["closed", "referred"].includes(d.ending)) return { type: d.ending, at: last.at, more: last !== heard.at(-1) };
+      if (last && ["closed", "referred"].includes(d.ending)) return { type: d.ending, at: last.at };
     } catch { /* The rule is simply not recorded. */ }
   }
 
@@ -134,14 +135,19 @@ export function createSilentNavigation({
     live.abort();
     if (keypad.disconnect()) await pending;
     const q = state.ended === "transport" ? null : state.finalRequest(clock());
-    const [ending] = await Promise.all([recording && state.ended !== "goal" ? findEnding() : undefined, q && evaluate(q)]);
+    // An answer already in hand needs no reason for the call to have failed.
+    const [ending] = await Promise.all([recording && q && !q.accepted ? findEnding() : undefined, q && evaluate(q)]);
     // A disconnected write may have no queued event. Compare every intent
     // with its own matched playback, independent of the final read.
-    const { answer, verified, discarded, tones } = state.outcome();
+    const { answer, verified, discarded, tones, decisions } = state.outcome();
     // Answer text stays in the private call record. Events carry only why.
     if (discarded.length) call.navigationDiscardedAnswers = discarded;
     for (const { answer: _, ...entry } of discarded) onDecision("phone_menu.answer_discarded", entry);
-    for (const entry of observe(r => r.finish(stoppedAt, { answer, ending })) ?? []) onDecision("phone_menu.stop_rule", entry);
+    observe(r => {
+      const source = answer && decisions.findLast(e => ["provisional", "complete_pair", "confirmed", "answered", "corrected"].includes(e.result));
+      const answerAt = source && heard[(source.evidence || source.through) - 1]?.at;
+      for (const entry of r.finish(stoppedAt, { answerAt, ending })) onDecision("phone_menu.stop_rule", entry);
+    });
     if (state.ended === "transport") return {};
     return { answer, verified, source: "navigation_v2",
       recovered: Boolean(q) && ["answered","corrected"].includes(state.decisionResult),
@@ -149,7 +155,7 @@ export function createSilentNavigation({
   }
 
   return {
-    audio(at) { state.audio(at); observe(r => r.audio(at)); }, playback: state.mark, transcript, tick,
+    audio: state.audio, frame(at, audible) { observe(r => r.frame(at, audible)); }, playback: state.mark, transcript, tick,
     finish: () => finished ??= reconcile(),
   };
 }
