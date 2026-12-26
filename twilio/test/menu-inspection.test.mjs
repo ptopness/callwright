@@ -367,7 +367,7 @@ for (const timing of ["earlier", "during", "pending", "muted"]) test("Hyatt pick
   decision.resolve({ action: "human", livePerson: true, quote: "Front desk, good afternoon" });
   await r.tick(2600);
   await r.tick(3500);
-  assert.deepEqual(pickups, [{ replyStarted: timing === "during" || timing === "pending" }]);
+  assert.deepEqual(pickups, [{ replyStarted: timing === "during" || timing === "pending", greeting: "Front desk, good afternoon" }]);
 });
 
 test("hybrid pickup after a muted menu leaves the opening to the handoff", async t => {
@@ -441,7 +441,7 @@ test("early hybrid pickup follows hold after 250 ms quiet, without muting or rep
   early.resolve(confirmedPickup);
   await r.tick(3500);
   await r.tick(5500);
-  assert.deepEqual(r.rings, [{ replyStarted: true }]);
+  assert.deepEqual(r.rings, [{ replyStarted: true, greeting: pickup }]);
   assert.equal(r.requests.length, 2);
   assert.deepEqual(r.frames, []);
   assert.equal(r.events.some(e => e.source === "early_pickup" && e.reason === "human"), true);
