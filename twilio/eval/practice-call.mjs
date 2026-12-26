@@ -113,7 +113,10 @@ for (const name of names) for (const step of Object.values(scenarios[name].steps
 }
 
 let stalled = false;
-const phone = await createPracticePhone({ clip: item => clips.get(clipKey(item)), log: args.verbose ? console.error : undefined,
+// Call ids start again in every run of this script, so each run keeps its files apart.
+const sessionDir = path.resolve(args.out, `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}`);
+mkdirSync(sessionDir);
+const phone = await createPracticePhone({ resultsDir: sessionDir, clip: item => clips.get(clipKey(item)), log: args.verbose ? console.error : undefined,
   onWords: (text, entry, step) => {
     if (args.script) passOn(text, entry);
     if (step === stallStep && !stalled) { stalled = true; stalls = Number(stallCount); }
@@ -129,7 +132,7 @@ for (const name of names) for (let run = 1; run <= runs; run++) {
     outcome: outcome.outcome, answer: outcome.analysis?.recorded_answer ?? outcome.analysis,
     line, textModel: Object.fromEntries(Object.entries(usage).map(([k, v]) => [k, v - before[k]])),
   };
-  const file = path.resolve(args.out, `${new Date().toISOString().replace(/[:.]/g, "-")}-${name}.json`);
+  const file = path.join(sessionDir, `${name}-${run}.json`);
   writeFileSync(file, JSON.stringify({ ...result, record: saved }, null, 2));
   console.log(JSON.stringify({ ...result, file }, null, 2));
 }
