@@ -566,11 +566,22 @@ test("a second look shows the whole recorded sentence around its quote",async()=
     ["您好。请在网站填写申请表后提交。再见。","填写申请表","请在网站填写申请表后提交。"],
     ["您好。请在网站填写申请表后提交。再见。","邮寄申请表"],
     ["Pay 2000 at the desk.","Pay $20.00"],
+    ["İstanbul için bilgi. Formu gönderin. Hoşça kalın.","formu gönderin","Formu gönderin."],
     ["Print the form.","..."],
   ]){
     const h=setup(({silentNavigation:q})=>q.phase==="reread"?{...found,step}:{...wait,progress:"partial"});
     h.hear(heard);
     assert.equal((await h.close()).answer,sentence&&`${found.answer} The recording said: "${sentence}"`,step);
+  }
+});
+
+test("a second look shows the occurrence its evidence cites",async()=>{
+  const old="Do not mail the form to the old address.", corrected="Correction: mail the form to the new address.";
+  for(const [evidence,sentence] of [[1,old],[2,corrected]]){
+    const h=setup(({silentNavigation:q})=>q.phase==="reread"?{...found,step:"mail the form",evidence}:{...wait,progress:"partial"});
+    h.hear(old);
+    h.hear(" "+corrected,2);
+    assert.equal((await h.close()).answer,`${found.answer} The recording said: "${sentence}"`);
   }
 });
 

@@ -4,20 +4,24 @@ const MAX_OVERLAP = 3;
 // it. A quote can leave out a "do not" or part of an amount, and no matching rule
 // catches every case, so the reader is shown the sentence itself. A quote may
 // not span a key.
-function recordedSentence(quote, {segments, tones}) {
+function recordedSentence(quote, {segments, tones}, evidence) {
   if (typeof quote !== "string" || !/[\p{L}\p{N}]/u.test(quote)) return "";
-  const plain = value => value.replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').toLowerCase();
+  const plain = value => value.replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"');
   const pattern = quote.trim().replace(/[\s.,;:!?\u3002\uff0c\uff01\uff1f]+$/u,"").split(/\s+/)
     .map(part => plain(part).replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("\\s+");
   const keys = new Set(tones.flatMap(t=>[t.selectedThrough,t.sentThrough,t.playedThrough]));
   let text = "";
+  let cited = 0;
   const breaks = [];
   for (const segment of segments) {
     text += segment.text;
     if (keys.has(segment.id)) breaks.push(text.length);
+    if (segment.id <= evidence) cited = text.length;
   }
-  const found = [...plain(text).matchAll(new RegExp(pattern,"g"))]
-    .find(m => !breaks.some(at => at > m.index && at < m.index + m[0].length));
+  const matches = [...plain(text).matchAll(new RegExp(pattern,"giu"))]
+    .filter(m => !breaks.some(at => at > m.index && at < m.index + m[0].length));
+  // The same words can come back in a correction. Use the cited occurrence.
+  const found = matches.findLast(m => m.index < cited) ?? matches[0];
   if (!found) return "";
   // A period after a single letter or a short capitalized word may belong to an
   // abbreviation, such as "A.M." or "Dr.".
@@ -154,7 +158,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
   function assessReread(q, d, log) {
     const usable = d?.source === "facts" && d.finished === true && typeof d.answer === "string" && d.answer.trim() &&
       Number.isInteger(d.evidence) && d.evidence > 0 && d.evidence <= log.through &&
-      d.asks === "procedure" && recordedSentence(d.step,q);
+      d.asks === "procedure" && recordedSentence(d.step,q,d.evidence);
     if (usable) retained = {answer:`${d.answer.trim()} The recording said: "${usable}"`,verified:false};
     log.result = d ? usable ? "reread_answered" : "reread_unresolved" : "error";
     return null;
