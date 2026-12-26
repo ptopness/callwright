@@ -846,3 +846,79 @@ test("V2 can press twelve keys, enough to finish the records route after two mis
   }
   assert.equal(h.digits.length,12);
 });
+
+// Reach the closed records office, then hear the first part of its notice.
+async function closedNotice(extra){
+  const h=overlapping(extra);
+  await h.records();
+  await h.at(2000,"You have reached MediCopy. Our office is currently");
+  await h.at(2600);
+  assert.equal(h.reads.length,2);
+  return h;
+}
+const person={...wait,scene:"person"};
+
+test("Foot & Ankle: one misread of a closed notice keeps listening",async()=>{
+  const h=await closedNotice();
+  await h.answer(2,person);
+  assert.equal(h.menu.tick(2700),null);
+  assert.deepEqual(h.reasons().at(-1),[2,"stop_unconfirmed"]);
+  assert.equal(h.events.findLast(e=>e.reason==="stop_unconfirmed").scene,"person");
+  await h.at(3300," closed for the holiday. Please call back Monday.");
+  await h.at(3900);
+  assert.equal(h.reads.length,3);
+  await h.answer(3,{...wait,scene:"recording"});
+  assert.equal(h.menu.tick(4000),null);
+  // The suspicion is gone, so a later misread starts over.
+  await h.at(5000," Our hours are 8 to 5.");
+  await h.at(5600);
+  await h.answer(4,person);
+  assert.equal(h.menu.tick(5700),null);
+});
+
+test("a person or voicemail stops the call once a second read agrees",async()=>{
+  for(const [first,second] of [["person","person"],["voicemail","voicemail"],["person","voicemail"]]){
+    const h=await closedNotice();
+    await h.answer(2,{...wait,scene:first});
+    await h.at(3600);
+    assert.equal(h.reads.length,2,"waits for quiet");
+    await h.at(3700);
+    assert.equal(h.reads.length,3,"the same words are read again");
+    await h.answer(3,{...wait,scene:second});
+    assert.equal(h.menu.tick(4300),"hangup.menu_inspection_stopped");
+    assert.deepEqual(h.reasons().at(-1),[3,"stop"]);
+  }
+});
+
+test("noise without words delays the second look by about five seconds at most",async()=>{
+  const h=await closedNotice();
+  await h.answer(2,person);
+  for(let at=3000;at<=7500;at+=500){h.menu.audio(at);await h.at(at);}
+  assert.equal(h.reads.length,2);
+  h.menu.audio(8000);
+  await h.at(8000);
+  assert.equal(h.reads.length,3);
+});
+
+test("a second look that fails twice leaves the first one standing",async()=>{
+  const h=await closedNotice();
+  await h.answer(2,person);
+  await h.at(3700);
+  await h.answer(3,Error("unavailable"));
+  assert.equal(h.menu.tick(4300),null);
+  await drain();
+  assert.equal(h.reads.length,4);
+  await h.answer(4,Error("unavailable"));
+  assert.equal(h.menu.tick(4900),"hangup.menu_inspection_stopped");
+});
+
+test("an unconfirmed person ends the call when no request is left for a second look",async()=>{
+  const {navigation}=await import("../src/ivr-v2/controller.mjs");
+  const h=navigation(objective,{confirmStop:true,requestLimit:3});
+  h.hear("Press two for weather.",0);
+  h.resolve(h.request(1).id,{...wait,scene:"menu"},2);
+  h.hear("Hi, how can I help?",500);
+  h.resolve(h.request(600).id,person,700);
+  h.request(3000,{quiet:true});
+  assert.equal(h.ended,"person");
+});

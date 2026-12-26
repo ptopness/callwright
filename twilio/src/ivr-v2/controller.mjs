@@ -5,8 +5,10 @@ const MAX_OVERLAP = 3;
 // `overlapMs` lets a slow read after a keypress be joined by one with newer
 // words, and retries a failed read at once. A transfer offer can expire while a
 // single read is still running. The default keeps saved response tapes, which
-// were measured one read at a time, in their original order.
-export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Infinity}={}) {
+// were measured one read at a time, in their original order. `confirmStop`
+// asks for a second look before a person or voicemail ends the call, which those
+// tapes also predate.
+export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Infinity, confirmStop=false}={}) {
   const segments = [], tones = [], decisions = [];
   const discarded = [];
   let retained;
@@ -14,6 +16,9 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
   let issued = 0, issuedAt = 0, lastRead = 0, retried = 0, ended, candidate, finalIssued = false;
   // A live read that failed, by the words it covered, and the read retrying one.
   let failed = 0, retry;
+  // One read heard a person or voicemail and no answer is in hand. A recorded
+  // notice can sound like either, so the next read decides.
+  let suspect;
   const lastTone = () => tones.at(-1);
   let lastActivity = 0;
   function audio(at) {
@@ -39,6 +44,11 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
       if (at >= Math.max(last.resolvedAt + 500, lastActivity + 1700)) end("person");
       return null;
     }
+    // No second look is left, and a person may be waiting.
+    if (!ended && suspect && !pending.size && issued >= requestLimit-1) {
+      end(suspect.scene);
+      return null;
+    }
     if (ended || issued >= requestLimit-1 || !segments.length ||
         (lastTone() && lastTone().playedAt == null)) return null;
     // A failed read assessed nothing, so ask again at once, without new words.
@@ -57,7 +67,11 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     if (last?.result === "complete_pair" && !currentAnswer()) return snapshot(at,"confirm");
     if (again) return retryFailed(at);
     // The host reports quiet. A retry cannot manufacture a second complete read.
-    if (segments.length === lastRead) {
+    if (segments.length === lastRead && suspect) {
+      // More words are better evidence, so give them a moment. Sound without
+      // words cannot hold this up for long.
+      if (!quiet || (at-lastActivity < 1700 && at-suspect.at < 5000)) return null;
+    } else if (segments.length === lastRead) {
       if (!quiet || at-lastActivity < 1700 || retried === lastRead || last?.result !== "wait" ||
           last.scene !== "menu" || last.progress !== "missing") return null;
       retried = lastRead;
@@ -162,6 +176,11 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
         retained = {answer:previous.answer,verified:false};
       }
       log.result = retained ? "retained_after_error" : "error";
+      // Without a second look, keep the first one's word.
+      if (suspect && q.phase === "live" && !pending.size && (q.id === retry || !Number.isFinite(overlapMs))) {
+        log.result = "stop";
+        end(suspect.scene);
+      }
       return null;
     }
     // A recording may have supplied everything even as the menu resumes.
@@ -180,10 +199,16 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
       return null;
     }
     if (d.scene === "person" || d.scene === "voicemail") {
+      if (confirmStop && !candidate && !suspect) {
+        suspect = {scene:d.scene, at};
+        log.result = "stop_unconfirmed";
+        return null;
+      }
       log.result="stop";
       end(d.scene);
       return null;
     }
+    suspect = undefined;
     if (q.phase === "confirm") {
       log.result = candidate ? "confirmed" : "resume";
       if (candidate) end("goal");

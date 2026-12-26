@@ -8,7 +8,9 @@ const OVERLAP_MS = 2000;
 export function createSilentNavigation({
   call, objective, isActive, ask, keypad, onDecision, timeout, requestLimit, actionLimit, clock = Date.now, readEnding, overlapReads = true,
 }) {
-  const state = navigation(objective, { requestLimit, actionLimit, overlapMs: overlapReads ? OVERLAP_MS : undefined });
+  const state = navigation(objective, { requestLimit, actionLimit,
+    // Saved response tapes turn both off, to keep their original read order.
+    overlapMs: overlapReads ? OVERLAP_MS : undefined, confirmStop: overlapReads });
   const live = new AbortController();
   const heard = [];
   let rules;
@@ -99,7 +101,7 @@ export function createSilentNavigation({
     const proposal = typeof d?.key === "string" && /^[1-9]$/.test(d.key) && d.action === "press"
       ? { digit: d.key } : undefined;
     onDecision("phone_menu.decision_result", {
-      ...meta, reason, elapsedMs, ...(reason === "stop" && { scene: state.ended }),
+      ...meta, reason, elapsedMs, ...(reason === "stop" && { scene: state.ended }), ...(reason === "stop_unconfirmed" && { scene: d.scene }),
       action: proposal ? "press" : d?.progress === "complete" || ["none","corrected"].includes(d?.change) ? "found" : "wait",
       ...(proposal && { proposal }),
     });
@@ -136,13 +138,15 @@ export function createSilentNavigation({
   }
 
   // Asked beside the final read, so a failed call reports no later. Nothing it
-  // returns reaches the answer or the outcome.
+  // returns reaches the answer. A closed office only labels a call without one.
   async function findEnding() {
     if (!heard.length) return;
     try {
       const d = await readEnding({ mode: "navigate", silentNavigation: { phase: "ending", goal: objective, segments: heard, tones: [] } });
       const last = heard.find(s => s.id === d?.evidence);
-      if (last && ["closed", "referred"].includes(d.ending)) return { type: d.ending, at: last.at };
+      if (last && ["closed", "referred"].includes(d.ending)) {
+        return { type: d.ending, at: last.at, message: typeof d.message === "string" ? d.message.trim().slice(0, 300) : "" };
+      }
     } catch { /* The rule is simply not recorded. */ }
   }
 
@@ -166,7 +170,9 @@ export function createSilentNavigation({
       for (const entry of r.finish(stoppedAt, { answerAt, ending })) onDecision("phone_menu.stop_rule", entry);
     });
     if (state.ended === "transport") return {};
-    return { answer, verified, source: "navigation_v2",
+    // A key pressed after the notice means the line went on.
+    const closed = !answer && ending?.type === "closed" && !tones.some(tone => tone.sentAt > ending.at);
+    return { answer, verified, source: "navigation_v2", ...(closed && { closed: ending.message }),
       recovered: Boolean(q) && ["answered","corrected"].includes(state.decisionResult),
       playbackConfirmed: tones.every(tone => tone.playedAt != null) };
   }

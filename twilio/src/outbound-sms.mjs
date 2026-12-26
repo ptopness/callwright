@@ -774,6 +774,7 @@ const STATUS_PHRASE = {
   message_left: "message left",
   partial: "partially completed",
   answered_unverified: "answered, not fully verified",
+  closed: "office closed, call back",
   voicemail: "reached voicemail",
   callback_needed: "callback needed",
   needs_follow_up: "follow-up needed",

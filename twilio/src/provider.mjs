@@ -935,6 +935,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         if (result?.answer) record.events.push({
           evt: "phone_menu.answer", t: new Date().toISOString(), callSid: call.callSid, ...result,
         });
+        else if (result?.closed !== undefined) record.events.push({
+          evt: "phone_menu.office_closed", t: new Date().toISOString(), callSid: call.callSid, message: result.closed,
+        });
         record.analysis = menuInspectionOutcome(record.events);
       } else {
         record.analysis = await analyzeCall({
@@ -988,6 +991,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const outcome = r.analysis?.outcome;
     if (outcome?.status && !outcome.successful && !["booked", "completed"].includes(outcome.status) && !openItems.length) {
       openItems.push(outcome.status === "answered_unverified" ? "The answer from the original call was not fully verified"
+        : outcome.status === "closed" ? "The original question wasn't answered because the office was closed"
         : `The original question wasn't answered (${outcome.status})`);
     }
     for (const extra of r.job?.if_they_call_back || []) openItems.push(extra);

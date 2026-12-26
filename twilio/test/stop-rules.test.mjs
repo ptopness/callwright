@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {setImmediate as drain} from "node:timers/promises";
 import {createStopRules,repeatedPassage,SILENCE_MS,WAITING_MS} from "../src/ivr-v2/stop-rules.mjs";
-import {createMenuInspection} from "../src/menu-inspection.mjs";
+import {createMenuInspection,menuInspectionOutcome} from "../src/menu-inspection.mjs";
 import {interpretationRequest} from "../src/ivr-v2/interpretation.mjs";
 import {toOutcome} from "../src/mcp.mjs";
 
@@ -218,13 +218,13 @@ async function play(options){
   return {...h,ticks,result};
 }
 
-test("recording changes no keypress, hangup, answer, event or request count",async()=>{
+test("recording changes no keypress, hangup, answer, event or request count, and only labels a closed office",async()=>{
   const off=await play({recordStopRules:false});
-  const on=await play({ending:{ending:"closed",evidence:3}});
+  const on=await play({ending:{ending:"closed",evidence:3,message:" Open Monday at 8. "}});
   assert.deepEqual(rules(off.events),[]);
   assert.deepEqual(live(on.events),live(off.events));
   assert.deepEqual(on.ticks,off.ticks);
-  assert.deepEqual(on.result,off.result);
+  assert.deepEqual(on.result,{...off.result,closed:"Open Monday at 8."});
   assert.deepEqual(on.inputs.filter(i=>i.silentNavigation.phase!=="ending").map(i=>i.silentNavigation.phase),
     off.inputs.map(i=>i.silentNavigation.phase));
   assert.equal(on.inputs.filter(i=>i.silentNavigation.phase==="ending").length,1);
@@ -335,7 +335,38 @@ test("the ending question keeps the caller's limits and packs small updates",()=
   assert.equal(data.goal,goal.goal);
   assert.deepEqual(data.caller_constraints,goal.caller_constraints);
   assert.deepEqual(segments,[{id:3,text:" We are closed."},{id:5,text:" Call back."}]);
-  assert.deepEqual(schema.required,["ending","evidence"]);
+  assert.deepEqual(schema.required,["ending","evidence","message"]);
+});
+
+test("a closed office is not the result once a key or an answer follows, or for a referral",async()=>{
+  const ending={ending:"closed",evidence:1,message:"Open Monday."};
+  const base={scene:"menu",transition:"initial",action:"wait",key:"",route:"",offer:0,access:"none",progress:"missing",answer:"",evidence:0};
+  const run=async(d,options)=>{
+    const h=setup({ending,decide:()=>({...base,...d}),...options});
+    h.hear(" Our office is closed. For clinical questions, press 5.",1000);
+    h.tick(1501);
+    await drain();
+    return {...h,result:await h.close()};
+  };
+  assert.equal((await run({})).result.closed,"Open Monday.");
+  const pressed=await run({action:"press",key:"5",route:"clinical questions",offer:1,access:"public"});
+  assert.equal(pressed.frames.length,1);
+  assert.equal(pressed.result.closed,undefined);
+  assert.equal((await run({},{ending:{...ending,ending:"referred"}})).result.closed,undefined);
+  assert.equal((await run({},{ending:{ending:"closed",evidence:1}})).result.closed,"");
+  assert.equal((await run({},{recordStopRules:false})).result.closed,undefined);
+});
+
+test("a closed office is reported as closed with its callback note",()=>{
+  const closed={evt:"phone_menu.office_closed",message:"Open Monday at 8."};
+  const scored=menuInspectionOutcome([closed]);
+  assert.equal(scored.outcome.status,"closed");
+  assert.equal(scored.outcome.successful,false);
+  assert.match(scored.outcome.reason,/closed.*Open Monday at 8\./);
+  assert.equal(scored.custom_analysis_data.callback_note,"Open Monday at 8.");
+  assert.equal("callback_note" in menuInspectionOutcome([{...closed,message:""}]).custom_analysis_data,false);
+  assert.equal(menuInspectionOutcome([closed,{evt:"phone_menu.answer",source:"navigation_v2",answer:"9 to 5",playbackConfirmed:true,verified:true}]).outcome.status,"completed");
+  assert.equal(menuInspectionOutcome([closed,{evt:"hangup.menu_inspection_voicemail"}]).outcome.status,"failed");
 });
 
 test("the call outcome lists recorded rules by name and time",()=>{

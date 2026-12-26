@@ -1433,9 +1433,13 @@ export function menuInspectionOutcome(events) {
   const verified = routeReached && (navigated ? tonesVerified : marks > 0);
   // The answer was kept, but the closing check failed or left it in doubt.
   const unverified = verified && navigated && captured.verified === false;
-  const status = unverified ? "answered_unverified" : verified ? "completed" : routeReached ? "partial" : "failed";
+  // Set only for a call without an answer. It labels the result and changes nothing on the call.
+  const closed = !answer && !routeReached ? events.findLast(({ evt }) => evt === "phone_menu.office_closed") : undefined;
+  const status = closed ? "closed" : unverified ? "answered_unverified" : verified ? "completed" : routeReached ? "partial" : "failed";
   const lost = events.findLast(({ evt }) => evt === "phone_menu.answer_discarded");
-  const callSummary = unverified
+  const callSummary = closed
+    ? "Reached an office that said it is closed. Call back when it is open." + (closed.message ? " It said: " + closed.message : "")
+    : unverified
     ? "Navigated the recorded menu and captured an answer. The closing words put it in doubt or could not be checked, so it is not fully verified."
     : verified
     ? navigated ? "Navigated the recorded menu and captured the requested answer."
@@ -1450,7 +1454,7 @@ export function menuInspectionOutcome(events) {
               : "The inspection ended without verifying a menu route.";
   return {
     outcome: { status, successful: unverified ? null : verified, source: "menu_inspection", reason: callSummary },
-    custom_analysis_data: { status, call_summary: callSummary, recorded_answer: answer },
+    custom_analysis_data: { status, call_summary: callSummary, recorded_answer: answer, ...(closed?.message && { callback_note: closed.message }) },
   };
 }
 
