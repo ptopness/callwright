@@ -216,23 +216,31 @@ for (const gap of ["person","wait","error"]) test(`pickup after an intervening $
     await drain();
   }
   assert.equal(h.menu.tick(3300),null);
-  assert.equal(h.menu.tick(3301),"hangup.menu_inspection_stopped");
+  // An unclear read clears the first suspicion, so the last one is read again.
+  const again=gap==="wait";
+  if(again){
+    assert.equal(h.menu.tick(3301),null);
+    await drain();
+  }
+  assert.equal(h.menu.tick(again?3802:3301),"hangup.menu_inspection_stopped");
   h.menu.tick(4000);
   assert.equal(h.events.filter(e=>e.evt==="phone_menu.human_answered").length,1);
-  assert.equal(h.inputs.length,3);
+  assert.equal(h.inputs.length,again?4:3);
   assert.deepEqual(h.digits,[]);
 });
 
-test("opening suspicion stops on quiet and logs the pickup exactly once",async()=>{
+test("opening suspicion is read again on quiet, then stops and logs the pickup exactly once",async()=>{
   const h=setup(()=>({...wait,scene:"person"}));
   h.hear("Hello");
   h.menu.tick(501);
   await drain();
   assert.equal(h.menu.tick(1100),null);
-  assert.equal(h.menu.tick(2500),"hangup.menu_inspection_stopped");
-  h.menu.tick(3000);
+  assert.equal(h.menu.tick(2500),null);
+  await drain();
+  assert.equal(h.menu.tick(3001),"hangup.menu_inspection_stopped");
+  h.menu.tick(3500);
   assert.equal(h.events.filter(e=>e.evt==="phone_menu.human_answered").length,1);
-  assert.equal(h.inputs.length,1);
+  assert.equal(h.inputs.length,2);
   assert.deepEqual(h.digits,[]);
 });
 
@@ -912,13 +920,75 @@ test("a second look that fails twice leaves the first one standing",async()=>{
   assert.equal(h.menu.tick(4900),"hangup.menu_inspection_stopped");
 });
 
-test("an unconfirmed person ends the call when no request is left for a second look",async()=>{
-  const {navigation}=await import("../src/ivr-v2/controller.mjs");
-  const h=navigation(objective,{confirmStop:true,requestLimit:3});
-  h.hear("Press two for weather.",0);
-  h.resolve(h.request(1).id,{...wait,scene:"menu"},2);
-  h.hear("Hi, how can I help?",500);
-  h.resolve(h.request(600).id,person,700);
-  h.request(3000,{quiet:true});
-  assert.equal(h.ended,"person");
+test("two failed looks end the call even when new words arrive between them",async()=>{
+  const h=await closedNotice();
+  await h.answer(2,person);
+  await h.at(3700);
+  await h.at(3800," Hello?");
+  await h.answer(3,Error("unavailable"));
+  await h.at(4400);
+  assert.equal(h.reads.length,4);
+  assert.equal(h.reads[3].segments.length,h.reads[2].segments.length+1);
+  await h.answer(4,Error("unavailable"));
+  assert.equal(h.menu.tick(5000),"hangup.menu_inspection_stopped");
+});
+
+test("soft sound delays the second look",async()=>{
+  const h=await closedNotice();
+  await h.answer(2,person);
+  h.menu.frame(3600,true);
+  h.menu.frame(4000,false);
+  await h.at(3800);
+  assert.equal(h.reads.length,2);
+  await h.at(5300);
+  assert.equal(h.reads.length,3);
+});
+
+test("a person who answers before any key gets a second look, and a recorded welcome does not end the call",async()=>{
+  const h=overlapping();
+  await h.at(1,"Hello.");
+  await h.at(600);
+  await h.answer(1,person);
+  await h.at(1600);
+  assert.equal(h.reads.length,1);
+  await h.at(1800);
+  assert.equal(h.reads.length,2,"the same words are read again");
+  await h.answer(2,person);
+  assert.equal(h.menu.tick(2400),"hangup.menu_inspection_stopped");
+  assert.deepEqual(h.reasons().at(-1),[2,"stop"]);
+  assert.equal(h.events.filter(e=>e.evt==="phone_menu.human_answered").length,1);
+  const w=overlapping();
+  await w.at(1,"Hello.");
+  await w.at(600);
+  await w.answer(1,person);
+  await w.at(1700," You have reached the");
+  await w.at(2300);
+  await w.answer(2,person);
+  w.menu.audio(3500);
+  assert.equal(w.menu.tick(3600),null,"two reads agree but the welcome is still playing");
+  await w.at(3700," weather service.");
+  await w.at(4300);
+  await w.answer(3,{...wait,scene:"recording"});
+  await w.at(9000);
+  assert.equal(w.menu.tick(9100),null);
+});
+
+test("a suspicion ends the call and reports why when no request is left for a second look",async()=>{
+  for(const scene of ["person","voicemail"]){
+    const h=overlapping({clock:undefined});
+    let used=0;
+    const answered=async d=>{for(;used<h.reads.length;used++)h.reads[used].resolve(d);await drain();};
+    let now=1;
+    while(h.reads.length<178){h.hear(" More",now);h.menu.tick(now+=501);await answered({...wait,scene:"recording"});}
+    h.hear(" Hi, how can I help?",now);
+    h.menu.tick(now+=501);
+    await answered({...wait,scene});
+    const event=()=>h.events.findLast(e=>e.evt==="phone_menu.decision_result");
+    assert.equal(h.reads.length,179);
+    assert.equal(event().reason,scene==="person"?"opening_person":"stop_unconfirmed");
+    assert.equal(h.menu.tick(now+3000),"hangup.menu_inspection_stopped");
+    assert.equal(event().reason,"stop");
+    assert.equal(event().scene,scene);
+    assert.equal(h.reads.length,179);
+  }
 });

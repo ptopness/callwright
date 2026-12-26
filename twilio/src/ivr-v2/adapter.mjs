@@ -119,8 +119,11 @@ export function createSilentNavigation({
     if (!state.ended) observe(r => r.tick(now));
     if (!transport || now < readyAt) return null;
     const q = state.request(now, { quiet: true });
-    if (state.ended === "person") {
-      onDecision("phone_menu.human_answered");
+    // Quiet, or a spent request budget, settled an earlier suspicion.
+    if (state.ended) {
+      if (state.ended === "person") onDecision("phone_menu.human_answered");
+      onDecision("phone_menu.decision_result", { request: state.lastRequest, mode: "navigate", source: "navigation_v2",
+        reason: "stop", scene: state.ended, elapsedMs: 0, action: "wait" });
       return "hangup.menu_inspection_stopped";
     }
     if (q) {
@@ -178,7 +181,7 @@ export function createSilentNavigation({
   }
 
   return {
-    audio: state.audio, frame(at, audible) { observe(r => r.frame(at, audible)); }, playback: state.mark, transcript, tick,
+    audio: state.audio, frame(at, audible) { if (audible) state.sound(at); observe(r => r.frame(at, audible)); }, playback: state.mark, transcript, tick,
     finish: () => finished ??= reconcile(),
   };
 }
