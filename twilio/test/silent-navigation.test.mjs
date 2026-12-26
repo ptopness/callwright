@@ -153,12 +153,12 @@ for(const terminal of ["timeout","goal"]) test("closing correction after "+termi
     h.menu.tick(1100);
     await drain();
     assert.equal(h.menu.tick(1200),"hangup.menu_navigation_complete");
-  }else assert.equal(h.menu.tick(210001),"hangup.menu_inspection_timeout");
+  }else assert.equal(h.menu.tick(300001),"hangup.menu_inspection_timeout");
   active=false; // provider is ending but the stream is still delivering text
-  h.hear(" Correction, 6 pm.",210002);
-  h.menu.tick(211000);
+  h.hear(" Correction, 6 pm.",300002);
+  h.menu.tick(301000);
   const closing=h.close();
-  h.hear(" Press 2.",211001);
+  h.hear(" Press 2.",301001);
   const done=await closing;
   assert.equal(done.answer,"Closes at 6 pm");
   assert.equal(done.recovered,true);
@@ -194,7 +194,7 @@ test("late inference cannot send, and a failed final read never invents an answe
   const h=setup(input=>input.silentNavigation?.phase==="final"?Promise.reject(Error("unavailable")):p.promise);
   h.hear("press two for weather");
   h.menu.tick(501);
-  assert.equal(h.menu.tick(210001),"hangup.menu_inspection_timeout");
+  assert.equal(h.menu.tick(300001),"hangup.menu_inspection_timeout");
   const done=await h.close();
   p.resolve(choice);
   await drain();
@@ -585,4 +585,34 @@ test("controlled Terra trials preserve keypad boundaries and isolate decision va
       }
     }
   }
+});
+
+test("a long records menu gets 300 seconds in V2 and other silent navigation keeps 210",async()=>{
+  const v2=setup(()=>wait);
+  assert.equal(v2.menu.tick(210001),null);
+  assert.equal(v2.menu.tick(300000),null);
+  assert.equal(v2.menu.tick(300001),"hangup.menu_inspection_timeout");
+  const v1=setup(()=>wait,{silentIvrV2:false});
+  assert.equal(v1.menu.tick(210000),null);
+  assert.equal(v1.menu.tick(210001),"hangup.menu_inspection_timeout");
+});
+
+test("V2 reads past 120 requests, warns at 144 and saves the last of 180 for the final read",async()=>{
+  const h=setup(()=>wait);
+  let now=1;
+  for(let i=0;i<200;i++){
+    h.hear(" More",now);
+    h.menu.tick(now+=501);
+    await drain();
+  }
+  const phases=()=>h.inputs.map(i=>i.silentNavigation.phase);
+  assert.equal(h.inputs.length,179);
+  assert.ok(phases().every(p=>p==="live"));
+  await h.close();
+  assert.equal(h.inputs.length,180);
+  assert.equal(phases().at(-1),"final");
+  const used=evt=>h.events.filter(e=>e.evt===evt).map(e=>e.used);
+  assert.deepEqual(used("phone_menu.budget_warning"),[144]);
+  assert.deepEqual(used("phone_menu.budget_exhausted"),[180]);
+  assert.ok(h.events.filter(e=>e.evt==="phone_menu.request").every(e=>e.limit===180));
 });

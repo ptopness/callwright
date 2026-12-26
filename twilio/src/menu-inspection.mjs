@@ -23,6 +23,15 @@ const INSPECT_TIMEOUT_MS = 60000;
 const NAVIGATION_TIMEOUT_MS = 210000;
 const MAX_NAVIGATION_ACTIONS = 8;
 export const MENU_REQUEST_LIMIT = 120;
+// Silent V2 only. A records menu with a transfer needs over 200 seconds, and
+// V2 reads about every 2.5 seconds, so both limits have to rise together.
+export const SILENT_NAVIGATION_TIMEOUT_MS = 300000;
+const SILENT_REQUEST_LIMIT = 180;
+
+// Shared with the dialer, which must give these calls a longer carrier limit.
+export function usesSilentV2({ silentIvrV2, mode, option, sequence, pin, phoneNumber, wrongNumber }) {
+  return Boolean(silentIvrV2 && mode === "navigate" && !option && !sequence && !pin && !phoneNumber && !wrongNumber);
+}
 const AUTO_INTERVAL_MS = 5000;
 const SPEECH_GAP_MS = 700;
 // Without a carrier signal, this much quiet after a confirmed invitation means it is recording.
@@ -189,18 +198,22 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     },
   });
 
+  const silentV2 = stateful && usesSilentV2({ silentIvrV2, mode, option, sequence, pin, phoneNumber, wrongNumber });
+  const requestLimit = silentV2 ? SILENT_REQUEST_LIMIT : MENU_REQUEST_LIMIT;
+  const requestWarning = silentV2 ? SILENT_REQUEST_LIMIT * 0.8 : MENU_WARNING;
+
   function ask(input) {
     used++;
-    onDecision("phone_menu.request", { mode, used, verification: Boolean(input.verifyRoute) });
-    if (used === MENU_WARNING) onDecision("phone_menu.budget_warning", { used });
-    if (used === MENU_REQUEST_LIMIT) onDecision("phone_menu.budget_exhausted", { used });
+    onDecision("phone_menu.request", { mode, used, limit: requestLimit, verification: Boolean(input.verifyRoute) });
+    if (used === requestWarning) onDecision("phone_menu.budget_warning", { used });
+    if (used === requestLimit) onDecision("phone_menu.budget_exhausted", { used });
     return decide(input);
   }
 
-  const v2 = silentIvrV2 && routing && !phoneNumber && !wrongNumber
+  const v2 = silentV2
     ? createSilentNavigation({
         call, objective: silentObjective ?? objective, isActive, ask, keypad, onDecision, clock,
-        timeout: NAVIGATION_TIMEOUT_MS, requestLimit: MENU_REQUEST_LIMIT, actionLimit: MAX_NAVIGATION_ACTIONS,
+        timeout: SILENT_NAVIGATION_TIMEOUT_MS, requestLimit, actionLimit: MAX_NAVIGATION_ACTIONS,
       }) : null;
 
   // Observe only. Never consume spoken, open a keypad window, mute Live or
