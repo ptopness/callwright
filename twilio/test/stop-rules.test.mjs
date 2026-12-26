@@ -238,6 +238,21 @@ test("an answer that arrives as a person picks up still counts as later",async()
   assert.deepEqual(rules(h.events).map(e=>[e.rule,e.later]),[["silence","answer"]]);
 });
 
+test("a voicemail reply that claims completion without a valid answer accepts nothing",async()=>{
+  const base={transition:"initial",action:"wait",key:"",route:"",offer:0,access:"none"};
+  const h=setup({decide:input=>input.silentNavigation.segments.length>1
+    ?{...base,scene:"voicemail",progress:"complete",answer:"Open",evidence:0}
+    :{...base,scene:"recording",progress:"partial",answer:"",evidence:0}});
+  h.hear(library,1000);
+  h.tick(1501);
+  await drain();
+  h.hear(library.slice(0,120),20000);
+  h.tick(20501);
+  await drain();
+  await h.close();
+  assert.deepEqual(rules(h.events),[]);
+});
+
 test("only a call still missing an answer asks how it ended",async()=>{
   const found={scene:"recording",transition:"initial",action:"wait",key:"",route:"",offer:0,access:"none",progress:"complete",answer:"Open 9 to 5",evidence:1};
   const h=setup({decide:()=>found});

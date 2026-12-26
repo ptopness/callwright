@@ -1,11 +1,6 @@
 import { navigation } from "./controller.mjs";
 import { createStopRules } from "./stop-rules.mjs";
 
-// The controller held a complete answer after this result, including one that
-// arrived as a person or voicemail took over.
-const holdsAnswer = (result, progress) => ["provisional", "complete_pair", "confirmed", "answered", "corrected"].includes(result) ||
-  (result === "stop" && progress === "complete");
-
 // Only the silent, goal-only path enters here. The inspection wrapper owns
 // muting, transport identity, request accounting and provider lifecycle.
 export function createSilentNavigation({
@@ -63,7 +58,7 @@ export function createSilentNavigation({
     if (!final && (state.ended || !isActive() || now - call.connectedAt >= timeout)) return;
     const intent = state.resolve(q.id, d, now);
     if (!final) observe(r => r.decided(d, now, { through: q.segments.length,
-      usable: holdsAnswer(state.decisionResult, d?.progress) }));
+      usable: state.holdsAnswer }));
     let reason = state.decisionResult;
     // Private call record only. Operational events are logged and can be
     // forwarded to clients. Never include the route or menu text there.
@@ -149,7 +144,7 @@ export function createSilentNavigation({
     if (discarded.length) call.navigationDiscardedAnswers = discarded;
     for (const { answer: _, ...entry } of discarded) onDecision("phone_menu.answer_discarded", entry);
     observe(r => {
-      const source = answer && decisions.findLast(e => holdsAnswer(e.result, e.progress));
+      const source = answer && decisions.findLast(e => e.held);
       const answerAt = source && heard[(source.evidence || source.through) - 1]?.at;
       for (const entry of r.finish(stoppedAt, { answerAt, ending })) onDecision("phone_menu.stop_rule", entry);
     });
