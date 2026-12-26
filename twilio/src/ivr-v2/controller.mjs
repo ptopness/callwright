@@ -1,5 +1,30 @@
 const MAX_OVERLAP = 3;
 
+// True when text contains the quote as spoken. Only case, spacing, quotation
+// marks and closing punctuation may differ, so an amount, sign or word that
+// changes the instruction never matches.
+const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u;
+function quoted(quote, text) {
+  if (typeof quote !== "string") return false;
+  const plain = value => value.normalize("NFC").toLowerCase().replace(/[\u2018\u2019]/g,"'")
+    .replace(/[\u201c\u201d]/g,'"').replace(/\s+/g," ").trim();
+  const step = Array.from(plain(quote).replace(/[\s.,;:!?\u3002\uff0c\uff01\uff1f]+$/u,""));
+  if (!step.some(char => /[\p{L}\p{N}]/u.test(char))) return false;
+  const heard = Array.from(plain(text));
+  const word = char => /[\p{L}\p{M}\p{N}]/u.test(char ?? "") && !UNSPACED.test(char);
+  const digit = char => /\p{N}/u.test(char ?? "");
+  for (let i = 0; i + step.length <= heard.length; i++) {
+    if (!step.every((char, k) => heard[i+k] === char)) continue;
+    const end = i + step.length, first = step[0], last = step.at(-1);
+    const cutStart = (word(first) && word(heard[i-1])) ||
+      (digit(first) && /[-\u2212+.,:\/\p{Sc}]/u.test(heard[i-1] ?? ""));
+    const cutEnd = (word(last) && word(heard[end])) ||
+      (digit(last) && (heard[end] === "%" || (/[-.,:\/]/.test(heard[end] ?? "") && digit(heard[end+1]))));
+    if (!cutStart && !cutEnd) return true;
+  }
+  return false;
+}
+
 // Shared by the silent call adapter and offline replays. Only a matching
 // playback mark confirms a key intent and unlocks the next decision.
 // `overlapMs` lets a slow read after a keypress be joined by one with newer
@@ -123,14 +148,9 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
   // Only a procedure counts, with a recorded step quoted from the transcript. In
   // replays, plain facts without a quote let through answers nobody had given.
   function assessReread(q, d, log) {
-    // Whole words in order. Case and sentence punctuation can differ from the
-    // transcript, but "20.00" is not "2000" and "mailing" is not "emailing".
-    const words = text => (text.normalize("NFC").toLowerCase()
-      .match(/\p{N}+(?:[.,:\/-]\p{N}+)*|[\p{L}\p{M}]+|[\p{Sc}%]/gu) ?? []).join(" ");
-    const step = typeof d?.step === "string" ? words(d.step) : "";
     const usable = d?.source === "facts" && d.finished === true && typeof d.answer === "string" && d.answer.trim() &&
       Number.isInteger(d.evidence) && d.evidence > 0 && d.evidence <= log.through &&
-      d.asks === "procedure" && step && ` ${words(q.segments.map(s=>s.text).join(""))} `.includes(` ${step} `);
+      d.asks === "procedure" && quoted(d.step, q.segments.map(s=>s.text).join(""));
     if (usable) retained = {answer:d.answer.trim(),verified:false};
     log.result = d ? usable ? "reread_answered" : "reread_unresolved" : "error";
     return null;
