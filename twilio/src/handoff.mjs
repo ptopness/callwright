@@ -225,6 +225,7 @@ export function initialHandoffState({
     callerOffStream: false,
     screeningStartedAt: null,
     bridgeStartedAt: null,
+    ownerJoined: false,
     durationFrozen: false,
     durationSeconds: 0,
     timing: { ...DEFAULT_HANDOFF_TIMING, ...timing },
@@ -303,7 +304,10 @@ export function reduceHandoff(state, event) {
   // The media websocket closed. The telephone call is still up unless caller_left
   // already ran. Hold the caller, and leave the owner leg alone.
   if (event.type === "caller_media_lost") {
-    if (state.phase !== "ringing" && state.phase !== "screening") return { state, commands: [] };
+    // Once the owner has joined, the caller is already being moved to the
+    // conference. A hold sent now could land after that move and undo it.
+    if (state.phase === "bridging" && state.ownerJoined) return { state, commands: [] };
+    if (!["ringing", "screening", "bridging"].includes(state.phase)) return { state, commands: [] };
     return reduceHandoff({ ...state, realtimeAlive: false }, { type: "caller_hold", now });
   }
 
@@ -344,6 +348,10 @@ export function reduceHandoff(state, event) {
     return { state, commands: [] };
   }
 
+  if (event.type === "owner_joined") {
+    return { state: state.phase === "bridging" ? { ...state, ownerJoined: true } : state, commands: [] };
+  }
+
   if (event.type === "bridge_ok") {
     if (state.phase !== "bridging") return { state, commands: [] };
     const next = freeze({ ...state, phase: "bridged", outcome: "bridged" }, now);
@@ -372,7 +380,9 @@ export function reduceHandoff(state, event) {
   if (event.type === "tick") {
     const timing = state.timing;
     if (state.phase === "bridging") {
-      if (now - state.bridgeStartedAt >= timing.joinTimeoutMs) return resume(state, now, "failed", "could not be connected");
+      // Only for an owner who never joined. After that, the caller's redirect settles the
+      // bridge, and a failed one puts the caller back before the owner leg ends.
+      if (!state.ownerJoined && now - state.bridgeStartedAt >= timing.joinTimeoutMs) return resume(state, now, "failed", "could not be connected");
       return { state, commands: [] };
     }
     if (state.phase === "ringing" && state.startedAt != null && now - state.startedAt >= timing.ringTimeoutMs) {

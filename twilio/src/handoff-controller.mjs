@@ -66,6 +66,7 @@ export function createHandoffController({
   let callRef = null;
   let resumedAtMs = 0;
   let ownerTwiml = "";
+  let acceptedTwiml = "";
   let pendingCallerBridge = null;
   const idempotency = new Map();
   const cancelLateLegs = new Set();
@@ -263,6 +264,7 @@ export function createHandoffController({
       to: ownerNumber, call: callRef, screening,
       source: state.source === "screened_caller" && !screening ? "agent" : state.source,
     });
+    acceptedTwiml = "";
     ownerTwiml = ownerScreenTwiml({
       brief: ownerBrief({
         source: state.source, screening, evidence: state.rule?.evidence,
@@ -390,6 +392,8 @@ export function createHandoffController({
     // The TwiML for the owner's leg after a key press on the private brief.
     onOwnerKey(digit, callSid) {
       const hangup = "<Response><Hangup/></Response>";
+      // Twilio can repeat a request when it loses our response. Give the same answer.
+      if (state?.phase === "bridging" && digit === "1" && callSid && callSid === ownerSid && acceptedTwiml) return acceptedTwiml;
       if (!state || (state.phase !== "ringing" && state.phase !== "screening")) return hangup;
       if (callSid && !ownerSid) ownerSid = callSid;
       const attemptId = state.attemptId;
@@ -406,7 +410,8 @@ export function createHandoffController({
       };
       // This response is the owner's only move. A REST update as well could pull
       // them back out of the conference.
-      return commands.find((cmd) => cmd.type === "owner_twiml").twiml;
+      acceptedTwiml = commands.find((cmd) => cmd.type === "owner_twiml").twiml;
+      return acceptedTwiml;
     },
     onOwnerConferenceJoin(params = {}, attemptId = "") {
       if (attemptId !== state?.attemptId || !["bridging", "bridged"].includes(state.phase)) return;
@@ -423,6 +428,7 @@ export function createHandoffController({
       if (!pending.ownerLeg || String(params.CallSid || "") !== pending.ownerLeg) return;
       if (state?.attemptId !== attemptId || state?.phase !== "bridging") return;
       pendingCallerBridge = null;
+      step({ type: "owner_joined", now: Date.now() });
       const { ownerLeg, caller, callerCmd } = pending;
       void (async () => {
         const callerResult = callerCmd && caller ? await applyTelephony(callerCmd, caller.callSid) : false;

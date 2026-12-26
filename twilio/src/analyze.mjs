@@ -238,12 +238,13 @@ export function transcriptToText(transcript) {
     .join("\n");
 }
 
+const SUCCESS_STATUSES = ["booked", "completed"];
 const NOT_JOINED = "The user was not connected to the call.";
 
 function scoredCall(plan, parsed, transport) {
   // The transcript shows who answered, never whether the user joined them.
   const assessments = (parsed?.goals || []).map((goal) =>
-    transport.ownerJoined === false && goal.requires_user_on_call && goal.status === "met"
+    transport.ownerJoined === false && goal.requires_user_on_call
       ? { ...goal, status: "missed", reason: NOT_JOINED } : goal);
   const goals = scoreGoals(plan, assessments);
   let outcome = goalOutcome(plan, goals, {
@@ -353,7 +354,7 @@ export async function analyzeCall({
     return { ...score, model: analysisModel, usage: body.usage };
   }
   if (information) parsed.transfer_completed = transfer;
-  if (ownerJoined === false && parsed.call_successful) {
+  if (ownerJoined === false && (parsed.call_successful || SUCCESS_STATUSES.includes(parsed.status))) {
     parsed.call_successful = false;
     parsed.status = "failed";
     parsed.unmet_items = [parsed.unmet_items, NOT_JOINED].filter(Boolean).join("\n");

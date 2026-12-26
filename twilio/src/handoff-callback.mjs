@@ -261,6 +261,8 @@ export function createCallbackHandoff({
     if (attempt?.call.phase === "dialing" && !attempt.outcome && digits === "1" && !attempt.declined) {
       if (!attempt.accepted && /^CA[0-9a-f]{32}$/i.test(ownerSid || "")) onAccepted?.(attempt.call, ownerSid);
       attempt.accepted = true;
+    } else if (digits !== "1" && digits !== "2" && !attempt?.declined) {
+      return screen(token);   // any other key repeats the prompt
     } else {
       if (attempt?.call.phase === "dialing" && !attempt.outcome && digits === "2" && !attempt.accepted) attempt.declined = true;
       response.hangup();

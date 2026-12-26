@@ -848,7 +848,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const live = realtime.snapshot();
       const liveHandoff = live && live.call_id === callSid && !live.terminal;
       const recoverable = liveHandoff && !call.callerCompleted
-        && (live.phase === "ringing" || live.phase === "screening");
+        && ["ringing", "screening", "bridging"].includes(live.phase);
       if (recoverable) {
         call.finalTranscript = [...(call.handoffTranscript || []), ...transcript];
         call.streamClosed = true;
@@ -946,7 +946,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           finalStatus: record.finalStatus,
           voicemail: Boolean(call.voicemailAt),
           keypadTones: queuedKeypadTones(record.events),
-          ownerJoined: call.hybrid ? call.handoff?.outcome === "bridged" : undefined,
+          ownerJoined: call.hybrid ? Boolean(call.ownerJoined) : undefined,
         });
       }
     } catch (err) {
@@ -1106,7 +1106,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     ownerNumber: config.handoffTarget,
     onOwnerDial,
     fromNumber: () => (active?.hybrid ? active.from : active?.called) || config.twilio?.callFrom || config.twilio?.phoneNumber || "",
-    onConnected: attachNotes,
+    onConnected: (call, ownerSid) => {
+      if (call) call.ownerJoined = true;   // both people are in the conference
+      attachNotes(call, ownerSid);
+    },
     publicDomain: config.twilio?.publicDomain || "",
     authToken: config.twilio?.authToken || "",
     rules: { match() { return null; }, consume(id) { handoff?.cancel?.(id); } },

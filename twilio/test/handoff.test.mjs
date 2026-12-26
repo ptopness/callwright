@@ -173,6 +173,27 @@ test("an owner who accepts but never joins does not hold the caller forever", ()
   const events = [{ type: "start", now: 0 }, { type: "owner_answered", now: 1000 }, { type: "owner_key", digit: "1", now: 2000 }];
   assert.equal(drive([...events, { type: "tick", now: 9000 }]).state.phase, "bridging");
   assert.equal(drive([...events, { type: "tick", now: 10000 }]).state.outcome, "failed");
+  // Once the owner is in the room, a slow caller redirect must not hang up on them.
+  assert.equal(drive([...events, { type: "owner_joined", now: 9000 }, { type: "tick", now: 30000 }]).state.phase, "bridging");
+});
+
+test("a caller whose stream fails after press 1 is held for the bridge", () => {
+  const events = [{ type: "start", now: 0 }, { type: "owner_answered", now: 1000 }, { type: "owner_key", digit: "1", now: 2000 }];
+  const lost = { type: "caller_media_lost", now: 2500 };
+  const extra = { holdUrl: "https://voice.example.test/handoff/caller-hold" };
+  const held = drive([...events, lost], extra);
+  assert.equal(held.state.phase, "bridging");
+  assert.equal(held.commands.some((cmd) => cmd.type === "hangup_owner"), false);
+  assert.match(held.commands.at(-1).twiml, /<Redirect method="POST">[^<]*caller-hold/);
+  // The conference redirect is already on its way, so a hold must not follow it.
+  const before = drive([...events, { type: "owner_joined", now: 2400 }], extra).commands.length;
+  assert.equal(drive([...events, { type: "owner_joined", now: 2400 }, lost], extra).commands.length, before);
+});
+
+test("the owner prompt names an organization and # does not end it", () => {
+  assert.equal(ownerBrief({ source: "screened_caller", screening: { name: "Dana", organization: "Acme Co.", reason: "a quote" } }),
+    "The caller says their name is Dana, from Acme Co. Reason for the call: a quote.");
+  assert.match(ownerScreenTwiml({ brief: "Hi.", action: "/x" }), /finishOnKey=""/);
 });
 
 test("press 1 bridges at once, press 2 declines and other digits do neither", () => {
@@ -252,7 +273,9 @@ test("the controller briefs the owner in the dial itself and bridges on press 1"
     assert.equal(controller.onOwnerKey("7", "CAowner"), dials[0].twiml);
     const joined = controller.onOwnerKey("1", "CAowner");
     assert.match(joined, /<Say>Connecting you now\.<\/Say><Dial><Conference .*statusCallback=/);
-    assert.match(controller.onOwnerKey("1", "CAowner"), /<Hangup\/>/);
+    // Twilio repeats a request when it loses the response. Another leg gets nothing.
+    assert.equal(controller.onOwnerKey("1", "CAowner"), joined);
+    assert.match(controller.onOwnerKey("1", "CAother"), /<Hangup\/>/);
     assert.equal(updates.length, 0);
     const join = (CallSid, ConferenceSid = "CF123") => controller.onOwnerConferenceJoin(
       { StatusCallbackEvent: "participant-join", CallSid, ConferenceSid }, attempt);
@@ -263,6 +286,7 @@ test("the controller briefs the owner in the dial itself and bridges on press 1"
     assert.match(updates[0].twiml, /Phil is on the line now\.<\/Say><Dial><Conference/);
     assert.equal(call.handoffBridging, true);
     assert.equal(controller.snapshot().outcome, "bridged");
+    assert.match(controller.onOwnerKey("1", "CAowner"), /<Hangup\/>/);
     assert.equal(controller.holding(), false);
     assert.deepEqual(joins, []);
     for (const room of ["wrong", "CF123", "CF123"]) join("CAcaller", room);

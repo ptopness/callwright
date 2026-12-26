@@ -248,7 +248,7 @@ test("screen-first mode rings only after the active inbound caller gives their n
   assert.doesNotMatch(messages[0].body, /Can I speak/);
   assert.equal(dials.length, 1);
   assert.equal(dials[0].to, target);
-  assert.match(dials[0].twiml, /<Say>The caller says their name is Cathy\. Reason for the call: an appointment\. Press one to accept/);
+  assert.match(dials[0].twiml, /<Say>The caller says their name is Cathy, from Harbor Repairs\. Reason for the call: an appointment\. Press one to accept/);
   assert.ok(modelEvents.some((event) => event.content?.includes("Connecting you to Alex now.")));
   const status = new URL(dials[0].statusCallback);
   await post(status.pathname + status.search, { CallSid: ownerSid, CallStatus: "completed" });

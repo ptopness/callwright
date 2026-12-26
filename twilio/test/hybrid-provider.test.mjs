@@ -6,7 +6,7 @@ import path from "node:path";
 import { GPTLiveProvider, TACConfig, VoiceChannel } from "twilio-agent-connect";
 import { hyatt } from "./fixtures/hyatt.mjs";
 
-for (const earlyReply of [true, false]) test("hybrid rings once and asks to hold after Hyatt pickup, early reply=" + earlyReply, {timeout: 20000}, async t => {
+for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "owner only"]]) test("hybrid rings once and asks to hold after Hyatt pickup, early reply=" + earlyReply + (joins ? ", joined: " + joins : ""), {timeout: 20000}, async t => {
   const greeting = "Front desk, good afternoon";
   const owner = "+12025550111", hotel = "+12025550112", from = "+12025550113";
   process.env.CALLWRIGHT_RESULTS_DIR = mkdtempSync(path.join(tmpdir(), "hybrid-"));
@@ -32,12 +32,15 @@ for (const earlyReply of [true, false]) test("hybrid rings once and asks to hold
     }),
     messages: { async create(options) { texts.push(options); return { sid: "SMtest" }; } },
   }));
+  let callEnded;
+  t.mock.method(VoiceChannel.prototype, "onCallEnded", (handler) => { callEnded = handler; });
   t.mock.method(VoiceChannel.prototype, "getConversationSession", () => session);
   t.mock.method(GPTLiveProvider.prototype, "dispatchModelEvent", async () => {});
   t.mock.method(GPTLiveProvider.prototype, "modelSend", (_id, event) => messages.push(event.content));
   t.mock.method(GPTLiveProvider.prototype, "getWebSocket", () => null);
   t.mock.method(globalThis, "fetch", async (_url, { body }) => {
     request = JSON.parse(body);
+    if (request.text.format.name === "call_analysis") return { ok: false, status: 503 };
     const text = JSON.parse(request.input[1].content).current_incoming_transcript;
     const result = { action: "human", quote: text.includes(greeting) ? greeting : text.trim(), livePerson: text.includes(greeting) };
     return { ok: true, json: async () => ({ output_text: JSON.stringify(result) }) };
@@ -90,6 +93,23 @@ for (const earlyReply of [true, false]) test("hybrid rings once and asks to hold
   await wait(20);
   assert.deepEqual(texts.map(({ to, from }) => [to, from]), [[owner, from]]);
   assert.match(texts[0].body, /Reached a person - Hotel\./);
+  if (joins) {
+    const { realtimeHandoff } = provider, attempt = realtimeHandoff.snapshot().attempt_id;
+    realtimeHandoff.onOwnerKey("1", ownerSid);
+    const join = CallSid => realtimeHandoff.onOwnerConferenceJoin({ StatusCallbackEvent: "participant-join", ConferenceSid: "CF1", CallSid }, attempt);
+    join(ownerSid);
+    await wait(20);
+    assert.equal(realtimeHandoff.snapshot().outcome, "bridged");
+    // The caller can still hang up during the announcement, before they join.
+    if (joins === "both") join(callSid);
+    session.callSid = callSid;
+    session.metadata.transcript = [{ role: "user", text: greeting }];
+    await callEnded(session);
+    realtimeHandoff.onCallerStatus({ CallSid: callSid, CallStatus: "completed" }, attempt);
+    await wait(50);
+    assert.match(request.input[1].content, joins === "both" ? /user accepted and joined the call/ : /user never joined the call/);
+    return;
+  }
   provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "no-answer" }, provider.realtimeHandoff.snapshot().attempt_id);
   assert.equal(provider.realtimeHandoff.snapshot().resumed_message_taking, false);
   assert.ok(messages.some(msg => msg?.includes("end_call")));

@@ -48,6 +48,7 @@ test("warm handoff rings in parallel and introduces both participants after acce
   assert.match(handle("screen", target), /Press one to accept/);
   assert.equal(handle("accept", { ...caller, Digits: "1" }), null);
   assert.deepEqual(updates, []);
+  assert.match(handle("accept", { ...target, Digits: "7" }), /Press one to accept/);
   assert.match(handle("accept", { ...target, Digits: "1" }), /startConferenceOnEnter="false"/);
   const join = { StatusCallbackEvent: "participant-join", ConferenceSid: conferenceSid, ...target, ParticipantLabel: "target" };
   handle("room", join);

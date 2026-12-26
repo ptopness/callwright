@@ -241,7 +241,8 @@ export function createWarmHandoff({
     if (!["screen", "accept"].includes(step) || !isTarget(warm, leg)) return null;
     if (attempt.outcome) return hangup();
     warm.answered = true;
-    if (step === "screen") {
+    // Any key other than 1 or 2 repeats the prompt.
+    if (step === "screen" || (digits !== "1" && digits !== "2" && !warm.declined)) {
       if (warm.accepted) return ownerRoom(attempt);
       return ownerScreenTwiml({
         brief: ownerBrief({ source: attempt.source, label: attempt.label, screening: attempt.screening }),
