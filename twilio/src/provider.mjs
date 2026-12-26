@@ -36,6 +36,7 @@ import {
 } from "./inbound.mjs";
 import { createHangupWatcher } from "./hangup.mjs";
 import { isSpeech } from "./audio.mjs";
+import { SOUND_RMS } from "./ivr-v2/stop-rules.mjs";
 import { notifyIntentFromJob } from "./outbound-sms.mjs";
 import { applyServedNumbers, isCanonicalE164 } from "./sms-allowlist.mjs";
 import { saveCall, getCall, findRecentOutboundTo, sameNumber, RESULTS_DIR, dialHistory } from "./store.mjs";
@@ -388,6 +389,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       }
       if (call.direction === "inbound" && isSpeech(msg.media?.payload, CALLER_SPEECH_RMS)) call.lastCallerAudioAt = t;
       const menu = call.menuObserver ?? call.menuInspection;
+      if (menu?.frame) menu.frame(t, isSpeech(msg.media?.payload, SOUND_RMS));
       if (menu && isSpeech(msg.media?.payload)) menu.audio(t);
       // Quiet media frames give hybrid pickup finer timing than the 500 ms poll.
       else if (call.hybrid) menu?.checkPickup(t);
@@ -1494,6 +1496,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         const menu = createMenuInspection({
           call,
           silentIvrV2: config.silentIvrV2 === true,
+          recordStopRules: config.recordStopRules === true,
           stateful: true, information, mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
           ...menuObjectives(job),
           hangUpOnVoicemail: !hybrid && brief.hangUpOnVoicemail,

@@ -111,6 +111,8 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     .map(e => [e.request, e.proposal]));
   const playback = new Map(events.filter(e => e.evt === "phone_menu.playback_mark" && Number.isInteger(e.tone))
     .map(e => [e.tone, e.afterMs]));
+  const stopRules = events.filter(e => e.evt === "phone_menu.stop_rule")
+    .map(({ rule, would, atMs, endedMs, later }) => ({ rule, would, at_ms: atMs, ended_ms: endedMs, later }));
   return {
     provider: r.provider,
     call_id: r.callSid,
@@ -152,6 +154,8 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
       .map(({ tone, digit }) => ({ tone, digit, playback_ms: playback.get(tone) ?? null })),
     menu_budget: Number.isInteger(used) ? { used, limit: menuLimit, exhausted: used >= menuLimit } : undefined,
     menu_loop_ended: events.some(e => e.evt === "hangup.phone_menu_loop") || undefined,
+    // What the stop rules would have done. They are only recorded so far.
+    menu_stop_rules: stopRules.length ? stopRules : undefined,
     menu_decisions: (r.events ?? []).filter(e => e.evt === "phone_menu.decision_result")
       .map(({ request, mode, source, action, reason, staleCause, elapsedMs, proposal }) => ({
         ...(reason === "stale" && ["audio_turn","menu_level","call_state","transport","quiet_update","fragment",

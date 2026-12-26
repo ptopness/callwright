@@ -97,7 +97,7 @@ export function menuObjectives({request, constraints}) {
   };
 }
 
-export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, silentObjective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, hangUpOnVoicemail = false, onDraft, stateful = false, silentIvrV2 = false, clock }) {
+export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, silentObjective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, hangUpOnVoicemail = false, onDraft, stateful = false, silentIvrV2 = false, recordStopRules = false, clock }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
   const navigate = mode === "navigate";
@@ -214,6 +214,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     ? createSilentNavigation({
         call, objective: silentObjective ?? objective, isActive, ask, keypad, onDecision, clock,
         timeout: SILENT_NAVIGATION_TIMEOUT_MS, requestLimit, actionLimit: MAX_NAVIGATION_ACTIONS,
+        // Outside ask(), so recording never spends the call's own requests.
+        readEnding: recordStopRules ? decide : undefined,
       }) : null;
 
   // Observe only. Never consume spoken, open a keypad window, mute Live or
@@ -784,6 +786,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         else speechBoundary = boundary;
       }
     },
+    // Recording only: every incoming frame, including quiet ones.
+    ...(v2 && recordStopRules && { frame: v2.frame }),
     audio(now) {
       if (v2) return v2.audio(now);
       if (humanAt || voicemail) return;
