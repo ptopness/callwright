@@ -48,7 +48,7 @@ export async function run({goal,stages,constraints},arm,tape){
     })));
   }
   const inspection=v2?null:createMenuInspection({
-    silentIvrV2:integrated,clock:()=>at,
+    silentIvrV2:integrated,overlapReads:false,clock:()=>at,
     call,...(constraints ? objectives : {objective:goal}),stateful:true,mode:"navigate",isActive:()=>!stop,onTone(){},
     onDecision(evt,data){
       if(evt==="phone_menu.answer")answer=data.answer;

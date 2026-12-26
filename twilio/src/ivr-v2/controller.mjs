@@ -1,10 +1,19 @@
+const MAX_OVERLAP = 3;
+
 // Shared by the silent call adapter and offline replays. Only a matching
 // playback mark confirms a key intent and unlocks the next decision.
-export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
+// `overlapMs` lets a slow read after a keypress be joined by one with newer
+// words, and retries a failed read at once. A transfer offer can expire while a
+// single read is still running. The default keeps saved response tapes, which
+// were measured one read at a time, in their original order.
+export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Infinity}={}) {
   const segments = [], tones = [], decisions = [];
   const discarded = [];
   let retained;
-  let issued = 0, lastRead = 0, retried = 0, pending, ended, candidate, finalIssued = false;
+  const pending = new Map();
+  let issued = 0, issuedAt = 0, lastRead = 0, retried = 0, ended, candidate, finalIssued = false;
+  // The newest text a live read has assessed, and the last one retried after an error.
+  let assessed = 0, retriedError = 0;
   const lastTone = () => tones.at(-1);
   let lastActivity = 0;
   function audio(at) {
@@ -26,16 +35,28 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     // A recorded welcome can resume before the next transcript arrives.
     // Speech only extends this opening check, never a key or a complete answer.
     const last = decisions.at(-1);
-    if (!ended && last?.result === "opening_person" && segments.length === lastRead) {
+    if (!ended && !pending.size && last?.result === "opening_person" && segments.length === lastRead) {
       if (at >= Math.max(last.resolvedAt + 500, lastActivity + 1700)) end("person");
       return null;
     }
-    if (ended || pending || issued >= requestLimit-1 || !segments.length ||
+    if (ended || issued >= requestLimit-1 || !segments.length ||
         (lastTone() && lastTone().playedAt == null)) return null;
+    if (pending.size) {
+      // Never overlap once an answer is in hand. Its checks run in order.
+      if (!tones.length || candidate || pending.size >= MAX_OVERLAP || at - issuedAt < overlapMs ||
+          segments.length === lastRead || [...pending.values()].some(q => q.phase !== "live")) return null;
+      lastRead = segments.length;
+      return snapshot(at,"live");
+    }
     // A read-only check never consumes a menu offer. Leave lastRead at
     // the previous live snapshot so even a silent menu gets another turn.
     if (last?.result === "complete_pair" && !currentAnswer()) return snapshot(at,"confirm");
     // The host reports quiet. A retry cannot manufacture a second complete read.
+    // A failed read assessed nothing, so ask again without waiting for words.
+    if (Number.isFinite(overlapMs) && segments.length === lastRead && assessed < lastRead && retriedError !== lastRead) {
+      retriedError = lastRead;
+      return snapshot(at,"live");
+    }
     if (segments.length === lastRead) {
       if (!quiet || at-lastActivity < 1700 || retried === lastRead || last?.result !== "wait" ||
           last.scene !== "menu" || last.progress !== "missing") return null;
@@ -56,9 +77,11 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
   }
 
   function snapshot(at,phase,accepted) {
-    pending = Object.freeze({id:++issued,at,phase,goal,...(accepted && {accepted}),segments:Object.freeze([...segments]),
+    const q = Object.freeze({id:++issued,at,phase,goal,...(accepted && {accepted}),segments:Object.freeze([...segments]),
       tones:Object.freeze(tones.map(t=>Object.freeze({...t})))});
-    return pending;
+    pending.set(q.id, q);
+    issuedAt = at;
+    return q;
   }
 
   function mark(id, at) {
@@ -70,10 +93,17 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
 
   // Keep every assessed answer that a later read takes away, with the reason.
   function resolve(id, d, at) {
-    if (!pending || pending.id !== id) return null;
+    const q = pending.get(id);
+    if (!q) return null;
+    pending.delete(id);
+    if (d && q.phase === "live") {
+      assessed = Math.max(assessed, q.segments.length);
+      // The newest assessed words win. An older read cannot act after them.
+      for (const older of pending.keys()) if (older < id) pending.delete(older);
+    }
     const before = candidate;
     const stage = decisions.findLast(entry => entry.id === before?.request)?.result;
-    const intent = assess(d, at);
+    const intent = assess(q, d, at);
     const log = decisions.at(-1);
     log.held = Boolean(candidate);
     // Live reads reword the same answer often. Only a final read's different
@@ -106,9 +136,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     return null;
   }
 
-  function assess(d, at) {
-    const q = pending;
-    pending = null;
+  function assess(q, d, at) {
     const log = {id:q.id,phase:q.phase,requestedAt:q.at,resolvedAt:at,through:q.segments.length,
       receivedThrough:segments.length,scene:d?.scene,transition:d?.transition,
       progress:d?.progress,offer:d?.offer,evidence:d?.evidence,action:d?.action,key:d?.key,access:d?.access};
@@ -177,6 +205,10 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     const t = {id:tones.length+1, key:d.key,route:d.route,selectedThrough:q.segments.length,
       sentThrough:segments.length,sentAt:at};
     tones.push(t);
+    // Reads that started before this key describe the previous menu. Any words
+    // only they saw are read again once playback is confirmed.
+    pending.clear();
+    lastRead = q.segments.length;
     log.result="sent";
     return {id:t.id,key:t.key};
   }
@@ -192,7 +224,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
   function end(reason) {
     if (ended) return;
     ended=reason;
-    pending=null;
+    pending.clear();
   }
   function currentAnswer() {
     return candidate?.through === segments.length ? candidate.answer : undefined;
@@ -205,6 +237,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8}={}) {
     return structuredClone({ended,answered:Boolean(answer),answer,verified,discarded,tones,played,decisions});
   }
   return {audio,hear,request,finalRequest,mark,resolve,commitGoal,end,outcome,
+    awaiting:id=>pending.has(id),
     get ended(){return ended;},
     get decisionFailures(){return decisions.at(-1)?.failures?.slice();},
     get holdsAnswer(){return Boolean(candidate);},

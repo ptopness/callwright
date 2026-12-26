@@ -107,7 +107,9 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   Automatic and hybrid conversations, inquiries, inspections, supplied options, PINs,
   sequences and explicit keypad prompts stay on their existing paths.
   V2 uses the configured delegate model, the existing DTMF sender and matching playback
-  marks. Each call has 300 seconds and 180 model requests, with a warning at 144.
+  marks. Each call has 300 seconds, 12 keys and 180 model requests, with a warning at 144.
+  After the first key, a read with newer words can start 2 seconds after a slow one, up to 3 at once.
+  The newest finished read wins and older ones are reported as `superseded`. A failed read is retried once.
   It reserves one request for a possible read-only assessment after
   disconnect. An answer without confirmed playback of all attempted keys is partial.
   Once an answer is confirmed, words that arrive during hangup can correct or qualify it but never delete it.

@@ -27,6 +27,8 @@ export const MENU_REQUEST_LIMIT = 120;
 // V2 reads about every 2.5 seconds, so both limits have to rise together.
 export const SILENT_NAVIGATION_TIMEOUT_MS = 300000;
 const SILENT_REQUEST_LIMIT = 180;
+// Two missed transfer offers cost two keys each on the way to a five-key route.
+const SILENT_ACTION_LIMIT = 12;
 
 // Shared with the dialer, which must give these calls a longer carrier limit.
 export function usesSilentV2({ silentIvrV2, mode, option, sequence, pin, phoneNumber, wrongNumber }) {
@@ -97,7 +99,7 @@ export function menuObjectives({request, constraints}) {
   };
 }
 
-export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, silentObjective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, hangUpOnVoicemail = false, onDraft, stateful = false, silentIvrV2 = false, recordStopRules = false, clock }) {
+export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, silentObjective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, hangUpOnVoicemail = false, onDraft, stateful = false, silentIvrV2 = false, recordStopRules = false, overlapReads = true, clock }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
   const navigate = mode === "navigate";
@@ -212,8 +214,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
 
   const v2 = silentV2
     ? createSilentNavigation({
-        call, objective: silentObjective ?? objective, isActive, ask, keypad, onDecision, clock,
-        timeout: SILENT_NAVIGATION_TIMEOUT_MS, requestLimit, actionLimit: MAX_NAVIGATION_ACTIONS,
+        call, objective: silentObjective ?? objective, isActive, ask, keypad, onDecision, clock, overlapReads,
+        timeout: SILENT_NAVIGATION_TIMEOUT_MS, requestLimit, actionLimit: SILENT_ACTION_LIMIT,
         // Outside ask(), so recording never spends the call's own requests.
         readEnding: recordStopRules ? decide : undefined,
       }) : null;
