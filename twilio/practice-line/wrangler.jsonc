@@ -1,0 +1,9 @@
+{
+  "name": "callwright-practice-line",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  // Each step of a call is one log line. Read them under Workers > Logs.
+  "observability": { "enabled": true },
+  // Which line answers the next call. KEY and CALLERS are secrets, never in this file.
+  "vars": { "SCENARIO": "records-open" }
+}
