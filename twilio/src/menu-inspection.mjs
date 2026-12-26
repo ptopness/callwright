@@ -858,7 +858,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         if (menuActive && used < MENU_REQUEST_LIMIT) quietUntil = now + 15000;
       }
       draining = false;
-      if (auto && !spoken) replySuppressed = replyDelivered = false;
+      if (auto && !spoken) {
+        replyDelivered = false;
+        // A provisionally muted reply is still owed until a fresh one starts.
+        if (!provisionalMute) replySuppressed = false;
+      }
       if (!observeAfter) observeAfter = now + OBSERVE_INTERVAL_MS;
       latestText = now;
       if (routing) {

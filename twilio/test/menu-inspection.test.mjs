@@ -280,6 +280,22 @@ test("sound during a muted reply rechecks the menu instead of dropping the fresh
   assert.equal(r.speech.length, 1);
 });
 
+test("new words while a fresh reply is queued do not lose it", async t => {
+  const r = await lateSpeechMenu(t, " You may also say billing.", x => ({ action: "menu",
+    quote: x.transcript.includes("Go ahead") ? "Go ahead." : "You may also say billing.", inputMode: "both" }));
+  t.mock.timers.setTime(3850);
+  r.menu.agentAudio(true);
+  await r.tick(3900);
+  assert.equal(r.speech.length, 0, "the muted reply is still draining");
+  r.hear(" Go ahead.", 4000);
+  await r.tick(4700);
+  assert.equal(r.menu.speechAllowed, false);
+  await r.tick(5800);
+  await r.tick(5900);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.length, 1);
+});
+
 test("a keypad menu after a speech menu and a long hold is still muted when it outruns its checks", async t => {
   let answer;
   const r = replay(t, { mode: "auto", decide: x => x.transcript.includes("press one")
