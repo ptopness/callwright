@@ -1442,7 +1442,7 @@ export function menuInspectionOutcome(events) {
   const callSummary = closed
     ? "Reached an office that said it is closed. Call back when it is open." + (closed.message ? " It said: " + closed.message : "")
     : unverified
-    ? "Navigated the recorded menu and captured an answer. The closing words put it in doubt or could not be checked, so it is not fully verified."
+    ? "Navigated the recorded menu and captured an answer. The final checks put it in doubt or could not be completed, so it is not fully verified."
     : verified
     ? navigated ? "Navigated the recorded menu and captured the requested answer."
       : "Sent one menu key, confirmed its playback, captured the next announcement, and ended the call."

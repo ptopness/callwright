@@ -1,5 +1,37 @@
 const MAX_OVERLAP = 3;
 
+// Find a quote in the transcript and return the whole recorded sentence around
+// it. A quote can leave out a "do not" or part of an amount, and no matching rule
+// catches every case, so the reader is shown the sentence itself. A quote may
+// not span a key.
+function recordedSentence(quote, {segments, tones}, evidence) {
+  if (typeof quote !== "string" || !/[\p{L}\p{N}]/u.test(quote)) return "";
+  const plain = value => value.replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"');
+  const pattern = quote.trim().replace(/[\s.,;:!?\u3002\uff0c\uff01\uff1f]+$/u,"").split(/\s+/)
+    .map(part => plain(part).replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("\\s+");
+  const keys = new Set(tones.flatMap(t=>[t.selectedThrough,t.sentThrough,t.playedThrough]));
+  let text = "";
+  let cited = 0;
+  const breaks = [];
+  for (const segment of segments) {
+    text += segment.text;
+    if (keys.has(segment.id)) breaks.push(text.length);
+    if (segment.id <= evidence) cited = text.length;
+  }
+  const matches = [...plain(text).matchAll(new RegExp(pattern,"giu"))]
+    .filter(m => !breaks.some(at => at > m.index && at < m.index + m[0].length));
+  // The same words can come back in a correction. Use the cited occurrence.
+  const found = matches.findLast(m => m.index < cited) ?? matches[0];
+  if (!found) return "";
+  // A period after a single letter or a short capitalized word may belong to an
+  // abbreviation, such as "A.M." or "Dr.".
+  // Reading on shows a longer excerpt, which is safer than a cut one.
+  const ends = [...text.matchAll(/(?:[!?]|(?<!(?<!\p{L})(?:\p{L}|\p{Lu}\p{L}{1,2}|apt|etc|ext|vs))\.)[.!?]*(?=\s|$)|[\u3002\uff01\uff1f]/gu)].map(m => m.index + m[0].length);
+  const start = Math.max(0, ...ends.filter(end => end <= found.index));
+  const end = ends.find(at => at >= found.index + found[0].length) ?? text.length;
+  return text.slice(start,end).replace(/\s+/g," ").trim();
+}
+
 // Shared by the silent call adapter and offline replays. Only a matching
 // playback mark confirms a key intent and unlocks the next decision.
 // `overlapMs` lets a slow read after a keypress be joined by one with newer
@@ -7,13 +39,15 @@ const MAX_OVERLAP = 3;
 // single read is still running. The default keeps saved response tapes, which
 // were measured one read at a time, in their original order. `confirmStop`
 // asks for a second look before a person or voicemail ends the call, which those
-// tapes also predate.
-export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Infinity, confirmStop=false}={}) {
+// tapes also predate. `reread` reserves one more read for a final one that finds
+// no answer.
+export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Infinity, confirmStop=false, reread=false}={}) {
+  const reserved = reread ? 2 : 1;
   const segments = [], tones = [], decisions = [];
   const discarded = [];
   let retained;
   const pending = new Map();
-  let issued = 0, issuedAt = 0, lastRead = 0, retried = 0, ended, candidate, finalIssued = false;
+  let issued = 0, issuedAt = 0, lastRead = 0, retried = 0, ended, candidate, finalIssued = false, rereadIssued = false;
   // A live read that failed, by the words it covered, and the read retrying one.
   let failed = 0, retry;
   // One read heard a person or voicemail and no answer is in hand. A recorded
@@ -45,7 +79,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     // Speech only extends this opening check, never a key or a complete answer.
     const last = decisions.at(-1);
     // No second look is left, and a person may be waiting.
-    if (!ended && suspect && !pending.size && issued >= requestLimit-1) {
+    if (!ended && suspect && !pending.size && issued >= requestLimit-reserved) {
       end(suspect.scene);
       return null;
     }
@@ -58,7 +92,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
       end(suspect?.scene ?? "person");
       return null;
     }
-    if (ended || issued >= requestLimit-1 || !segments.length ||
+    if (ended || issued >= requestLimit-reserved || !segments.length ||
         (lastTone() && lastTone().playedAt == null)) return null;
     // A failed read assessed nothing, so ask again at once, without new words.
     const again = Number.isFinite(overlapMs) && failed > 0 && failed === lastRead;
@@ -108,6 +142,28 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     return snapshot(at,"final",accepted);
   }
 
+  // The same words can be judged complete on one read and not on the next. When
+  // the final read finds no answer or fails, ask once more before the call is lost.
+  function rereadRequest(at) {
+    if (!reread || rereadIssued || pending.size || decisions.at(-1)?.phase !== "final" ||
+        !["unresolved","error"].includes(decisions.at(-1).result)) return null;
+    rereadIssued = true;
+    return snapshot(at,"reread");
+  }
+
+  // No other read agreed on this answer at the end, so it is never reported as verified.
+  // Only a procedure counts, with a recorded step quoted from the transcript.
+  // The answer is a summary, so the recorded sentence goes with it. In
+  // replays, plain facts without a quote let through answers nobody had given.
+  function assessReread(q, d, log) {
+    const usable = d?.source === "facts" && d.finished === true && typeof d.answer === "string" && d.answer.trim() &&
+      Number.isInteger(d.evidence) && d.evidence > 0 && d.evidence <= log.through &&
+      d.asks === "procedure" && recordedSentence(d.step,q,d.evidence);
+    if (usable) retained = {answer:`${d.answer.trim()} The recording said: "${usable}"`,verified:false};
+    log.result = d ? usable ? "reread_answered" : "reread_unresolved" : "error";
+    return null;
+  }
+
   function snapshot(at,phase,accepted) {
     const q = Object.freeze({id:++issued,at,phase,goal,...(accepted && {accepted}),segments:Object.freeze([...segments]),
       tones:Object.freeze(tones.map(t=>Object.freeze({...t})))});
@@ -139,7 +195,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     const stage = decisions.findLast(entry => entry.id === before?.request)?.result;
     const intent = assess(q, d, at);
     const log = decisions.at(-1);
-    log.held = Boolean(candidate);
+    log.held = Boolean(candidate) || log.result === "reread_answered";
     // Live reads reword the same answer often. Only a final read's different
     // answer counts as a replacement.
     const replaced = log.result === "answered" && candidate.answer !== before?.answer;
@@ -178,6 +234,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     const previous = candidate;
     candidate = undefined;
     if (q.accepted) return review(q, d, log);
+    if (q.phase === "reread") return assessReread(q, d, log);
     if (!d) {
       // A pair that never reached confirmation survives only an unavailable
       // final read. A real assessment of the tail takes precedence.
@@ -290,7 +347,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     const played = tones.filter(t=>t.playedAt != null).map(t=>t.key).join("");
     return structuredClone({ended,answered:Boolean(answer),answer,verified,discarded,tones,played,decisions});
   }
-  return {audio,sound,hear,request,finalRequest,mark,resolve,commitGoal,end,outcome,
+  return {audio,sound,hear,request,finalRequest,rereadRequest,mark,resolve,commitGoal,end,outcome,
     awaiting:id=>pending.has(id),
     get ended(){return ended;},
     get decisionFailures(){return decisions.at(-1)?.failures?.slice();},
