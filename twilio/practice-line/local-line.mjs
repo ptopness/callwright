@@ -37,7 +37,7 @@ const ringing = () => toMulaw(Buffer.from(ringTone()).subarray(44), 8000);
 export function createLocalLine({ scenario, clip, socket, callSid, streamSid, customParameters = {}, timeLimit, onWords, onEnd }) {
   const log = [];
   const startedAt = Date.now();
-  let step, parts, position, playedAt, ended = false, frames = 0;
+  let step, parts, position, playedAt, ended = false, frames = 0, entries = 0;
   let queuedUntil = 0;       // when audio and tones already sent to the line finish
   let agentSpokeAt, agentQuietFrom;
   const pending = new Set(); // digits, marks and speech Twilio has buffered but not played
@@ -61,6 +61,7 @@ export function createLocalLine({ scenario, clip, socket, callSid, streamSid, cu
     log.push({ ms: Date.now() - startedAt, step: name, ...detail });
     if (name === "hangup") return end("line");
     step = name;
+    entries++;
     parts = [{ audio: silence(STEP_GAP_MS) }];
     for (const item of scenario.steps[name].play) {
       if (item.pause) parts.push({ audio: silence(item.pause * 1000) });
@@ -106,7 +107,7 @@ export function createLocalLine({ scenario, clip, socket, callSid, streamSid, cu
       audio = chunk.length === FRAME ? chunk : Buffer.concat([chunk, silence(20)], FRAME);
       position += chunk.length;
       if (position >= total) playedAt = frames * 20;
-      onWords?.(spoken(), log.length, step);
+      onWords?.(spoken(), entries, step);
     } else if (settle()) return;
     send({ event: "media", media: { track: "inbound", chunk: String(++frames), timestamp: String(frames * 20), payload: audio.toString("base64") } });
   }

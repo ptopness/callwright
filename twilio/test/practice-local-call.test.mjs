@@ -70,6 +70,16 @@ test("speech that never played is not a reply", async t => {
   assert.deepEqual(line.end().log.map(e => e.step), ["first"]);
 });
 
+test("a key the line ignores does not look like a new step", async t => {
+  const seen = new Set();
+  const line = fakeLine(t, { first: { play: ["Please hold while we connect you."], then: "first" } }, { clip: () => Buffer.alloc(8000 * 3, 0x20), onWords: (_, entry) => seen.add(entry) });
+  await pause(600);
+  line.tell({ event: "dtmf", dtmf: { digits: "1" } });
+  await pause(800);
+  assert.equal(line.end().log.at(-1).ignored, "1");
+  assert.deepEqual([...seen], [1]);
+});
+
 test("a reply during a long greeting moves the line on", async t => {
   const steps = { first: { play: ["Who is this?"], reply: true, then: "second" }, second: { play: ["Thanks."], keys: {}, wait: 5, then: "first" } };
   const line = fakeLine(t, steps, { clip: () => Buffer.alloc(8000 * 6, 0x20) });
