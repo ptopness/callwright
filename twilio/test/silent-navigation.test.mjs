@@ -5,6 +5,7 @@ import {createMenuInspection,menuInspectionOutcome,menuObjectives} from "../src/
 import {objective,forecast,returningMenu} from "./fixtures/tucson.mjs";
 import {generalGoal} from "./fixtures/longmont.mjs";
 import {decideMenu} from "../src/menu-decision.mjs";
+import {interpretationRequest} from "../src/ivr-v2/interpretation.mjs";
 
 const choice={scene:"menu",transition:"initial",action:"press",key:"2",route:"weather",offer:1,
   access:"public",progress:"missing",answer:"",evidence:0};
@@ -191,7 +192,7 @@ test("speech between the second complete decision and the hangup tick is checked
 
 test("late inference cannot send, and a failed final read never invents an answer",async()=>{
   const p=Promise.withResolvers();
-  const h=setup(input=>input.silentNavigation?.phase==="final"?Promise.reject(Error("unavailable")):p.promise);
+  const h=setup(input=>input.silentNavigation?.phase!=="live"?Promise.reject(Error("unavailable")):p.promise);
   h.hear("press two for weather");
   h.menu.tick(501);
   assert.equal(h.menu.tick(300001),"hangup.menu_inspection_timeout");
@@ -201,7 +202,7 @@ test("late inference cannot send, and a failed final read never invents an answe
   assert.equal(h.inputs[0].signal.aborted,true);
   assert.equal(done.answer,undefined);
   assert.deepEqual(h.digits,[]);
-  assert.equal(h.inputs.length,2);
+  assert.deepEqual(h.inputs.map(i=>i.silentNavigation.phase),["live","final","reread"]);
 });
 
 for (const gap of ["person","wait","error"]) test(`pickup after an intervening ${gap} stops once on quiet without dialing`,async()=>{
@@ -244,7 +245,7 @@ test("opening suspicion is read again on quiet, then stops and logs the pickup e
   assert.deepEqual(h.digits,[]);
 });
 
-test("only the post-call V2 read can wait 20 seconds",async t=>{
+test("only the post-call V2 reads can wait 20 seconds",async t=>{
   const deadlines=[];
   t.mock.method(AbortSignal,"timeout",ms=>{
     deadlines.push(ms);
@@ -256,15 +257,15 @@ test("only the post-call V2 read can wait 20 seconds",async t=>{
     requests.push(req.signal);
     return {ok:true,json:async()=>({output_text:JSON.stringify(wait)})};
   }};
-  for(const phase of ["live","confirm","final"]){
+  for(const phase of ["live","confirm","final","reread"]){
     await decideMenu({mode:"navigate",silentNavigation:{phase,goal:generalGoal,
       segments:[{id:1,text:"La biblioteca"}],tones:[]},
-      signal:phase==="final"?undefined:signal.signal},options);
+      signal:["final","reread"].includes(phase)?undefined:signal.signal},options);
   }
   await decideMenu({mode:"auto",transcript:"Hello"},options);
   signal.abort();
-  assert.deepEqual(requests.map(s=>s.aborted),[true,true,false,false]);
-  assert.deepEqual(deadlines,[8000,8000,20000,8000]);
+  assert.deepEqual(requests.map(s=>s.aborted),[true,true,false,false,false]);
+  assert.deepEqual(deadlines,[8000,8000,20000,20000,8000]);
 });
 
 const guardian="Under 17, come with a parent or legal guardian.";
@@ -378,7 +379,7 @@ test("Longmont: no hangup on confirmation error, recovery remains available on d
   await drain();
   h.hear(" Corrección.",2300);
   assert.equal((await h.close()).answer,undefined);
-  assert.deepEqual(h.inputs.map(x=>x.silentNavigation.phase),["live","live","confirm","live","final"]);
+  assert.deepEqual(h.inputs.map(x=>x.silentNavigation.phase),["live","live","confirm","live","final","reread"]);
   assert.deepEqual(h.digits,[]);
 });
 
@@ -511,11 +512,93 @@ test("finalization is idempotent, preserves whitespace and cannot authorize a ke
   h.hear("weather press two.",3);
   const [a,b]=await Promise.all([h.close(),h.close()]);
   assert.deepEqual(a,b);
-  assert.equal(h.inputs.length,1);
-  assert.equal(h.inputs[0].silentNavigation.phase,"final");
+  assert.deepEqual(h.inputs.map(i=>i.silentNavigation.phase),["final","reread"]);
   assert.equal(h.inputs[0].silentNavigation.segments.map(s=>s.text).join(""),"For weather press two.");
   assert.deepEqual(h.digits,[]);
   assert.equal(a.answer,undefined);
+});
+
+// The final read of a real practice call missed steps that had been read out in full.
+const recordedSteps="Our office is now closed. Patients can request records online at records dot example dot org forward slash patients, by completing an online authorization form.";
+const found={asks:"procedure",step:"completing an online authorization form",source:"facts",finished:true,
+  answer:"Complete the online authorization form at records.example.org/patients.",evidence:1};
+async function reread(reply,{final={...wait,progress:"partial"},...extra}={}){
+  const h=setup(({silentNavigation:q})=>q.phase==="reread"?reply:q.phase==="final"?final:wait,
+    {readEnding:undefined,...extra});
+  h.hear(recordedSteps);
+  return {h,result:await h.close(),phases:h.inputs.map(i=>i.silentNavigation.phase)};
+}
+
+test("a second look recovers steps the final read missed, and says they are not fully verified",async()=>{
+  const {h,result,phases}=await reread(found);
+  assert.deepEqual(phases,["final","reread"]);
+  assert.equal(result.answer,found.answer);
+  assert.equal(result.verified,false);
+  assert.equal(result.recovered,true);
+  assert.deepEqual(h.digits,[]);
+  const event=h.events.find(e=>e.source==="navigation_v2_reread"&&e.evt==="phone_menu.decision_result");
+  assert.equal(event.reason,"reread_answered");
+  assert.equal(event.action,"found");
+  assert.doesNotMatch(JSON.stringify(h.events),/authorization/);
+  const {outcome}=menuInspectionOutcome([{evt:"phone_menu.answer",...result}]);
+  assert.equal(outcome.status,"answered_unverified");
+});
+
+test("a second look accepts nothing the recording did not say",async()=>{
+  for(const change of [{source:"menu"},{source:"referral"},{source:"callback"},{source:"none"},{finished:false},
+    {answer:" "},{evidence:0},{evidence:2},{step:""},{step:"mailing a signed letter"},{asks:"fact"},{asks:"fact",step:""}]){
+    const {result}=await reread({...found,...change});
+    assert.equal(result.answer,undefined,JSON.stringify(change));
+  }
+  assert.equal((await reread(null)).result.answer,undefined);
+  // A final read that failed also gets the second look.
+  assert.equal((await reread(found,{final:null})).result.verified,false);
+});
+
+test("a second look matches a quoted step as it was said",async()=>{
+  for(const [heard,step,quoted] of [
+    ["Start by emailing a signed form.","mailing a signed form",false],
+    ["Pay 2000 at the desk.","Pay $20.00",false],
+    ["Pay $20.00 at the desk.","Pay $2000",false],
+    ["Pay $20.00 at the desk.","pay $20.00",true],
+    ["Pay $20.00 at the desk.","Pay $20",false],
+    ["Store the sample at -20°C.","Store the sample at 20°C",false],
+    ["Store the sample at \u221220°C.","20°C",false],
+    ["Store the sample at -20°C.","store the sample at -20°C.",true],
+    ["The fee is $ 20.","20",false],
+    ["Send $.50 in stamps.","50 in stamps",false],
+    ["Pay 20 € at the desk.","Pay 20",false],
+    ["Pay 1 000 at the desk.","Pay 1",false],
+    ["Pay a deposit of 20 %.","a deposit of 20",false],
+    ["Fax it to 555-0100. Allow 5 days.","Fax it to 555-0100",true],
+    ["Fax it to 555-0100. Allow 5 days.","Fax it to 555",false],
+    ["Bring the patient\u2019s  form.","the patient's form.",true],
+    ["请在网站填写申请表后提交。","填写申请表",true],
+    ["请在网站填写申请表后提交。","邮寄申请表",false],
+    ["Print the form.","...",false],
+  ]){
+    const h=setup(({silentNavigation:q})=>q.phase==="reread"?{...found,step}:{...wait,progress:"partial"});
+    h.hear(heard);
+    assert.equal((await h.close()).answer,quoted?found.answer:undefined,step);
+  }
+});
+
+test("a second look follows only a final read that found nothing",async()=>{
+  const complete={...wait,scene:"recording",progress:"complete",answer:"Use the online form.",evidence:1};
+  const answered=await reread(found,{final:complete});
+  assert.deepEqual(answered.phases,["final"]);
+  assert.equal(answered.result.verified,true);
+  // Saved response tapes hold no second look.
+  assert.deepEqual((await reread(found,{overlapReads:false})).phases,["final"]);
+});
+
+test("a second look reads the whole transcript with its own question",()=>{
+  const {input,schema,segments}=interpretationRequest({phase:"reread",goal:{goal:"How to get records",caller_constraints:["No voicemail."]},
+    segments:[{id:1,text:"Office closed."},{id:2,text:" Use the"},{id:3,text:" form."}],tones:[]});
+  assert.deepEqual(segments,[{id:1,text:"Office closed."},{id:3,text:" Use the form."}]);
+  assert.deepEqual(schema.required,["asks","step","source","finished","answer","evidence"]);
+  assert.match(input[0].content,/caller_constraints/);
+  assert.deepEqual(JSON.parse(input[1].content).caller_constraints,["No voicemail."]);
 });
 
 test("a hidden compacted ID cannot authorize a tone or publish an answer",async()=>{
@@ -605,7 +688,7 @@ test("a long records menu gets 300 seconds in V2 and other silent navigation kee
   assert.equal(v1.menu.tick(210001),"hangup.menu_inspection_timeout");
 });
 
-test("V2 reads past 120 requests, warns at 144 and saves the last of 180 for the final read",async()=>{
+test("V2 reads past 120 requests, warns at 144 and saves the last two of 180 for the end of the call",async()=>{
   const h=setup(()=>wait);
   let now=1;
   for(let i=0;i<200;i++){
@@ -614,11 +697,11 @@ test("V2 reads past 120 requests, warns at 144 and saves the last of 180 for the
     await drain();
   }
   const phases=()=>h.inputs.map(i=>i.silentNavigation.phase);
-  assert.equal(h.inputs.length,179);
+  assert.equal(h.inputs.length,178);
   assert.ok(phases().every(p=>p==="live"));
   await h.close();
   assert.equal(h.inputs.length,180);
-  assert.equal(phases().at(-1),"final");
+  assert.deepEqual(phases().slice(-2),["final","reread"]);
   const used=evt=>h.events.filter(e=>e.evt===evt).map(e=>e.used);
   assert.deepEqual(used("phone_menu.budget_warning"),[144]);
   assert.deepEqual(used("phone_menu.budget_exhausted"),[180]);
@@ -840,6 +923,8 @@ test("a disconnect ends overlapping reads without waiting for them or pressing l
   assert.ok(h.reads.slice(1,3).every(r=>r.signal.aborted));
   assert.equal(h.reads.at(-1).phase,"final");
   await h.answer(4,{...wait,offer:undefined});
+  assert.equal(h.reads.at(-1).phase,"reread");
+  await h.answer(5,{source:"menu",finished:true,answer:"",evidence:0});
   assert.equal((await closing).answer,undefined);
   assert.deepEqual(h.digits,["9"]);
 });
@@ -1019,16 +1104,16 @@ test("a suspicion ends the call and reports why when no request is left for a se
     let used=0;
     const answered=async d=>{for(;used<h.reads.length;used++)h.reads[used].resolve(d);await drain();};
     let now=1;
-    while(h.reads.length<178){h.hear(" More",now);h.menu.tick(now+=501);await answered({...wait,scene:"recording"});}
+    while(h.reads.length<177){h.hear(" More",now);h.menu.tick(now+=501);await answered({...wait,scene:"recording"});}
     h.hear(" Hi, how can I help?",now);
     h.menu.tick(now+=501);
     await answered({...wait,scene});
     const event=()=>h.events.findLast(e=>e.evt==="phone_menu.decision_result");
-    assert.equal(h.reads.length,179);
+    assert.equal(h.reads.length,178);
     assert.equal(event().reason,"opening_"+scene);
     assert.equal(h.menu.tick(now+3000),"hangup.menu_inspection_stopped");
     assert.equal(event().reason,"stop");
     assert.equal(event().scene,scene);
-    assert.equal(h.reads.length,179);
+    assert.equal(h.reads.length,178);
   }
 });
