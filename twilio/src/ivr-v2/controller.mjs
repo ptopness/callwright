@@ -19,9 +19,10 @@ function recordedSentence(quote, {segments, tones}) {
   const found = [...plain(text).matchAll(new RegExp(pattern,"g"))]
     .find(m => !breaks.some(at => at > m.index && at < m.index + m[0].length));
   if (!found) return "";
-  // A period after a short word may be an abbreviation, such as "Dr." or "A.M.".
+  // A period after a single letter or a short capitalized word may belong to an
+  // abbreviation, such as "A.M." or "Dr.".
   // Reading on shows a longer excerpt, which is safer than a cut one.
-  const ends = [...text.matchAll(/(?:[!?]|(?<!(?<!\p{L})\p{L}{1,3})\.)[.!?]*(?=\s|$)|[\u3002\uff01\uff1f]/gu)].map(m => m.index + m[0].length);
+  const ends = [...text.matchAll(/(?:[!?]|(?<!(?<!\p{L})(?:\p{L}|\p{Lu}\p{L}{1,2}|apt|etc|ext|vs))\.)[.!?]*(?=\s|$)|[\u3002\uff01\uff1f]/gu)].map(m => m.index + m[0].length);
   const start = Math.max(0, ...ends.filter(end => end <= found.index));
   const end = ends.find(at => at >= found.index + found[0].length) ?? text.length;
   return text.slice(start,end).replace(/\s+/g," ").trim();
