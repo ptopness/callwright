@@ -26,6 +26,7 @@ function recordsLine(ending, { missedOffer = false } = {}) {
   const offer = [
     "Riverside Foot and Ankle has partnered with Pinebrook Records to assist with medical records and form requests. To transfer your call to Pinebrook, please press one. To return to the prior menu, please press two, or remain on the line.",
   ];
+  const menu = missedOffer ? "departments_again" : "departments";
   return {
     start: "welcome",
     steps: {
@@ -59,7 +60,8 @@ function recordsLine(ending, { missedOffer = false } = {}) {
           then: "departments_again",
         },
       }),
-      offer: { play: offer, keys: { 1: "transfer", 2: "departments" }, wait: 3, then: "departments" },
+      // Only the first offer is ever dead, so a late key costs one lap and no more.
+      offer: { play: offer, keys: { 1: "transfer", 2: menu }, wait: 3, then: menu },
       transfer: {
         play: ["Please hold while we transfer your call to Pinebrook.", ring(1)],
         then: "partner",
