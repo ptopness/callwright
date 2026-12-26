@@ -30,11 +30,11 @@ export function practiceJob(scenario) {
     call_type: "general_inquiry",
     target: { business_name: scenario.business, phone_number: NUMBER },
     principal: { name: "Alex Example" },
-    request: { summary: scenario.goal, opening_ask: scenario.goal },
+    request: { summary: scenario.goal, opening_ask: scenario.goal, ...(!silent && { goal_type: "information" }) },
     constraints: silent
       ? ["End on live transfer.", "Supply no personal details.", "Leave no message.", "Make no actual request for records or services."]
       : ["No booking.", "No callback.", "No voicemail.", "Do not offer personal details.", "Answer honestly if asked about AI."],
-    scenario_details: silent ? { phone_menu_mode: "navigate" } : { opening_disclosure: "on_request", goal_type: "information" },
+    scenario_details: silent ? { phone_menu_mode: "navigate" } : { opening_disclosure: "on_request" },
   };
 }
 

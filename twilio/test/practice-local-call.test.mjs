@@ -2,11 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mulawRms } from "../src/audio.mjs";
+import { buildBrief } from "../src/brief.mjs";
+import { scenarios } from "../practice-line/scenarios.mjs";
 import { createLocalLine, toMulaw } from "../practice-line/local-line.mjs";
 
 process.env.OPENAI_API_KEY = "offline";
 const { GPTLiveProvider } = await import("twilio-agent-connect");
-const { createPracticePhone } = await import("../practice-line/local-call.mjs");
+const { createPracticePhone, practiceJob } = await import("../practice-line/local-call.mjs");
 
 test("mu-law conversion keeps the level of a tone", () => {
   const pcm = Buffer.alloc(24000 * 2 / 10);
@@ -14,6 +16,10 @@ test("mu-law conversion keeps the level of a tone", () => {
   const level = mulawRms(toMulaw(pcm, 24000).toString("base64"));
   assert.ok(Math.abs(level - 8000 / Math.SQRT2) < 300, String(level));
   assert.equal(mulawRms(toMulaw(Buffer.alloc(480), 24000).toString("base64")), 0);
+});
+
+test("a practice call that speaks is an information inquiry", () => {
+  assert.equal(buildBrief(practiceJob(scenarios["person-after-menu"])).information, true);
 });
 
 function fakeLine(t, steps, options) {
