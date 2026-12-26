@@ -4,7 +4,7 @@ import { setImmediate as tick } from "node:timers/promises";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createHandoffSms, handoffSmsBody } from "../src/handoff-sms.mjs";
+import { createHandoffSms, handoffSmsBody, introducedAs, ownerAlert } from "../src/handoff-sms.mjs";
 import { applySmsConsent, countSegments } from "../src/outbound-sms.mjs";
 import { createHandoffController } from "../src/handoff-controller.mjs";
 import { screenedHandoffDetails } from "../src/inbound.mjs";
@@ -105,7 +105,7 @@ test("hybrid handoff never includes job details and a rejected dial does not not
     assert.equal(events.length,0);
     if(accepted)controller.onOwnerStatus({CallSid:"CA"+"3".repeat(32),CallStatus:"initiated",To:owner},attempt_id);
     assert.equal(events.length,accepted?1:0);
-    if(accepted) assert.equal(events[0].label,"Harbor");
+    if(accepted) assert.equal(events[0].organization,"Harbor");
     assert.doesNotMatch(JSON.stringify(events),/private/);
   }
 });
@@ -127,4 +127,48 @@ test("only screened callers can include short safe reasons", () => {
     assert.doesNotMatch(body,/submission|visit|code/);
   }
   assert.equal(createHandoffSms({...config,twilio:{}},{}),undefined);
+});
+
+test("a person's introduction is read only from how they introduced themselves", () => {
+  const hotel="Grand Hyatt San Francisco";
+  for(const [greeting,expected] of [
+    ["Good afternoon, this is Front Desk, how can I help","Front Desk"],
+    ["Thank you for calling Grand Hyatt, this is Maria. How may I help you?","Maria"],
+    ["This is Maria How can I help","Maria"],
+    ["Front desk, Maria speaking","Maria"],
+    ["My name is Dr. Ana O’Neil, how can I help?","Dr Ana O’Neil"],
+    ["This is Grand Hyatt, this is José","José"],
+    ["This is Grand Hyatt, how can I help?",""],
+    ["Front desk, good afternoon",""],
+    ["I'm sorry, this is a recorded line",""],
+    ["This is she",""],
+    ["This is Iñaki, how can I help?","Iñaki"],
+    ["This is Hiếu, how can I help?","Hiếu"],
+    ["This is May, how can I help?","May"],
+    ["May speaking","May"],
+    ["This is Maria May I help you?","Maria"],
+    ["This is Maria I'm the manager","Maria"],
+    [undefined,""],
+  ]) assert.equal(introducedAs(greeting,hotel),expected,String(greeting));
+});
+
+test("a person can share the business's name", () => {
+  assert.equal(introducedAs("My name is Joe, how can I help?","Joe's Pizza"),"Joe");
+  assert.equal(introducedAs("Joe speaking","Joe's Pizza"),"Joe");
+  assert.equal(introducedAs("This is Joe's Pizza","Joe's Pizza"),"");
+});
+
+test("outgoing alerts name the person and the full business", () => {
+  const body=(business_name,reachedPerson)=>handoffSmsBody(ownerAlert({to:owner,source:"hybrid",
+    call:{hybrid:true,reachedPerson,job:{business_name,objective:"private"}}}));
+  assert.match(body("Grand Hyatt San Francisco","Maria"),/Reached a person - Maria at Grand Hyatt San Francisco\. Reply STOP/);
+  assert.match(body("Grand Hyatt San Francisco",""),/Reached a person - Grand Hyatt San Francisco\./);
+  assert.match(body("Hilton San Francisco Union Square","Front Desk"),/Front Desk at Hilton San Francisco Union Square\./);
+  // Ł forces the 70-character limit. Keep the business when both names don't fit.
+  assert.match(body("Hotel","Łukasz"),/Reached a person - Hotel\./);
+  assert.match(body("InterContinental San Francisco Hotel and Conference Center","Alexandra Catherine Montgomery"),
+    /Reached a person - InterContinental San Francisco Hotel and Conference Center\./);
+  assert.match(body("Smith & Sons, Inc.",""),/- Smith & Sons Inc\./);
+  assert.doesNotMatch(body("Visit example.com",""),/example\.com/);
+  assert.equal(countSegments(body("Hilton San Francisco Union Square","Maria")),1);
 });
