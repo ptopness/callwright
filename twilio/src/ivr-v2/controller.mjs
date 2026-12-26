@@ -123,11 +123,14 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
   // Only a procedure counts, with a recorded step quoted from the transcript. In
   // replays, plain facts without a quote let through answers nobody had given.
   function assessReread(q, d, log) {
-    const plain = text => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
-    const step = typeof d?.step === "string" ? plain(d.step) : "";
+    // Whole words in order. Case and sentence punctuation can differ from the
+    // transcript, but "20.00" is not "2000" and "mailing" is not "emailing".
+    const words = text => (text.normalize("NFC").toLowerCase()
+      .match(/\p{N}+(?:[.,:\/-]\p{N}+)*|[\p{L}\p{M}]+|[\p{Sc}%]/gu) ?? []).join(" ");
+    const step = typeof d?.step === "string" ? words(d.step) : "";
     const usable = d?.source === "facts" && d.finished === true && typeof d.answer === "string" && d.answer.trim() &&
       Number.isInteger(d.evidence) && d.evidence > 0 && d.evidence <= log.through &&
-      d.asks === "procedure" && step && plain(q.segments.map(s=>s.text).join("")).includes(step);
+      d.asks === "procedure" && step && ` ${words(q.segments.map(s=>s.text).join(""))} `.includes(` ${step} `);
     if (usable) retained = {answer:d.answer.trim(),verified:false};
     log.result = d ? usable ? "reread_answered" : "reread_unresolved" : "error";
     return null;

@@ -555,6 +555,20 @@ test("a second look accepts nothing the recording did not say",async()=>{
   assert.equal((await reread(found,{final:null})).result.verified,false);
 });
 
+test("a second look matches a quoted step by whole words and exact amounts",async()=>{
+  for(const [heard,step,quoted] of [
+    ["Start by emailing a signed form.","mailing a signed form",false],
+    ["Pay 2000 at the desk.","Pay $20.00",false],
+    ["Pay $20.00 at the desk.","Pay $2000",false],
+    ["Pay $20.00 at the desk.","pay $20.00",true],
+    ["Print the form, sign it, and fax it.","Print the form sign it and fax it",true],
+  ]){
+    const h=setup(({silentNavigation:q})=>q.phase==="reread"?{...found,step}:{...wait,progress:"partial"});
+    h.hear(heard);
+    assert.equal((await h.close()).answer,quoted?found.answer:undefined,step);
+  }
+});
+
 test("a second look follows only a final read that found nothing",async()=>{
   const complete={...wait,scene:"recording",progress:"complete",answer:"Use the online form.",evidence:1};
   const answered=await reread(found,{final:complete});
