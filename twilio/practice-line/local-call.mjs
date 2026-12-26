@@ -1,6 +1,6 @@
 // Runs one scenario through the real Callwright provider with Twilio replaced by
 // a local socket. The OpenAI models are the real ones unless a test swaps them.
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -8,16 +8,21 @@ import { createLocalLine } from "./local-line.mjs";
 
 const NUMBER = "+15550001111", FROM = "+15550002222", TOKEN = "practice-only";
 
-// Set before config.mjs loads, which keeps values already in the environment. A
-// developer's own .env therefore cannot bring a real Twilio account or phone in.
-function isolate(resultsDir) {
+// Run before anything that loads config.mjs or the brief. Both keep values already
+// set, so a developer's own .env, config or saved profiles cannot bring a real
+// Twilio account, phone or personal detail into a practice call.
+export function isolate(resultsDir) {
+  const dataDir = mkdtempSync(path.join(tmpdir(), "practice-data-"));
+  for (const file of ["config.json", "scenario-profiles.json"]) writeFileSync(path.join(dataDir, file), "{}");
   Object.assign(process.env, {
     TWILIO_ACCOUNT_SID: "AC" + "a".repeat(32), TWILIO_AUTH_TOKEN: TOKEN,
     TWILIO_API_KEY_SID: "SK" + "b".repeat(32), TWILIO_API_KEY: "SK" + "b".repeat(32),
     TWILIO_API_KEY_SECRET: "offline", TWILIO_API_SECRET: "offline",
     TWILIO_PHONE_NUMBER: FROM, TWILIO_PHONE_NUMBERS: FROM, TWILIO_CALL_FROM: FROM, TWILIO_EXTRA_NUMBERS: "",
     TWILIO_VOICE_PUBLIC_DOMAIN: "practice.invalid",
-    CALLWRIGHT_RESULTS_DIR: resultsDir, CALLWRIGHT_SILENT_IVR_V2: "1", CALLWRIGHT_RECORD_STOP_RULES: "1",
+    CALLWRIGHT_DATA_DIR: dataDir, CALLWRIGHT_RESULTS_DIR: resultsDir,
+    CALLWRIGHT_PRINCIPAL_NAME: "", CALLWRIGHT_OUTBOUND_NAME: "", CALLWRIGHT_OWNER_OBJECT_PRONOUN: "",
+    CALLWRIGHT_SILENT_IVR_V2: "1", CALLWRIGHT_RECORD_STOP_RULES: "1",
     CALLWRIGHT_HANDOFF_TARGET: "", CALLWRIGHT_HANDOFF_NUMBER: "", CALLWRIGHT_OWNER_NUMBER: "",
     CALLWRIGHT_LIVE_HANDOFF_APP_SID: "", CALLWRIGHT_THREE_WAY_TRIAL: "", CALLWRIGHT_WEBHOOK_URL: "",
     CALLWRIGHT_ENABLE_OUTBOUND_SMS: "", TAC_ANALYTICS_DISABLED: "true",
@@ -34,7 +39,7 @@ export function practiceJob(scenario) {
     constraints: silent
       ? ["End on live transfer.", "Supply no personal details.", "Leave no message.", "Make no actual request for records or services."]
       : ["No booking.", "No callback.", "No voicemail.", "Do not offer personal details.", "Answer honestly if asked about AI."],
-    scenario_details: silent ? { phone_menu_mode: "navigate" } : { opening_disclosure: "on_request" },
+    scenario_details: silent ? { phone_menu_mode: "navigate" } : {},
   };
 }
 

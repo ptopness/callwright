@@ -44,12 +44,12 @@ A local call skips Twilio's voicemail detection. It uses the default models and 
 2. Run `npx wrangler secret put KEY` with a long random string, and `npx wrangler secret put CALLERS` with the numbers Callwright calls from, separated by commas. Every other caller is rejected.
 3. Buy a Twilio number. Set "A call comes in" to `https://<worker address>/<KEY>/start` and "Call status changes" to `https://<worker address>/<KEY>/status`, both HTTP POST.
 
-Do not add the number to `TWILIO_EXTRA_NUMBERS`. Callwright refuses to call its own numbers.
+Under the default dial policy, also add the number to `CALLWRIGHT_ALLOWED_NUMBERS` and restart Callwright. Do not add it to `TWILIO_EXTRA_NUMBERS`. Callwright refuses to call its own numbers.
 
 ## Run a test by phone
 
 1. Choose the line: `npx wrangler deploy --var SCENARIO:records-closed`.
-2. Call `place_call` with the scenario's goal and `test_to` set to the practice number. For the `navigate` scenarios set `scenario_details.phone_menu_mode` to `navigate`. Give Callwright no hint about the menu.
+2. Call `place_call` with the scenario's goal and `test_to` set to the practice number. For the `navigate` scenarios set `scenario_details.phone_menu_mode` to `navigate`. Give Callwright no hint about the menu. Check the read-back, then call `place_call` again with `confirm: true` to dial.
 3. Compare the outcome with the scenario's `expect`. The Worker logs show every key the line received, when it moved on, and when Callwright hung up.
 
 The line logs a key only while a menu is listening. During a transfer message or a missed offer it hears nothing, so read those keys from Callwright's own record.

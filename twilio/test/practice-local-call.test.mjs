@@ -1,14 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { mulawRms } from "../src/audio.mjs";
-import { buildBrief } from "../src/brief.mjs";
 import { scenarios } from "../practice-line/scenarios.mjs";
 import { createLocalLine, toMulaw } from "../practice-line/local-line.mjs";
 
 process.env.OPENAI_API_KEY = "offline";
 const { GPTLiveProvider } = await import("twilio-agent-connect");
-const { createPracticePhone, practiceJob } = await import("../practice-line/local-call.mjs");
+const { createPracticePhone, isolate, practiceJob } = await import("../practice-line/local-call.mjs");
+isolate(mkdtempSync(path.join(tmpdir(), "practice-")));
+const { buildBrief } = await import("../src/brief.mjs");
 
 test("mu-law conversion keeps the level of a tone", () => {
   const pcm = Buffer.alloc(24000 * 2 / 10);
@@ -62,8 +66,25 @@ test("speech that never played is not a reply", async t => {
   line.tell(speech(1));
   await pause(500);
   line.tell({ event: "clear" });
-  await pause(1800);
+  await pause(3500);
   assert.deepEqual(line.end().log.map(e => e.step), ["first"]);
+});
+
+test("a reply during a long greeting moves the line on", async t => {
+  const steps = { first: { play: ["Who is this?"], reply: true, then: "second" }, second: { play: ["Thanks."], keys: {}, wait: 5, then: "first" } };
+  const line = fakeLine(t, steps, { clip: () => Buffer.alloc(8000 * 6, 0x20) });
+  line.tell(speech(0.3));
+  await pause(2000);
+  assert.deepEqual(line.end().log.map(e => e.step), ["first", "second"]);
+});
+
+test("speech still playing when a reply step starts counts there", async t => {
+  const steps = { first: { play: ["Hold on."], then: "second" }, second: { play: ["Who is this?"], reply: true, silence: "quiet", then: "third" },
+    third: { play: ["Thanks."], keys: {}, wait: 5, then: "first" }, quiet: { play: ["Bye."], keys: {}, wait: 5, then: "first" } };
+  const line = fakeLine(t, steps);
+  line.tell(speech(1));
+  await pause(3000);
+  assert.deepEqual(line.end().log.map(e => e.step), ["first", "second", "third"]);
 });
 
 test("the line hangs up at the time limit asked of Twilio", async t => {

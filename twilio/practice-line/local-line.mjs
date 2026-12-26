@@ -70,7 +70,9 @@ export function createLocalLine({ scenario, clip, socket, callSid, streamSid, cu
     let at = 0;
     for (const part of parts) { part.start = at; at += part.audio.length; }
     position = 0;
-    playedAt = agentSpokeAt = undefined;
+    playedAt = undefined;
+    // Speech still playing carries into the new step.
+    agentSpokeAt = agentQuietFrom > Date.now() ? Date.now() : undefined;
   }
 
   const advance = heard => enter(nextStep(scenario.steps[step], step, heard), { from: step, ...heard });
@@ -88,7 +90,14 @@ export function createLocalLine({ scenario, clip, socket, callSid, streamSid, cu
     }).join(" ");
   }
 
+  const replied = () => agentSpokeAt !== undefined && Date.now() >= agentQuietFrom + REPLY_DONE_MS;
+
   function frame() {
+    // A reply during the greeting counts too, and cuts the rest of it off.
+    if (scenario.steps[step].reply && playedAt === undefined && replied()) {
+      advance({ speech: "(speech)" });
+      if (ended) return;
+    }
     const total = parts.at(-1).start + parts.at(-1).audio.length;
     let audio = silence(20);
     if (position < total) {
@@ -108,7 +117,7 @@ export function createLocalLine({ scenario, clip, socket, callSid, streamSid, cu
     const waited = frames * 20 - playedAt;
     if (reply) {
       if (agentSpokeAt === undefined) { if (waited < REPLY_WAIT_MS) return false; advance({}); }
-      else if (Date.now() < agentQuietFrom + REPLY_DONE_MS) return false;
+      else if (!replied()) return false;
       else advance({ speech: "(speech)" });
     } else if (keys && waited < wait * 1000) return false;
     else advance({});

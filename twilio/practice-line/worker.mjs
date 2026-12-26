@@ -92,7 +92,8 @@ export async function handle(request, env, log = entry => console.log(JSON.strin
     const digit = form.get("Digits") || undefined;
     const speech = form.get("SpeechResult") || undefined;
     const step = nextStep(steps[stepName], stepName, { digit, speech });
-    record({ event: "moved", scenario: scenarioName, from: stepName, digit, speech, step });
+    // The words could hold a name, and the script only needs to know there were some.
+    record({ event: "moved", scenario: scenarioName, from: stepName, digit, spoke: speech && true, step });
     return xml(renderStep(scenarioName, step, key));
   }
 
