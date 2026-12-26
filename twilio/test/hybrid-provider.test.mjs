@@ -7,7 +7,7 @@ import { GPTLiveProvider, TACConfig, VoiceChannel } from "twilio-agent-connect";
 import { hyatt } from "./fixtures/hyatt.mjs";
 
 for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "owner only"], [false, "after losing the stream"]]) test("hybrid rings once and asks to hold after Hyatt pickup, early reply=" + earlyReply + (joins ? ", joined: " + joins : ""), {timeout: 20000}, async t => {
-  const greeting = "Front desk, good afternoon";
+  const greeting = "This is Maria, good afternoon";
   const owner = "+12025550111", hotel = "+12025550112", from = "+12025550113";
   process.env.CALLWRIGHT_RESULTS_DIR = mkdtempSync(path.join(tmpdir(), "hybrid-"));
   process.env.CALLWRIGHT_ALLOWED_NUMBERS = [owner, hotel].join(",");
@@ -69,7 +69,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
   assert.ok(request.text.format.schema.required.includes("livePerson"));
   const audio = delta => model.dispatchModelEvent(callSid, session, { type: "session.output_audio.delta", delta });
   await audio("AAAAAA=="); // A spoken response to the bot is not a human greeting.
-  await send("Please wait for the next available agent, or press Front desk, good");
+  await send("Please wait for the next available agent, or press This is Maria, good");
   await audio(earlyReply ? "AAAAAA==" : "/////w==");
   await send(" afternoon");
   if (earlyReply) await model.dispatchModelEvent(callSid, session, {
@@ -92,7 +92,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
   provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "initiated", To: owner }, provider.realtimeHandoff.snapshot().attempt_id);
   await wait(20);
   assert.deepEqual(texts.map(({ to, from }) => [to, from]), [[owner, from]]);
-  assert.match(texts[0].body, /Reached a person - Hotel\./);
+  assert.match(texts[0].body, /Reached a person - Maria at Hotel\./);
   if (joins) {
     const { realtimeHandoff } = provider, attempt = realtimeHandoff.snapshot().attempt_id;
     realtimeHandoff.onOwnerKey("1", ownerSid);

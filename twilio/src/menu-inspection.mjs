@@ -120,6 +120,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let incomingChars = 0;
   let lastAudibleChars = 0;
   let pickupReplyStarted = false;
+  let pickupGreeting = "";
   let considered = 0;
   let pending;
   let earlyController;
@@ -383,7 +384,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
 
   function resumeLiveReply() {
     resumeHuman = false;
-    if (call.onHuman) return call.onHuman({ replyStarted: pickupReplyStarted });
+    if (call.onHuman) return call.onHuman({ replyStarted: pickupReplyStarted, greeting: pickupGreeting });
     onDecision("phone_menu.speech_resumed");
     transport.provider.modelSend(call.callSid, {
       type: "session.commentary.append", delegation_id: null,
@@ -404,6 +405,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           const trailingSpace = autoHistory.length - autoHistory.trimEnd().length;
           const greetingStart = incomingChars - trailingSpace - quote.trim().length;
           pickupReplyStarted = lastAudibleChars > greetingStart;
+          pickupGreeting = quote;
         }
         const reply = heldReply;
         heldReply = undefined;

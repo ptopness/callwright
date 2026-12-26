@@ -21,7 +21,7 @@ import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createCallbackHandoff, createHandoffRuleStore, registerHandoffRoutes } from "./handoff-callback.mjs";
 import { createHandoffController } from "./handoff-controller.mjs";
-import { createHandoffSms, ownerAlert } from "./handoff-sms.mjs";
+import { createHandoffSms, introducedAs, ownerAlert } from "./handoff-sms.mjs";
 import { handoffIdleAnchor, hybridHoldLine } from "./handoff.mjs";
 import { createWarmHandoff } from "./warm-handoff.mjs";
 import { createLiveConference, liveConferenceSettings } from "./live-conference.mjs";
@@ -1460,13 +1460,14 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       };
       if (mode) {
         const call = active;
-        if (hybrid) call.onHuman = ({ replyStarted }) => {
+        if (hybrid) call.onHuman = ({ replyStarted, greeting }) => {
           if (call !== active || call.ownerAttempt || call.ended || call.inquiryClosed || call.ending || call.finished || call.voicemailAt) return;
           const to = notetaker.owner;
           const guard = checkDial(to, { history: [...dialHistory(), { to: dialTo, startedAt: call.startedAt }] });
           if (!guard.ok || Date.now() - call.startedMs >= MAX_CALL_MS) return endActive("handoff.blocked");
           call.ownerAttempt = { to, startedAt: new Date().toISOString() };
           call.handoffRule = { label: call.job.business_name, evidence: job.request.summary };
+          call.reachedPerson = introducedAs(greeting, call.job.business_name);
           call.hybridOpening = hybridHoldLine(job.principal, config, brief.disclosureMode, { replyStarted });
           note("handoff.human_confirmed", { replyStarted }, call);
           realtime.begin(call, { source: "hybrid" });
