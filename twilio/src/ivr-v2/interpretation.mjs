@@ -1,7 +1,7 @@
 // Pure request builder. No fixtures, expected path, client, network or dialer.
 export function interpretationRequest({phase, goal: objective, segments, tones, accepted}) {
   if (phase === "ending") return endingRequest(objective, segments);
-  if (phase === "reread") return rereadRequest(objective, segments);
+  if (phase === "reread") return rereadRequest(objective, segments, tones);
   const live = phase === "live";
   const review = phase === "final" && Boolean(accepted);
   const {goal, caller_constraints} = typeof objective === "string" ? {goal: objective} : objective;
@@ -71,12 +71,14 @@ export function interpretationRequest({phase, goal: objective, segments, tones, 
   };
 }
 
-// Pack small deltas into sentences. Each group keeps the ID of its last one.
-function passages(segments) {
+// Pack small deltas into sentences. Each group keeps the ID of its last one, and
+// never spans the given tones.
+function passages(segments, tones = []) {
+  const boundaries = new Set(tones.flatMap(t=>[t.selectedThrough,t.sentThrough,t.playedThrough]));
   const list = [];
   for (const {id,text} of segments) {
     const last = list.at(-1);
-    if (last && last.text.length + text.length <= 96 && !/[.!?。！？]\s*$/u.test(last.text)) {
+    if (last && !boundaries.has(last.id) && last.text.length + text.length <= 96 && !/[.!?。！？]\s*$/u.test(last.text)) {
       last.text += text;
       last.id = id;
     } else list.push({id,text});
@@ -87,9 +89,9 @@ function passages(segments) {
 // Asked once when the final read found no answer. The same words can get a
 // different verdict on another read, so this one must first say what kind of
 // statement it relies on. Menu choices and a callback notice never count.
-function rereadRequest(objective, segments) {
+function rereadRequest(objective, segments, tones) {
   const {goal, caller_constraints} = typeof objective === "string" ? {goal: objective} : objective;
-  const list = passages(segments);
+  const list = passages(segments, tones);
   return {
     segments:list,
     segmentIds:new Set(list.map(s=>s.id)),

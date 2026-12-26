@@ -560,7 +560,8 @@ test("a second look matches a quoted step as it was said",async()=>{
     ["Start by emailing a signed form.","mailing a signed form",false],
     ["Pay 2000 at the desk.","Pay $20.00",false],
     ["Pay $20.00 at the desk.","Pay $2000",false],
-    ["Pay $20.00 at the desk.","pay $20.00",true],
+    ["Pay $20.00 at the desk.","pay $20.00 at the desk",true],
+    ["At the desk, pay $20.00.","pay $20.00",true],
     ["Pay $20.00 at the desk.","Pay $20",false],
     ["Store the sample at -20°C.","Store the sample at 20°C",false],
     ["Store the sample at \u221220°C.","20°C",false],
@@ -572,6 +573,11 @@ test("a second look matches a quoted step as it was said",async()=>{
     ["Pay a deposit of 20 %.","a deposit of 20",false],
     ["Fax it to 555-0100. Allow 5 days.","Fax it to 555-0100",true],
     ["Fax it to 555-0100. Allow 5 days.","Fax it to 555",false],
+    ["To start, e-mail the signed form.","mail the signed form",false],
+    ["Take 1.5 tablets.",".5 tablets",false],
+    ["Send \u2212$20 to the desk.","$20 to the desk",false],
+    ["Pay 1 / 2 of the fee.","Pay 1",false],
+    ["Pay 20 million.","Pay 20",false],
     ["Bring the patient\u2019s  form.","the patient's form.",true],
     ["请在网站填写申请表后提交。","填写申请表",true],
     ["请在网站填写申请表后提交。","邮寄申请表",false],
@@ -580,6 +586,22 @@ test("a second look matches a quoted step as it was said",async()=>{
     const h=setup(({silentNavigation:q})=>q.phase==="reread"?{...found,step}:{...wait,progress:"partial"});
     h.hear(heard);
     assert.equal((await h.close()).answer,quoted?found.answer:undefined,step);
+  }
+});
+
+test("a second look never joins words from before and after a key",async()=>{
+  for(const [step,quotes] of [["complete the survey",false],["for other services",true]]){
+    const h=setup(({silentNavigation:q})=>q.phase==="live"?choice:q.phase==="reread"?{...found,step}:{...wait,progress:"partial"});
+    h.hear("For weather, press two. Complete the");
+    h.menu.tick(501);
+    await drain();
+    assert.deepEqual(h.digits,["2"]);
+    h.menu.playback(1,600);
+    h.hear(" survey for other services.",700);
+    assert.equal((await h.close()).answer,quotes?found.answer:undefined,step);
+    const {tones,segments}=h.inputs.at(-1).silentNavigation;
+    assert.deepEqual(interpretationRequest({phase:"reread",goal:"x",segments,tones}).segments.map(s=>s.text),
+      ["For weather, press two. Complete the"," survey for other services."]);
   }
 });
 

@@ -1,27 +1,26 @@
 const MAX_OVERLAP = 3;
 
 // True when text contains the quote as spoken. Only case, spacing, quotation
-// marks and closing punctuation may differ, so an amount, sign or word that
-// changes the instruction never matches.
-const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u;
+// marks and closing punctuation may differ. The quote must start and end between
+// words, and a number at either edge must be a clause edge too, so a sign, amount,
+// unit or word that changes the instruction can't be left out.
+const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}\u3001\u3002\uff01\uff0c\uff1f]/u;
 function quoted(quote, text) {
   if (typeof quote !== "string") return false;
   const plain = value => value.normalize("NFC").toLowerCase().replace(/[\u2018\u2019]/g,"'")
     .replace(/[\u201c\u201d]/g,'"').replace(/\s+/g," ").trim();
-  const step = Array.from(plain(quote).replace(/[\s.,;:!?\u3002\uff0c\uff01\uff1f]+$/u,""));
-  if (!step.some(char => /[\p{L}\p{N}]/u.test(char))) return false;
-  const heard = Array.from(plain(text));
-  const word = char => /[\p{L}\p{M}\p{N}]/u.test(char ?? "") && !UNSPACED.test(char);
-  const digit = char => /\p{N}/u.test(char ?? "");
-  for (let i = 0; i + step.length <= heard.length; i++) {
-    if (!step.every((char, k) => heard[i+k] === char)) continue;
-    const end = i + step.length, first = step[0], last = step.at(-1);
-    // A sign, currency, percent or further digits belong to the number, even
-    // after a space.
-    const before = heard.slice(0,i).join("").trimEnd(), after = heard.slice(end).join("").trimStart();
-    const cutStart = (word(first) && word(heard[i-1])) || (digit(first) && (/[-\u2212+%\p{Sc}\p{N}]$/u.test(before) || /[.,:\/]/.test(heard[i-1] ?? "")));
-    const cutEnd = (word(last) && word(heard[end])) || (digit(last) && /^(?:[%\p{Sc}\p{N}]|[-\u2212.,:\/]\p{N})/u.test(after));
-    if (!cutStart && !cutEnd) return true;
+  const step = plain(quote).replace(/[\s.,;:!?\u3002\uff0c\uff01\uff1f]+$/u,"");
+  if (!/[\p{L}\p{N}]/u.test(step)) return false;
+  const heard = plain(text);
+  const number = char => /[\p{N}\p{Sc}%]/u.test(char);
+  const chars = Array.from(step), first = chars[0], last = chars.at(-1);
+  for (let i = heard.indexOf(step); i >= 0; i = heard.indexOf(step,i+1)) {
+    const before = heard.slice(0,i), after = heard.slice(i+step.length);
+    const starts = number(first) || !/[\p{L}\p{M}]/u.test(first) ? /(?:^|[.;:!?,] |[\u3002\uff01\uff0c\uff1f])$/u.test(before)
+      : /(?:^|[ "'(])$/u.test(before) || UNSPACED.test(first) || UNSPACED.test(before.at(-1));
+    const ends = number(last) ? /^(?:$|[.;!?](?: |$)|,(?: (?!\p{N})|$)|[\u3002\uff01\uff0c\uff1f])/u.test(after)
+      : /^(?:$|[ "')]|[.,;:!?](?:[ "')]|$))/u.test(after) || UNSPACED.test(last) || UNSPACED.test(after[0]);
+    if (starts && ends) return true;
   }
   return false;
 }
@@ -145,13 +144,24 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     return snapshot(at,"reread");
   }
 
+  // What was heard between one key and the next. A quote never spans a key.
+  function stretches({segments, tones}) {
+    const breaks = new Set(tones.flatMap(t=>[t.selectedThrough,t.sentThrough,t.playedThrough]));
+    const list = [""];
+    for (const {id,text} of segments) {
+      list[list.length-1] += text;
+      if (breaks.has(id)) list.push("");
+    }
+    return list;
+  }
+
   // No other read agreed on this answer at the end, so it is never reported as verified.
   // Only a procedure counts, with a recorded step quoted from the transcript. In
   // replays, plain facts without a quote let through answers nobody had given.
   function assessReread(q, d, log) {
     const usable = d?.source === "facts" && d.finished === true && typeof d.answer === "string" && d.answer.trim() &&
       Number.isInteger(d.evidence) && d.evidence > 0 && d.evidence <= log.through &&
-      d.asks === "procedure" && quoted(d.step, q.segments.map(s=>s.text).join(""));
+      d.asks === "procedure" && stretches(q).some(text=>quoted(d.step,text));
     if (usable) retained = {answer:d.answer.trim(),verified:false};
     log.result = d ? usable ? "reread_answered" : "reread_unresolved" : "error";
     return null;
