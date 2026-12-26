@@ -5,11 +5,12 @@
 // server. Pure of stdin/stdout side effects except where noted (buildReadback
 // returns text; it does not print).
 
-const fs = require("fs");
 const Ajv = require("ajv/dist/2020");
 const addFormats = require("ajv-formats");
 const paths = require("./paths");
 const retry = require("./retry-core");
+const { readJson: loadJson } = require("./json-store");
+const { matchProfile } = require("./profile-match");
 
 const SCHEMA_PATH = "place_call.schema.json";
 const PROFILES_PATH = paths.PROFILES_PATH;
@@ -17,9 +18,6 @@ const CONFIG_PATH = paths.CONFIG_PATH;
 const AGENTS_PATH = paths.AGENTS_PATH;
 const RETELL_BASE = "https://api.retellai.com";
 
-function loadJson(p, fb) {
-  try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return fb; }
-}
 function loadConfig() { return loadJson(CONFIG_PATH, {}); }
 
 // Per-language PHRASING. Code injects values; this data owns wording. Keyed by
@@ -115,12 +113,8 @@ function validateJob(job, { allowUnscheduled = false } = {}) {
 function loadProfileFor(callType) {
   const profiles = loadJson(PROFILES_PATH, null);
   if (!profiles) return null;
-  const ct = (callType || "").toLowerCase();
-  for (const [name, p] of Object.entries(profiles)) {
-    const keys = [name, ...(p.aliases || [])].map((s) => s.toLowerCase());
-    if (keys.some((k) => ct === k || ct.includes(k) || k.includes(ct))) return { name, ...p };
-  }
-  return null;
+  const name = matchProfile(profiles, callType);
+  return name ? { name, ...profiles[name] } : null;
 }
 
 // ---- formatting ----
@@ -142,9 +136,11 @@ function deriveWindows(req, flexMin) {
   }
   const [h, m] = req.preferred.time.split(":").map(Number);
   const base = h * 60 + m;
-  const fmt = (mins) => {
-    const hh = Math.floor((((mins % 1440) + 1440) % 1440) / 60);
-    const mm = ((mins % 60) + 60) % 60;
+  // A window belongs to one date, so stop at midnight instead of wrapping past it.
+  const fmt = (value) => {
+    const mins = Math.min(1439, Math.max(0, value));
+    const hh = Math.floor(mins / 60);
+    const mm = mins % 60;
     return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
   };
   return [{ date: req.preferred.date, earliest: fmt(base - flexMin), latest: fmt(base + flexMin) }];
@@ -193,7 +189,8 @@ function composeCall(job, { lang = "en", config = loadConfig(), scheduling = tru
     ? job.principal.facts_from_store
     : [];
   const resolveKeys = new Set([
-    ...(profile?.recommended_details ? Object.keys(profile.recommended_details) : []),
+    // An anonymous call gets a stored fact only when the caller names it.
+    ...(profile?.recommended_details && job.principal?.anonymous !== true ? Object.keys(profile.recommended_details) : []),
     ...requestedFromStore,
   ]);
   const resolvedFromStore = {};
@@ -242,7 +239,8 @@ function composeCall(job, { lang = "en", config = loadConfig(), scheduling = tru
   const openingAsk = openingValidation.value;
 
   const callbackNumber = (job.principal && job.principal.callback_number) || "";
-  const voicemailMessage = interp(
+  const hangUpOnVoicemail = job.overrides?.on_voicemail === "hang_up";
+  const voicemailMessage = hangUpOnVoicemail ? "" : interp(
     callbackNumber ? P.voicemail_callback : P.voicemail_no_callback,
     { behalf: onBehalf, objective: objectiveTrim, objective_lc: objectiveLc, callback: callbackNumber }
   );
@@ -292,6 +290,8 @@ function composeCall(job, { lang = "en", config = loadConfig(), scheduling = tru
     ...retryVars,
     // SMS notify intent round-trip (read back from the call_analyzed webhook).
     ...notifyVars,
+    // Read by dispatchCall, and kept in the vars so a retry behaves the same.
+    ...(hangUpOnVoicemail ? { on_voicemail: "hang_up" } : {}),
     principal_name: principalName,
     principal_ref: principalRef,
     booking_name_line: bookingNameLine,
@@ -368,6 +368,7 @@ function buildReadback(job, composed, { testTo, agentId, agentVersion } = {}) {
   lines.push(`Personal data sent (if asked):  ${composed.piiKeys.length ? composed.piiKeys.join(", ") : "(none)"}`);
   lines.push(`Outcome:     pull on demand — ask for the result and it's fetched via get_call_outcome.`);
   lines.push(`Retry:       ${retry.describePolicy(composed.retryPolicy)}`);
+  if (v.on_voicemail === "hang_up") lines.push("Voicemail:   hang up without leaving a message");
   if (v.notify_sms === "1") lines.push(`Notify:      SMS to ${v.notify_to || "(your saved number)"} when done`);
   if (composed.missingRecommended.length) {
     lines.push("");
@@ -392,6 +393,8 @@ async function dispatchCall({ key, from, agentId, agentVersion, toNumber, busine
       to_number: toNumber || businessNumber,
       override_agent_id: agentId,
       ...(agentVersion != null ? { override_agent_version: agentVersion } : {}),
+      ...(vars.on_voicemail === "hang_up"
+        ? { agent_override: { agent: { voicemail_option: { action: { type: "hangup" } } } } } : {}),
       retell_llm_dynamic_variables: vars,
       ...(metadata ? { metadata } : {}),
     }),

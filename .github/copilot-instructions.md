@@ -20,6 +20,7 @@ The central convention: **all reusable logic lives in `*-core.js` modules that a
 
 - `dispatch-core.js` — the pipeline: **validate → profile-match → compose-vars → resolve-agent → dispatch**. Both the CLI and the MCP server call this in-process.
 - `dispatch.js` — CLI over `dispatch-core`. `server.js` — the MCP server (Streamable HTTP + bearer auth) over the same cores.
+- Shared helpers: `json-store.js` (state files: a missing file is empty, a damaged one is an error, writes are atomic) and `profile-match.js` (the one call-type to profile matcher).
 - Other cores: `setup-core.js` (provisioning/config/status), `lang-core.js` (runtime language add/verify/update/remove), `learn-core.js` (profile enrichment + new-scenario candidate staging), `retry-core.js` (no-answer re-dial policy), `notify-core.js` (optional SMS).
 - CLIs `learn.js` / `get-call.js` / `update-prompt.js` are similarly thin wrappers.
 

@@ -10,6 +10,7 @@
 const fs = require("fs");
 const paths = require("./paths");
 const setup = require("./setup-core");
+const { readJson, atomicWrite } = require("./json-store");
 
 const PHRASES_FILE = "lang-phrases.json";
 const LANG_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
@@ -111,14 +112,8 @@ function resolveVoiceId(voices, voice_id, primary) {
 }
 
 // ---- io helpers ----
-function atomicWrite(file, content) {
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, content);
-  try { fs.renameSync(tmp, file); }
-  catch { fs.writeFileSync(file, content); try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ } }
-}
 function readVolumePhrases() {
-  try { return JSON.parse(fs.readFileSync(paths.volumePath(PHRASES_FILE), "utf8")); } catch { return {}; }
+  return readJson(paths.volumePath(PHRASES_FILE), {});
 }
 function writePhraseBlock(primary, block) {
   const cur = readVolumePhrases();
@@ -220,12 +215,12 @@ async function _addLanguage(api, { lang, display_name, prompt_text, phrases, voi
   // Reuse an existing generic_<primary> agent (idempotent re-run) instead of
   // creating a duplicate. Uses the unified v2 endpoint (GET /list-agents removed
   // 2026-07-31); read `items` and filter to voice agents.
-  let agents = [];
-  try {
-    const resp = await api("POST", "/v2/list-agents", { filter_criteria: { channel: { type: "string", op: "eq", value: "voice" } } });
-    agents = Array.isArray(resp) ? resp : (resp.items || []);
-  } catch { agents = []; }
-  const existing = (agents || []).find((a) => (a.agent_name || "").toLowerCase() === `generic_${primary}`);
+  let agents;
+  try { agents = await setup.listAgentsWith(api); }
+  catch (e) {
+    return { error: `Could not check for an existing agent: ${e.message}`, note: "Volume files were written; re-run add_language with the same inputs to retry." };
+  }
+  const existing = agents.find((a) => (a.agent_name || "").toLowerCase() === `generic_${primary}`);
 
   let agent_id, llm_id;
   if (existing) {
@@ -233,9 +228,16 @@ async function _addLanguage(api, { lang, display_name, prompt_text, phrases, voi
     // The v2 list response omits response_engine; fetch the agent detail to get
     // the llm_id so we can refresh its prompt on reuse.
     llm_id = existing.response_engine?.llm_id || null;
-    if (!llm_id) { try { const d = await api("GET", `/get-agent/${agent_id}`); llm_id = d.response_engine?.llm_id || null; } catch { /* best effort */ } }
-    if (llm_id) { try { await api("PATCH", `/update-retell-llm/${llm_id}`, { general_prompt: setup.loadPromptText(promptFileName) }); } catch { /* best effort */ } }
-    try { await api("PATCH", `/update-agent/${agent_id}`, { voice_id: resolvedVoice, language: retellLang }); } catch { /* best effort */ }
+    try {
+      if (!llm_id) llm_id = (await api("GET", `/get-agent/${agent_id}`)).response_engine?.llm_id || null;
+      if (!llm_id) throw new Error("the agent has no Retell LLM to update");
+      await api("PATCH", `/update-retell-llm/${llm_id}`, { general_prompt: setup.loadPromptText(promptFileName) });
+      await api("PATCH", `/update-agent/${agent_id}`, {
+        voice_id: resolvedVoice, language: retellLang, interruption_sensitivity: interrupt, stt_mode: stt,
+      });
+    } catch (e) {
+      return { error: `Failed to update the existing Retell agent ${agent_id}: ${e.message}`, note: "Volume files were written; re-run add_language with the same inputs to retry." };
+    }
   } else {
     let llm;
     try {

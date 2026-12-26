@@ -500,7 +500,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_OUTBOUND_HELLO_MS` | `4000` | Earliest automatic "Hello?" on a quiet outbound call. Wait for 1.5 s without above-threshold audio. |
 | `CALLWRIGHT_OUTBOUND_SILENT_MS` | `20000` | Initial outbound silence limit from answer or the last sustained sound, before the first transcript. |
 | `CALLWRIGHT_MAX_CALL_MS` | `600000` | hard cap on any call |
-| `CALLWRIGHT_RECORD_OWNER_CALLS` | off | `1` also records the other side, but ONLY when it is a number in `CALLWRIGHT_ALLOWED_NUMBERS` (your own test phone), as `results/audio/<call_id>.both.wav` (left agent, right caller) |
+| `CALLWRIGHT_RECORD_OWNER_CALLS` | off | `1` also records the other side, but ONLY when it is your own phone (`CALLWRIGHT_HANDOFF_TARGET`), as `results/audio/<call_id>.both.wav` (left agent, right caller) |
 | `CALLWRIGHT_CALLER_SPEECH_RMS` | `500` | caller loudness counted as speech for the audio talk-over measure (`talkOverAudio`; each record logs the caller's loudness spread) |
 | `CALLWRIGHT_RECORD_AGENT_AUDIO` | off | `1` saves only the agent's own voice per call to `results/audio/<call_id>.wav` (never the other party; no recording consent needed) |
 | `CALLWRIGHT_VOICEMAIL_DONE_SILENCE_MS` | `3000` | quiet after a voicemail message before hanging up |
@@ -519,13 +519,13 @@ Outbound texts stay off until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`. A recipient mu
 The sender is one of two options:
 
 1. `TWILIO_SMS_FROM`, an E.164 number. When it is set, `send_sms` and "text me when done" send with `From` set to that number and do not use the Messaging Service. A reply to someone who texted the toll-free number goes out from this number. Set it to the toll-free number.
-2. `TWILIO_MESSAGING_SERVICE_SID` (the service named "Phil Topness Personal Assistant"), used only when `TWILIO_SMS_FROM` is unset.
+2. `TWILIO_MESSAGING_SERVICE_SID`, used only when `TWILIO_SMS_FROM` is unset.
 
-`get_setup_status` reports `outbound_sms.enabled`, `outbound_sms.messaging_service_set`, `outbound_sms.sms_from_set`, `outbound_sms.sender` (`from`, `messaging_service`, or `none`), `outbound_sms.allowlist_count` (the env list and the stored list, deduped), `outbound_sms.static_allowlist_count`, `outbound_sms.dynamic_allowlist_count`, `outbound_sms.reply_window_hours`, `outbound_sms.policy`, `outbound_sms.countries`, and `outbound_sms.ready`. `ready` is true when the flag is on, a From number or Messaging Service is configured, and at least one of these is true: the merged allowlist is not empty, the reply window is longer than 0 hours, or the policy is `confirm`. An unreadable stored allowlist sets `dynamic_allowlist_unreadable` and does not count those numbers.
+`get_setup_status` reports `outbound_sms.enabled`, `outbound_sms.messaging_service_set`, `outbound_sms.sms_from_set`, `outbound_sms.sender` (`from`, `messaging_service`, or `none`), `outbound_sms.allowlist_count` (the env list and the stored list, deduped), `outbound_sms.static_allowlist_count`, `outbound_sms.dynamic_allowlist_count`, `outbound_sms.reply_window_hours`, `outbound_sms.policy`, `outbound_sms.countries`, `outbound_sms.program_name_set`, and `outbound_sms.ready`. `ready` is true when the flag is on, the program name is set, a From number or Messaging Service is configured, and at least one of these is true: the merged allowlist is not empty, the reply window is longer than 0 hours, or the policy is `confirm`. An unreadable stored allowlist sets `dynamic_allowlist_unreadable` and does not count those numbers.
 
 The Sole Proprietor A2P 10DLC campaign was rejected, so texts through the Messaging Service on the local number fail at the carrier. Send from the toll-free number with `TWILIO_SMS_FROM` instead. The carrier limits this server enforces are 1 segment per second and 3,000 segments per UTC day.
 
-Every outbound text starts with `Phil Topness Personal Assistant: ` when that program name is missing, and ends with `Reply STOP to opt out.` when the body has no STOP language. The campaign registers no links and no phone numbers, so a body that contains either is rejected. The support contact on the campaign is privacy@topness.com.
+Set `CALLWRIGHT_SMS_PROGRAM_NAME` to your registered campaign name; no text is sent without it. Every outbound text starts with that name and a colon when the name is missing, and ends with `Reply STOP to opt out.` when the body has no STOP language. The campaign registers no links and no phone numbers, so a body that contains either is rejected. The support contact on the campaign is privacy@topness.com.
 
 On Fly, set the secrets (values stay out of the image and out of shell history if you pipe them). `flyctl secrets set` restarts the app; this is configuration, separate from a code deploy:
 

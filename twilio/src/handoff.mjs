@@ -594,6 +594,12 @@ export function reduceHandoff(state, event) {
         return finishBriefing(state, now);
       }
       if (state.acceptPending && state.briefingHeard) return beginIntroduction(state, now);
+      if (state.acceptPending) {
+        // Phil already pressed 1. Never decline that. If playback is never confirmed, go on without it.
+        const limit = timing.acceptTimeoutMs + timing.markAckTimeoutMs;
+        return state.screeningStartedAt != null && now - state.screeningStartedAt >= limit
+          ? finishBriefing(state, now) : { state, commands: [] };
+      }
       if (state.screeningStartedAt != null && now - state.screeningStartedAt >= timing.acceptTimeoutMs) {
         return resume(state, now, "declined", "didn't accept the call");
       }

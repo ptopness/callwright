@@ -45,7 +45,10 @@ function leaveMessage(message, { deliver = false, greeting, callerName, callback
   return `${intro} ${body} ${ADDRESS_RECIPIENT} Keep this short and conversational. Never speak internal instructions, constraints, or task notes. ${callback} Thank them once and stop.`;
 }
 
+const HANG_UP = "Do not leave a message. End the call without speaking.";
+
 export function voicemailScript(message, options) {
+  if (options?.hangUp) return HANG_UP;
   const disclosure = options?.greeting ? "" : "Your first sentence must identify you as an AI assistant. ";
   return `${disclosure}${leaveMessage(message, options)} ${NO_SOUND_LABELS}`;
 }
@@ -59,5 +62,5 @@ export function menuInstruction(message, options) {
     "If it's a menu, listen quietly. Callwright will send a keypad tone if the menu offers the exact approved option. Never narrate a keypress or guess another option. " +
     "If it asks you to SAY an option, say it only if it is the approved option. If the menu repeats without an approved option, end the call. When a person answers, greet them and continue " +
     "normally. Only if you hear a beep or it asks you to leave a message, follow this instruction. " +
-    `${leaveMessage(message, options)} ${NO_SOUND_LABELS}`;
+    (options?.hangUp ? HANG_UP : `${leaveMessage(message, options)} ${NO_SOUND_LABELS}`);
 }

@@ -48,6 +48,8 @@ const setup = require("./setup-core");
 const lang = require("./lang-core");
 const learn = require("./learn-core");
 const retry = require("./retry-core");
+const { readJson, writeJson } = require("./json-store");
+const { isLocalRequest } = require("./local-request");
 const notify = require("./notify-core");
 const outcome = require("./outcome-core");
 const routine = require("./routine-core");
@@ -94,21 +96,24 @@ function summarizeCall(call) {
 }
 
 // ---- profile + candidate IO (volume-resident mutable state) ----
-function loadProfiles() { try { return JSON.parse(fs.readFileSync(core.PROFILES_PATH, "utf8")); } catch { return {}; } }
-function saveProfiles(p) { fs.writeFileSync(core.PROFILES_PATH, JSON.stringify(p, null, 2) + "\n"); }
-function loadCandidates() { try { return JSON.parse(fs.readFileSync(paths.CANDIDATES_PATH, "utf8")); } catch { return {}; } }
-function saveCandidates(c) { fs.writeFileSync(paths.CANDIDATES_PATH, JSON.stringify(c, null, 2) + "\n"); }
-function loadRetries() { try { return JSON.parse(fs.readFileSync(paths.RETRIES_PATH, "utf8")); } catch { return []; } }
-function saveRetries(r) { fs.writeFileSync(paths.RETRIES_PATH, JSON.stringify(r, null, 2) + "\n"); }
+function loadProfiles() { return readJson(core.PROFILES_PATH, {}); }
+function saveProfiles(p) { writeJson(core.PROFILES_PATH, p); }
+function loadCandidates() { return readJson(paths.CANDIDATES_PATH, {}); }
+function saveCandidates(c) { writeJson(paths.CANDIDATES_PATH, c); }
+function loadRetries() { return readJson(paths.RETRIES_PATH, []); }
+function saveRetries(r) { writeJson(paths.RETRIES_PATH, r); }
 function appendRetry(entry) {
   const log = loadRetries();
   log.unshift(entry);
   saveRetries(log.slice(0, 200)); // keep the ledger bounded
 }
+// Runs from a timer, so a ledger problem is logged rather than thrown.
 function updateRetry(predicate, patch) {
-  const log = loadRetries();
-  const i = log.findIndex(predicate);
-  if (i >= 0) { log[i] = { ...log[i], ...patch }; saveRetries(log); }
+  try {
+    const log = loadRetries();
+    const i = log.findIndex(predicate);
+    if (i >= 0) { log[i] = { ...log[i], ...patch }; saveRetries(log); }
+  } catch (e) { console.error("retry ledger not updated:", e.message); }
 }
 
 // ---- build a fresh McpServer with all tools registered ----
@@ -205,6 +210,8 @@ function buildServer() {
           anonymous: z.boolean().optional().describe("True = nameless call (general inquiry); suppresses config backfill."),
           facts: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional()
             .describe("MINIMAL per-call subset of PII the agent shares only if asked."),
+          facts_from_store: z.array(z.string()).optional()
+            .describe("Names of saved fact keys to share only if asked, for keys the matched profile does not recommend. Send names, never values."),
         }).optional(),
         request: z.object({
           summary: z.string().describe("Short internal objective for logging/profiles (e.g. 'Availability inquiry for 2, Fri 18:00'). NOT spoken verbatim — keep it brief; the spoken line is opening_ask."),
@@ -748,8 +755,7 @@ app.use(express.json({
 // unset, allow only loopback.
 function authOk(req) {
   if (!AUTH_TOKEN) {
-    const ip = req.ip || req.socket?.remoteAddress || "";
-    return ip.includes("127.0.0.1") || ip.includes("::1");
+    return isLocalRequest({ headers: req.headers, address: req.socket?.remoteAddress });
   }
   const h = req.headers["authorization"] || "";
   if (h === `Bearer ${AUTH_TOKEN}`) return true;
@@ -788,6 +794,10 @@ app.post(WEBHOOK_PATH, async (req, res) => {
     try {
       const d = retry.decideRetry(call);
       if (!d.retry) return res.status(200).json({ retry: false, reason: d.reason, category: d.category });
+      // Retell can deliver the same event more than once.
+      if (loadRetries().some((e) => e.parent_call_id === call.call_id && e.attempt === d.attempt)) {
+        return res.status(200).json({ retry: false, reason: "duplicate", category: d.category });
+      }
       const entry = {
         at: new Date().toISOString(),
         parent_call_id: call.call_id,
@@ -865,11 +875,12 @@ app.post(WEBHOOK_PATH, async (req, res) => {
   })();
 
   try {
+    const notified = await notifyResult;
+    const routineTriggered = await routineResult;
+    // No await between load and save, so concurrent webhooks cannot overwrite each other.
     const profiles = loadProfiles();
     const candidates = loadCandidates();
     const r = learn.applyLearning(call, { profiles, candidates, minCount: 2, N: 2 });
-    const notified = await notifyResult;
-    const routineTriggered = await routineResult;
     const notify_sms = notified.sent ? { sent: true, to: notified.to } : (notified.reason === "not_requested" ? undefined : { sent: false, reason: notified.reason, error: notified.error });
     const routine_trigger = routineTriggered.triggered
       ? { triggered: true, ticktick_task_id: routineTriggered.ticktick_task_id }

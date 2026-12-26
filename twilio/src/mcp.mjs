@@ -24,11 +24,13 @@ import { MENU_REQUEST_LIMIT, menuProposal, inspectionAwareAnalysis } from "./men
 import { queuedKeypadTones } from "./phone-menu.mjs";
 import { formatStoredGoal, goalRequestFields } from "./goals.mjs";
 import {
-  SMS_ALLOWLIST_LABEL_MAX, SMS_ALLOWLIST_NOTE_MAX, SMS_PROGRAM_NAME, SMS_REPLY_WINDOW_HOURS_DEFAULT,
+  SMS_ALLOWLIST_LABEL_MAX, SMS_ALLOWLIST_NOTE_MAX, smsProgramName, SMS_REPLY_WINDOW_HOURS_DEFAULT,
   addSmsAllowlist, listSmsAllowlist, outboundSmsStatus, planCallNotify, removeSmsAllowlist, sendOutboundSms, smsAllowlistPath,
 } from "./outbound-sms.mjs";
+import { createRequire } from "node:module";
 import { createHandoffRules } from "./handoff-rules.mjs";
 
+const { isLocalRequest } = createRequire(import.meta.url)("../../local-request.js");
 const PKG = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
 const TRANSCRIPT_UI = "ui://callwright/live-transcript.html";
 const TRANSCRIPT_UI_TYPE = "text/html;profile=mcp-app";
@@ -57,10 +59,7 @@ export function mcpAuthClient(req, tokens) {
     const presented = bearer || req.query?.key || req.query?.token;
     return presented && Object.prototype.hasOwnProperty.call(map, presented) ? map[presented] : null;
   }
-  const proxied = Boolean(h["x-forwarded-for"] || h["x-forwarded-host"] || h["x-real-ip"] || h["ngrok-trace-id"] || h["x-forwarded-proto"] || h["fly-client-ip"]);
-  const ip = req.ip || req.socket?.remoteAddress || "";
-  const loopback = ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
-  return loopback && !proxied ? "local" : null;
+  return isLocalRequest({ headers: h, address: req.ip || req.socket?.remoteAddress }) ? "local" : null;
 }
 
 export const mcpAuthOk = (req, tokens) => mcpAuthClient(req, tokens) !== null;
@@ -377,6 +376,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           anonymous: z.boolean().optional(),
           facts: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional()
             .describe("MINIMAL per-call PII the agent shares only if asked."),
+          facts_from_store: z.array(z.string()).optional()
+            .describe("Names of saved fact keys to share only if asked, for keys the matched profile does not recommend. Send names, never values."),
         }).optional(),
         request: z.object({
           ...goalRequestFields,
@@ -395,7 +396,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         constraints: z.array(z.string()).optional()
           .describe("Keep explicit user restrictions verbatim. For silent navigation omit this field unless the user supplies restrictions or required facts."),
         must_confirm: z.array(z.string()).optional(),
-        overrides: z.object({ time_flexibility_minutes: z.number().int().optional() }).optional(),
+        overrides: z.object({ time_flexibility_minutes: z.number().int().optional(),
+          on_voicemail: z.enum(["leave_message", "hang_up"]).optional().describe("What to do if voicemail answers. Default leave_message.") }).optional(),
         if_they_call_back: z.array(z.string().max(200)).max(5).optional()
           .describe("Optional. Extra things to capture if this business calls back (e.g. 'confirmation number'). Callbacks are recognised automatically and already capture whatever the call left open; only add items beyond that."),
         lang: z.literal("en").optional().describe("Only 'en' is supported by this provider."),
@@ -664,7 +666,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           "Send one SMS. When TWILIO_SMS_FROM is set, the text is sent from that number; otherwise it goes through the Twilio Messaging Service. `to` must be E.164. Allowlisted numbers (CALLWRIGHT_SMS_ALLOWLIST or add_sms_allowlist) and numbers that texted this line within the reply window are sent immediately. " +
           "CALLWRIGHT_SMS_POLICY=confirm also allows a number in CALLWRIGHT_SMS_COUNTRIES: omit confirm, or pass confirm:false, to preview the exact text, then call again with confirm:true after the user agrees. confirm:false previews and does not send. " +
           "A reply to someone who texted the toll-free number is sent from TWILIO_SMS_FROM when that is set. Opted-out numbers (STOP) are refused, including under confirm. " +
-          `Prefixes "${SMS_PROGRAM_NAME}: " when the body does not already start with that program name, and appends "Reply STOP to opt out." when the body has no STOP language. ` +
+          `Prefixes "${smsProgramName() || "(CALLWRIGHT_SMS_PROGRAM_NAME is not set, so sends are refused)"}: " when the body does not already start with that program name, and appends "Reply STOP to opt out." when the body has no STOP language. ` +
           "Rejects links, email addresses, and phone numbers. Limited to 1 segment per second and 3,000 segments per UTC day.",
         inputSchema: {
           to: z.string().min(8).max(20).describe("Recipient, E.164, e.g. +15551234567."),

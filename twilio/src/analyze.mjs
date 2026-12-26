@@ -8,6 +8,8 @@ import { REPO_ROOT } from "./brief.mjs";
 import { inboundCallerId } from "./inbound.mjs";
 import { goalOutcome, scoreGoals, capturedValue } from "./goals.mjs";
 
+const ANALYSIS_TIMEOUT_MS = 60_000;
+
 const require = createRequire(import.meta.url);
 const { resolveOutcome } = require(path.join(REPO_ROOT, "outcome-core.js"));
 
@@ -156,6 +158,7 @@ export async function analyzeInbound({ transcript, callerId, timezone, callback 
   }).format(endedAt);
   const res = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
+    signal: AbortSignal.timeout(ANALYSIS_TIMEOUT_MS),
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: analysisModel,
@@ -259,7 +262,9 @@ export async function analyzeCall({
   }
   if (!(transcript || []).some((turn) => String(turn.text || "").trim())) {
     if (scored) return scoredCall(plan, null, transport);
-    const custom = { status: "failed", unmet_items: "Empty transcript (no conversation captured)." };
+    const custom = voicemail
+      ? { status: "voicemail", unmet_items: "Reached voicemail. No conversation was captured." }
+      : { status: "failed", unmet_items: "Empty transcript (no conversation captured)." };
     return { custom_analysis_data: custom, call_successful: false, outcome: resolveOutcome({ call_analysis: { custom_analysis_data: custom, call_successful: false } }) };
   }
   const system = scored
@@ -294,6 +299,7 @@ export async function analyzeCall({
   } : base;
   const res = await fetchImpl("https://api.openai.com/v1/responses", {
     method: "POST",
+    signal: AbortSignal.timeout(ANALYSIS_TIMEOUT_MS),
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: analysisModel,

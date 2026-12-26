@@ -9,6 +9,8 @@ import WebSocket from "ws";
 import { GPTLiveProvider, TACConfig, VoiceChannel } from "twilio-agent-connect";
 import { createLiveConference } from "../src/live-conference.mjs";
 
+process.env.CALLWRIGHT_SMS_PROGRAM_NAME = "Example Personal Assistant";
+
 test("screened wait updates follow quiet audio and stop when the ring resolves", () => {
   const messages = [];
   const live = createLiveConference({ principalName: "Alex", instruct: (_id, text) => messages.push(text) });

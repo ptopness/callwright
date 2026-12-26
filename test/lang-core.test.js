@@ -284,3 +284,20 @@ test("verificationCard: surfaces phrase-composed opening + voicemail for review"
   assert.equal(card.voice_id, "elevenlabs-Margot");
   assert.ok(Array.isArray(card.review_checklist) && card.review_checklist.length > 0);
 });
+
+test("addLanguage: a failed agent lookup or update is reported, not hidden", async () => {
+  const args = { lang: "fr", display_name: "French", prompt_text: FR_PROMPT, phrases: FR_PHRASES, voice_id: "elevenlabs-Margot", interruption_sensitivity: 0.2, stt_mode: "fast" };
+  const agents = [{ agent_id: "agent_pre", agent_name: "generic_fr", response_engine: { llm_id: "llm_pre" } }];
+  for (const failing of ["/v2/list-agents", "/update-retell-llm/", "/update-agent/"]) {
+    const { api, calls } = makeApi({ agents });
+    const r = await lc.addLanguage("k", args, { api: async (m, p, b) => { if (p.startsWith(failing)) throw new Error("boom"); return api(m, p, b); } });
+    assert.match(r.error || "", /boom/, failing);
+    assert.ok(!calls.some((c) => c.path === "/create-agent"));
+    assert.equal(setup.loadConfig().agents?.by_lang?.fr, undefined);
+  }
+  const { api, calls } = makeApi({ agents });
+  await lc.addLanguage("k", args, { api });
+  const patch = calls.find((c) => c.path.startsWith("/update-agent/")).body;
+  assert.equal(patch.interruption_sensitivity, 0.2);
+  assert.equal(patch.stt_mode, "fast");
+});

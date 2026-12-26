@@ -19,7 +19,10 @@ import { RESULTS_DIR, maskNumber, sameNumber } from "./store.mjs";
 
 export { SMS_REPLY_WINDOW_HOURS_DEFAULT, isCanonicalE164, normalizeE164, parseSmsAllowlist, parseSmsPolicy };
 
-export const SMS_PROGRAM_NAME = "Phil Topness Personal Assistant";
+// The registered campaign name. Every text starts with it, so there is no default.
+export function smsProgramName(env = process.env) {
+  return String(env.CALLWRIGHT_SMS_PROGRAM_NAME || "").trim();
+}
 export const SMS_STOP_LINE = "Reply STOP to opt out.";
 export const SMS_SEGMENT_INTERVAL_MS = 1000;
 export const SMS_DAILY_SEGMENT_CAP = 3000;
@@ -379,8 +382,9 @@ export function isOptedOut(to, { file } = {}) {
 
 export function formatOutboundSms(body) {
   let text = String(body ?? "").trim();
-  if (!text.toLowerCase().startsWith(SMS_PROGRAM_NAME.toLowerCase())) {
-    text = `${SMS_PROGRAM_NAME}: ${text}`;
+  const name = smsProgramName();
+  if (name && !text.toLowerCase().startsWith(`${name.toLowerCase()}:`)) {
+    text = `${name}: ${text}`;
   }
   // Only a real opt-out instruction suppresses the footer. "stop by" or "Stop & Shop" still gets it.
   if (!/\breply\s+stop\b[\s\S]{0,40}\bopt[-\s]?out\b/i.test(text)) {
@@ -532,6 +536,7 @@ export async function sendOutboundSms({
   previewUnconfirmed = false,
 } = {}) {
   if (!enabled) return { ok: false, reason: "outbound_sms_disabled" };
+  if (!smsProgramName()) return { ok: false, reason: "no_program_name" };
 
   const dest = normalizeE164(to);
   if (!dest) return { ok: false, reason: "invalid_e164" };
@@ -694,7 +699,8 @@ export function outboundSmsStatus({
     reply_window_hours: hours,
     policy: mode,
     countries: countryPrefixes(countries),
-    ready: on && sender !== "none" && canAddress,
+    program_name_set: Boolean(smsProgramName()),
+    ready: on && Boolean(smsProgramName()) && sender !== "none" && canAddress,
   };
 }
 
@@ -750,7 +756,8 @@ export function planCallNotify(notify, {
     }
     // Same checks whether the number is allowlisted or inside the reply window.
     if (eligible) {
-      const problem = senderWarning(resolveSmsTransport({ smsFrom, messagingServiceSid }));
+      const problem = !smsProgramName() ? "CALLWRIGHT_SMS_PROGRAM_NAME is not set, so no text will be sent."
+        : senderWarning(resolveSmsTransport({ smsFrom, messagingServiceSid }));
       if (problem) warning = problem;
     }
     if (eligible && !warning && dialTo && businessNumber && sameNumber(dialTo, businessNumber) && sameNumber(dialTo, normalized)) {
