@@ -182,6 +182,35 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     } finally { await provider.fastify.close(); }
   });
 
+  await t.test("a goodbye in a finished call does not hang up the next call", async st => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      const first = await provider.placeCall({ job, dialTo: job.target.phone_number });
+      const voice = channel.provider;
+      const say = (id, type, delta) => voice.dispatchModelEvent(id, { metadata: { streamSid: "MZ" + id } }, { type, delta });
+      await say(first.call_id, "session.started");
+      await say(first.call_id, "session.output_transcript.delta", "Thanks, goodbye!");
+      await say(first.call_id, "session.input_transcript.delta", "Bye.");
+      let respond;
+      st.mock.method(globalThis, "fetch", () => new Promise((resolve) => { respond = resolve; }));
+      const finishing = finishCall({ callSid: first.call_id, metadata: { transcript: [{ role: "user", text: "Bye." }] } });
+
+      // The line is free while the first call is still being analyzed.
+      const second = await provider.placeCall({ job, dialTo: job.target.phone_number });
+      await say(second.call_id, "session.started");
+      endCall.mock.resetCalls();
+      t.mock.timers.tick(6000);
+      assert.deepEqual(endCall.mock.calls.map(c => c.arguments), []);
+
+      respond({ ok: true, json: async () => ({ output_text: '{"status":"completed","call_successful":true}' }) });
+      await finishing;
+      await reportStatus({ callSid: second.call_id, callStatus: "completed" });
+      await finishCall({ callSid: second.call_id });
+      const { record } = provider.getOutcome(second.call_id);
+      assert.equal(record.hangupAtEnd.armed, false);
+    } finally { await provider.fastify.close(); }
+  });
+
   await t.test("an inbound call while an outbound call is being dialed gets the busy reply", async st => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
