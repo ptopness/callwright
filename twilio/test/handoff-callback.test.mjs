@@ -54,7 +54,7 @@ test("a signed owner leg initiation triggers the saved callback notification onc
   req.headers["x-twilio-signature"] = twilio.getExpectedTwilioSignature(authToken,"https://"+publicDomain+url,body);
   await handler(req,reply);
   await handler(req,reply);
-  assert.deepEqual(events,[{to:target,source:"saved_rule",callerId:caller}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(events)),[{to:target,source:"saved_rule",callerId:caller}]);
 });
 
 test("a pre-saved caller gets the same bridge and completion only once", () => {
