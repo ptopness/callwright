@@ -16,10 +16,11 @@ function quoted(quote, text) {
   for (let i = 0; i + step.length <= heard.length; i++) {
     if (!step.every((char, k) => heard[i+k] === char)) continue;
     const end = i + step.length, first = step[0], last = step.at(-1);
-    const cutStart = (word(first) && word(heard[i-1])) ||
-      (digit(first) && /[-\u2212+.,:\/\p{Sc}]/u.test(heard[i-1] ?? ""));
-    const cutEnd = (word(last) && word(heard[end])) ||
-      (digit(last) && (heard[end] === "%" || (/[-.,:\/]/.test(heard[end] ?? "") && digit(heard[end+1]))));
+    // A sign, currency, percent or further digits belong to the number, even
+    // after a space.
+    const before = heard.slice(0,i).join("").trimEnd(), after = heard.slice(end).join("").trimStart();
+    const cutStart = (word(first) && word(heard[i-1])) || (digit(first) && (/[-\u2212+%\p{Sc}\p{N}]$/u.test(before) || /[.,:\/]/.test(heard[i-1] ?? "")));
+    const cutEnd = (word(last) && word(heard[end])) || (digit(last) && /^(?:[%\p{Sc}\p{N}]|[-\u2212.,:\/]\p{N})/u.test(after));
     if (!cutStart && !cutEnd) return true;
   }
   return false;
