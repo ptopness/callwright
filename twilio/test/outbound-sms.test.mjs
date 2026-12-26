@@ -12,9 +12,10 @@ import twilio from "twilio";
 
 process.env.CALLWRIGHT_ALLOWED_NUMBERS = "+15550001111";
 process.env.TWILIO_PHONE_NUMBER = "+15550009999";
+process.env.CALLWRIGHT_SMS_PROGRAM_NAME = "Example Personal Assistant";
 
 const {
-  SMS_PROGRAM_NAME, SMS_STOP_LINE, SMS_DAILY_SEGMENT_CAP,
+  smsProgramName, SMS_STOP_LINE, SMS_DAILY_SEGMENT_CAP,
   formatOutboundSms, findBlockedContent, parseSmsAllowlist, normalizeE164,
   classifySmsKeyword, applySmsConsent, sendOutboundSms, createSmsRateLimiter,
   outboundSmsStatus, notifyCallFinished, buildCallNotifyBody, countSegments,
@@ -35,7 +36,7 @@ test("call notifications distinguish reaching voicemail from a delivered message
   assert.equal(buildCallNotifyBody(record("message_left")), "Test Shop: message left.");
   assert.equal(buildCallNotifyBody(record("answered_unverified")), "Test Shop: answered, not fully verified.");
 });
-const PREFIX = `${SMS_PROGRAM_NAME}: `;
+const PREFIX = `${smsProgramName()}: `;
 
 function tempFile() {
   const dir = mkdtempSync(path.join(tmpdir(), "sms-out-"));
@@ -100,9 +101,9 @@ test("format adds the program name and STOP line once", () => {
   const once = formatOutboundSms("Dinner is at 7");
   assert.equal(once, `${PREFIX}Dinner is at 7. ${SMS_STOP_LINE}`);
   assert.equal(formatOutboundSms(once), once);
-  assert.equal(formatOutboundSms(`${SMS_PROGRAM_NAME}: Already named`), `${SMS_PROGRAM_NAME}: Already named. ${SMS_STOP_LINE}`);
+  assert.equal(formatOutboundSms(`${smsProgramName()}: Already named`), `${smsProgramName()}: Already named. ${SMS_STOP_LINE}`);
   assert.equal(formatOutboundSms("See you. Reply STOP to opt out."), `${PREFIX}See you. Reply STOP to opt out.`);
-  assert.equal(formatOutboundSms("phil topness personal assistant: hi"), `phil topness personal assistant: hi. ${SMS_STOP_LINE}`);
+  assert.equal(formatOutboundSms("example personal assistant: hi"), `example personal assistant: hi. ${SMS_STOP_LINE}`);
   assert.equal(formatOutboundSms("Please stop by at 7"), `${PREFIX}Please stop by at 7. ${SMS_STOP_LINE}`);
   assert.equal(formatOutboundSms("Stop & Shop opens at 9"), `${PREFIX}Stop & Shop opens at 9. ${SMS_STOP_LINE}`);
 });
@@ -317,7 +318,7 @@ test("get_setup_status reports outbound SMS readiness and send_sms stays behind 
   assert.deepEqual(offStatus.outbound_sms, {
     enabled: false, messaging_service_set: false, sms_from_set: false, sender: "none",
     allowlist_count: 0, static_allowlist_count: 0, dynamic_allowlist_count: 0, dynamic_allowlist_unreadable: false,
-    reply_window_hours: 720, policy: "allowlist", countries: ["+1"], ready: false,
+    reply_window_hours: 720, policy: "allowlist", countries: ["+1"], program_name_set: true, ready: false,
   });
   assert.equal(offStatus.capabilities.outbound_sms, false);
 
@@ -336,7 +337,7 @@ test("get_setup_status reports outbound SMS readiness and send_sms stays behind 
   assert.deepEqual(onStatus.outbound_sms, {
     enabled: true, messaging_service_set: true, sms_from_set: false, sender: "messaging_service",
     allowlist_count: 1, static_allowlist_count: 1, dynamic_allowlist_count: 0, dynamic_allowlist_unreadable: false,
-    reply_window_hours: 720, policy: "allowlist", countries: ["+1"], ready: true,
+    reply_window_hours: 720, policy: "allowlist", countries: ["+1"], program_name_set: true, ready: true,
   });
   assert.equal(onStatus.outbound_sms.messagingServiceSid, undefined);
 
@@ -690,7 +691,7 @@ test("outbound SMS status treats a missing or malformed Messaging Service SID as
   assert.deepEqual(outboundSmsStatus({ enabled: true, messagingServiceSid: "", allowlist: [TO] }), {
     enabled: true, messaging_service_set: false, sms_from_set: false, sender: "none",
     allowlist_count: 1, static_allowlist_count: 1, dynamic_allowlist_count: 0, dynamic_allowlist_unreadable: false,
-    reply_window_hours: 720, policy: "allowlist", countries: ["+1"], ready: false,
+    reply_window_hours: 720, policy: "allowlist", countries: ["+1"], program_name_set: true, ready: false,
   });
   assert.equal(outboundSmsStatus({ enabled: true, messagingServiceSid: "not-a-sid", allowlist: [TO] }).messaging_service_set, false);
   // A sender with no allowlist is still ready: the reply window can text someone who wrote in.
@@ -1290,4 +1291,21 @@ test("a rate-limit wait that loses allowlist or reply-window permission does not
   rmSync(notifyBox.box.dir, { recursive: true });
   rmSync(expired.box.dir, { recursive: true });
   rmSync(confirmed.box.dir, { recursive: true });
+});
+
+test("without a program name nothing is sent and setup reports not ready", async (t) => {
+  const saved = process.env.CALLWRIGHT_SMS_PROGRAM_NAME;
+  t.after(() => { process.env.CALLWRIGHT_SMS_PROGRAM_NAME = saved; });
+  delete process.env.CALLWRIGHT_SMS_PROGRAM_NAME;
+  const result = await sendOutboundSms({ to: TO, body: "Hello", enabled: true, allowlist: [TO], messagingServiceSid: MG,
+    client: { messages: { create: async () => assert.fail("nothing may be sent") } } });
+  assert.deepEqual(result, { ok: false, reason: "no_program_name" });
+});
+
+test("only the full program name counts as the prefix", (t) => {
+  const saved = process.env.CALLWRIGHT_SMS_PROGRAM_NAME;
+  t.after(() => { process.env.CALLWRIGHT_SMS_PROGRAM_NAME = saved; });
+  process.env.CALLWRIGHT_SMS_PROGRAM_NAME = "Home";
+  assert.ok(formatOutboundSms("Homework is complete").startsWith("Home: Homework"));
+  assert.ok(formatOutboundSms("home: done").startsWith("home: done"));
 });

@@ -23,8 +23,23 @@ const INSPECT_TIMEOUT_MS = 60000;
 const NAVIGATION_TIMEOUT_MS = 210000;
 const MAX_NAVIGATION_ACTIONS = 8;
 export const MENU_REQUEST_LIMIT = 120;
+// Silent V2 only. A records menu with a transfer needs over 200 seconds, and
+// V2 reads about every 2.5 seconds, so both limits have to rise together.
+export const SILENT_NAVIGATION_TIMEOUT_MS = 300000;
+const SILENT_REQUEST_LIMIT = 180;
+// Two missed transfer offers cost two keys each on the way to a five-key route.
+const SILENT_ACTION_LIMIT = 12;
+
+// Shared with the dialer, which must give these calls a longer carrier limit.
+export function usesSilentV2({ silentIvrV2, mode, option, sequence, pin, phoneNumber, wrongNumber }) {
+  return Boolean(silentIvrV2 && mode === "navigate" && !option && !sequence && !pin && !phoneNumber && !wrongNumber);
+}
 const AUTO_INTERVAL_MS = 5000;
 const SPEECH_GAP_MS = 700;
+// Without a carrier signal, this much quiet after a confirmed invitation means it is recording.
+const VOICEMAIL_QUIET_MS = 3000;
+// Later sound may be a beep or a person whose words are not transcribed yet. Allow time for the text.
+const VOICEMAIL_SOUND_QUIET_MS = 6000;
 
 // Only public, single-digit routes. Use the same allowlist at event
 // creation and when reading persisted calls. Never copy model text into logs.
@@ -84,7 +99,7 @@ export function menuObjectives({request, constraints}) {
   };
 }
 
-export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, silentObjective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, onDraft, stateful = false, silentIvrV2 = false, clock }) {
+export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, silentObjective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, hangUpOnVoicemail = false, onDraft, stateful = false, silentIvrV2 = false, recordStopRules = false, overlapReads = true, clock }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
   const navigate = mode === "navigate";
@@ -149,11 +164,17 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let hybridVoiceConversation = false;
   let previewed = false;
   let replySuppressed = false;
+  // This menu was muted on evidence that was already out of date. Kept until
+  // the menu is left or a current check invites speech and restarts the reply.
+  let provisionalMute = false;
+  let restartReply;
   let replyDelivered = false;
   // Reply playback resets per transcript turn. A spoken selection can still
   // count across pauses, repeated prompts and pending selector requests.
   let spokeOnMenu = false;
   let voiceOffered = false;
+  // Unlike voiceOffered, this never outlives the current menu.
+  let menuTakesSpeech = false;
   let voiceInputVersion;
   let speechBoundary;
   let unclassifiedSpeech;
@@ -185,18 +206,24 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     },
   });
 
+  const silentV2 = stateful && usesSilentV2({ silentIvrV2, mode, option, sequence, pin, phoneNumber, wrongNumber });
+  const requestLimit = silentV2 ? SILENT_REQUEST_LIMIT : MENU_REQUEST_LIMIT;
+  const requestWarning = silentV2 ? SILENT_REQUEST_LIMIT * 0.8 : MENU_WARNING;
+
   function ask(input) {
     used++;
-    onDecision("phone_menu.request", { mode, used, verification: Boolean(input.verifyRoute) });
-    if (used === MENU_WARNING) onDecision("phone_menu.budget_warning", { used });
-    if (used === MENU_REQUEST_LIMIT) onDecision("phone_menu.budget_exhausted", { used });
+    onDecision("phone_menu.request", { mode, used, limit: requestLimit, verification: Boolean(input.verifyRoute) });
+    if (used === requestWarning) onDecision("phone_menu.budget_warning", { used });
+    if (used === requestLimit) onDecision("phone_menu.budget_exhausted", { used });
     return decide(input);
   }
 
-  const v2 = silentIvrV2 && routing && !phoneNumber && !wrongNumber
+  const v2 = silentV2
     ? createSilentNavigation({
-        call, objective: silentObjective ?? objective, isActive, ask, keypad, onDecision, clock,
-        timeout: NAVIGATION_TIMEOUT_MS, requestLimit: MENU_REQUEST_LIMIT, actionLimit: MAX_NAVIGATION_ACTIONS,
+        call, objective: silentObjective ?? objective, isActive, ask, keypad, onDecision, clock, overlapReads,
+        timeout: SILENT_NAVIGATION_TIMEOUT_MS, requestLimit, actionLimit: SILENT_ACTION_LIMIT,
+        // Outside ask(), so recording never spends the call's own requests.
+        readEnding: recordStopRules ? decide : undefined,
       }) : null;
 
   // Observe only. Never consume spoken, open a keypad window, mute Live or
@@ -246,6 +273,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     heldReply = undefined;
     draft = undefined;
     invitation = undefined;
+    menuTakesSpeech = provisionalMute = false;
+    restartReply = undefined;
     if (newRoute) {
       prepared = false;
       spokeOnMenu = false;
@@ -269,12 +298,19 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     onDecision("voicemail.prepared");
     transport.provider.modelSend(call.callSid, {
       type: "session.commentary.append", delegation_id: null,
-      content: "Prepare the voicemail message silently. Do not speak at the beep. Wait for Callwright to tell you it is recording. If a person answers, listen to them.",
+      content: hangUpOnVoicemail
+        ? "This may be voicemail. Stay silent and do not leave a message. Callwright ends the call if it is. If a person answers, listen to them."
+        : "Prepare the voicemail message silently. Do not speak at the beep. Wait for Callwright to tell you it is recording. If a person answers, listen to them.",
     });
   }
 
   function speakToVoicemail() {
     if (!onVoicemail || !recordingReady || voicemailVersion !== transcriptVersion || humanAt || voicemail || ended || !isActive()) return;
+    if (hangUpOnVoicemail) {
+      voicemail = true;
+      onVoicemail(transport.provider);
+      return;
+    }
     if (draft) {
       const frames = draft.frames;
       draft = undefined;
@@ -322,6 +358,27 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     voiceReplyRevision = undefined;
     if (quietUntil <= Date.now()) onDecision("phone_menu.speech_paused");
     quietUntil = Date.now() + 15000;
+  }
+
+  // The muted reply has ended. Ask for a new one instead of playing its tail.
+  function restartMenuReply() {
+    const { revision: checked, version, transcript } = restartReply;
+    restartReply = undefined;
+    // New words get their own check.
+    if (version !== transcriptVersion || !isActive() || ended || humanAt || voicemail || prepared || recordingReady) return;
+    if (checked !== revision) {
+      // Sound without words may be someone answering. Check the same words again once it is quiet.
+      spoken = transcript;
+      considered = -1;
+      return;
+    }
+    replySuppressed = provisionalMute = false;
+    voiceReplyRevision = revision;
+    onDecision("phone_menu.speech_resumed");
+    transport.provider.modelSend(call.callSid, {
+      type: "session.commentary.append", delegation_id: null,
+      content: "The automated system accepts spoken input. Respond to its latest prompt now using the original call brief. It could not hear any earlier reply.",
+    });
   }
 
   function resumeLiveReply() {
@@ -685,7 +742,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       const recordingAt = Date.now();
       // A beep during an invitation can start generation, never playback.
       // A changed transcript still requires a fresh, grounded decision.
-      if (onDraft && answeredBy === "machine_end_beep" && invitation && invitation.turn === audioTurn &&
+      if (onDraft && !hangUpOnVoicemail && answeredBy === "machine_end_beep" && invitation && invitation.turn === audioTurn &&
           voicemailVersion !== transcriptVersion && recordingAt - lastMutedSpeech >= SPEECH_GAP_MS &&
           recordingAt - latestAudio < SPEECH_GAP_MS && recordingAt - invitation.at < AUTO_INTERVAL_MS &&
           autoHistory.includes(invitation.quote) && !menuActive) {
@@ -760,6 +817,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         else speechBoundary = boundary;
       }
     },
+    // Recording only: every incoming frame, including quiet ones.
+    ...(v2 && recordStopRules && { frame: v2.frame }),
     audio(now) {
       if (v2) return v2.audio(now);
       if (humanAt || voicemail) return;
@@ -799,7 +858,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         if (menuActive && used < MENU_REQUEST_LIMIT) quietUntil = now + 15000;
       }
       draining = false;
-      if (auto && !spoken) replySuppressed = replyDelivered = false;
+      if (auto && !spoken) {
+        replyDelivered = false;
+        // A provisionally muted reply is still owed until a fresh one starts.
+        if (!provisionalMute) replySuppressed = false;
+      }
       if (!observeAfter) observeAfter = now + OBSERVE_INTERVAL_MS;
       latestText = now;
       if (routing) {
@@ -825,6 +888,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (v2) return v2.tick(now, transport);
       if (ended) return ended;
       if (resumeHuman && now - lastMutedSpeech >= SPEECH_GAP_MS && isActive()) resumeLiveReply();
+      if (restartReply !== undefined && now - lastMutedSpeech >= SPEECH_GAP_MS) restartMenuReply();
       if (draft && now - draft.at > 2500) draft = undefined;
       if (draining) {
         speakToVoicemail();
@@ -852,6 +916,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (!auto && now - call.connectedAt >= (mode === "inspect" ? INSPECT_TIMEOUT_MS : NAVIGATION_TIMEOUT_MS)) return endReason("timeout");
       const quietMs = now - Math.max(latestAudio, latestText);
       checkPickup(now);
+      if (hangUpOnVoicemail && voicemailVersion === transcriptVersion &&
+          quietMs >= (latestAudio > latestText ? VOICEMAIL_SOUND_QUIET_MS : VOICEMAIL_QUIET_MS)) {
+        recordingReady = true;
+        speakToVoicemail();
+        return null;
+      }
       if (quietMs >= QUIET_MS) observationController?.abort();
       if (routing && candidateAnswer && quietMs >= QUIET_MS && isActive()) {
         void apply({ action: "found" }, candidateAnswer, spoken);
@@ -1011,7 +1081,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           // it even on wait. Earlier evidence may only restrict a later key.
           if (auto && (result?.inputMode === "both" || result?.inputMode === "voice") &&
               (requestedVersion === transcriptVersion || autoHistory.startsWith(history))) {
-            voiceOffered = true;
+            voiceOffered = menuTakesSpeech = true;
             if (requestedVersion === transcriptVersion) voiceInputVersion = requestedVersion;
             if (unclassifiedSpeech) {
               speechBoundary = unclassifiedSpeech;
@@ -1029,6 +1099,15 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           const limit = answerOnly && action === "found" ? 720 : 240;
           const quote = candidate && candidate.length <= limit && (source === "exact" || inputText.includes(candidate)) ? candidate : "";
           if (proposal && history.endsWith(inputText)) proposal.option_span = evidenceSpan(inputText, quote, requestedChars);
+          // A menu can outrun every check, so none is current enough to confirm
+          // it. Earlier evidence cannot press a key, but it can keep the voice
+          // from saying one. Never cut off a reply that is already playing.
+          if (auto && !preview && requestedRevision !== revision && quote && ["press", "menu"].includes(action) &&
+              result.inputMode === "keypad" && !menuTakesSpeech && !replyDelivered && !hybridVoiceConversation && autoHistory.startsWith(history) &&
+              isActive() && !ended && !humanAt && !voicemail && !prepared && !recordingReady) {
+            pauseSpeech();
+            provisionalMute ||= !menuActive;
+          }
           // Later audio cannot erase an answer already in the request snapshot.
           // Actions such as keypresses still require a current prompt.
           const recordedAnswer = navigate && !early && action === "found" && Boolean(quote);
@@ -1176,11 +1255,14 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             reason = await apply(result, quote, transcript, { send });
             // A settled speech invitation may finish classifying before Live
             // answers. Never release a muted suffix or carry it to new audio.
-            if (["voice", "both"].includes(result.inputMode) && !listening && !stale() && !replySuppressed &&
+            if (["voice", "both"].includes(result.inputMode) && !listening &&
                 !recordingReady && (!attempts || call.playedTone === attempts)) {
-              voiceReplyRevision = revision;
-              trackVoiceConversation();
-              onDecision("phone_menu.speech_resumed");
+              if (provisionalMute && replySuppressed) restartReply = { revision: requestedRevision, version: requestedVersion, transcript };
+              else if (!replySuppressed && !stale()) {
+                voiceReplyRevision = revision;
+                trackVoiceConversation();
+                onDecision("phone_menu.speech_resumed");
+              }
             }
             return;
           }
@@ -1202,6 +1284,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
                 prepareVoicemail();
                 if (!invitation) nextCheck = Date.now() + 500;
               } else if (recordingReady) nextCheck = 0;
+            }
+            // A beep during the check adds sound but no words. Classify the same greeting again.
+            if (hangUpOnVoicemail && action === "voicemail" && quote && !listening && epoch === generation && isActive() && !humanAt) {
+              spoken = (transcript + spoken).slice(-4000);
+              considered = -1;
             }
             if (auto && !listening && action === "incomplete" && isActive() && !ended && !humanAt && !voicemail &&
                 latestText - requestedTextAt <= 8000) spoken = (transcript + spoken).slice(-4000);

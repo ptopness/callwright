@@ -191,3 +191,29 @@ test("validateNewProfile: rejects value-baked recommended_details", () => {
   assert.equal(r.ok, false);
   assert.ok(r.errors.join(" ").includes("destination_haneda"));
 });
+
+test("matchProfile: exact names win, and shared words or fragments do not match", () => {
+  const profiles = {
+    ...JSON.parse(fs.readFileSync(path.join(__dirname, "..", "scenario-profiles.json"), "utf8")),
+    dentist_emergency: { aliases: [] },
+  };
+  for (const type of ["house_cleaning", "carpet_cleaning", "credit_repair_inquiry", "wheelchair_rental", "car_repair", "x", ""]) {
+    assert.equal(L.matchProfile(profiles, type), null, type);
+  }
+  assert.equal(L.matchProfile(profiles, "dentist_emergency"), "dentist_emergency");
+  assert.equal(L.matchProfile(profiles, "dentist_appointment"), "dentist");
+  assert.equal(L.matchProfile(profiles, "Dental Cleaning"), "dentist");
+  assert.equal(L.matchProfile(profiles, "table_reservation"), "restaurant_reservation");
+  assert.equal(L.matchProfile(profiles, "hotel_reservation"), null);
+  assert.equal(L.matchProfile(profiles, "cleaning"), "dentist");
+  assert.equal(L.matchProfile(profiles, "airport_transfer_to_haneda"), "hotel_transport_inquiry");
+});
+
+test("enrichProfile: one call cannot satisfy minCount 2 by asking twice", () => {
+  const ask = [{ question: "Do you have insurance?" }, { question: "Which insurance carrier?" }];
+  const profile = { learned: [], recommended_details: {} };
+  L.enrichProfile(profile, ask, "c1", { minCount: 2 });
+  assert.equal(profile.recommended_details.insurance, undefined);
+  L.enrichProfile(profile, ask.slice(0, 1), "c2", { minCount: 2 });
+  assert.ok(profile.recommended_details.insurance);
+});

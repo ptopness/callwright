@@ -337,3 +337,36 @@ test("automatic redial preserves Retell metadata", async () => {
     global.fetch = originalFetch;
   }
 });
+
+test("an anonymous call gets a stored fact only when it is named", () => {
+  const config = { principal: { name: "Pat Doe", facts: { service_address: "42 Elm St", member_id: "M1" } } };
+  const quiet = dc.composeCall(baseJob({ principal: { anonymous: true } }), { config });
+  assert.ok(!quiet.vars.known_facts.includes("42 Elm St"));
+  const named = dc.composeCall(baseJob({ principal: { anonymous: true, facts_from_store: ["member_id"] } }), { config });
+  assert.ok(named.vars.known_facts.includes("M1"));
+  assert.ok(!named.vars.known_facts.includes("42 Elm St"));
+});
+
+test("scheduling windows stop at midnight", () => {
+  const at = (time) => dc.deriveWindows({ preferred: { date: "2027-01-05", time } }, 60)[0];
+  assert.deepEqual(at("23:30"), { date: "2027-01-05", earliest: "22:30", latest: "23:59" });
+  assert.deepEqual(at("00:30"), { date: "2027-01-05", earliest: "00:00", latest: "01:30" });
+});
+
+test("on_voicemail hang_up reaches Retell, and a retry keeps it", async (t) => {
+  const bodies = [];
+  t.mock.method(globalThis, "fetch", async (_url, { body }) => {
+    bodies.push(JSON.parse(body));
+    return { ok: true, text: async () => '{"call_id":"c1"}' };
+  });
+  const job = baseJob();
+  job.request.opening_ask = "Could you confirm the repair appointment?";
+  const { vars } = dc.composeCall({ ...job, overrides: { on_voicemail: "hang_up" } }, { config: {} });
+  assert.equal(vars.voicemail_message, "");
+  await dc.dispatchCall({ key: "k", from: "+15555550100", agentId: "a", toNumber: "+15555550199", vars });
+  await dc.redialFromCall({ from_number: "+15555550100", to_number: "+15555550199", agent_id: "a", retell_llm_dynamic_variables: vars }, { key: "k", attempt: 1 });
+  const hangup = { agent: { voicemail_option: { action: { type: "hangup" } } } };
+  assert.deepEqual(bodies.map((b) => b.agent_override), [hangup, hangup]);
+  await dc.dispatchCall({ key: "k", from: "+15555550100", agentId: "a", toNumber: "+15555550199", vars: dc.composeCall(job, { config: {} }).vars });
+  assert.equal(bodies[2].agent_override, undefined);
+});

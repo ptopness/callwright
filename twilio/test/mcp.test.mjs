@@ -181,8 +181,8 @@ test("hybrid readback and confirmation are explicit, Start Notes needs prior con
 });
 
 test("auth: token required when set; proxied requests refused without one", () => {
-  const direct = { headers: {}, ip: "127.0.0.1" };
-  const viaNgrok = { headers: { "x-forwarded-for": "203.0.113.9" }, ip: "127.0.0.1" };
+  const direct = { headers: { host: "localhost:8080" }, ip: "127.0.0.1" };
+  const viaNgrok = { headers: { host: "localhost:8080", "x-forwarded-for": "203.0.113.9" }, ip: "127.0.0.1" };
   assert.equal(mcpAuthOk(direct, ""), true);
   assert.equal(mcpAuthOk(viaNgrok, ""), false);           // ngrok traffic looks like loopback
   assert.equal(mcpAuthOk({ headers: {}, ip: "203.0.113.9" }, ""), false);
@@ -412,6 +412,10 @@ test("menu decision summaries expose only routing diagnostics", async () => {
   assert.deepEqual(result.menu_decisions, [diagnostic]);
   assert.doesNotMatch(JSON.stringify(result), /navigationProposals|private route|private menu/);
   assert.deepEqual(result.menu_budget, { used: 120, limit: 120, exhausted: true });
+  provider.getOutcome = () => ({ ready: true, record: { callSid: "CAlong", direction: "outbound", finalStatus: "completed",
+    events: [{ evt: "phone_menu.request", used: 123, limit: 180 }] } });
+  const long = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAlong" } }));
+  assert.deepEqual(long.menu_budget, { used: 123, limit: 180, exhausted: false });
 });
 
 test("navigation reports only single route digits and matches each playback by ordinal", async () => {

@@ -153,12 +153,12 @@ for(const terminal of ["timeout","goal"]) test("closing correction after "+termi
     h.menu.tick(1100);
     await drain();
     assert.equal(h.menu.tick(1200),"hangup.menu_navigation_complete");
-  }else assert.equal(h.menu.tick(210001),"hangup.menu_inspection_timeout");
+  }else assert.equal(h.menu.tick(300001),"hangup.menu_inspection_timeout");
   active=false; // provider is ending but the stream is still delivering text
-  h.hear(" Correction, 6 pm.",210002);
-  h.menu.tick(211000);
+  h.hear(" Correction, 6 pm.",300002);
+  h.menu.tick(301000);
   const closing=h.close();
-  h.hear(" Press 2.",211001);
+  h.hear(" Press 2.",301001);
   const done=await closing;
   assert.equal(done.answer,"Closes at 6 pm");
   assert.equal(done.recovered,true);
@@ -194,7 +194,7 @@ test("late inference cannot send, and a failed final read never invents an answe
   const h=setup(input=>input.silentNavigation?.phase==="final"?Promise.reject(Error("unavailable")):p.promise);
   h.hear("press two for weather");
   h.menu.tick(501);
-  assert.equal(h.menu.tick(210001),"hangup.menu_inspection_timeout");
+  assert.equal(h.menu.tick(300001),"hangup.menu_inspection_timeout");
   const done=await h.close();
   p.resolve(choice);
   await drain();
@@ -585,4 +585,264 @@ test("controlled Terra trials preserve keypad boundaries and isolate decision va
       }
     }
   }
+});
+
+test("a long records menu gets 300 seconds in V2 and other silent navigation keeps 210",async()=>{
+  const v2=setup(()=>wait);
+  assert.equal(v2.menu.tick(210001),null);
+  assert.equal(v2.menu.tick(300000),null);
+  assert.equal(v2.menu.tick(300001),"hangup.menu_inspection_timeout");
+  const v1=setup(()=>wait,{silentIvrV2:false});
+  assert.equal(v1.menu.tick(210000),null);
+  assert.equal(v1.menu.tick(210001),"hangup.menu_inspection_timeout");
+});
+
+test("V2 reads past 120 requests, warns at 144 and saves the last of 180 for the final read",async()=>{
+  const h=setup(()=>wait);
+  let now=1;
+  for(let i=0;i<200;i++){
+    h.hear(" More",now);
+    h.menu.tick(now+=501);
+    await drain();
+  }
+  const phases=()=>h.inputs.map(i=>i.silentNavigation.phase);
+  assert.equal(h.inputs.length,179);
+  assert.ok(phases().every(p=>p==="live"));
+  await h.close();
+  assert.equal(h.inputs.length,180);
+  assert.equal(phases().at(-1),"final");
+  const used=evt=>h.events.filter(e=>e.evt===evt).map(e=>e.used);
+  assert.deepEqual(used("phone_menu.budget_warning"),[144]);
+  assert.deepEqual(used("phone_menu.budget_exhausted"),[180]);
+  assert.ok(h.events.filter(e=>e.evt==="phone_menu.request").every(e=>e.limit===180));
+});
+
+// Each read waits until the test answers it, on a clock the test controls.
+function overlapping(extra={}){
+  let now=1;
+  const reads=[];
+  const h=setup(input=>{
+    const reply=Promise.withResolvers();
+    reads.push({...input.silentNavigation,signal:input.signal,at:now,...reply});
+    input.signal?.addEventListener("abort",()=>reply.reject(input.signal.reason));
+    return reply.promise;
+  },{clock:()=>now,...extra});
+  const at=async(ms,text)=>{
+    now=ms;
+    if(text)h.hear(text,ms);
+    h.menu.tick(ms);
+    await drain();
+  };
+  const answer=async(id,d)=>{
+    const read=reads.find(r=>r.id===id);
+    d instanceof Error?read.reject(d):read.resolve(d);
+    await drain();
+  };
+  let tones=0;
+  const played=()=>h.menu.playback(++tones,now);
+  const reasons=()=>h.events.filter(e=>e.evt==="phone_menu.decision_result").map(e=>[e.request,e.reason]);
+  // Reach the records menu: press 9, confirmed.
+  async function records(){
+    await at(1,"For medical records, press 9.");
+    await at(600);
+    await answer(1,{...choice,key:"9",route:"medical records"});
+    assert.deepEqual(h.digits,["9"]);
+    assert.ok(played());
+  }
+  return {...h,reads,at,answer,played,reasons,records};
+}
+const transfer={...choice,key:"1",route:"MediCopy",transition:"new"};
+
+test("Foot & Ankle: a newer read presses for MediCopy while a slow one is still running",async()=>{
+  const h=overlapping();
+  await h.records();
+  await h.at(2000,"We have partnered with MediCopy.");
+  await h.at(2500);
+  await h.at(3000," To transfer your call to MediCopy, press 1.");
+  await h.at(4000);
+  assert.equal(h.reads.length,2,"overlap waits two seconds");
+  await h.at(4500);
+  assert.equal(h.reads.length,3);
+  assert.equal(h.reads[2].segments.at(-1).text," To transfer your call to MediCopy, press 1.");
+  await h.at(8000);
+  await h.answer(3,{...transfer,offer:3});
+  assert.deepEqual(h.digits,["9","1"]);
+  assert.equal(h.reads[1].signal.aborted,true);
+  assert.deepEqual(h.reasons().sort(([a],[b])=>a-b),[[1,"queued"],[2,"superseded"],[3,"queued"]]);
+});
+
+test("an older read can still press while a newer one runs, and words only the newer one saw are read again",async()=>{
+  const h=overlapping();
+  await h.records();
+  await h.at(2000,"To transfer your call to MediCopy, press 1.");
+  await h.at(2500);
+  await h.at(4500," To return to the prior menu, press 2.");
+  await h.at(5000);
+  assert.equal(h.reads.length,3);
+  await h.answer(2,{...transfer,offer:2});
+  assert.deepEqual(h.digits,["9","1"]);
+  assert.equal(h.reads[2].signal.aborted,true);
+  assert.equal(h.events.some(e=>e.evt==="phone_menu.tone_failed"),false);
+  await h.at(5500);
+  assert.equal(h.reads.length,3,"no read before playback is confirmed");
+  h.played();
+  await h.at(6000);
+  assert.equal(h.reads.length,4);
+  assert.deepEqual(h.reads[3].tones.map(t=>t.key),["9","1"]);
+});
+
+test("a slow read cannot press after a newer read of the same menu chose to wait",async()=>{
+  const h=overlapping();
+  await h.records();
+  await h.at(2000,"To transfer, press 1.");
+  await h.at(2500);
+  await h.at(4500," Correction, transfers are closed.");
+  await h.at(5000);
+  await h.answer(3,wait);
+  await h.answer(2,{...transfer,offer:2});
+  assert.deepEqual(h.digits,["9"]);
+  assert.deepEqual(h.reasons(),[[1,"queued"],[3,"wait"],[2,"superseded"]]);
+});
+
+test("a failed read is retried once without waiting for more words",async()=>{
+  const h=overlapping();
+  await h.records();
+  await h.at(2000,"To transfer, press 1.");
+  await h.at(2500);
+  await h.answer(2,Error("timed out"));
+  await h.at(3000);
+  assert.equal(h.reads.length,3);
+  assert.equal(h.reads[2].segments.length,2);
+  await h.answer(3,Error("timed out"));
+  await h.at(3500);
+  await h.at(9000);
+  assert.equal(h.reads.length,3);
+  await h.at(9500," Or press 2.");
+  await h.at(10000);
+  assert.equal(h.reads.length,4);
+});
+
+test("a newer read that fails is retried at once while the older one is still running",async()=>{
+  const h=overlapping();
+  await h.records();
+  await h.at(2000,"We have partnered with MediCopy.");
+  await h.at(2500);
+  await h.at(4500," To transfer, press 1.");
+  await h.at(5000);
+  await h.answer(3,Error("timed out"));
+  await h.at(5100);
+  assert.equal(h.reads.length,4,"no new words and no two-second wait");
+  assert.equal(h.reads[1].signal.aborted,false);
+  await h.answer(4,Error("timed out"));
+  await h.at(8000);
+  assert.equal(h.reads.length,4,"one retry only");
+  await h.answer(2,{...transfer,offer:3});
+  assert.deepEqual(h.digits,["9"],"the older read never heard the offer");
+});
+
+test("a failed newer read is replaced at once when words arrived while it ran",async()=>{
+  const h=overlapping();
+  await h.records();
+  await h.at(2000,"We have partnered with MediCopy.");
+  await h.at(2500);
+  await h.at(4500," To transfer,");
+  await h.at(5000);
+  await h.at(5100," press 1.");
+  await h.answer(3,Error("timed out"));
+  await h.at(5600);
+  assert.equal(h.reads.length,4,"no two-second wait");
+  assert.equal(h.reads[3].segments.at(-1).text," press 1.");
+  await h.answer(4,Error("timed out"));
+  await h.at(5700);
+  assert.equal(h.reads.length,5,"the new words get their own retry");
+  await h.answer(5,Error("timed out"));
+  await h.at(9000);
+  assert.equal(h.reads.length,5);
+});
+
+test("a retry of a failed newer read still respects the limit of three",async()=>{
+  const h=overlapping();
+  await h.records();
+  for(let ms=2000;ms<7000;ms+=500)await h.at(ms," Records.");
+  assert.equal(h.reads.length,4);
+  await h.answer(4,Error("timed out"));
+  await h.at(7000);
+  assert.equal(h.reads.length,5);
+  await h.at(9500," To transfer, press 1.");
+  await h.at(12000);
+  assert.equal(h.reads.length,5);
+});
+
+test("a quiet reread that fails is retried even though its words were assessed before",async()=>{
+  const h=overlapping();
+  await h.records();
+  await h.at(2000,"To transfer, press 1.");
+  await h.at(2500);
+  await h.answer(2,{...wait,scene:"menu",progress:"missing"});
+  await h.at(5000);
+  assert.equal(h.reads.length,3,"quiet reread");
+  await h.answer(3,Error("timed out"));
+  await h.at(5100);
+  assert.equal(h.reads.length,4);
+  await h.answer(4,{...transfer,offer:2});
+  assert.deepEqual(h.digits,["9","1"]);
+});
+
+test("an older read is reported as superseded when a newer one hears a person",async()=>{
+  const h=overlapping();
+  await h.records();
+  await h.at(2000,"One moment.");
+  await h.at(2500);
+  await h.at(4500," Hello, this is Dana.");
+  await h.at(5000);
+  await h.answer(3,{...wait,scene:"person"});
+  assert.deepEqual(h.reasons().find(([id])=>id===2),[2,"superseded"]);
+});
+
+test("reads overlap only after a key, at most three at once, and never once an answer is in hand",async()=>{
+  const before=overlapping();
+  for(let ms=1;ms<9000;ms+=500)await before.at(ms," Welcome.");
+  assert.equal(before.reads.length,1);
+
+  const h=overlapping();
+  await h.records();
+  for(let ms=2000;ms<12000;ms+=500)await h.at(ms," Records.");
+  assert.deepEqual(h.reads.slice(1).map(r=>r.at),[2500,4500,6500]);
+  await h.answer(2,{...answer,evidence:2});
+  for(let ms=12000;ms<16000;ms+=500)await h.at(ms," More.");
+  assert.equal(h.reads.length,4);
+  await h.answer(3,{...answer,evidence:2});
+  await h.answer(4,{...answer,evidence:2});
+  await h.at(16500);
+  assert.equal(h.reads.at(-1).phase,"confirm");
+  await h.at(17000," Still more.");
+  await h.at(20000);
+  assert.equal(h.reads.length,5);
+});
+
+test("a disconnect ends overlapping reads without waiting for them or pressing late",async()=>{
+  const h=overlapping();
+  await h.records();
+  await h.at(2000,"To transfer, press 1.");
+  await h.at(2500);
+  await h.at(4500," Or press 2.");
+  await h.at(5000);
+  const closing=h.close();
+  await drain();
+  assert.ok(h.reads.slice(1,3).every(r=>r.signal.aborted));
+  assert.equal(h.reads.at(-1).phase,"final");
+  await h.answer(4,{...wait,offer:undefined});
+  assert.equal((await closing).answer,undefined);
+  assert.deepEqual(h.digits,["9"]);
+});
+
+test("V2 can press twelve keys, enough to finish the records route after two missed offers",async()=>{
+  const h=setup(({silentNavigation:q})=>({...choice,key:"1",transition:q.tones.length?"new":"initial",offer:q.segments.length}));
+  for(let i=0;i<14;i++){
+    h.hear("Menu "+i+", press 1.",i*1000+1);
+    h.menu.tick(i*1000+501);
+    await drain();
+    h.menu.playback(i+1,i*1000+600);
+  }
+  assert.equal(h.digits.length,12);
 });

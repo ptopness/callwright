@@ -14,6 +14,7 @@
 //   - guard: tell a caller (LLM) when setup is incomplete before place_call
 
 const fs = require("fs");
+const { readJson: loadJson, writeJson } = require("./json-store");
 const crypto = require("crypto");
 const paths = require("./paths");
 
@@ -186,9 +187,6 @@ async function apiCall(key, method, path, body) {
   return text ? JSON.parse(text) : {};
 }
 
-function loadJson(path, fallback) {
-  try { return JSON.parse(fs.readFileSync(path, "utf8")); } catch { return fallback; }
-}
 function loadConfig() {
   const c = loadJson(CONFIG_PATH, {});
   c.retell = c.retell || {};
@@ -197,7 +195,7 @@ function loadConfig() {
   return c;
 }
 function saveConfig(config) {
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2));
+  writeJson(CONFIG_PATH, config);
   return config;
 }
 
@@ -215,12 +213,15 @@ function loadPromptText(file = DEFAULT_PROMPT_FILE) {
 // (removed 2026-07-31). The channel filter preserves the old voice-only behavior.
 async function listAgents(key) {
   if (!key) throw new Error("No RETELL_API_KEY provided.");
+  return listAgentsWith((method, path, body) => apiCall(key, method, path, body));
+}
+async function listAgentsWith(api) {
   const out = [];
   let pageKey;
   do {
     const body = { filter_criteria: { channel: { type: "string", op: "eq", value: "voice" } } };
     if (pageKey) body.pagination_key = pageKey;
-    const resp = await apiCall(key, "POST", "/v2/list-agents", body);
+    const resp = await api("POST", "/v2/list-agents", body);
     const items = Array.isArray(resp) ? resp : (resp.items || []);
     out.push(...items);
     pageKey = (!Array.isArray(resp) && resp.has_more) ? resp.pagination_key : null;
@@ -318,7 +319,7 @@ function applyInfra(config, { from_number, agent_id, by_lang } = {}) {
     config.agents.default = agent_id;
     const reg = loadJson(AGENTS_PATH, {});
     reg.default = agent_id;
-    fs.writeFileSync(AGENTS_PATH, JSON.stringify(reg, null, 2));
+    writeJson(AGENTS_PATH, reg);
   }
   if (by_lang && Object.keys(by_lang).length) {
     config.agents.by_lang = { ...(config.agents.by_lang || {}), ...by_lang };
@@ -428,7 +429,7 @@ function guardPlaceCall(config = loadConfig()) {
 module.exports = {
   BASE, CONFIG_PATH, AGENTS_PATH, DEFAULT_PROMPT_FILE, POST_CALL_ANALYSIS,
   buildPostCallAnalysisPatch, buildPromptAnalysisPlan, syncPromptAndAnalysis,
-  apiCall, loadConfig, saveConfig, loadPromptText, webhookUrl,
+  apiCall, listAgentsWith, loadConfig, saveConfig, loadPromptText, webhookUrl,
   verifyKey, listAgents, listNumbers, resolveFromNumber, ensureGenericAgent, applyInfra,
   detectLanguageAgents, setPrincipal, setupStatus, guardPlaceCall,
   unsavedDurableFacts,

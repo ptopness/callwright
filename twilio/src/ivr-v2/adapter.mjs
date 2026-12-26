@@ -1,13 +1,29 @@
 import { navigation } from "./controller.mjs";
+import { createStopRules } from "./stop-rules.mjs";
+
+const OVERLAP_MS = 2000;
 
 // Only the silent, goal-only path enters here. The inspection wrapper owns
 // muting, transport identity, request accounting and provider lifecycle.
 export function createSilentNavigation({
-  call, objective, isActive, ask, keypad, onDecision, timeout, requestLimit, actionLimit, clock = Date.now,
+  call, objective, isActive, ask, keypad, onDecision, timeout, requestLimit, actionLimit, clock = Date.now, readEnding, overlapReads = true,
 }) {
-  const state = navigation(objective, { requestLimit, actionLimit });
+  const state = navigation(objective, { requestLimit, actionLimit, overlapMs: overlapReads ? OVERLAP_MS : undefined });
   const live = new AbortController();
-  let readyAt, pending, finished;
+  const heard = [];
+  let rules;
+  // Recording must never affect the call, so a fault here only stops recording.
+  let recording = Boolean(readEnding);
+  function observe(record) {
+    if (!recording || !Number.isFinite(call.connectedAt)) return;
+    try {
+      return record(rules ??= createStopRules(call.connectedAt));
+    } catch {
+      recording = false;
+    }
+  }
+  const running = new Map();
+  let readyAt, pressing, finished;
   let whitespace = "";
 
   function transcript(delta, now) {
@@ -17,11 +33,16 @@ export function createSilentNavigation({
     // GPT-Live can tokenize a separator as its own delta.
     if (!delta.trim()) { whitespace += delta; return; }
     state.hear(whitespace + delta, now);
+    if (recording) {
+      const text = whitespace + delta;
+      heard.push({ id: heard.length + 1, at: now, text });
+      observe(r => r.hear(text, now, heard.length));
+    }
     whitespace = "";
     if (!state.ended) readyAt ??= now + 500;
   }
 
-  async function evaluate(q, send) {
+  async function evaluate(q, { send, read } = {}) {
     const final = q.phase === "final";
     const started = clock();
     const source = final ? "navigation_v2_final" :
@@ -30,15 +51,24 @@ export function createSilentNavigation({
     onDecision("phone_menu.decision_requested", meta);
     let d;
     try {
-      d = await ask({ mode: "navigate", silentNavigation: q, signal: final ? undefined : live.signal });
+      d = await ask({ mode: "navigate", silentNavigation: q, signal: final ? undefined : AbortSignal.any([live.signal, read.signal]) });
     } catch {
-      if (!final && live.signal.aborted) return;
-      onDecision("phone_menu.decision_failed", meta);
+      if (!final && live.signal.aborted && !read.signal.aborted) return;
+      if (final || state.awaiting(q.id)) onDecision("phone_menu.decision_failed", meta);
     }
     const elapsedMs = clock() - started;
     const now = q.at + elapsedMs;
+    // A newer read or a keypress already settled these words, even if that
+    // read also ended the navigation. A disconnect or timeout stays silent.
+    if (read?.signal.aborted) {
+      onDecision("phone_menu.decision_result", { ...meta, action: "wait", reason: "superseded", elapsedMs });
+      return;
+    }
     if (!final && (state.ended || !isActive() || now - call.connectedAt >= timeout)) return;
     const intent = state.resolve(q.id, d, now);
+    for (const [id, other] of running) if (id !== q.id && !state.awaiting(id)) other.read.abort();
+    if (!final) observe(r => r.decided(d, now, { through: q.segments.length,
+      usable: state.holdsAnswer }));
     let reason = state.decisionResult;
     // Private call record only. Operational events are logged and can be
     // forwarded to clients. Never include the route or menu text there.
@@ -56,8 +86,10 @@ export function createSilentNavigation({
     }
     if (intent) {
       // Use the original socket capability. Never retry an ambiguous write.
+      pressing = q.id;
       reason = await send(intent.key, () => onDecision("phone_menu.key_requested"));
       if (proposalLog) proposalLog.reason = reason;
+      if (reason === "queued") observe(r => r.pressed(clock()));
       if (reason !== "queued") {
         state.end("transport");
         onDecision("phone_menu.tone_failed", { reason });
@@ -82,7 +114,8 @@ export function createSilentNavigation({
       live.abort();
       return "hangup.menu_inspection_timeout";
     }
-    if (pending || !transport || now < readyAt) return null;
+    if (!state.ended) observe(r => r.tick(now));
+    if (!transport || now < readyAt) return null;
     const q = state.request(now, { quiet: true });
     if (state.ended === "person") {
       onDecision("phone_menu.human_answered");
@@ -90,24 +123,48 @@ export function createSilentNavigation({
     }
     if (q) {
       readyAt = undefined;
-      const send = q.phase === "live" ? keypad.open(transport) : undefined;
-      pending = evaluate(q, send).finally(() => { pending = undefined; });
+      // Overlapping reads share one keypad window, so open it only to send.
+      // Keep the socket and stream this read was listening to.
+      const { socket, streamSid } = transport;
+      const send = q.phase === "live" ? (...args) => keypad.open({ socket, streamSid })(...args) : undefined;
+      const read = new AbortController();
+      const entry = { read };
+      running.set(q.id, entry);
+      entry.done = evaluate(q, { send, read }).finally(() => running.delete(q.id));
     }
     return null;
   }
 
+  // Asked beside the final read, so a failed call reports no later. Nothing it
+  // returns reaches the answer or the outcome.
+  async function findEnding() {
+    if (!heard.length) return;
+    try {
+      const d = await readEnding({ mode: "navigate", silentNavigation: { phase: "ending", goal: objective, segments: heard, tones: [] } });
+      const last = heard.find(s => s.id === d?.evidence);
+      if (last && ["closed", "referred"].includes(d.ending)) return { type: d.ending, at: last.at };
+    } catch { /* The rule is simply not recorded. */ }
+  }
+
   async function reconcile() {
+    const stoppedAt = clock();
     state.end("disconnect");
     live.abort();
-    if (keypad.disconnect()) await pending;
+    if (keypad.disconnect()) await running.get(pressing)?.done;
     const q = state.ended === "transport" ? null : state.finalRequest(clock());
-    if (q) await evaluate(q);
+    // An answer already in hand needs no reason for the call to have failed.
+    const [ending] = await Promise.all([recording && q && !q.accepted ? findEnding() : undefined, q && evaluate(q)]);
     // A disconnected write may have no queued event. Compare every intent
     // with its own matched playback, independent of the final read.
-    const { answer, verified, discarded, tones } = state.outcome();
+    const { answer, verified, discarded, tones, decisions } = state.outcome();
     // Answer text stays in the private call record. Events carry only why.
     if (discarded.length) call.navigationDiscardedAnswers = discarded;
     for (const { answer: _, ...entry } of discarded) onDecision("phone_menu.answer_discarded", entry);
+    observe(r => {
+      const source = answer && decisions.findLast(e => e.held);
+      const answerAt = source && heard[(source.evidence || source.through) - 1]?.at;
+      for (const entry of r.finish(stoppedAt, { answerAt, ending })) onDecision("phone_menu.stop_rule", entry);
+    });
     if (state.ended === "transport") return {};
     return { answer, verified, source: "navigation_v2",
       recovered: Boolean(q) && ["answered","corrected"].includes(state.decisionResult),
@@ -115,7 +172,7 @@ export function createSilentNavigation({
   }
 
   return {
-    audio: state.audio, playback: state.mark, transcript, tick,
+    audio: state.audio, frame(at, audible) { observe(r => r.frame(at, audible)); }, playback: state.mark, transcript, tick,
     finish: () => finished ??= reconcile(),
   };
 }

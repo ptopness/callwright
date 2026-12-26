@@ -9,6 +9,7 @@ import { applySmsConsent, countSegments } from "../src/outbound-sms.mjs";
 import { createHandoffController } from "../src/handoff-controller.mjs";
 import { screenedHandoffDetails } from "../src/inbound.mjs";
 
+process.env.CALLWRIGHT_SMS_PROGRAM_NAME = "Example Personal Assistant";
 const owner = "+12025550111", from = "+12025550112", callerId = "+12025550113";
 const config = {handoffSms:true, outboundSms:true, handoffTarget:owner, twilio:{callerIdOptions:[from]}, smsFrom:from};
 

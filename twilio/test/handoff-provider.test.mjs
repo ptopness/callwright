@@ -6,6 +6,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import twilio from "twilio";
 import { TACConfig } from "twilio-agent-connect";
 
+process.env.CALLWRIGHT_SMS_PROGRAM_NAME = "Example Personal Assistant";
+
 test("a saved match falls back and releases the call slot if media never arrives", { timeout: 5000 }, async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-handoff-provider-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -131,8 +133,7 @@ test("an accepted warm handoff that loses the target resumes the original messag
   assert.equal(connected.phase, "answered");
   assert.equal(provider.handoff.connect(request).status, "duplicate");
   assert.equal(dials.length, 1);
-  assert.match(dials[0].twiml, /<Connect><Stream /);
-  assert.doesNotMatch(dials[0].twiml, /<Say[\s>]/);
+  assert.match(dials[0].twiml, /<Say>Callwright is connecting an incoming caller\. Press one to accept/);
   assert.equal(dials[0].to, target);
   assert.equal(updates.length, 0, "the caller stays on the realtime stream while Phil's phone rings");
   assert.ok(prompts.some((text) => text.includes("Connecting you to Alex now.")));
@@ -247,8 +248,7 @@ test("screen-first mode rings only after the active inbound caller gives their n
   assert.doesNotMatch(messages[0].body, /Can I speak/);
   assert.equal(dials.length, 1);
   assert.equal(dials[0].to, target);
-  assert.match(dials[0].twiml, /<Connect><Stream /);
-  assert.doesNotMatch(dials[0].twiml, /<Say[\s>]/);
+  assert.match(dials[0].twiml, /<Say>The caller says their name is Cathy, from Harbor Repairs\. Reason for the call: an appointment\. Press one to accept/);
   assert.ok(modelEvents.some((event) => event.content?.includes("Connecting you to Alex now.")));
   const status = new URL(dials[0].statusCallback);
   await post(status.pathname + status.search, { CallSid: ownerSid, CallStatus: "completed" });
@@ -257,7 +257,7 @@ test("screen-first mode rings only after the active inbound caller gives their n
   assert.equal(provider.isBusy(), true);
 });
 
-test("a saved rule rings the owner on the realtime stream instead of a Twilio Say screen", async (t) => {
+test("a saved rule keeps the caller on the realtime stream, briefs the owner and connects on press 1", async (t) => {
   const { VoiceChannel } = await import("twilio-agent-connect");
   const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-saved-rule-realtime-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -275,14 +275,15 @@ test("a saved rule rings the owner on the realtime stream instead of a Twilio Sa
     apiSecret: "test-api-placeholder", phoneNumber: primary, phoneNumbers: [primary],
     voicePublicDomain: publicDomain,
   }));
-  const dials = [];
+  const dials = [], updates = [];
+  const ownerSid = "CA" + "8".repeat(32);
   let channel;
   const session = { callSid, metadata: { streamSid: "saved-media", transcript: [] } };
   t.mock.method(VoiceChannel.prototype, "onCallEnded", function () { channel = this; });
   t.mock.method(VoiceChannel.prototype, "getConversationSession", () => session);
   t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({
-    calls: Object.assign(() => ({ async update() {} }), {
-      async create(options) { dials.push(options); return { sid: "CA" + "8".repeat(32) }; },
+    calls: Object.assign((id) => ({ async update(options) { updates.push({ id, ...options }); } }), {
+      async create(options) { dials.push(options); return { sid: ownerSid }; },
     }),
   }));
   const provider = await createGptLiveProvider({
@@ -308,9 +309,21 @@ test("a saved rule rings the owner on the realtime stream instead of a Twilio Sa
   await channel.provider.dispatchModelEvent(callSid, session, { type: "session.started" });
   assert.equal(dials.length, 1);
   assert.equal(dials[0].to, target);
-  assert.match(dials[0].twiml, /<Connect><Stream /);
-  assert.doesNotMatch(dials[0].twiml, /<Say[\s>]/);
+  assert.match(dials[0].twiml, /<Say>Callwright is connecting Kia service\. Press one to accept/);
   assert.ok(prompts.some((text) => text.includes("Connecting you to Alex now.")));
+  const digit = new URL(dials[0].twiml.match(/action="([^"]+)"/)[1]);
+  const key = digit.pathname + digit.search;
+  const forged = await provider.fastify.inject({ method: "POST", url: key, payload: "Digits=1", headers: { "content-type": "application/x-www-form-urlencoded" } });
+  assert.equal(forged.statusCode, 403);
+  assert.equal(updates.length, 0);
+  const accepted = await post(key, { CallSid: ownerSid, Digits: "1" });
+  assert.match(accepted.body, /Connecting you now\..*<Conference /);
+  const room = new URL(accepted.body.match(/statusCallback="([^"]+)"/)[1]);
+  await post(room.pathname + room.search, { StatusCallbackEvent: "participant-join", CallSid: ownerSid, ConferenceSid: "CF" + "9".repeat(32) });
+  await new Promise(setImmediate);
+  assert.deepEqual(updates.map(({ id }) => id), [callSid]);
+  assert.match(updates[0].twiml, /Alex is on the line now\..*<Conference /);
+  assert.equal(provider.realtimeHandoff.snapshot().outcome, "bridged");
 });
 
 test("a caller media-session failure during ringing holds the caller instead of hanging up", async (t) => {

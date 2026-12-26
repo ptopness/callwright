@@ -1,4 +1,5 @@
 import twilio from "twilio";
+import { ownerBrief, ownerScreenTwiml } from "./handoff-brief.mjs";
 
 const SID = /^CA[0-9a-f]{32}$/i;
 const CONFERENCE_SID = /^CF[0-9a-f]{32}$/i;
@@ -240,18 +241,13 @@ export function createWarmHandoff({
     if (!["screen", "accept"].includes(step) || !isTarget(warm, leg)) return null;
     if (attempt.outcome) return hangup();
     warm.answered = true;
-    if (step === "screen") {
+    // Any key other than 1 or 2 repeats the prompt.
+    if (step === "screen" || (digits !== "1" && digits !== "2" && !warm.declined)) {
       if (warm.accepted) return ownerRoom(attempt);
-      const xml = new twilio.twiml.VoiceResponse();
-      const label = attempt.label?.trim() || "an incoming caller";
-      const screening = attempt.screening;
-      const intro = screening
-        ? `The caller says their name is ${screening.name}. Reason for the call: ${screening.reason}.`
-        : "Callwright is connecting " + label + ".";
-      xml.gather({ input: "dtmf", numDigits: 1, timeout: 4, action: path(attempt, "accept") })
-        .say(intro + " Press one to accept, or two to decline.");
-      xml.hangup();
-      return xml.toString();
+      return ownerScreenTwiml({
+        brief: ownerBrief({ source: attempt.source, label: attempt.label, screening: attempt.screening }),
+        action: path(attempt, "accept"),
+      });
     }
     if (digits === "1" && !warm.declined) {
       warm.accepted = true;

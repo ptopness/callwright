@@ -59,6 +59,18 @@ test("analysis distinguishes spoken digits from keypad tones recorded by the pro
   }
 });
 
+test("the approved greeting's name is not judged as sharing personal details", async () => {
+  const job = { ...inquiry, principal: { name: "Dana Example" }, constraints: ["Do not offer personal details."],
+    scenario_details: { ...inquiry.scenario_details, opening_disclosure: "on_request" } };
+  const prompt = async (job) => (await assess(job, [turn("Yes.")], [])).request.input[1].content;
+  assert.match(await prompt(job), /Greeting approved by the user: "Hi, I'm calling on behalf of Dana Example\."/);
+  assert.doesNotMatch(await prompt({ ...job, principal: { ...job.principal, anonymous: true } }), /Greeting approved|Dana/);
+  // The short AI disclosure never names the user, so nothing was approved.
+  assert.doesNotMatch(await prompt({ ...job, scenario_details: inquiry.scenario_details }), /Greeting approved/);
+  // A wrong-number test says only "Sorry, wrong number".
+  assert.doesNotMatch(await prompt({ ...job, scenario_details: { ...job.scenario_details, phone_menu_option: "Parts", phone_menu_exit: "wrong_number" } }), /Greeting approved/);
+});
+
 test("only Twilio's booking jobs require preferred scheduling details", () => {
   assert.equal(validate(inquiry).ok, true);
   assert.equal(dispatch.validateJob(inquiry).ok, false);
@@ -398,4 +410,53 @@ test("hold alone does not establish transfer completion or change non-inquiry an
   assert.equal(result.custom_analysis_data.transfer_completed, false);
   const other = await assess({ ...legacyJob, call_type: "appointment_confirmation" }, hold, []);
   assert.ok(!other.request.text.format.schema.required.includes("transfer_completed"));
+});
+
+test("a goal to connect the user needs the user to have joined", async () => {
+  const brief = buildBrief({ ...inquiry, request: { ...inquiry.request, goal_type: "general",
+    success_when: [{ key: "connect", criterion: "Connect me with a person at the front desk." }] } });
+  const assessCall = async (ownerJoined, requires = true, status = "met", value = null) => {
+    let request;
+    const result = await analyzeCall({
+      ...brief, ownerJoined, apiKey: "test-placeholder", transcript: [turn("Front desk, this is Vivian.")],
+      fetchImpl: async (_url, options) => {
+        request = JSON.parse(options.body);
+        return { ok: true, json: async () => ({ output_text: JSON.stringify({
+          goals: [{ ...answer("connect", value), status, requires_user_on_call: requires }],
+        }) }) };
+      },
+    });
+    return { result, request };
+  };
+  const missed = await assessCall(false);
+  assert.equal(missed.result.goals[0].status, "missed");
+  assert.equal(missed.result.outcome.successful, false);
+  assert.match(missed.request.input[1].content, /The user never joined the call/);
+  assert.ok(missed.request.text.format.schema.properties.goals.items.required.includes("requires_user_on_call"));
+  const unsure = await assessCall(false, true, "unverified");
+  assert.equal(unsure.result.goals[0].status, "missed");
+  const captured = await assessCall(false, true, "met", true);
+  assert.equal(captured.result.goals[0].value, null);
+  // Even if no goal is flagged, the call itself is not a success without the user.
+  const unflagged = await assessCall(false, false);
+  assert.equal(unflagged.result.outcome.status, "partial");
+  assert.equal(unflagged.result.call_successful, false);
+  const joined = await assessCall(true);
+  assert.equal(joined.result.goals[0].status, "met");
+  assert.equal(joined.result.outcome.successful, true);
+  const ordinary = await assessCall(undefined);
+  assert.equal(ordinary.result.goals[0].status, "met");
+  assert.doesNotMatch(ordinary.request.input[1].content, /never joined/);
+  assert.equal("requires_user_on_call" in ordinary.request.text.format.schema.properties.goals.items.properties, false);
+});
+
+test("an older job is not a success without the user, whichever field claims it", async () => {
+  for (const [status, call_successful] of [["completed", false], ["booked", false], ["completed", true]]) {
+    const result = await analyzeCall({
+      ...buildBrief(legacyJob), ownerJoined: false, apiKey: "test-placeholder", transcript: [turn("Front desk.")],
+      fetchImpl: async () => ({ ok: true, json: async () => ({ output_text: JSON.stringify({ status, call_successful, unmet_items: "" }) }) }),
+    });
+    assert.equal(result.outcome.status, "failed");
+    assert.equal(result.outcome.successful, false);
+  }
 });

@@ -54,7 +54,7 @@ test("a signed owner leg initiation triggers the saved callback notification onc
   req.headers["x-twilio-signature"] = twilio.getExpectedTwilioSignature(authToken,"https://"+publicDomain+url,body);
   await handler(req,reply);
   await handler(req,reply);
-  assert.deepEqual(events,[{to:target,source:"saved_rule",callerId:caller}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(events)),[{to:target,source:"saved_rule",callerId:caller}]);
 });
 
 test("a pre-saved caller gets the same bridge and completion only once", () => {
@@ -87,7 +87,10 @@ test("unmatched calls and unaccepted destination legs go to message handling", a
 
   controller.arm({ caller, destination: target });
   const state = await controller.begin(inbound(3, caller, primary));
+  assert.equal(controller.accept(state.token, "7"), controller.screen(state.token));
+  assert.match(controller.screen(state.token), /<Gather /);
   assert.match(controller.accept(state.token, "2"), /Hangup/);
+  assert.doesNotMatch(controller.accept(state.token, "7"), /<Gather /);
   // An answered destination, including voicemail, is insufficient without key 1.
   assert.match(controller.done(state.token, callId(3), "completed"), /\/twiml\?handoff_fallback=1/);
   assert.equal(controller.missed(callId(3)).outcome, "target_declined");

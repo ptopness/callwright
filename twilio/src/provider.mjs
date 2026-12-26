@@ -15,13 +15,13 @@ import {
 } from "twilio-agent-connect";
 import { liveSessionConfig } from "./live-session.mjs";
 import { sendKeypadFrame } from "./keypad-action.mjs";
-import { createMenuInspection, inspectionAwareAnalysis, menuInspectionOutcome, menuObjectives, MENU_INSPECT_INSTRUCTIONS, MENU_INQUIRY_INSTRUCTIONS, MENU_NAVIGATE_INSTRUCTIONS, MENU_WRONG_NUMBER_INSTRUCTIONS } from "./menu-inspection.mjs";
+import { createMenuInspection, usesSilentV2, SILENT_NAVIGATION_TIMEOUT_MS, inspectionAwareAnalysis, menuInspectionOutcome, menuObjectives, MENU_INSPECT_INSTRUCTIONS, MENU_INQUIRY_INSTRUCTIONS, MENU_NAVIGATE_INSTRUCTIONS, MENU_WRONG_NUMBER_INSTRUCTIONS } from "./menu-inspection.mjs";
 import { decideMenu } from "./menu-decision.mjs";
 import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createCallbackHandoff, createHandoffRuleStore, registerHandoffRoutes } from "./handoff-callback.mjs";
 import { createHandoffController } from "./handoff-controller.mjs";
-import { createHandoffSms } from "./handoff-sms.mjs";
+import { createHandoffSms, ownerAlert } from "./handoff-sms.mjs";
 import { handoffIdleAnchor, hybridHoldLine } from "./handoff.mjs";
 import { createWarmHandoff } from "./warm-handoff.mjs";
 import { createLiveConference, liveConferenceSettings } from "./live-conference.mjs";
@@ -36,12 +36,12 @@ import {
 } from "./inbound.mjs";
 import { createHangupWatcher } from "./hangup.mjs";
 import { isSpeech } from "./audio.mjs";
+import { SOUND_RMS } from "./ivr-v2/stop-rules.mjs";
 import { notifyIntentFromJob } from "./outbound-sms.mjs";
 import { applyServedNumbers, isCanonicalE164 } from "./sms-allowlist.mjs";
 import { saveCall, getCall, findRecentOutboundTo, sameNumber, RESULTS_DIR, dialHistory } from "./store.mjs";
 import { checkDial } from "./guard.mjs";
 import { createAgentRecorder, saveAgentAudio, saveBothSides, shouldRecordOtherSide } from "./agentaudio.mjs";
-import { allowedNumbers } from "./guard.mjs";
 import { countTalkOver } from "./overlap.mjs";
 import { createAudioTalkOver } from "./talkover-audio.mjs";
 import { CAPABILITIES } from "./config.mjs";
@@ -75,7 +75,7 @@ const KEYPAD_TEST_MAX_MS = 55000;
 const KEYPAD_TEST_READBACK_MS = 12000;
 // Save the agent's own audio (never the other party's) to results/audio/<callSid>.wav.
 const RECORD_AGENT_AUDIO = process.env.CALLWRIGHT_RECORD_AGENT_AUDIO === "1";
-// Owner test calls only: also record the other side when it's a number in CALLWRIGHT_ALLOWED_NUMBERS.
+// Owner test calls only: also record the other side when it's the configured owner phone.
 const RECORD_OWNER_CALLS = process.env.CALLWRIGHT_RECORD_OWNER_CALLS === "1";
 // Inbound: pause this long after the media session starts before greeting.
 const INBOUND_GREET_DELAY_MS = Number(process.env.CALLWRIGHT_INBOUND_GREET_DELAY_MS ?? 1000);
@@ -97,7 +97,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   const timedOutSids = new Set();
   let realtime = {
     holding() { return false; }, tick() {}, snapshot() { return null; }, resumedAt() { return 0; },
-    onAgentText() {}, onOutputAudio() {}, onCallerLeaving() {}, begin() { return null; }, attach() {}, clear() {},
+    onAgentText() {}, onCallerLeaving() {}, begin() { return null; }, attach() {}, clear() {},
   };
   function publishRealtime() {
     const view = realtime.snapshot();
@@ -145,7 +145,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const thisCall = active?.callSid === conversationId ? active : null;
     if (liveConference?.onModelEvent(thisCall?.liveRoom, event)) return;
     const menu = thisCall?.menuObserver ?? thisCall?.menuInspection;
-    const muteAgent = thisCall?.inquiryClosed || thisCall?.listenOnly || menu?.speechAllowed === false;
+    const muteAgent = thisCall?.inquiryClosed || thisCall?.listenOnly || menu?.speechAllowed === false ||
+      // Hanging up on voicemail is asynchronous. Nothing may play until it completes.
+      (thisCall?.ending && Boolean(thisCall.voicemailAt) && thisCall.brief?.hangUpOnVoicemail);
     const speech = type === "session.output_audio.delta" && isSpeech(event.delta);
     if (speech) menu?.agentAudio(muteAgent);
     // Ignore generated speech on exact-prompt tests so it cannot interrupt the
@@ -213,7 +215,6 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         note("model.function_call", { name: inner.item.name, status: inner.item.status });
       }
     } else if (type === "session.output_audio.delta") {
-      if (active?.callSid === conversationId) realtime.onOutputAudio(event.delta, now, { speech });
       probe.audioDeltas += 1;
       if (active?.recorder && active.callSid === conversationId) active.recorder.add(event.delta, now);
       if (active?.audioTalk && active.callSid === conversationId) active.audioTalk.agentChunk(event.delta, now);
@@ -360,7 +361,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     call.audioTalk = createAudioTalkOver({ startMs: now, callerRms: CALLER_SPEECH_RMS,
       timeline: Boolean(call.menuInspection?.finishNavigation) });
     if (call.direction === "outbound") call.openingAudio = createOpeningAudio();
-    if (shouldRecordOtherSide(call, { enabled: RECORD_OWNER_CALLS, allowed: allowedNumbers() })) {
+    if (shouldRecordOtherSide(call, { enabled: RECORD_OWNER_CALLS, ownerNumber: config.handoffTarget })) {
       call.callerRecorder = createAgentRecorder({ startMs: now });
       if (!call.recorder) call.recorder = createAgentRecorder({ startMs: now });   // need both channels
       note("recording.both_sides", { reason: "owner test call" });
@@ -387,6 +388,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       }
       if (call.direction === "inbound" && isSpeech(msg.media?.payload, CALLER_SPEECH_RMS)) call.lastCallerAudioAt = t;
       const menu = call.menuObserver ?? call.menuInspection;
+      if (menu?.frame) menu.frame(t, isSpeech(msg.media?.payload, SOUND_RMS));
       if (menu && isSpeech(msg.media?.payload)) menu.audio(t);
       // Quiet media frames give hybrid pickup finer timing than the 500 ms poll.
       else if (call.hybrid) menu?.checkPickup(t);
@@ -736,7 +738,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   }
 
   function leaveOutboundVoicemail(call, provider, prepared = false) {
-    call.voicemailAt = Date.now();
+    call.voicemailAt = Date.now();   // also tells the analysis that voicemail was reached
+    if (call.brief?.hangUpOnVoicemail) return endActive("hangup.voicemail_declined");
     if (!prepared) requestVoicemail(call, provider);
     note("voicemail.instructed", { prepared });
   }
@@ -793,7 +796,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       // stream already closed, the transcript is sitting on the call; save it now.
       if (call.streamClosed) {
         await finishCall(call, call.finalTranscript || [], call.gptLiveSessionId || null);
-      } else if (inboundWithoutMedia(call) || (/busy|failed|no-answer|canceled/.test(status) && !call.connected)) {
+      } else if (inboundWithoutMedia(call) || (call.direction === "outbound" && !call.connected)) {
         await finishCall(call, [], null);
       }
     }
@@ -840,12 +843,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       note("handoff.stream_closed", { callSid, streamSid });
       return;
     }
-    if (call.hybrid && realtime.snapshot()?.call_id === callSid) realtime.onCallerLeaving();
-    if (call.direction === "inbound") {
+    if (call.direction === "inbound" || call.hybrid) {
       const live = realtime.snapshot();
       const liveHandoff = live && live.call_id === callSid && !live.terminal;
       const recoverable = liveHandoff && !call.callerCompleted
-        && (live.phase === "ringing" || live.phase === "screening" || live.phase === "introducing");
+        // On an outbound call, only once the owner has accepted. Before that, end as usual.
+        && (call.hybrid ? ["bridging"] : ["ringing", "screening", "bridging"]).includes(live.phase);
       if (recoverable) {
         call.finalTranscript = [...(call.handoffTranscript || []), ...transcript];
         call.streamClosed = true;
@@ -855,7 +858,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         return;
       }
       if (liveHandoff) realtime.onCallerLeaving();
-      handoff.end(callSid);
+      if (!call.hybrid) handoff.end(callSid);
     }
     call.ended = true;
     const allTurns = [...(call.handoffTranscript || []), ...transcript];
@@ -912,6 +915,15 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     catch (err) { log(`[callwright] agent audio not saved: ${err.message}`); }
     try { record.bothSidesAudio = saveBothSides(RESULTS_DIR, call.callSid, call.recorder, call.callerRecorder) || undefined; }
     catch (err) { log(`[callwright] two-sided audio not saved: ${err.message}`); }
+    // Keep the transcript on disk while analysis runs. A restart must not lose the call.
+    const withoutAnalysis = (error, reason) => ({
+      error,
+      ...(call.direction === "outbound" && { outcome: { status: "unknown", successful: null, reason } }),
+      ...(call.brief?.plan && !call.brief.plan.legacy && { goals: scoreGoals(call.brief.plan) }),
+    });
+    const interrupted = "Post-call analysis was interrupted. The transcript was saved.";
+    try { saveCall({ ...record, analysisPending: true, analysis: withoutAnalysis(interrupted, interrupted) }); }
+    catch (err) { log(`[callwright] early save failed: ${err.message}`); }
     try {
       if (call.direction === "inbound") {
         if (call.handoff?.outcome !== "bridged") {
@@ -931,17 +943,15 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           information: call.information,
           plan: call.brief?.plan,
           booking: call.brief?.booking,
+          namedGreeting: call.brief?.namedGreeting,
           finalStatus: record.finalStatus,
           voicemail: Boolean(call.voicemailAt),
           keypadTones: queuedKeypadTones(record.events),
+          ownerJoined: call.hybrid ? Boolean(call.ownerJoined) : undefined,
         });
       }
     } catch (err) {
-      record.analysis = { error: String(err.message || err) };
-      if (call.brief?.plan && !call.brief.plan.legacy) {
-        record.analysis.outcome = { status: "unknown", successful: null, reason: "Post-call analysis was unavailable." };
-        record.analysis.goals = scoreGoals(call.brief.plan);
-      }
+      record.analysis = withoutAnalysis(String(err.message || err), "Post-call analysis was unavailable.");
     }
     if (call.menuObserver) await call.menuObserver.settleKeypadSend();
     if (call.navigationProposals?.length) record.navigationProposals = call.navigationProposals;
@@ -1074,9 +1084,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   const warm = createWarmHandoff({
     onOwnerDial: onOwnerDial && ((attempt) => {
       const call = activeInbound(attempt);
-      if (call) onOwnerDial({ to: attempt.destination, source: attempt.source, callerId: call.callerId,
-        label: attempt.screening?.name, reason: attempt.screening?.omitSmsReason ? undefined : attempt.screening?.reason,
-        organization: attempt.source === "callback_rule" ? call.callback?.businessName : attempt.screening?.organization });
+      if (call) onOwnerDial(ownerAlert({ to: attempt.destination, source: attempt.source, call, screening: attempt.screening }));
     }),
     client: () => voiceChannel.getTwilioClientInternal(),
     domain: config.twilio.publicDomain,
@@ -1099,7 +1107,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     ownerNumber: config.handoffTarget,
     onOwnerDial,
     fromNumber: () => (active?.hybrid ? active.from : active?.called) || config.twilio?.callFrom || config.twilio?.phoneNumber || "",
-    onConnected: attachNotes,
+    onConnected: (call, ownerSid) => {
+      if (call) call.ownerJoined = true;   // both people are in the conference
+      attachNotes(call, ownerSid);
+    },
     publicDomain: config.twilio?.publicDomain || "",
     authToken: config.twilio?.authToken || "",
     rules: { match() { return null; }, consume(id) { handoff?.cancel?.(id); } },
@@ -1110,9 +1121,6 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     modelInstruct: (callSid, content) => {
       liveProvider?.modelSend(callSid, { type: "session.instructions.append", delegation_id: null, content });
     },
-    openaiKey: config.openaiKey || process.env.OPENAI_API_KEY || "",
-    model: config.models?.live,
-    voice: config.models?.voice || "marin",
     onChange: () => publishRealtime(),
     onCallerCompleted: ({ callSid, status } = {}) => {
       notetaker?.detach(callSid);
@@ -1122,7 +1130,6 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (status) call.finalStatus = status;
       if (call.streamClosed) void finishCall(call, call.finalTranscript || [], call.gptLiveSessionId || null);
     },
-    getTranscript: () => voiceChannel.getConversationSession?.(active?.callSid)?.metadata?.transcript || [],
     getStreamSid: () => voiceChannel.getConversationSession?.(active?.callSid)?.metadata?.streamSid || null,
     telephony: {
       async dial(params) {
@@ -1135,30 +1142,6 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       async hangup(sid) {
         await phone().calls(sid).update({ status: "completed" });
       },
-    },
-    sendPlaybackMark: (name) => {
-      if (!active || !liveProvider) return false;
-      const attemptId = realtime.snapshot()?.attempt_id;
-      if (!attemptId) return false;
-      const wireName = `${name}:${attemptId}`;
-      const session = voiceChannel.getConversationSession?.(active.callSid);
-      const streamSid = session?.metadata?.streamSid;
-      const ws = liveProvider.getWebSocket?.(active.callSid);
-      if (!ws || !streamSid) return false;
-      const onMessage = (data) => {
-        let msg;
-        try { msg = JSON.parse(data.toString()); } catch { return; }
-        if (msg?.event !== "mark" || msg.mark?.name !== wireName) return;
-        ws.off?.("message", onMessage);
-        if (realtime.snapshot()?.attempt_id === attemptId) realtime.onPlaybackAck(name);
-      };
-      ws.on?.("message", onMessage);
-      ws.once?.("close", () => ws.off?.("message", onMessage));
-      try {
-        if (typeof liveProvider.twilioSend === "function") liveProvider.twilioSend(active.callSid, { event: "mark", streamSid, mark: { name: wireName } });
-        else ws.send(JSON.stringify({ event: "mark", streamSid, mark: { name: wireName } }));
-      } catch { return false; }
-      return true;
     },
   });
   const voiceHandoff = {
@@ -1306,12 +1289,13 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       active.handoffReturn = true;
       return;
     }
-    const trialResponse = (!active || active.finished || active.threeWay) ? threeWayTrial?.inbound(req) : null;
+    const trialResponse = !dialing && (!active || active.finished || active.threeWay) ? threeWayTrial?.inbound(req) : null;
 
     if (trialResponse) {
       bridgedRequests.add(req);
       const sid = req.body?.CallSid;
       if (sid && (!active || active.finished)) {
+        resetCallState();
         active = {
           callSid: sid, direction: "inbound", callerId: req.body?.From || null, called: req.body?.To || null,
           startedAt: new Date().toISOString(), startedMs: Date.now(), events: [], connected: true, threeWay: true,
@@ -1327,13 +1311,14 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           bridgedRequests.add(req);
           return reply.type("text/xml").send(handoff.voiceResponse(call));
         }
-        if (liveConference && (!active || active.finished) && /^CA[0-9a-f]{32}$/i.test(callId || "") &&
+        if (liveConference && !agentBusy() && /^CA[0-9a-f]{32}$/i.test(callId || "") &&
             req.body?.From !== config.handoffTarget && !config.twilio.callerIdOptions.includes(req.body?.From) &&
             config.twilio.callerIdOptions.includes(req.body?.To)) {
           const inbound = captureInbound(req);
           const room = liveConference.open(inbound);
           if (room) {
             inbound.liveRoom = room;
+            resetCallState();
             active = inbound;
             note("inbound.call", { callSid: inbound.callSid, callback: Boolean(inbound.callback) });
             bridgedRequests.add(req);
@@ -1357,7 +1342,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       }
       return;
     }
-    if (!active || active.finished) return;
+    if (!agentBusy()) return;
+    bridgedRequests.add(req);   // dialing may be over before onResponse runs
     note("inbound.busy", { callSid: req.body?.CallSid || null });
     const name = config.principalName ? `${config.principalName}'s assistant is` : "This line is";
     return reply.code(200).type("text/xml").send(
@@ -1382,6 +1368,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         return;  // Preserve the conversation across the replacement stream.
       }
       if (active && !active.finished) return;   // answered by the busy message above
+      resetCallState();
       active = captureInbound(req);
       note("inbound.call", { callSid: req.body.CallSid, callback: Boolean(active.callback) });
     }
@@ -1430,19 +1417,25 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         : wrongNumber ? sessionConfig(MENU_WRONG_NUMBER_INSTRUCTIONS)
           : inspect ? sessionConfig(MENU_INSPECT_INSTRUCTIONS)
             : sessionConfig(mode === "inquiry" ? `${MENU_INQUIRY_INSTRUCTIONS}\n\n${brief.instructions}` : brief.instructions, { listenOnly });
+      const silentV2 = usesSilentV2({
+        silentIvrV2: config.silentIvrV2 === true, mode, option: keypadRoute?.option, sequence, pin, phoneNumber, wrongNumber,
+      });
+      // Twilio's cap is a backstop. Leave 15 seconds for our own hangup first.
+      const navigateLimit = silentV2 ? SILENT_NAVIGATION_TIMEOUT_MS / 1000 + 15 : 225;
       const request = {
         to: dialTo,
         from,
         sessionConfig: voiceConfig,
         // DetectMessageEnd: Twilio reports a machine only after the greeting/beep, so
         // the voicemail message is left at the right moment (not over the greeting).
-        callOptions: { machineDetection: "DetectMessageEnd", asyncAmd: true, timeLimit: navigate ? 225 : listenOnly || inspect ? 75 : 600, timeout: 30 },
+        callOptions: { machineDetection: "DetectMessageEnd", asyncAmd: true, timeLimit: navigate ? navigateLimit : listenOnly || inspect ? 75 : 600, timeout: 30 },
       };
       let callSid;
       dialing = true;
       try {
         ({ callSid } = await voiceChannel.initiateOutboundConversation(request));
       } finally { dialing = false; }
+      resetCallState();
       active = {
         callSid, direction: "outbound", hybrid, anonymous: job.principal?.anonymous,
         inputAudio: { inboundFrames: 0, appendAttempts: 0, socketNotOpen: 0, transcriptDeltas: 0 },
@@ -1477,12 +1470,14 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         const menu = createMenuInspection({
           call,
           silentIvrV2: config.silentIvrV2 === true,
+          recordStopRules: config.recordStopRules === true,
           stateful: true, information, mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
           ...menuObjectives(job),
+          hangUpOnVoicemail: !hybrid && brief.hangUpOnVoicemail,
           onDraft: provider => { if (!hybrid) requestVoicemail(call, provider); },
           onVoicemail: hybrid ? () => endActive("handoff.voicemail") :
             (mode === "inquiry" || mode === "auto") && !wrongNumber ? (provider, prepared) => leaveOutboundVoicemail(call, provider, prepared) : undefined,
-          decide: (input) => decideMenu({ ...input, hybrid }, { apiKey: config.openaiKey, model: config.models.delegate }),
+          decide: (input) => decideMenu({ ...input, hybrid, hangUpOnVoicemail: brief.hangUpOnVoicemail }, { apiKey: config.openaiKey, model: config.models.delegate }),
           isActive: () => call === active && !call.inquiryClosed && !call.ended && !call.ending && !call.finished && !call.voicemailAt,
           onDecision: (event, details) => note(event, { callSid, ...details }, call),
           onTone: (socket, streamSid, key) => {
@@ -1504,8 +1499,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     // README method 5.
     getOutcome(callId) {
       const r = getCall(callId);
-      if (r) return { ready: true, record: r };
       const live = liveCall(callId);
+      if (r && !(r.analysisPending && live)) return { ready: true, record: r };
       if (live) return { ready: false, status: live.ended ? "analyzing" : "in_progress" };
       return { ready: false, status: "unknown_call_id" };
     },

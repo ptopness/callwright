@@ -198,6 +198,7 @@ talk to it — press or wait). Handle it like this:
 ## Voicemail
 If you reach voicemail, leave the message provided here, then end the call:
 "{{voicemail_message}}"
+If that message is empty, end the call without leaving one.
 
 ## Ending the call
 End the call (use the end-call function) when: the goal is confirmed and read back; OR you
