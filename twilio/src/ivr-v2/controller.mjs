@@ -5,8 +5,10 @@ const MAX_OVERLAP = 3;
 // `overlapMs` lets a slow read after a keypress be joined by one with newer
 // words, and retries a failed read at once. A transfer offer can expire while a
 // single read is still running. The default keeps saved response tapes, which
-// were measured one read at a time, in their original order.
-export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Infinity}={}) {
+// were measured one read at a time, in their original order. `confirmStop`
+// asks for a second look before a person or voicemail ends the call, which those
+// tapes also predate.
+export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Infinity, confirmStop=false}={}) {
   const segments = [], tones = [], decisions = [];
   const discarded = [];
   let retained;
@@ -14,10 +16,17 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
   let issued = 0, issuedAt = 0, lastRead = 0, retried = 0, ended, candidate, finalIssued = false;
   // A live read that failed, by the words it covered, and the read retrying one.
   let failed = 0, retry;
+  // One read heard a person or voicemail and no answer is in hand. A recorded
+  // notice can sound like either, so the next read decides.
+  let suspect;
   const lastTone = () => tones.at(-1);
-  let lastActivity = 0;
+  let lastActivity = 0, lastSound = 0;
   function audio(at) {
     if (!ended) lastActivity = Math.max(lastActivity,at);
+  }
+  // Sound too soft for the speech check. It only delays a second look.
+  function sound(at) {
+    if (!ended) lastSound = Math.max(lastSound,at);
   }
   function hear(text, at) {
     // Closing text may invalidate a provisional answer, never reopen actions.
@@ -35,8 +44,18 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     // A recorded welcome can resume before the next transcript arrives.
     // Speech only extends this opening check, never a key or a complete answer.
     const last = decisions.at(-1);
-    if (!ended && !pending.size && last?.result === "opening_person" && segments.length === lastRead) {
-      if (at >= Math.max(last.resolvedAt + 500, lastActivity + 1700)) end("person");
+    // No second look is left, and a person may be waiting.
+    if (!ended && suspect && !pending.size && issued >= requestLimit-1) {
+      end(suspect.scene);
+      return null;
+    }
+    if (!ended && !pending.size && ["opening_person","opening_voicemail"].includes(last?.result) && segments.length === lastRead) {
+      // Speech always means the welcome is still playing. Softer sound may only
+      // be a noisy room, so it cannot hold this up for long.
+      const soft = suspect ? Math.min(lastSound + 1700, suspect.at + 5000) : 0;
+      if (at < Math.max(last.resolvedAt + 500, lastActivity + 1700, soft)) return null;
+      if (suspect && !suspect.agreed) return snapshot(at,"live");
+      end(suspect?.scene ?? "person");
       return null;
     }
     if (ended || issued >= requestLimit-1 || !segments.length ||
@@ -57,7 +76,11 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     if (last?.result === "complete_pair" && !currentAnswer()) return snapshot(at,"confirm");
     if (again) return retryFailed(at);
     // The host reports quiet. A retry cannot manufacture a second complete read.
-    if (segments.length === lastRead) {
+    if (segments.length === lastRead && suspect) {
+      // More words are better evidence, so give them a moment. Sound without
+      // words cannot hold this up for long.
+      if (!quiet || (at-Math.max(lastActivity,lastSound) < 1700 && at-suspect.at < 5000)) return null;
+    } else if (segments.length === lastRead) {
       if (!quiet || at-lastActivity < 1700 || retried === lastRead || last?.result !== "wait" ||
           last.scene !== "menu" || last.progress !== "missing") return null;
       retried = lastRead;
@@ -162,6 +185,18 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
         retained = {answer:previous.answer,verified:false};
       }
       log.result = retained ? "retained_after_error" : "error";
+      // Two failed looks since the first one leave its word standing, even if
+      // new words arrived between them.
+      if (suspect && q.phase === "live" && ++suspect.failures > 1 && !pending.size) {
+        // Before the first key, request() still waits for the welcome to end.
+        if (!tones.length) {
+          suspect.agreed = true;
+          log.result = "opening_" + suspect.scene;
+          return null;
+        }
+        log.result = "stop";
+        end(suspect.scene);
+      }
       return null;
     }
     // A recording may have supplied everything even as the menu resumes.
@@ -174,16 +209,23 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
       return null;
     }
     // Repeated reads can describe the same recorded welcome. Let request()
-    // confirm opening pickup only when both audio and transcript go quiet.
-    if (d.scene === "person" && !tones.length && !candidate) {
-      log.result="opening_person";
+    // confirm an opening pickup or voicemail only when both audio and transcript go quiet.
+    if (!tones.length && !candidate && (d.scene === "person" || (confirmStop && d.scene === "voicemail"))) {
+      if (confirmStop) suspect = {scene:d.scene, at, failures:0, agreed:Boolean(suspect)};
+      log.result="opening_" + d.scene;
       return null;
     }
     if (d.scene === "person" || d.scene === "voicemail") {
+      if (confirmStop && !candidate && !suspect) {
+        suspect = {scene:d.scene, at, failures:0};
+        log.result = "stop_unconfirmed";
+        return null;
+      }
       log.result="stop";
       end(d.scene);
       return null;
     }
+    suspect = undefined;
     if (q.phase === "confirm") {
       log.result = candidate ? "confirmed" : "resume";
       if (candidate) end("goal");
@@ -248,11 +290,12 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     const played = tones.filter(t=>t.playedAt != null).map(t=>t.key).join("");
     return structuredClone({ended,answered:Boolean(answer),answer,verified,discarded,tones,played,decisions});
   }
-  return {audio,hear,request,finalRequest,mark,resolve,commitGoal,end,outcome,
+  return {audio,sound,hear,request,finalRequest,mark,resolve,commitGoal,end,outcome,
     awaiting:id=>pending.has(id),
     get ended(){return ended;},
     get decisionFailures(){return decisions.at(-1)?.failures?.slice();},
     get holdsAnswer(){return Boolean(candidate);},
+    get lastRequest(){return decisions.at(-1)?.id;},
     get decisionResult(){return decisions.at(-1)?.result;}
   };
 }
