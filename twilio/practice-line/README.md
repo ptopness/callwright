@@ -1,6 +1,11 @@
 # Practice phone line
 
-A phone number that plays a scripted menu, so Callwright can be tested at any hour without calling a real business. It is a small Cloudflare Worker with its own Twilio number. It never touches the live Callwright server, its data or its phone numbers.
+Scripted menus for testing Callwright at any hour without calling a real business. There are two ways to play them:
+
+- **Locally, with no phone call.** The real provider and the real OpenAI models run on your machine against a simulated Twilio connection. Start here.
+- **By phone.** A small Cloudflare Worker answers its own Twilio number. Use it to check what a simulation can't: carrier audio, Twilio's voicemail detection and real keypad tones.
+
+Neither touches the live Callwright server, its data or its phone numbers.
 
 ## Scenarios
 
@@ -17,7 +22,19 @@ They are in [scenarios.mjs](scenarios.mjs), each with a goal, the keys that shou
 
 The person is scripted. They give the same reply to whatever is said, so use this to test reaching a person, not holding a conversation. The ending of `records-closed` is a guess, because no real call has heard it.
 
-## Set up once
+## Run locally
+
+```sh
+OPENAI_API_KEY=... node twilio/eval/practice-call.mjs records-closed --runs 3
+```
+
+Behind an HTTPS proxy, also set `NODE_USE_ENV_PROXY=1`. Name no scenario to run them all. Calls play in real time, so a records call takes about three minutes. The models read a menu slightly differently each time, so judge a change on several runs.
+
+Each result shows the keys the line received, the outcome, who hung up, and the words heard in the last step. `cutOff: true` means that step was still playing. Results and generated speech go in `results/practice/`, which git ignores. Speech is generated once per phrase and then reused.
+
+A local call skips Twilio's voicemail detection. It uses the default models and settings in this repository plus silent navigation V2, not the live app's secrets.
+
+## Set up the phone line once
 
 1. Run `npx wrangler deploy` in this folder.
 2. Run `npx wrangler secret put KEY` with a long random string, and `npx wrangler secret put CALLERS` with the numbers Callwright calls from, separated by commas. Every other caller is rejected.
@@ -25,7 +42,7 @@ The person is scripted. They give the same reply to whatever is said, so use thi
 
 Do not add the number to `TWILIO_EXTRA_NUMBERS`. Callwright refuses to call its own numbers.
 
-## Run a test
+## Run a test by phone
 
 1. Choose the line: `npx wrangler deploy --var SCENARIO:records-closed`.
 2. Call `place_call` with the scenario's goal and `test_to` set to the practice number. For the `navigate` scenarios set `scenario_details.phone_menu_mode` to `navigate`. Give Callwright no hint about the menu.

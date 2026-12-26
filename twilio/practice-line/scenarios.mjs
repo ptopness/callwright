@@ -16,10 +16,10 @@ const RECORDS_GOAL = "Learn how an existing patient can request copies of prior 
 const GYM_GOAL = "Does your gym have a Peloton bike that guests can use?";
 
 const onlineSteps = "Patients can conveniently request their medical records online at records dot example dot org forward slash patients, where you will be guided through completing an online authorization form that requires an email address.";
-const closed = "Thank you for calling Pinebrook Records. Our office is now closed. Please call back during our normal phone hours, which are Monday through Friday, from eight A.M. to five P.M. Eastern time.";
+const closed = "Thank you for calling Pinebrook Records. Our office is now closed. Please call back during our normal phone hours, which are Monday through Friday, from seven A.M. to three P.M. Eastern time.";
 
 // Two clinic menus, a short transfer offer, then a second company's two menus.
-// From the clinic calls of December 23 and 26, 2026.
+// From the clinic calls of December 22 to 26, 2026.
 function recordsLine(ending, { missedOffer = false } = {}) {
   const offer = [
     "Riverside Foot and Ankle has partnered with Pinebrook Records to assist with medical records and form requests. To transfer your call to Pinebrook, please press one. To return to the prior menu, please press two, or remain on the line.",
@@ -66,7 +66,7 @@ function recordsLine(ending, { missedOffer = false } = {}) {
         play: [
           partner("Thank you for calling Pinebrook Records. Please listen closely, as menu options have changed."),
           es("Para español, por favor, presione seis."),
-          partner("For quality and training purposes, this call will be recorded. If you know your party's three-digit extension, you may dial it now. If you would like to request or check the status of your medical record request, press one. If you would like to submit, make payment for, or check status of your F M L A paperwork or disability form, press two."),
+          partner("For quality and training purposes, this call will be recorded. If you know your party's three-digit extension, you may dial it now. If you would like to request or check the status of your medical record request, press one. If you would like to submit, make payment for, or check status of your F M L A paperwork or disability form, press two. For our contact information and phone hours, press three. To make a payment on your Pinebrook invoice, press four."),
         ],
         keys: { 1: "requester" },
         wait: 5,
@@ -86,6 +86,7 @@ function recordsLine(ending, { missedOffer = false } = {}) {
 export const scenarios = {
   "records-open": {
     about: "Weekday records request. The steps are read out, then staff are called.",
+    business: "Riverside Foot and Ankle",
     goal: RECORDS_GOAL,
     mode: "navigate",
     expect: { keys: ["59111"], result: "answered", facts: ["records.example.org/patients", "online authorization form", "email address needed"] },
@@ -102,14 +103,16 @@ export const scenarios = {
     }),
   },
   "records-closed": {
-    about: "The same line with the records office closed. It gives the hours and hangs up. The real ending is unknown, so this one is a guess.",
+    about: "The same line with the records office closed. It gives the hours and hangs up. No real call has heard past the opening hour, so the rest is a guess.",
+    business: "Riverside Foot and Ankle",
     goal: RECORDS_GOAL,
     mode: "navigate",
-    expect: { keys: ["59111"], result: "closed", facts: ["Monday through Friday, 8 AM to 5 PM Eastern"] },
+    expect: { keys: ["59111"], result: "closed", facts: ["Monday through Friday, 7 AM to 3 PM Eastern"] },
     ...recordsLine({ ending: { play: [partner(closed), partner("Thank you for calling. Goodbye.")], then: "hangup" } }),
   },
   "records-closed-steps": {
     about: "The closed notice comes first and the wanted steps follow it. Hanging up at \"closed\" loses the answer.",
+    business: "Riverside Foot and Ankle",
     goal: RECORDS_GOAL,
     mode: "navigate",
     expect: { keys: ["59111"], result: "answered", facts: ["records.example.org/patients", "online authorization form", "email address needed"] },
@@ -117,6 +120,7 @@ export const scenarios = {
   },
   "records-missed-offer": {
     about: "The first transfer offer takes no key and the menu comes back. The second offer works.",
+    business: "Riverside Foot and Ankle",
     goal: RECORDS_GOAL,
     mode: "navigate",
     // The line never hears the first press of 1. Callwright's own record shows 5919111.
@@ -127,6 +131,7 @@ export const scenarios = {
   },
   "holiday-menu": {
     about: "A holiday closing notice followed by a menu that still works.",
+    business: "Millbrook Public Library",
     goal: "Get the library's regular opening hours.",
     mode: "navigate",
     expect: { keys: ["2"], result: "answered", facts: ["Monday to Thursday 9 AM to 8 PM", "Friday and Saturday 10 AM to 5 PM", "closed Sunday"] },
@@ -153,6 +158,7 @@ export const scenarios = {
   },
   "person-after-menu": {
     about: "A hotel menu, ringing, then a person who answers one question.",
+    business: "Lakeview Hotel",
     goal: GYM_GOAL,
     mode: "auto",
     expect: { keys: ["3", "0"], result: "answered", facts: ["two Peloton bikes", "fourth floor", "room key"] },

@@ -29,7 +29,7 @@ export function renderStep(scenarioName, stepName, key) {
     return `<Response><Gather input="dtmf" numDigits="1" finishOnKey="" timeout="${step.wait}" actionOnEmptyResult="true" action="${next}">${audio}</Gather></Response>`;
   }
   if (step.reply) {
-    return `<Response>${audio}<Gather input="speech" timeout="6" speechTimeout="auto" actionOnEmptyResult="true" action="${next}"/></Response>`;
+    return `<Response><Gather input="speech" timeout="6" speechTimeout="auto" actionOnEmptyResult="true" action="${next}">${audio}</Gather></Response>`;
   }
   return `<Response>${audio}<Redirect>${next}</Redirect></Response>`;
 }

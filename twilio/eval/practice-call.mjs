@@ -1,0 +1,92 @@
+// Practice calls against the real models, with no phone call. See
+// ../practice-line/README.md. Needs OPENAI_API_KEY and spends money on each run.
+//
+//   node twilio/eval/practice-call.mjs records-closed --runs 3
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { parseArgs } from "node:util";
+import { scenarios } from "../practice-line/scenarios.mjs";
+import { toMulaw } from "../practice-line/local-line.mjs";
+import { createPracticePhone } from "../practice-line/local-call.mjs";
+
+const { values: args, positionals } = parseArgs({ allowPositionals: true, options: {
+  runs: { type: "string", default: "1" }, out: { type: "string", default: "results/practice" }, verbose: { type: "boolean" },
+} });
+const names = positionals.length ? positionals : Object.keys(scenarios);
+for (const name of names) if (!Object.hasOwn(scenarios, name)) throw new Error(`Unknown scenario "${name}". Choose from: ${Object.keys(scenarios).join(", ")}`);
+const runs = Number(args.runs);
+if (!Number.isInteger(runs) || runs < 1) throw new Error("--runs must be a whole number of at least 1.");
+if (!process.env.OPENAI_API_KEY) throw new Error("Set OPENAI_API_KEY first.");
+
+// Agent Connect opens its own socket, which ignores HTTPS_PROXY.
+const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
+if (proxy) {
+  const require = createRequire(import.meta.url);
+  const WebSocket = require("ws"), { HttpsProxyAgent } = require("https-proxy-agent");
+  const { GPTLiveProvider } = await import("twilio-agent-connect");
+  GPTLiveProvider.prototype.openModelSocket = (url, headers) => new Promise((resolve, reject) => {
+    const socket = new WebSocket(url, { headers, agent: new HttpsProxyAgent(proxy) });
+    socket.once("open", () => { socket.off("error", reject); socket.on("error", () => {}); resolve(socket); });
+    socket.once("error", reject);
+  });
+}
+
+// Count what the text model reads and writes. The live model is billed by time.
+const usage = { requests: 0, input: 0, cached: 0, output: 0 };
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (...request) => {
+  const response = await realFetch(...request);
+  if (String(request[0]).endsWith("/v1/responses") && response.ok) {
+    void response.clone().json().then(({ usage: u }) => {
+      usage.requests++;
+      usage.input += u?.input_tokens ?? 0;
+      usage.cached += u?.input_tokens_details?.cached_tokens ?? 0;
+      usage.output += u?.output_tokens ?? 0;
+    }).catch(() => {});
+  }
+  return response;
+};
+
+// Each phrase is generated once and kept, so every run hears the same recording.
+const SPEECH_MODEL = process.env.CALLWRIGHT_PRACTICE_TTS_MODEL || "gpt-4o-mini-tts";
+const VOICES = { "Polly.Lupe": "coral", "Polly.Matthew": "onyx", "Polly.Ruth-Neural": "nova" };
+const audioDir = path.resolve(args.out, "audio");
+mkdirSync(audioDir, { recursive: true });
+const clips = new Map();
+const clipKey = item => createHash("sha256").update(JSON.stringify([SPEECH_MODEL, item.voice, item.text ?? item])).digest("hex").slice(0, 24);
+
+async function record(item) {
+  const key = clipKey(item), file = path.join(audioDir, `${key}.ulaw`);
+  if (!existsSync(file)) {
+    const response = await realFetch("https://api.openai.com/v1/audio/speech", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: SPEECH_MODEL, voice: VOICES[item.voice] ?? "alloy", input: item.text ?? item, response_format: "pcm" }),
+    });
+    if (!response.ok) throw new Error(`Speech HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
+    writeFileSync(file, toMulaw(Buffer.from(await response.arrayBuffer()), 24000));
+  }
+  clips.set(key, readFileSync(file));
+}
+for (const name of names) for (const step of Object.values(scenarios[name].steps)) {
+  for (const item of step.play) if (item.text || typeof item === "string") await record(item);
+}
+
+const phone = await createPracticePhone({ clip: item => clips.get(clipKey(item)), log: args.verbose ? console.error : undefined });
+for (const name of names) for (let run = 1; run <= runs; run++) {
+  const before = { ...usage };
+  const { line, outcome, record: saved } = await phone.run(scenarios[name]);
+  const keys = line.log.map(e => e.digit).filter(Boolean).join("");
+  const result = {
+    scenario: name, run, expected: scenarios[name].expect, keys, keysMatch: scenarios[name].expect.keys.includes(keys),
+    outcome: outcome.outcome, answer: outcome.analysis?.recorded_answer ?? outcome.analysis,
+    line, textModel: Object.fromEntries(Object.entries(usage).map(([k, v]) => [k, v - before[k]])),
+  };
+  const file = path.resolve(args.out, `${new Date().toISOString().replace(/[:.]/g, "-")}-${name}.json`);
+  writeFileSync(file, JSON.stringify({ ...result, record: saved }, null, 2));
+  console.log(JSON.stringify({ ...result, file }, null, 2));
+}
+await phone.close();
+process.exit(0);
