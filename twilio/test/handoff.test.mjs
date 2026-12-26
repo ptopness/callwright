@@ -203,6 +203,10 @@ test("press 1 bridges at once, press 2 declines and other digits do neither", ()
   // The key can reach us before Twilio's answered callback.
   assert.equal(drive([start, key("1")]).state.phase, "bridging");
   assert.equal(drive([start, answered, key("5")]).state.phase, "screening");
+  // A replayed prompt gets its own full deadline.
+  const replayed = [start, answered, { ...key("5"), now: 20000 }];
+  assert.equal(drive([...replayed, { type: "tick", now: 39000 }]).state.phase, "screening");
+  assert.equal(drive([...replayed, { type: "tick", now: 40000 }]).state.outcome, "declined");
   for (const source of ["hybrid", "screened_caller"]) {
     const declined = drive([start, answered, key("2")], { source });
     assert.equal(declined.state.outcome, "declined");

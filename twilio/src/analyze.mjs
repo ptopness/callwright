@@ -245,7 +245,7 @@ function scoredCall(plan, parsed, transport) {
   // The transcript shows who answered, never whether the user joined them.
   const assessments = (parsed?.goals || []).map((goal) =>
     transport.ownerJoined === false && goal.requires_user_on_call
-      ? { ...goal, status: "missed", reason: NOT_JOINED } : goal);
+      ? { ...goal, status: "missed", value: null, reason: NOT_JOINED } : goal);
   const goals = scoreGoals(plan, assessments);
   let outcome = goalOutcome(plan, goals, {
     ...transport,

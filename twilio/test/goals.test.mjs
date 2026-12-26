@@ -403,14 +403,14 @@ test("hold alone does not establish transfer completion or change non-inquiry an
 test("a goal to connect the user needs the user to have joined", async () => {
   const brief = buildBrief({ ...inquiry, request: { ...inquiry.request, goal_type: "general",
     success_when: [{ key: "connect", criterion: "Connect me with a person at the front desk." }] } });
-  const assessCall = async (ownerJoined, requires = true, status = "met") => {
+  const assessCall = async (ownerJoined, requires = true, status = "met", value = null) => {
     let request;
     const result = await analyzeCall({
       ...brief, ownerJoined, apiKey: "test-placeholder", transcript: [turn("Front desk, this is Vivian.")],
       fetchImpl: async (_url, options) => {
         request = JSON.parse(options.body);
         return { ok: true, json: async () => ({ output_text: JSON.stringify({
-          goals: [{ ...answer("connect", null), status, requires_user_on_call: requires }],
+          goals: [{ ...answer("connect", value), status, requires_user_on_call: requires }],
         }) }) };
       },
     });
@@ -423,6 +423,8 @@ test("a goal to connect the user needs the user to have joined", async () => {
   assert.ok(missed.request.text.format.schema.properties.goals.items.required.includes("requires_user_on_call"));
   const unsure = await assessCall(false, true, "unverified");
   assert.equal(unsure.result.goals[0].status, "missed");
+  const captured = await assessCall(false, true, "met", true);
+  assert.equal(captured.result.goals[0].value, null);
   // Even if no goal is flagged, the call itself is not a success without the user.
   const unflagged = await assessCall(false, false);
   assert.equal(unflagged.result.outcome.status, "partial");

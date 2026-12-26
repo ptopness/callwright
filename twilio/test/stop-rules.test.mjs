@@ -126,6 +126,25 @@ test("silence is recorded once per quiet spell and needs a working audio feed",(
   assert.deepEqual(missing.finish(200000),[]);
 });
 
+test("time without audio frames is not silence",()=>{
+  const {r,quiet}=line();
+  quiet(500,5000);
+  quiet(60000,60000+SILENCE_MS-500);
+  assert.deepEqual(r.finish(100000),[]);
+  quiet(60000+SILENCE_MS,60500+SILENCE_MS);
+  assert.deepEqual(names(r.finish(100000)),[["silence","hang_up"]]);
+});
+
+test("a failed read restarts the wait but does not end it",()=>{
+  const {r,quiet}=line();
+  r.hear(" Please hold.",1000,1);
+  r.decided(undefined,5000,{through:1,usable:false});
+  quiet(5500,4500+WAITING_MS,true);
+  assert.deepEqual(r.finish(4500+WAITING_MS),[]);
+  quiet(5000+WAITING_MS,6000+WAITING_MS,true);
+  assert.deepEqual(names(r.finish(7000+WAITING_MS)),[["waiting","hang_up"]]);
+});
+
 test("a dead line is silence, not waiting",()=>{
   const {r,quiet}=line();
   quiet(500,WAITING_MS+10000);
@@ -176,7 +195,10 @@ function setup({recordStopRules=true,ending={ending:"none",evidence:0},decide=()
     isActive:()=>active,onDecision:(evt,d)=>{onDecision(evt);events.push({evt,...d});},onTone:()=>{},
     decide:async input=>{inputs.push(input);return input.silentNavigation.phase==="ending"?(typeof ending==="function"?ending():ending):decide(input);}});
   call.connectedAt=1;
-  return {events,inputs,frames,call,menu,tick:at=>{menu.frame?.(at,false);return menu.tick(at);},hear:(text,at)=>menu.transcript(at,provider,"stream",text),
+  let fed=0;
+  // Quiet frames arrive all along, not only at each tick.
+  const feed=at=>{for(let t=fed;t<at;t+=1000)menu.frame?.(t,false);menu.frame?.(at,false);fed=at;};
+  return {events,inputs,frames,call,menu,tick:at=>{feed(at);return menu.tick(at);},hear:(text,at)=>menu.transcript(at,provider,"stream",text),
     close:()=>{active=false;return menu.finishNavigation();}};
 }
 const live=events=>events.filter(e=>e.evt!=="phone_menu.stop_rule").map(({elapsedMs,...e})=>e);

@@ -307,7 +307,7 @@ cap. Each must still show you `place_call`'s dry run and get your yes before `co
 ## Warm handoff
 
 For an answered call, Callwright keeps talking to the caller while the owner's phone rings.
-As soon as the owner answers, Twilio privately tells them who it is and why. They can press **1** to accept or **2** to decline.
+As soon as the owner answers, Twilio privately tells them who it is and why, using the details from caller screening or the saved rule. Without either, it says only that a caller is waiting. They can press **1** to accept or **2** to decline.
 Incoming and outgoing calls share this prompt and the optional text alert. The caller hears one short Twilio line as they join.
 The [incoming callback handoff](#incoming-callback-handoff) section covers caller screening and saved rules.
 

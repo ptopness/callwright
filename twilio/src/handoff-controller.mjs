@@ -402,8 +402,8 @@ export function createHandoffController({
         apply(step({ type: "owner_key", digit, now: Date.now() }).commands);
         return hangup;
       }
-      if (digit !== "1") return ownerTwiml;
       const { commands } = step({ type: "owner_key", digit, now: Date.now() });
+      if (digit !== "1") return ownerTwiml;
       pendingCallerBridge = {
         attemptId, ownerLeg: ownerSid, caller: callRef,
         callerCmd: commands.find((cmd) => cmd.type === "caller_twiml"),

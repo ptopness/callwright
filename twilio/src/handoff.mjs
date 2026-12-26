@@ -39,7 +39,7 @@ export function handoffWaitLine(name, index) {
 export const DEFAULT_HANDOFF_TIMING = {
   ringTimeoutMs: 45000,
   // Backstop. The owner prompt normally hangs up by itself when no key is pressed.
-  acceptTimeoutMs: 30000,
+  acceptTimeoutMs: 60000,
   comfortMs: HANDOFF_WAIT_MS,
   // Owner accepted, but has not joined the conference.
   joinTimeoutMs: 8000,
@@ -345,7 +345,8 @@ export function reduceHandoff(state, event) {
     if (state.phase !== "ringing" && state.phase !== "screening") return { state, commands: [] };
     if (event.digit === "1") return bridge(state, now);
     if (event.digit === "2") return resume(state, now, "declined", "is unavailable");
-    return { state, commands: [] };
+    // Any other key replays the prompt, so its deadline starts over.
+    return { state: state.phase === "screening" ? { ...state, screeningStartedAt: now } : state, commands: [] };
   }
 
   if (event.type === "owner_joined") {

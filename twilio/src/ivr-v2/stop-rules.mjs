@@ -7,6 +7,7 @@ export const WAITING_MS = 120000;
 export const SOUND_RMS = 60;
 // Shorter runs than this are shared by the options of an ordinary menu.
 const REPEAT_WORDS = 12;
+const FEED_GAP_MS = 2000;
 
 const words = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
@@ -37,7 +38,7 @@ export function repeatedPassage(text) {
 
 export function createStopRules(connectedAt) {
   const hits = [], log = [];
-  let frame, sound = connectedAt, progress = connectedAt;
+  let frame, watchedFrom, readThrough = 0, sound = connectedAt, progress = connectedAt;
   let text = "", fresh = [], answered = false, waiting = false;
   let repeated = false, silent = false, stalled = false;
 
@@ -56,6 +57,8 @@ export function createStopRules(connectedAt) {
   return {
     // Every incoming frame, so a missing audio feed is not taken for silence.
     frame(at, audible) {
+      // Silence counts only while the feed is being watched.
+      if (frame === undefined || at - frame >= FEED_GAP_MS) watchedFrom = at;
       frame = at;
       if (audible) heard(at);
     },
@@ -70,7 +73,10 @@ export function createStopRules(connectedAt) {
     // `through` is the last segment the decision saw.
     decided(d, at, { through, usable }) {
       answered = usable;
-      if (!d) return;
+      readThrough = Math.max(readThrough, through);
+      // A failed read says nothing about these words. Keep them for the repeat
+      // rule and start the wait over, but do not let them block it for good.
+      if (!d) return advance(at);
       waiting = d.scene === "hold" || d.scene === "transfer";
       // A repeated hold announcement belongs to the waiting rule.
       if (!waiting) {
@@ -95,14 +101,14 @@ export function createStopRules(connectedAt) {
       advance(at);
     },
     tick(at) {
-      const watched = frame !== undefined && at - frame < 2000;
-      if (watched && !silent && at - sound >= SILENCE_MS) {
+      const watched = frame !== undefined && at - frame < FEED_GAP_MS;
+      if (watched && !silent && at - Math.max(sound, watchedFrom) >= SILENCE_MS) {
         silent = true;
         hit("silence", "hang_up", at);
       }
       // Something was still playing. A dead line is the silence rule's. Words
       // not yet read could be a new menu.
-      if (!stalled && !fresh.length && at - progress >= WAITING_MS && at - sound < SILENCE_MS) {
+      if (!stalled && !fresh.some(s => s.id > readThrough) && at - progress >= WAITING_MS && at - sound < SILENCE_MS) {
         stalled = true;
         hit("waiting", "hang_up", at);
       }
