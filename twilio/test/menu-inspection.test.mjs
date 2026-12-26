@@ -210,6 +210,28 @@ test("a person who answers after an outrun keypad menu still gets a reply", asyn
   assert.ok(r.events.some(e => e.action === "human"));
 });
 
+for (const talking of [true, false]) test("a menu that turns out to take speech gets a fresh reply, muted reply still running=" + talking, async t => {
+  const first = "For billing, press three.", more = " You may also say billing.";
+  const pending = Promise.withResolvers();
+  let r;
+  r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel" }, decide: () => r.requests.length === 1
+    ? pending.promise : { action: "menu", quote: more.trim(), inputMode: "both" } });
+  r.hear(first);
+  await r.tick(2000);
+  r.hear(more, 2100);
+  pending.resolve({ action: "menu", quote: first, inputMode: "keypad" });
+  await r.tick(2200);
+  assert.equal(r.menu.speechAllowed, false);
+  t.mock.timers.setTime(talking ? 3700 : 2300);
+  r.menu.agentAudio(true);
+  await r.tick(3900);
+  await r.tick(4000);
+  assert.equal(r.menu.speechAllowed, !talking);
+  await r.tick(4600);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => /could not hear any earlier reply/.test(x)).length, 1);
+});
+
 test("a menu that outruns its checks stays answerable by voice when it takes speech or is unclear", async t => {
   for (const inputMode of ["voice", "both", "unknown", undefined]) {
     const r = await hearMenu(t, { action: "menu", quote: longMenu[0], inputMode });

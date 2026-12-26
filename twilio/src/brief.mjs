@@ -414,11 +414,6 @@ export function validate(job, { lang = "en" } = {}) {
   return { ok: errors.length === 0, errors };
 }
 
-// The greeting the user approved in the preview, when it names them.
-export function namedGreeting({ disclosureMode, vars } = {}) {
-  return disclosureMode === "on_request" && vars?.principal_name ? fillTemplate(onRequestGreeting(true), vars) : undefined;
-}
-
 export function voicemailOptions({ plan, disclosureMode, vars, hangUpOnVoicemail } = {}) {
   return {
     hangUp: hangUpOnVoicemail,
@@ -512,6 +507,10 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
       instructions: information ? instructions + INQUIRY_FALLBACK : instructions,
       information,
       disclosureMode,
+      // The greeting the preview showed, when it names the user. A wrong-number
+      // test says only "Sorry, wrong number".
+      namedGreeting: disclosureMode === "on_request" && composed.vars.principal_name && job.scenario_details?.phone_menu_exit !== "wrong_number"
+        ? fillTemplate(onRequestGreeting(true), composed.vars) : undefined,
       hangUpOnVoicemail,
       vars: composed.vars,
       plan,

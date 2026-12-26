@@ -67,6 +67,8 @@ test("the approved greeting's name is not judged as sharing personal details", a
   assert.doesNotMatch(await prompt({ ...job, principal: { ...job.principal, anonymous: true } }), /Greeting approved|Dana/);
   // The short AI disclosure never names the user, so nothing was approved.
   assert.doesNotMatch(await prompt({ ...job, scenario_details: inquiry.scenario_details }), /Greeting approved/);
+  // A wrong-number test says only "Sorry, wrong number".
+  assert.doesNotMatch(await prompt({ ...job, scenario_details: { ...job.scenario_details, phone_menu_option: "Parts", phone_menu_exit: "wrong_number" } }), /Greeting approved/);
 });
 
 test("only Twilio's booking jobs require preferred scheduling details", () => {

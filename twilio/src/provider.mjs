@@ -943,7 +943,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           information: call.information,
           plan: call.brief?.plan,
           booking: call.brief?.booking,
-          disclosureMode: call.brief?.disclosureMode,
+          namedGreeting: call.brief?.namedGreeting,
           finalStatus: record.finalStatus,
           voicemail: Boolean(call.voicemailAt),
           keypadTones: queuedKeypadTones(record.events),
