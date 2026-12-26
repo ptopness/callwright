@@ -12,12 +12,13 @@ for (const earlyReply of [true, false]) test("hybrid rings once and asks to hold
   process.env.CALLWRIGHT_RESULTS_DIR = mkdtempSync(path.join(tmpdir(), "hybrid-"));
   process.env.CALLWRIGHT_ALLOWED_NUMBERS = [owner, hotel].join(",");
   process.env.OPENAI_API_KEY = "offline";
+  process.env.CALLWRIGHT_SMS_PROGRAM_NAME = "Example Personal Assistant";
   const { createGptLiveProvider } = await import("../src/provider.mjs");
   const secret = "test", domain = "voice.invalid";
   const callSid = "CA" + "4".repeat(32), ownerSid = "CA" + "5".repeat(32);
   const session = { metadata: { streamSid: "stream", transcript: [] } };
   let model, config, request;
-  const dials = [], messages = [];
+  const dials = [], messages = [], texts = [];
   t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
     accountSid: "AC" + "a".repeat(32), authToken: secret, apiKey: "SK" + "b".repeat(32),
     apiSecret: "offline", phoneNumber: from, phoneNumbers: [from], voicePublicDomain: domain,
@@ -29,6 +30,7 @@ for (const earlyReply of [true, false]) test("hybrid rings once and asks to hold
     calls: Object.assign(() => ({ update: async () => {} }), {
       async create(options) { dials.push(options); return { sid: ownerSid }; },
     }),
+    messages: { async create(options) { texts.push(options); return { sid: "SMtest" }; } },
   }));
   t.mock.method(VoiceChannel.prototype, "getConversationSession", () => session);
   t.mock.method(GPTLiveProvider.prototype, "dispatchModelEvent", async () => {});
@@ -44,6 +46,8 @@ for (const earlyReply of [true, false]) test("hybrid rings once and asks to hold
     models: { live: "gpt-live-1", delegate: "test", voice: "marin" },
     port: 0, principalName: "Alex", outboundName: "Alex Example", ownerObjectPronoun: "him",
     handoffTarget: owner, handoffScreenFirst: true,
+    handoffSms: true, outboundSms: true, smsFrom: from, smsAllowlist: [],
+    smsConsentFile: path.join(process.env.CALLWRIGHT_RESULTS_DIR, "consent.json"),
     twilio: { authToken: secret, publicDomain: domain, callerIdOptions: [from], callFrom: from },
   }, { log() {} });
   t.after(() => provider.fastify.close());
@@ -80,6 +84,12 @@ for (const earlyReply of [true, false]) test("hybrid rings once and asks to hold
   if (earlyReply) assert.doesNotMatch(messages.join(" "), /calling on behalf of/);
   assert.doesNotMatch(messages.join(" "), /Connecting you to/);
   assert.doesNotMatch(config.sessionConfig.instructions, /ask them to stay on while you connect/);
+  // The owner's text needs no general allowlist entry, and arrives while the phone rings.
+  assert.match(dials[0].twiml, /<Say>Callwright reached a person at Hotel\. Press one to accept, or two to decline\./);
+  provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "initiated", To: owner }, provider.realtimeHandoff.snapshot().attempt_id);
+  await wait(20);
+  assert.deepEqual(texts.map(({ to, from }) => [to, from]), [[owner, from]]);
+  assert.match(texts[0].body, /Reached a person - Hotel\./);
   provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "no-answer" }, provider.realtimeHandoff.snapshot().attempt_id);
   assert.equal(provider.realtimeHandoff.snapshot().resumed_message_taking, false);
   assert.ok(messages.some(msg => msg?.includes("end_call")));

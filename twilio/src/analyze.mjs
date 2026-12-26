@@ -90,6 +90,20 @@ const GOAL_ANALYSIS_SCHEMA = {
   },
 };
 
+// Calls placed to connect the user: which goals depend on them joining.
+const goalItem = GOAL_ANALYSIS_SCHEMA.properties.goals.items;
+const CONNECT_ANALYSIS_SCHEMA = {
+  ...GOAL_ANALYSIS_SCHEMA,
+  properties: { ...GOAL_ANALYSIS_SCHEMA.properties, goals: { ...GOAL_ANALYSIS_SCHEMA.properties.goals, items: {
+    ...goalItem,
+    required: [...goalItem.required, "requires_user_on_call"],
+    properties: { ...goalItem.properties, requires_user_on_call: {
+      type: "boolean",
+      description: "True if the goal is to connect the user, or put them through to someone. False for a question the agent could answer alone and for limits on the agent's conduct.",
+    } },
+  } } },
+};
+
 // Inbound message analysis: structured facts an MCP client can act on (e.g.
 // cross-check a mentioned appointment against the user's calendar). Every
 // field is CALLER-PROVIDED and therefore untrusted.
@@ -224,13 +238,20 @@ export function transcriptToText(transcript) {
     .join("\n");
 }
 
+const NOT_JOINED = "The user was not connected to the call.";
+
 function scoredCall(plan, parsed, transport) {
-  const goals = scoreGoals(plan, parsed?.goals || []);
-  const outcome = goalOutcome(plan, goals, {
+  // The transcript shows who answered, never whether the user joined them.
+  const assessments = (parsed?.goals || []).map((goal) =>
+    transport.ownerJoined === false && goal.requires_user_on_call && goal.status === "met"
+      ? { ...goal, status: "missed", reason: NOT_JOINED } : goal);
+  const goals = scoreGoals(plan, assessments);
+  let outcome = goalOutcome(plan, goals, {
     ...transport,
     voicemail: transport.voicemail || parsed?.voicemail,
     followUp: parsed?.follow_up,
   });
+  if (transport.ownerJoined === false && outcome.successful) outcome = { status: "partial", successful: false, reason: NOT_JOINED };
   const bookingConfirmed = plan.type === "booking" && goals[0]?.status === "met";
   const custom_analysis_data = {
     status: outcome.status,
@@ -247,13 +268,13 @@ function scoredCall(plan, parsed, transport) {
 }
 
 export async function analyzeCall({
-  transcript, vars, plan, information = false, booking, finalStatus, voicemail = false, keypadTones,
+  transcript, vars, plan, information = false, booking, finalStatus, voicemail = false, keypadTones, ownerJoined,
   apiKey = process.env.OPENAI_API_KEY, model, fetchImpl = fetch,
 }) {
   const analysisModel = model || process.env.CALLWRIGHT_ANALYSIS_MODEL || "gpt-5.6-terra";
   const text = transcriptToText(transcript);
   const scored = plan && !plan.legacy;
-  const transport = { finalStatus, voicemail };
+  const transport = { finalStatus, voicemail, ownerJoined };
   const failedToConnect = ["no-answer", "busy", "canceled", "failed"].includes(finalStatus);
   if (failedToConnect) {
     if (scored) return scoredCall(plan, null, transport);
@@ -288,7 +309,7 @@ export async function analyzeCall({
       (booking?.name ? `Expected booking name: ${JSON.stringify(booking.name)}\n` : "") +
       (voicemail ? "The provider detected that a voicemail recording began.\n" : "")
     : `Must confirm: ${vars.must_confirm}\n`;
-  const base = scored ? GOAL_ANALYSIS_SCHEMA : ANALYSIS_SCHEMA;
+  const base = !scored ? ANALYSIS_SCHEMA : ownerJoined === undefined ? GOAL_ANALYSIS_SCHEMA : CONNECT_ANALYSIS_SCHEMA;
   // Transcript evidence is retrospective only. It must never authorize a live action.
   const schema = information ? {
     ...base, required: [...base.required, "transfer_completed"],
@@ -313,6 +334,7 @@ export async function analyzeCall({
           content:
             `Business: ${vars.business_name}\nObjective: ${vars.objective}\n${context}\n` +
             (keypadTones === undefined ? "" : `Telephony log: ${keypadTones} keypad tone(s) queued. A spoken digit is speech. Report a keypress only when the log shows a queued tone, and report acceptance only if the phone system responds to it.\n`) +
+            (ownerJoined === undefined ? "" : `Telephony log: this call was placed to put the user on the line with a person. The user ${ownerJoined ? "accepted and joined the call" : "never joined the call"}. A goal to connect the user is met only if the user joined.\n`) +
             `Transcript:\n${text}`,
         },
       ],
@@ -331,6 +353,11 @@ export async function analyzeCall({
     return { ...score, model: analysisModel, usage: body.usage };
   }
   if (information) parsed.transfer_completed = transfer;
+  if (ownerJoined === false && parsed.call_successful) {
+    parsed.call_successful = false;
+    parsed.status = "failed";
+    parsed.unmet_items = [parsed.unmet_items, NOT_JOINED].filter(Boolean).join("\n");
+  }
   const { call_successful, ...custom } = parsed;
   const outcome = resolveOutcome({ call_analysis: { custom_analysis_data: custom, call_successful } });
   return { custom_analysis_data: custom, call_successful, outcome, model: analysisModel, usage: body.usage };

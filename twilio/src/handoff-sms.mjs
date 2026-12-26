@@ -10,6 +10,16 @@ function label(value) {
   return text.length <= 32 && /^\p{L}[\p{L}\p{M}'’-]*(?: [\p{L}\p{M}'’-]+){0,3}$/u.test(text) ? text : "";
 }
 
+// The one description of a ringing handoff, for incoming and outgoing calls.
+export function ownerAlert({ to, source, call, screening }) {
+  return {
+    to, source, callerId: call?.callerId,
+    label: call?.hybrid ? call.job?.business_name : screening?.name,
+    reason: screening?.omitSmsReason ? undefined : screening?.reason,
+    organization: source === "callback_rule" ? call?.callback?.businessName : screening?.organization,
+  };
+}
+
 export function handoffSmsBody(event) {
   const hybrid = event.source === "hybrid";
   const expected = ["callback_rule", "saved_rule"].includes(event.source);

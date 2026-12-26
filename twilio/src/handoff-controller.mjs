@@ -1,18 +1,14 @@
-// Applies handoff decisions to Twilio. Caller-facing speech is realtime
-// commentary. A caller TwiML update that contains <Say> is sent only when the
-// command is marked fallback: the realtime session is dead, or the join line
-// never played.
-import websocket from "@fastify/websocket";
+// Applies handoff decisions to Twilio. Until the owner accepts, caller-facing
+// speech is realtime commentary. A caller TwiML update that contains <Say> is
+// sent only when the command is marked fallback.
 import twilio from "twilio";
 import { randomUUID } from "node:crypto";
 import {
-  CALLER_HOLD_PATH, JOIN_MARK, callerHoldTwiml, callerMuted, containsSay, fallbackSayTwiml,
-  handoffLineSpoken, handoffSnapshot, initialHandoffState, ownerScreenFallbackTwiml, ownerStreamTwiml, reduceHandoff,
-  suppressInboundIdle,
+  CALLER_HOLD_PATH, callerHoldTwiml, containsSay, fallbackSayTwiml,
+  handoffLineSpoken, handoffSnapshot, initialHandoffState, reduceHandoff, suppressInboundIdle,
 } from "./handoff.mjs";
-import { INTRO_DONE, PRESS_ONE, privateBriefingInstruction } from "./handoff-brief.mjs";
-import { isSpeech } from "./audio.mjs";
-import { openPrivateBriefing } from "./handoff-briefing-session.mjs";
+import { ownerBrief, ownerScreenTwiml } from "./handoff-brief.mjs";
+import { ownerAlert } from "./handoff-sms.mjs";
 
 export const OWNER_STATUS_PATH = "/handoff/owner-status";
 
@@ -48,13 +44,7 @@ export function createHandoffController({
   modelInstruct = () => {},
   telephony = null,
   schedule = (fn, ms) => setTimeout(fn, ms),
-  sendPlaybackMark = () => false,
-  getTranscript = () => [],
   getStreamSid = () => null,
-  openBriefing = null,
-  openaiKey = "",
-  model = "",
-  voice = "marin",
   onCallerCompleted = null,
   onOwnerDial,
   onConnected = null,
@@ -73,15 +63,9 @@ export function createHandoffController({
     room.connected = true;
     onConnected?.(callRef, ownerSid);
   }
-  let ownerSocket = null;
-  let streamSid = null;
   let callRef = null;
-  let bridgeToken = 0;
-  let briefingSession = null;
   let resumedAtMs = 0;
-  let introFloor = 0;
-  let introDraining = false;
-  let pendingIntro = null;
+  let ownerTwiml = "";
   let pendingCallerBridge = null;
   const idempotency = new Map();
   const cancelLateLegs = new Set();
@@ -114,78 +98,6 @@ export function createHandoffController({
     return view;
   }
 
-  function mediaUrl(attemptId) {
-    return `wss://${publicDomain}/handoff/owner-media/${attemptId}`;
-  }
-
-  function sendOwnerMark(name, generation) {
-    if (!ownerSocket || ownerSocket.readyState !== 1 || !streamSid) return false;
-    const wireName = name === JOIN_MARK && state?.attemptId
-      ? `${name}:${state.attemptId}${generation ? `:${generation}` : ""}`
-      : name;
-    try {
-      ownerSocket.send(JSON.stringify({ event: "mark", streamSid, mark: { name: wireName } }));
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  function closeBriefing() {
-    briefingSession?.close();
-    briefingSession = null;
-  }
-
-  function playToOwner(payload) {
-    if (!ownerSocket || ownerSocket.readyState !== 1 || !streamSid || typeof payload !== "string") return;
-    try {
-      ownerSocket.send(JSON.stringify({ event: "media", streamSid, media: { payload } }));
-    } catch { /* the owner leg already hung up */ }
-  }
-
-  function startPrivateBriefing() {
-    closeBriefing();
-    const instruction = privateBriefingInstruction(principalName, callRef?.handoffRule || state?.rule, getTranscript() || [], callRef?.direction);
-    const open = openBriefing || ((handlers) => openPrivateBriefing({ apiKey: openaiKey, model, voice, ...handlers }));
-    const session = open({
-      instruction,
-      onAudio: (delta) => {
-        playToOwner(delta);
-        // Silence is streamed continuously. Only loud briefing audio arms the press-1 mark.
-        if (state?.phase === "screening" && isSpeech(delta)) {
-          step({ type: "agent_audio", now: Date.now(), source: "briefing" });
-        }
-      },
-      onTranscript: (text) => {
-        if (state?.phase === "screening" && String(text || "").toLowerCase().includes(PRESS_ONE.toLowerCase())) {
-          apply(step({ type: "briefing_line", now: Date.now() }).commands);
-        }
-      },
-      onFailure: () => {
-        if (!state || state.phase !== "screening" || state.briefingHeard || state.fallbackScreen) return;
-        const session = briefingSession;
-        briefingSession = null;
-        const holdCaller = state.realtimeAlive === false || state.callerOffStream;
-        apply(step({ type: "screen_fallback", holdCaller, now: Date.now() }).commands);
-        try { session?.close(); } catch { /* already closed */ }
-      },
-    });
-    if (!state || state.fallbackScreen || state.phase !== "screening") {
-      try { session?.close(); } catch { /* the briefing already failed */ }
-      return;
-    }
-    briefingSession = session;
-  }
-
-  function sendAudio(payload) {
-    if (state?.privateBriefing && state.phase === "screening") return;
-    if (!ownerSocket || ownerSocket.readyState !== 1 || !streamSid || typeof payload !== "string") return;
-    if (state?.phase !== "screening" && state?.phase !== "introducing") return;
-    try {
-      ownerSocket.send(JSON.stringify({ event: "media", streamSid, media: { payload } }));
-    } catch { /* the owner leg already hung up */ }
-  }
-
   async function applyTelephony(cmd, forcedSid) {
     if (cmd.type === "hangup_owner") {
       const sid = forcedSid || ownerSid;
@@ -200,12 +112,12 @@ export function createHandoffController({
       return;
     }
     if (!phone) return;
-    if ((cmd.type === "caller_twiml" || cmd.type === "owner_twiml") && containsSay(cmd.twiml) && !cmd.fallback) {
+    if (cmd.type === "caller_twiml" && containsSay(cmd.twiml) && !cmd.fallback) {
       log("handoff.say_blocked", { attemptId: state?.attemptId || null });
       return;
     }
     const call = callRef;
-    const sid = forcedSid || (cmd.type === "owner_twiml" ? ownerSid : call?.callSid);
+    const sid = forcedSid || call?.callSid;
     if (!sid) return;
     const callerUpdate = cmd.type === "caller_twiml" && call && call.callSid === sid;
     if (callerUpdate) {
@@ -276,62 +188,13 @@ export function createHandoffController({
     });
   }
 
-  async function commitBridge(commands) {
-    const token = ++bridgeToken;
-    const attemptId = state?.attemptId;
-    const ownerLeg = ownerSid;
-    const caller = callRef;
-    const ownerCmd = commands.find((cmd) => cmd.type === "owner_twiml");
-    const callerCmd = commands.find((cmd) => cmd.type === "caller_twiml");
-    const still = () => token === bridgeToken && state?.attemptId === attemptId && state?.phase === "bridging";
-    const failThisAttempt = () => {
-      if (state?.attemptId === attemptId && state?.phase === "bridging") {
-        apply(step({ type: "bridge_failed", now: Date.now() }).commands);
-      }
-    };
-    if (!phone || !ownerLeg || !caller?.callSid || !ownerCmd || !callerCmd) {
-      failThisAttempt();
-      return;
-    }
-    const ownerOk = await applyTelephony(ownerCmd, ownerLeg);
-    if (!ownerOk || !still()) {
-      if (ownerOk) await afterLeg(ownerLeg, async () => {
-        try { await phone.hangup(ownerLeg); } catch { /* already gone */ }
-      });
-      failThisAttempt();
-      return;
-    }
-    const callerResult = await applyTelephony(callerCmd, caller.callSid);
-    const callerOk = callerResult === true;
-    if (!callerOk || !still()) {
-      await abandonUnbridgedCaller(ownerLeg, caller, callerOk || callerResult === "ambiguous", attemptId);
-      failThisAttempt();
-      return;
-    }
-    if (callRef === caller) caller.handoffBridging = true;
-    if (still()) apply(step({ type: "bridge_ok", now: Date.now() }).commands);
-  }
-
   function apply(commands) {
-    // Ask for the introduction only after the previous utterance has gone quiet,
-    // so its own words are not drained away.
-    if (introDraining && state?.phase === "introducing") {
-      const held = commands.filter((cmd) => cmd.type === "commentary");
-      if (held.length) pendingIntro = held;
-      commands = commands.filter((cmd) => cmd.type !== "commentary");
-    }
-    const bridge = commands.filter((cmd) => cmd.bridge);
     for (const cmd of commands) {
-      if (cmd.bridge) continue;
-      if (cmd.type === "caller_twiml" && cmd.fallback && !cmd.bridge) {
+      if (cmd.type === "caller_twiml" && cmd.fallback) {
         const attemptId = state?.attemptId;
         void applyTelephony(cmd).then((ok) => {
           if (ok && state?.attemptId === attemptId) step({ type: "caller_off_stream", now: Date.now() });
         });
-        continue;
-      }
-      if (cmd.type === "private_briefing") {
-        startPrivateBriefing();
         continue;
       }
       if (cmd.type === "caller_instruction") {
@@ -341,18 +204,12 @@ export function createHandoffController({
       }
       if (cmd.type === "commentary") {
         if (!callRef || state?.realtimeAlive === false || state?.callerOffStream) continue;
-        if (cmd.private) continue;
         try {
           modelSend(callRef.callSid, cmd.content);
         } catch {
           state = reduceHandoff(state, { type: "realtime_dead", now: Date.now() }).state;
           log("handoff.realtime_failed", { attemptId: state?.attemptId || null });
-          // A private line is never read to the caller. Screening switches to the owner's press-1 prompt.
-          if (state?.phase === "screening" && !state.briefingHeard && !state.fallbackScreen) {
-            apply(step({ type: "screen_fallback", holdCaller: true, now: Date.now() }).commands);
-            continue;
-          }
-          if (cmd.line && cmd.audience !== "owner") {
+          if (cmd.line) {
             const attemptId = state?.attemptId;
             void applyTelephony({ type: "caller_twiml", fallback: true, twiml: fallbackSayTwiml(cmd.line, { holdUrl }) }).then((ok) => {
               if (ok && state?.attemptId === attemptId) step({ type: "caller_off_stream", now: Date.now() });
@@ -361,24 +218,12 @@ export function createHandoffController({
         }
         continue;
       }
-      if (cmd.type === "owner_screen_fallback") {
-        const action = `https://${publicDomain}/handoff/owner-digit?attempt=${encodeURIComponent(state?.attemptId || "")}`;
-        void applyTelephony({ type: "owner_twiml", fallback: true, twiml: ownerScreenFallbackTwiml(action) });
-        continue;
-      }
-      if (cmd.type === "send_mark") {
-        const callerMark = cmd.generation ? `${cmd.name}#${cmd.generation}` : cmd.name;
-        const sent = cmd.target === "owner" ? sendOwnerMark(cmd.name, cmd.generation) : sendPlaybackMark(callerMark) !== false;
-        if (!sent) log("handoff.mark_unavailable", { attemptId: state?.attemptId || null });
-        continue;
-      }
       if (cmd.type === "consume_rule") {
         try { rules?.consume(cmd.ruleId); } catch { /* recorded after a successful bridge */ }
         continue;
       }
       void applyTelephony(cmd);
     }
-    if (bridge.length) void commitBridge(bridge);
     snapshot();
     try { onChange?.(); } catch { /* outcome reporting must not break the call */ }
   }
@@ -386,11 +231,7 @@ export function createHandoffController({
   function holdCallerAfterSessionLoss() {
     if (!state || state.callerOffStream) return;
     state = reduceHandoff(state, { type: "realtime_dead", now: Date.now() }).state;
-    if (state.phase !== "screening" || state.briefingHeard) return;
-    if (!state.fallbackScreen && !briefingSession) {
-      apply(step({ type: "screen_fallback", holdCaller: true, now: Date.now() }).commands);
-      return;
-    }
+    if (state.phase !== "screening") return;
     apply(step({ type: "caller_hold", now: Date.now() }).commands);
   }
 
@@ -400,22 +241,8 @@ export function createHandoffController({
     const result = reduceHandoff(state, event);
     state = result.state;
     notifyConnected();
-    if (before === "bridging" && state.phase !== "bridging") {
-      bridgeToken += 1;
-      pendingCallerBridge = null;
-    }
+    if (before === "bridging" && state.phase !== "bridging") pendingCallerBridge = null;
     if ((state.phase === "resumed" || state.phase === "failed") && before !== state.phase) resumedAtMs = Date.now();
-    if (state.phase === "introducing" && before !== "introducing") {
-      const audioAt = state.lastAgentAudioAt;
-      const quietFor = audioAt == null ? Infinity : Date.now() - audioAt;
-      // Only drain when speech is still in flight. Hold the introduction until that ends.
-      introDraining = quietFor < (state.timing?.markQuietMs ?? 400);
-      introFloor = (callRef?.agentText || "").length;
-    } else if (state.phase !== "introducing") {
-      introDraining = false;
-      pendingIntro = null;
-    }
-    if (state.briefingHeard || state.phase !== "screening") closeBriefing();
     return result;
   }
 
@@ -432,13 +259,18 @@ export function createHandoffController({
   }
 
   async function dial(attemptId, screening) {
-    pendingAlert = onOwnerDial && {
-      to: ownerNumber, callerId: callRef?.callerId,
+    pendingAlert = onOwnerDial && ownerAlert({
+      to: ownerNumber, call: callRef, screening,
       source: state.source === "screened_caller" && !screening ? "agent" : state.source,
-      label: callRef?.hybrid ? callRef.job?.business_name : screening?.name,
-      reason: screening?.omitSmsReason ? undefined : screening?.reason,
-      organization: state.source === "callback_rule" ? callRef?.callback?.businessName : screening?.organization,
-    };
+    });
+    ownerTwiml = ownerScreenTwiml({
+      brief: ownerBrief({
+        source: state.source, screening, evidence: state.rule?.evidence,
+        label: callRef?.hybrid ? callRef.job?.business_name : state.rule?.label,
+      }),
+      action: `https://${publicDomain}/handoff/owner-digit?attempt=${encodeURIComponent(attemptId)}`,
+      timeout: 10,
+    });
     const from = typeof fromNumber === "function" ? fromNumber() : fromNumber;
     if (!phone || !ownerNumber || !from) {
       if (state?.attemptId === attemptId) apply(step({ type: "dial_failed", now: Date.now() }).commands);
@@ -448,7 +280,7 @@ export function createHandoffController({
       const sid = await phone.dial({
         to: ownerNumber,
         from,
-        twiml: ownerStreamTwiml({ streamUrl: mediaUrl(attemptId), attemptId }),
+        twiml: ownerTwiml,
         timeout: 40,
         statusCallback: ownerStatusUrl(attemptId),
         statusCallbackMethod: "POST",
@@ -490,7 +322,6 @@ export function createHandoffController({
     resumedAtMs = 0;
     room = null;
     ownerSid = null;
-    streamSid = null;
     state = initialHandoffState({
       attemptId, callSid: call.callSid, principalName: call.hybrid && call.anonymous ? "the person I'm calling for" : principalName, source, ruleId,
       rule: call.handoffRule || null, realtimeAlive: true, holdUrl, timing,
@@ -505,9 +336,6 @@ export function createHandoffController({
     enabled: Boolean(enabled),
     holding() {
       return suppressInboundIdle(state?.phase);
-    },
-    mutesCaller() {
-      return callerMuted(state);
     },
     resumedAt() {
       return resumedAtMs;
@@ -541,19 +369,6 @@ export function createHandoffController({
     onAgentText(call, text) {
       if (!enabled || (call?.direction !== "inbound" && !call?.hybrid)) return;
       if (!callRef || callRef.callSid === call.callSid) callRef = call;
-      if (state?.callSid === call.callSid && state.phase === "screening") {
-        // The caller's own session can mention the press-1 line. Only the private briefing counts.
-        if (!state.privateBriefing && String(text || "").toLowerCase().includes(PRESS_ONE.toLowerCase())) {
-          apply(step({ type: "briefing_line", now: Date.now() }).commands);
-        }
-        return;
-      }
-      if (state?.callSid === call.callSid && state.phase === "introducing") {
-        if (introDraining) return;
-        const fresh = String(text || "").slice(introFloor);
-        if (fresh.toLowerCase().includes(INTRO_DONE.toLowerCase())) apply(step({ type: "join_line", now: Date.now() }).commands);
-        return;
-      }
       if (state?.callSid === call.callSid && inProgress()) return;
       // Screen-first rings only after the screened tool. A spoken connecting line must not dial.
       if (screenFirst || call.hybrid) return;
@@ -563,65 +378,35 @@ export function createHandoffController({
       if (!handoffLineSpoken(text, principalName)) return;
       begin(call, { source: "screened_caller", alreadySpoken: true });
     },
-    onPlaybackAck(name) {
-      if (!state || state.phase !== "introducing") return;
-      const versioned = /^(.+)#(\d+)$/.exec(String(name));
-      apply(step({
-        type: "playback_ack",
-        name: versioned ? versioned[1] : name,
-        generation: versioned ? Number(versioned[2]) : undefined,
-        source: "caller",
-        now: Date.now(),
-      }).commands);
-    },
     onCallerSessionLost() {
       if (!state || !inProgress()) return;
-      const keepBriefing = Boolean(briefingSession) && state.phase === "screening" && !state.briefingHeard;
-      apply(step({ type: "caller_media_lost", keepBriefing, now: Date.now() }).commands);
-    },
-    onOutputAudio(delta, now, { speech = false } = {}) {
-      if (!state) return;
-      const duringPrivateBriefing = state.phase === "screening" && state.privateBriefing && !state.briefingHeard;
-      if (speech && duringPrivateBriefing) {
-        step({ type: "agent_audio", now, source: "caller" });
-      } else if (speech && state.phase === "introducing" && introDraining) {
-        step({ type: "agent_audio", now, source: "carryover" });
-      } else if (speech) {
-        step({ type: "agent_audio", now, source: "caller" });
-      }
-      if (typeof delta === "string") sendAudio(delta);
+      apply(step({ type: "caller_media_lost", now: Date.now() }).commands);
     },
     tick(now, { lastAgentAudioAt = null, lastCallerAt = null } = {}) {
       if (!state || !inProgress()) return;
-      if (state.phase === "introducing" && introDraining) {
-        const audioAt = state.lastAgentAudioAt;
-        const quiet = audioAt == null ? now - (state.introPromptedAt || now) : now - audioAt;
-        if (quiet >= (state.timing?.markQuietMs ?? 400)) {
-          introDraining = false;
-          introFloor = (callRef?.agentText || "").length;
-          step({ type: "intro_open", now });
-          if (pendingIntro) {
-            const held = pendingIntro;
-            pendingIntro = null;
-            apply(held);
-          }
-        }
-      }
       const since = Math.max(lastAgentAudioAt || 0, lastCallerAt || 0, state.startedAt || now);
       apply(step({ type: "tick", now, quietForMs: now - since }).commands);
     },
-    acceptFromGather() {
-      if (!state || state.phase !== "screening") return null;
+    // The TwiML for the owner's leg after a key press on the private brief.
+    onOwnerKey(digit, callSid) {
+      const hangup = "<Response><Hangup/></Response>";
+      if (!state || (state.phase !== "ringing" && state.phase !== "screening")) return hangup;
+      if (callSid && !ownerSid) ownerSid = callSid;
       const attemptId = state.attemptId;
-      const ownerLeg = ownerSid;
-      const caller = callRef;
-      const result = step({ type: "gather_accept", now: Date.now() });
-      const owner = result.commands.find((cmd) => cmd.type === "owner_twiml");
-      const callerCmd = result.commands.find((cmd) => cmd.type === "caller_twiml");
-      // One owner transition: the Gather action response. The REST update would
-      // redirect that leg a second time and can pull them back out of the conference.
-      pendingCallerBridge = { attemptId, ownerLeg, caller, callerCmd };
-      return owner?.twiml || null;
+      log("handoff.owner_key", { attemptId, accepted: digit === "1", declined: digit === "2" });
+      if (digit === "2") {
+        apply(step({ type: "owner_key", digit, now: Date.now() }).commands);
+        return hangup;
+      }
+      if (digit !== "1") return ownerTwiml;
+      const { commands } = step({ type: "owner_key", digit, now: Date.now() });
+      pendingCallerBridge = {
+        attemptId, ownerLeg: ownerSid, caller: callRef,
+        callerCmd: commands.find((cmd) => cmd.type === "caller_twiml"),
+      };
+      // This response is the owner's only move. A REST update as well could pull
+      // them back out of the conference.
+      return commands.find((cmd) => cmd.type === "owner_twiml").twiml;
     },
     onOwnerConferenceJoin(params = {}, attemptId = "") {
       if (attemptId !== state?.attemptId || !["bridging", "bridged"].includes(state.phase)) return;
@@ -670,12 +455,9 @@ export function createHandoffController({
       onCallerCompleted?.({ callSid, status });
     },
     clear() {
-      closeBriefing();
       resumedAtMs = 0;
       state = null;
       ownerSid = null;
-      streamSid = null;
-      ownerSocket = null;
       callRef = null;
     },
     expectsLateCancel(attemptId) {
@@ -706,75 +488,19 @@ export function createHandoffController({
       if (!attemptId && !ownerSid) return;
       if (params.CallSid && !ownerSid) ownerSid = params.CallSid;
       const now = Date.now();
-      // Answered is not screening. The press-1 line waits until the owner stream
-      // starts, so its audio is not discarded before streamSid exists.
       if (status === "answered" || status === "in-progress") {
-        apply(step({ type: "owner_picked_up", now }).commands);
+        apply(step({ type: "owner_answered", now }).commands);
         return;
       }
       if (/^(completed|busy|no-answer|failed|canceled)$/.test(status)) {
         apply(step({ type: "owner_ended", status, now }).commands);
       }
     },
-    onOwnerSocket(attemptId, socket) {
-      if (!state || attemptId !== state.attemptId || !inProgress()) {
-        try { socket.close(); } catch { /* ignore */ }
-        return;
-      }
-      ownerSocket = socket;
-      socket.on("message", (data) => {
-        if (ownerSocket !== socket || state?.attemptId !== attemptId || !inProgress()) return;
-        let msg;
-        try { msg = JSON.parse(data.toString()); } catch { return; }
-        if (msg.event === "start") {
-          const callSid = msg.start?.callSid;
-          if (callSid && ownerSid && callSid !== ownerSid) {
-            try { socket.close(); } catch { /* ignore */ }
-            if (ownerSocket === socket) ownerSocket = null;
-            return;
-          }
-          if (callSid && !ownerSid) ownerSid = callSid;
-          streamSid = msg.start?.streamSid || msg.streamSid || streamSid;
-          apply(step({ type: "owner_answered", now: Date.now() }).commands);
-        } else if (msg.event === "mark" && msg.mark?.name) {
-          let name = msg.mark.name;
-          let generation;
-          const versioned = state?.attemptId && new RegExp(`^${JOIN_MARK}:${state.attemptId}:(\\d+)$`).exec(String(name));
-          if (versioned) {
-            name = JOIN_MARK;
-            generation = Number(versioned[1]);
-          } else if (String(name).startsWith(`${JOIN_MARK}:`)) return;
-          apply(step({ type: "playback_ack", name, generation, source: "owner", now: Date.now() }).commands);
-        } else if (msg.event === "dtmf") {
-          apply(step({ type: "dtmf", digit: msg.dtmf?.digit, now: Date.now() }).commands);
-        }
-      });
-      socket.on("close", () => {
-        if (ownerSocket === socket) ownerSocket = null;
-      });
-    },
-    ownerSocketRequestValid(signature, attemptId) {
-      if (!authToken || typeof signature !== "string" || !attemptId) return false;
-      const path = `/handoff/owner-media/${attemptId}`;
-      const urls = [`wss://${publicDomain}${path}`, `https://${publicDomain}${path}`];
-      return urls.some((url) => twilio.validateRequest(authToken, signature, url, {}));
-    },
     statusRequestValid(signature, params) {
       const url = `https://${publicDomain}${OWNER_STATUS_PATH}`;
       return typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params || {});
     },
     async attach(fastify) {
-      if (!fastify.hasDecorator("websocketServer")) await fastify.register(websocket);
-      fastify.get("/handoff/owner-media/:attemptId", { websocket: true }, (socket, req) => {
-        const attemptId = String(req.params.attemptId || "");
-        const signature = req.headers["x-twilio-signature"];
-        if (!this.ownerSocketRequestValid(signature, attemptId)) {
-          log("handoff.stream_rejected", {});
-          try { socket.close(); } catch { /* ignore */ }
-          return;
-        }
-        this.onOwnerSocket(attemptId, socket);
-      });
       const hold = async (_req, reply) => {
         if (!holdUrl) return reply.code(404).send();
         return reply.type("text/xml").send(callerHoldTwiml(holdUrl));
@@ -789,15 +515,7 @@ export function createHandoffController({
         const valid = typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params);
         if (!valid || !attemptId || attemptId !== state?.attemptId) return reply.code(403).type("text/plain").send("Forbidden");
         if (params.CallSid && ownerSid && params.CallSid !== ownerSid) return reply.code(403).type("text/plain").send("Forbidden");
-        if (params.Digits === "2" && state.source === "hybrid" && state.phase === "screening") {
-          apply(step({ type: "dtmf", digit: "2", now: Date.now() }).commands);
-          return reply.type("text/xml").send("<Response><Hangup/></Response>");
-        }
-        if (String(params.Digits || "") === "1") {
-          const twiml = this.acceptFromGather();
-          if (twiml) return reply.type("text/xml").send(twiml);
-        }
-        return reply.type("text/xml").send(`<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="30"/></Response>`);
+        return reply.type("text/xml").send(this.onOwnerKey(String(params.Digits || ""), params.CallSid));
       });
       fastify.post("/handoff/conference", async (req, reply) => {
         const params = req.body && typeof req.body === "object" ? req.body : {};
