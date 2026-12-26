@@ -722,7 +722,7 @@ test("a failed read is retried once without waiting for more words",async()=>{
   assert.equal(h.reads.length,4);
 });
 
-test("a newer read failing leaves the older one in charge and its words are read again",async()=>{
+test("a newer read that fails is retried at once while the older one is still running",async()=>{
   const h=overlapping();
   await h.records();
   await h.at(2000,"We have partnered with MediCopy.");
@@ -730,13 +730,53 @@ test("a newer read failing leaves the older one in charge and its words are read
   await h.at(4500," To transfer, press 1.");
   await h.at(5000);
   await h.answer(3,Error("timed out"));
-  await h.at(5500);
-  assert.equal(h.reads.length,3);
-  await h.answer(2,wait);
-  await h.at(6000);
+  await h.at(5100);
+  assert.equal(h.reads.length,4,"no new words and no two-second wait");
+  assert.equal(h.reads[1].signal.aborted,false);
+  await h.answer(4,Error("timed out"));
+  await h.at(8000);
+  assert.equal(h.reads.length,4,"one retry only");
+  await h.answer(2,{...transfer,offer:3});
+  assert.deepEqual(h.digits,["9"],"the older read never heard the offer");
+});
+
+test("a retry of a failed newer read still respects the limit of three",async()=>{
+  const h=overlapping();
+  await h.records();
+  for(let ms=2000;ms<7000;ms+=500)await h.at(ms," Records.");
   assert.equal(h.reads.length,4);
-  await h.answer(4,{...transfer,offer:3});
+  await h.answer(4,Error("timed out"));
+  await h.at(7000);
+  assert.equal(h.reads.length,5);
+  await h.at(9500," To transfer, press 1.");
+  await h.at(12000);
+  assert.equal(h.reads.length,5);
+});
+
+test("a quiet reread that fails is retried even though its words were assessed before",async()=>{
+  const h=overlapping();
+  await h.records();
+  await h.at(2000,"To transfer, press 1.");
+  await h.at(2500);
+  await h.answer(2,{...wait,scene:"menu",progress:"missing"});
+  await h.at(5000);
+  assert.equal(h.reads.length,3,"quiet reread");
+  await h.answer(3,Error("timed out"));
+  await h.at(5100);
+  assert.equal(h.reads.length,4);
+  await h.answer(4,{...transfer,offer:2});
   assert.deepEqual(h.digits,["9","1"]);
+});
+
+test("an older read is reported as superseded when a newer one hears a person",async()=>{
+  const h=overlapping();
+  await h.records();
+  await h.at(2000,"One moment.");
+  await h.at(2500);
+  await h.at(4500," Hello, this is Dana.");
+  await h.at(5000);
+  await h.answer(3,{...wait,scene:"person"});
+  assert.deepEqual(h.reasons().find(([id])=>id===2),[2,"superseded"]);
 });
 
 test("reads overlap only after a key, at most three at once, and never once an answer is in hand",async()=>{

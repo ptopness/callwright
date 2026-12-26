@@ -12,8 +12,8 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
   let retained;
   const pending = new Map();
   let issued = 0, issuedAt = 0, lastRead = 0, retried = 0, ended, candidate, finalIssued = false;
-  // The newest text a live read has assessed, and the last one retried after an error.
-  let assessed = 0, retriedError = 0;
+  // A live read that failed, by the words it covered, and the read retrying one.
+  let failed = 0, retry;
   const lastTone = () => tones.at(-1);
   let lastActivity = 0;
   function audio(at) {
@@ -41,22 +41,22 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     }
     if (ended || issued >= requestLimit-1 || !segments.length ||
         (lastTone() && lastTone().playedAt == null)) return null;
+    // A failed read assessed nothing, so ask again at once, without new words.
+    const again = Number.isFinite(overlapMs) && failed === segments.length && failed === lastRead;
     if (pending.size) {
       // Never overlap once an answer is in hand. Its checks run in order.
-      if (!tones.length || candidate || pending.size >= MAX_OVERLAP || at - issuedAt < overlapMs ||
-          segments.length === lastRead || [...pending.values()].some(q => q.phase !== "live")) return null;
+      if (!tones.length || candidate || pending.size >= MAX_OVERLAP ||
+          [...pending.values()].some(q => q.phase !== "live")) return null;
+      if (again) return retryFailed(at);
+      if (at - issuedAt < overlapMs || segments.length === lastRead) return null;
       lastRead = segments.length;
       return snapshot(at,"live");
     }
     // A read-only check never consumes a menu offer. Leave lastRead at
     // the previous live snapshot so even a silent menu gets another turn.
     if (last?.result === "complete_pair" && !currentAnswer()) return snapshot(at,"confirm");
+    if (again) return retryFailed(at);
     // The host reports quiet. A retry cannot manufacture a second complete read.
-    // A failed read assessed nothing, so ask again without waiting for words.
-    if (Number.isFinite(overlapMs) && segments.length === lastRead && assessed < lastRead && retriedError !== lastRead) {
-      retriedError = lastRead;
-      return snapshot(at,"live");
-    }
     if (segments.length === lastRead) {
       if (!quiet || at-lastActivity < 1700 || retried === lastRead || last?.result !== "wait" ||
           last.scene !== "menu" || last.progress !== "missing") return null;
@@ -64,6 +64,13 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     }
     lastRead = segments.length;
     return snapshot(at,"live");
+  }
+
+  function retryFailed(at) {
+    failed = 0;
+    const q = snapshot(at,"live");
+    retry = q.id;
+    return q;
   }
 
   function finalRequest(at) {
@@ -96,8 +103,10 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     const q = pending.get(id);
     if (!q) return null;
     pending.delete(id);
+    // Each failed read is retried once. A failed retry waits for new words.
+    if (!d && q.phase === "live" && id !== retry) failed = Math.max(failed, q.segments.length);
     if (d && q.phase === "live") {
-      assessed = Math.max(assessed, q.segments.length);
+      if (q.segments.length >= failed) failed = 0;
       // The newest assessed words win. An older read cannot act after them.
       for (const older of pending.keys()) if (older < id) pending.delete(older);
     }
@@ -208,6 +217,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     // Reads that started before this key describe the previous menu. Any words
     // only they saw are read again once playback is confirmed.
     pending.clear();
+    failed = 0;
     lastRead = q.segments.length;
     log.result="sent";
     return {id:t.id,key:t.key};

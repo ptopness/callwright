@@ -53,17 +53,18 @@ export function createSilentNavigation({
     try {
       d = await ask({ mode: "navigate", silentNavigation: q, signal: final ? undefined : AbortSignal.any([live.signal, read.signal]) });
     } catch {
-      if (!final && live.signal.aborted) return;
+      if (!final && live.signal.aborted && !read.signal.aborted) return;
       if (final || state.awaiting(q.id)) onDecision("phone_menu.decision_failed", meta);
     }
     const elapsedMs = clock() - started;
     const now = q.at + elapsedMs;
-    if (!final && (state.ended || !isActive() || now - call.connectedAt >= timeout)) return;
-    // A newer read or a keypress already settled these words.
-    if (!state.awaiting(q.id)) {
+    // A newer read or a keypress already settled these words, even if that
+    // read also ended the navigation. A disconnect or timeout stays silent.
+    if (read?.signal.aborted) {
       onDecision("phone_menu.decision_result", { ...meta, action: "wait", reason: "superseded", elapsedMs });
       return;
     }
+    if (!final && (state.ended || !isActive() || now - call.connectedAt >= timeout)) return;
     const intent = state.resolve(q.id, d, now);
     for (const [id, other] of running) if (id !== q.id && !state.awaiting(id)) other.read.abort();
     if (!final) observe(r => r.decided(d, now, { through: q.segments.length,
