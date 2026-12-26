@@ -561,6 +561,7 @@ test("a second look shows the whole recorded sentence around its quote",async()=
     ["Start by emailing a signed form.","mailing a signed form","Start by emailing a signed form."],
     ["Take twenty five tablets. Goodbye.","five tablets","Take twenty five tablets."],
     ["Hello. Pay $20.00 at the desk before 7:00 A.M. on Monday. Goodbye.","PAY  $20","Pay $20.00 at the desk before 7:00 A.M. on Monday."],
+    ["Hello. You do not need Dr. Smith's signature to complete the form. Goodbye.","complete the form","You do not need Dr. Smith's signature to complete the form."],
     ["Bring the patient\u2019s form","the patient's form.","Bring the patient\u2019s form"],
     ["您好。请在网站填写申请表后提交。再见。","填写申请表","请在网站填写申请表后提交。"],
     ["您好。请在网站填写申请表后提交。再见。","邮寄申请表"],
