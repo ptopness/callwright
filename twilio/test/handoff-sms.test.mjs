@@ -142,6 +142,9 @@ test("a person's introduction is read only from how they introduced themselves",
     ["Front desk, good afternoon",""],
     ["I'm sorry, this is a recorded line",""],
     ["This is she",""],
+    ["This is May, how can I help?","May"],
+    ["May speaking","May"],
+    ["This is Maria May I help you?","Maria"],
     [undefined,""],
   ]) assert.equal(introducedAs(greeting,hotel),expected,String(greeting));
 });
@@ -152,6 +155,8 @@ test("outgoing alerts name the person and the full business", () => {
   assert.match(body("Grand Hyatt San Francisco","Maria"),/Reached a person - Maria at Grand Hyatt San Francisco\. Reply STOP/);
   assert.match(body("Grand Hyatt San Francisco",""),/Reached a person - Grand Hyatt San Francisco\./);
   assert.match(body("Hilton San Francisco Union Square","Front Desk"),/Front Desk at Hilton San Francisco Union Square\./);
+  // Ł forces the 70-character limit. Keep the business when both names don't fit.
+  assert.match(body("Hotel","Łukasz"),/Reached a person - Hotel\./);
   assert.match(body("Smith & Sons, Inc.",""),/- Smith & Sons Inc\./);
   assert.doesNotMatch(body("Visit example.com",""),/example\.com/);
   assert.equal(countSegments(body("Hilton San Francisco Union Square","Maria")),1);

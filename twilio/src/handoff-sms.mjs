@@ -20,7 +20,7 @@ function business(value) {
 
 // One to three capitalized words, optionally with a title, that aren't the start
 // of the next sentence ("This is Maria How can I help").
-const NAME_WORD = String.raw`(?!(?:How|May|Can|What|Who|Thanks?|Good|Hello|Hi|I|Speaking)\b)\p{Lu}[\p{L}\p{M}'’-]*`;
+const NAME_WORD = String.raw`(?!(?:How|May (?:I|we)|Can|What|Who|Thanks?|Good|Hello|Hi|I|Speaking)\b)\p{Lu}[\p{L}\p{M}'’-]*`;
 const NAME = String.raw`((?:(?:Dr|Mr|Ms|Mrs)\.? )?${NAME_WORD}(?: ${NAME_WORD}){0,2})`;
 const INTRODUCTION = new RegExp(
   String.raw`\b(?:[Tt]his is|[Mm]y name(?: is|['’]s)|I['’]m|I am|[Yy]ou['’]re speaking with) ${NAME}|(?<![\p{L}\p{M}'’-])${NAME} speaking\b`, "gu");
@@ -53,14 +53,15 @@ export function handoffSmsBody(event) {
     event.source === "screened_caller" ? "Caller requested you" : "Incoming handoff";
   const base = what + (id ? " (" + maskNumber(id) + ")" : "");
   const name = label(event.label);
-  const who = [...new Set([name, hybrid ? business(event.organization) : label(event.organization)].filter(Boolean))].join(" at ");
+  const organization = hybrid ? business(event.organization) : label(event.organization);
+  const who = [...new Set([name, organization].filter(Boolean))].join(" at ");
   const reason = event.reason;
   const detail = event.source === "screened_caller" && typeof reason === "string" && reason.length <= 48 &&
     /^\p{L}[\p{L}\p{M}'’ -]*$/u.test(reason) ? reason : "";
   // Append the trusted footer before formatting. Caller content cannot suppress it.
   const format = (...parts) => formatOutboundSms(parts.filter(Boolean).join(" - ").replaceAll("’", "'") + ". " + SMS_STOP_LINE);
   return [format(base, who, detail), format(base, name, detail), format(base, who),
-    format(base, name), format(base, detail), format(base)].find(text => countSegments(text) === 1);
+    ...(hybrid ? [format(base, organization)] : []), format(base, name), format(base, detail), format(base)].find(text => countSegments(text) === 1);
 }
 
 export function createHandoffSms(config, { client, log }) {
