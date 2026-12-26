@@ -164,8 +164,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let hybridVoiceConversation = false;
   let previewed = false;
   let replySuppressed = false;
-  // A mute from evidence that was already out of date, and the revision whose
-  // current evidence then invited speech.
+  // This menu was muted on evidence that was already out of date. Kept until
+  // the menu is left or a current check invites speech and restarts the reply.
   let provisionalMute = false;
   let restartReply;
   let replyDelivered = false;
@@ -173,6 +173,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   // count across pauses, repeated prompts and pending selector requests.
   let spokeOnMenu = false;
   let voiceOffered = false;
+  // Unlike voiceOffered, this never outlives the current menu.
+  let menuTakesSpeech = false;
   let voiceInputVersion;
   let speechBoundary;
   let unclassifiedSpeech;
@@ -271,6 +273,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     heldReply = undefined;
     draft = undefined;
     invitation = undefined;
+    menuTakesSpeech = provisionalMute = false;
+    restartReply = undefined;
     if (newRoute) {
       prepared = false;
       spokeOnMenu = false;
@@ -352,18 +356,23 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     hybridVoiceConversation = false;
     unclassifiedSpeech = undefined;
     voiceReplyRevision = undefined;
-    provisionalMute = false;
-    restartReply = undefined;
     if (quietUntil <= Date.now()) onDecision("phone_menu.speech_paused");
     quietUntil = Date.now() + 15000;
   }
 
   // The muted reply has ended. Ask for a new one instead of playing its tail.
   function restartMenuReply() {
-    const current = restartReply === revision && isActive() && !ended && !humanAt && !voicemail && !prepared && !recordingReady;
+    const { revision: checked, version, transcript } = restartReply;
     restartReply = undefined;
-    if (!current) return;
-    replySuppressed = false;
+    // New words get their own check.
+    if (version !== transcriptVersion || !isActive() || ended || humanAt || voicemail || prepared || recordingReady) return;
+    if (checked !== revision) {
+      // Sound without words may be someone answering. Check the same words again once it is quiet.
+      spoken = transcript;
+      considered = -1;
+      return;
+    }
+    replySuppressed = provisionalMute = false;
     voiceReplyRevision = revision;
     onDecision("phone_menu.speech_resumed");
     transport.provider.modelSend(call.callSid, {
@@ -1068,7 +1077,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           // it even on wait. Earlier evidence may only restrict a later key.
           if (auto && (result?.inputMode === "both" || result?.inputMode === "voice") &&
               (requestedVersion === transcriptVersion || autoHistory.startsWith(history))) {
-            voiceOffered = true;
+            voiceOffered = menuTakesSpeech = true;
             if (requestedVersion === transcriptVersion) voiceInputVersion = requestedVersion;
             if (unclassifiedSpeech) {
               speechBoundary = unclassifiedSpeech;
@@ -1088,12 +1097,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           if (proposal && history.endsWith(inputText)) proposal.option_span = evidenceSpan(inputText, quote, requestedChars);
           // A menu can outrun every check, so none is current enough to confirm
           // it. Earlier evidence cannot press a key, but it can keep the voice
-          // from saying one.
+          // from saying one. Never cut off a reply that is already playing.
           if (auto && !preview && requestedRevision !== revision && quote && ["press", "menu"].includes(action) &&
-              result.inputMode === "keypad" && !voiceOffered && !hybridVoiceConversation && autoHistory.startsWith(history) &&
+              result.inputMode === "keypad" && !menuTakesSpeech && !replyDelivered && !hybridVoiceConversation && autoHistory.startsWith(history) &&
               isActive() && !ended && !humanAt && !voicemail && !prepared && !recordingReady) {
             pauseSpeech();
-            provisionalMute = !menuActive;
+            provisionalMute ||= !menuActive;
           }
           // Later audio cannot erase an answer already in the request snapshot.
           // Actions such as keypresses still require a current prompt.
@@ -1239,17 +1248,17 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           }
           if (auto && action === "menu" && quote && isActive() && !ended && !humanAt && !voicemail &&
               (requestedVersion === transcriptVersion || sameMenuReplay(history, autoHistory))) {
-            const provisional = provisionalMute;
             reason = await apply(result, quote, transcript, { send });
             // A settled speech invitation may finish classifying before Live
             // answers. Never release a muted suffix or carry it to new audio.
-            if (["voice", "both"].includes(result.inputMode) && !listening && !stale() &&
+            if (["voice", "both"].includes(result.inputMode) && !listening &&
                 !recordingReady && (!attempts || call.playedTone === attempts)) {
-              if (!replySuppressed) {
+              if (provisionalMute && replySuppressed) restartReply = { revision: requestedRevision, version: requestedVersion, transcript };
+              else if (!replySuppressed && !stale()) {
                 voiceReplyRevision = revision;
                 trackVoiceConversation();
                 onDecision("phone_menu.speech_resumed");
-              } else if (provisional) restartReply = revision;
+              }
             }
             return;
           }

@@ -232,6 +232,87 @@ for (const talking of [true, false]) test("a menu that turns out to take speech 
   assert.equal(r.speech.filter(x => /could not hear any earlier reply/.test(x)).length, 1);
 });
 
+// A keypad-only check comes back after the menu has gone on to accept speech.
+async function lateSpeechMenu(t, more, later = () => ({ action: "menu", quote: "You may also say billing.", inputMode: "both" })) {
+  const first = "For billing, press three.";
+  const pending = Promise.withResolvers();
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel" },
+    decide: x => x.transcript === first ? pending.promise : later(x) });
+  r.hear(first);
+  await r.tick(2000);
+  r.hear(more, 2100);
+  pending.resolve({ action: "menu", quote: first, inputMode: "keypad" });
+  await r.tick(2200);
+  assert.equal(r.menu.speechAllowed, false);
+  r.menu.agentAudio(true);
+  return r;
+}
+
+test("a menu confirmed before it settles still gets its fresh reply", async t => {
+  const more = " You may also say billing." + " We are open every day of the week for your convenience.".repeat(2);
+  const r = await lateSpeechMenu(t, more, x => x.preview || x.continuous
+    ? { action: "menu", quote: "You may also say billing.", inputMode: "unknown" }
+    : { action: "menu", quote: "You may also say billing.", inputMode: "both" });
+  r.menu.audio(3000);
+  await r.tick(3100);
+  assert.equal(r.requests.length, 2);
+  assert.ok(r.requests[1].preview || r.requests[1].continuous, "confirmed while still playing");
+  r.hear(" Go ahead.", 3300);
+  await r.tick(5100);
+  await r.tick(5200);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.length, 1);
+});
+
+test("sound during a muted reply rechecks the menu instead of dropping the fresh reply", async t => {
+  const r = await lateSpeechMenu(t, " You may also say billing.");
+  t.mock.timers.setTime(3850);
+  r.menu.agentAudio(true);
+  await r.tick(3900);
+  r.menu.audio(4000);
+  await r.tick(4700);
+  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.requests.length, 2);
+  await r.tick(5800);
+  await r.tick(5900);
+  assert.equal(r.requests.length, 3);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.length, 1);
+});
+
+test("a keypad menu after a speech menu and a long hold is still muted when it outruns its checks", async t => {
+  let answer;
+  const r = replay(t, { mode: "auto", decide: x => x.transcript.includes("press one")
+    ? new Promise(resolve => { answer = () => resolve(operator); }) : { action: "menu", quote: "How can I help?", inputMode: "voice" } });
+  r.hear("How can I help?");
+  await r.tick(2000);
+  assert.equal(r.menu.speechAllowed, true);
+  r.hear(longMenu[0], 40000);
+  assert.equal(r.menu.speechAllowed, true);
+  await r.tick(42000);
+  r.hear(longMenu[1], 42100);
+  answer();
+  await r.tick(42200);
+  assert.equal(r.menu.speechAllowed, false);
+});
+
+test("an outdated keypad check never cuts off a reply that is already playing", async t => {
+  const first = longMenu[0];
+  const pending = Promise.withResolvers();
+  const r = replay(t, { mode: "auto", decide: x => x.transcript === first ? pending.promise
+    : { action: "human", quote: "Front desk, hello?" } });
+  r.hear(first);
+  await r.tick(2000);
+  r.hear(" Front desk, hello?", 2100);
+  r.menu.agentAudio(false);
+  pending.resolve(operator);
+  await r.tick(2200);
+  assert.equal(r.menu.speechAllowed, true);
+  await r.tick(4000);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.events.some(e => e.evt === "phone_menu.speech_paused"), false);
+});
+
 test("a menu that outruns its checks stays answerable by voice when it takes speech or is unclear", async t => {
   for (const inputMode of ["voice", "both", "unknown", undefined]) {
     const r = await hearMenu(t, { action: "menu", quote: longMenu[0], inputMode });
