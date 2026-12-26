@@ -42,7 +42,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     if (ended || issued >= requestLimit-1 || !segments.length ||
         (lastTone() && lastTone().playedAt == null)) return null;
     // A failed read assessed nothing, so ask again at once, without new words.
-    const again = Number.isFinite(overlapMs) && failed === segments.length && failed === lastRead;
+    const again = Number.isFinite(overlapMs) && failed > 0 && failed === lastRead;
     if (pending.size) {
       // Never overlap once an answer is in hand. Its checks run in order.
       if (!tones.length || candidate || pending.size >= MAX_OVERLAP ||
@@ -69,7 +69,9 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
   function retryFailed(at) {
     failed = 0;
     const q = snapshot(at,"live");
-    retry = q.id;
+    // With new words this is a fresh read, which can be retried itself.
+    if (segments.length === lastRead) retry = q.id;
+    lastRead = segments.length;
     return q;
   }
 

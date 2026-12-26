@@ -740,6 +740,26 @@ test("a newer read that fails is retried at once while the older one is still ru
   assert.deepEqual(h.digits,["9"],"the older read never heard the offer");
 });
 
+test("a failed newer read is replaced at once when words arrived while it ran",async()=>{
+  const h=overlapping();
+  await h.records();
+  await h.at(2000,"We have partnered with MediCopy.");
+  await h.at(2500);
+  await h.at(4500," To transfer,");
+  await h.at(5000);
+  await h.at(5100," press 1.");
+  await h.answer(3,Error("timed out"));
+  await h.at(5600);
+  assert.equal(h.reads.length,4,"no two-second wait");
+  assert.equal(h.reads[3].segments.at(-1).text," press 1.");
+  await h.answer(4,Error("timed out"));
+  await h.at(5700);
+  assert.equal(h.reads.length,5,"the new words get their own retry");
+  await h.answer(5,Error("timed out"));
+  await h.at(9000);
+  assert.equal(h.reads.length,5);
+});
+
 test("a retry of a failed newer read still respects the limit of three",async()=>{
   const h=overlapping();
   await h.records();
