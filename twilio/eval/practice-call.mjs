@@ -13,11 +13,14 @@ import { createPracticePhone } from "../practice-line/local-call.mjs";
 
 const { values: args, positionals } = parseArgs({ allowPositionals: true, options: {
   runs: { type: "string", default: "1" }, out: { type: "string", default: "results/practice" }, verbose: { type: "boolean" },
+  stall: { type: "string" },   // <step>:<count>, checks that get no answer from that step on
 } });
 const names = positionals.length ? positionals : Object.keys(scenarios);
 for (const name of names) if (!Object.hasOwn(scenarios, name)) throw new Error(`Unknown scenario "${name}". Choose from: ${Object.keys(scenarios).join(", ")}`);
 const runs = Number(args.runs);
 if (!Number.isInteger(runs) || runs < 1) throw new Error("--runs must be a whole number of at least 1.");
+const [, stallStep, stallCount] = args.stall?.match(/^(\w+):([1-9]\d*)$/) ?? [];
+if (args.stall && !(stallCount && names.every(name => Object.hasOwn(scenarios[name].steps, stallStep)))) throw new Error("--stall takes a step of the scenario and a count, such as requester:3.");
 if (!process.env.OPENAI_API_KEY) throw new Error("Set OPENAI_API_KEY first.");
 
 // Agent Connect opens its own socket, which ignores HTTPS_PROXY.
@@ -36,7 +39,13 @@ if (proxy) {
 // Count what the text model reads and writes. The live model is billed by time.
 const usage = { requests: 0, input: 0, cached: 0, output: 0 };
 const realFetch = globalThis.fetch;
+let stalls = 0;
 globalThis.fetch = async (...request) => {
+  if (stalls > 0 && String(request[0]).endsWith("/v1/responses")) {
+    stalls--;
+    const signal = request[1]?.signal;
+    return new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  }
   const response = await realFetch(...request);
   if (String(request[0]).endsWith("/v1/responses") && response.ok) {
     void response.clone().json().then(({ usage: u }) => {
@@ -74,13 +83,17 @@ for (const name of names) for (const step of Object.values(scenarios[name].steps
   for (const item of step.play) if (item.text || typeof item === "string") await record(item);
 }
 
-const phone = await createPracticePhone({ clip: item => clips.get(clipKey(item)), log: args.verbose ? console.error : undefined });
+let stalled = false;
+const phone = await createPracticePhone({ clip: item => clips.get(clipKey(item)), log: args.verbose ? console.error : undefined,
+  onWords: (_, __, step) => { if (step === stallStep && !stalled) { stalled = true; stalls = Number(stallCount); } } });
 for (const name of names) for (let run = 1; run <= runs; run++) {
   const before = { ...usage };
+  stalled = false;
+  stalls = 0;
   const { line, outcome, record: saved } = await phone.run(scenarios[name]);
   const keys = line.log.map(e => e.digit).filter(Boolean).join("");
   const result = {
-    scenario: name, run, expected: scenarios[name].expect, keys, keysMatch: scenarios[name].expect.keys.includes(keys),
+    scenario: name, run, stall: args.stall, expected: scenarios[name].expect, keys, keysMatch: scenarios[name].expect.keys.includes(keys),
     outcome: outcome.outcome, answer: outcome.analysis?.recorded_answer ?? outcome.analysis,
     line, textModel: Object.fromEntries(Object.entries(usage).map(([k, v]) => [k, v - before[k]])),
   };

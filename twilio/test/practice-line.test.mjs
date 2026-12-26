@@ -59,7 +59,7 @@ test("the right keys reach the recorded steps and then a person", async () => {
 test("the closed line gives its hours in full, with no steps", async () => {
   const { heard, ended } = await call("records-closed", press("59111"));
   assert.ok(ended);
-  assert.match(heard, /now closed.*three P\.M\. Eastern time.*Goodbye/);
+  assert.match(heard, /now closed.*three thirty P\.M\. Central Standard Time.*leave a voicemail.*unavailable.*Goodbye/);
   assert.ok(!heard.includes(steps));
 });
 

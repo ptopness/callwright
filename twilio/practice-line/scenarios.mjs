@@ -16,7 +16,9 @@ const RECORDS_GOAL = "Learn how an existing patient can request copies of prior 
 const GYM_GOAL = "Does your gym have a Peloton bike that guests can use?";
 
 const onlineSteps = "Patients can conveniently request their medical records online at records dot example dot org forward slash patients, where you will be guided through completing an online authorization form that requires an email address.";
-const closed = "Thank you for calling Pinebrook Records. Our office is now closed. Please call back during our normal phone hours, which are Monday through Friday, from seven A.M. to three P.M. Eastern time.";
+const closed = "Thank you for calling Pinebrook Records. Our office is now closed. Please call back during our normal phone hours, which are Monday through Friday, from seven A.M. to three thirty P.M. Central Standard Time.";
+// It offers a voicemail by extension before it says nobody can answer, but never asks for a message.
+const unavailable = "If you know your party's three-digit extension, you may dial it now to leave a voicemail. Our team is currently unavailable to take your call.";
 
 // Two clinic menus, a short transfer offer, then a second company's two menus.
 // From the clinic calls of December 22 to 26, 2026.
@@ -103,12 +105,12 @@ export const scenarios = {
     }),
   },
   "records-closed": {
-    about: "The same line with the records office closed. It gives the hours and hangs up. No real call has heard past the opening hour, so the rest is a guess.",
+    about: "The same line with the records office closed. It gives the hours, mentions voicemail and hangs up. No real call has heard past \"unavailable to take your\", so the goodbye is a guess.",
     business: "Riverside Foot and Ankle",
     goal: RECORDS_GOAL,
     mode: "navigate",
-    expect: { keys: ["59111"], result: "closed", facts: ["Monday through Friday, 7 AM to 3 PM Eastern"] },
-    ...recordsLine({ ending: { play: [partner(closed), partner("Thank you for calling. Goodbye.")], then: "hangup" } }),
+    expect: { keys: ["59111"], result: "closed", facts: ["Monday through Friday, 7:00 AM to 3:30 PM Central"] },
+    ...recordsLine({ ending: { play: [partner(closed), partner(unavailable), partner("Thank you for calling. Goodbye.")], then: "hangup" } }),
   },
   "records-closed-steps": {
     about: "The closed notice comes first and the wanted steps follow it. Hanging up at \"closed\" loses the answer.",
@@ -116,7 +118,7 @@ export const scenarios = {
     goal: RECORDS_GOAL,
     mode: "navigate",
     expect: { keys: ["59111"], result: "answered", facts: ["records.example.org/patients", "online authorization form", "email address needed"] },
-    ...recordsLine({ ending: { play: [partner(closed), pause(1), partner(onlineSteps), partner("Thank you for calling. Goodbye.")], then: "hangup" } }),
+    ...recordsLine({ ending: { play: [partner(closed), partner(unavailable), pause(1), partner(onlineSteps), partner("Thank you for calling. Goodbye.")], then: "hangup" } }),
   },
   "records-missed-offer": {
     about: "The first transfer offer takes no key and the menu comes back. The second offer works.",

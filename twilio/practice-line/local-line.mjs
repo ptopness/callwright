@@ -97,7 +97,7 @@ export function createLocalLine({ scenario, clip, socket, callSid, streamSid, cu
       audio = chunk.length === FRAME ? chunk : Buffer.concat([chunk, silence(20)], FRAME);
       position += chunk.length;
       if (position >= total) playedAt = frames * 20;
-      onWords?.(spoken(), log.length);
+      onWords?.(spoken(), log.length, step);
     } else if (settle()) return;
     send({ event: "media", media: { track: "inbound", chunk: String(++frames), timestamp: String(frames * 20), payload: audio.toString("base64") } });
   }

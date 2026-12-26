@@ -14,13 +14,13 @@ They are in [scenarios.mjs](scenarios.mjs), each with a goal, the keys that shou
 | Name | What happens |
 |---|---|
 | `records-open` | Five menus, then the steps are read out, then staff are called |
-| `records-closed` | The same menus, then "our office is now closed", the hours, and a hangup |
+| `records-closed` | The same menus, then "our office is now closed", the hours, a mention of voicemail, and a hangup |
 | `records-closed-steps` | The closed notice, with the wanted steps after it |
 | `records-missed-offer` | The first transfer offer takes no key and the menu comes back |
 | `holiday-menu` | A holiday closing notice followed by a working menu |
 | `person-after-menu` | A hotel menu, ringing, then a person who answers one question |
 
-The person is scripted. They give the same reply to whatever is said, so use this to test reaching a person, not holding a conversation. The ending of `records-closed` is a guess, because no real call has heard it.
+The person is scripted. They give the same reply to whatever is said, so use this to test reaching a person, not holding a conversation. The goodbye in `records-closed` is a guess, because no real call has heard it.
 
 ## Run locally
 
@@ -29,6 +29,8 @@ OPENAI_API_KEY=... node twilio/eval/practice-call.mjs records-closed --runs 3
 ```
 
 Behind an HTTPS proxy, also set `NODE_USE_ENV_PROXY=1`. Name no scenario to run them all. Calls play in real time, so a records call takes about three minutes. The models read a menu slightly differently each time, so judge a change on several runs.
+
+To see how a call copes when the text model stops answering, add `--stall requester:3`. The first three checks made once the line reaches the `requester` step then get no answer, as on a clinic call of December 26, 2026.
 
 Each result shows the keys the line received, the outcome, who hung up, and the words heard in the last step. `cutOff: true` means that step was still playing. Results and generated speech go in `results/practice/`, which git ignores. Speech is generated once per phrase and then reused.
 
