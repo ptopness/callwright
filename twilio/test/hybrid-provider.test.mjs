@@ -6,7 +6,7 @@ import path from "node:path";
 import { GPTLiveProvider, TACConfig, VoiceChannel } from "twilio-agent-connect";
 import { hyatt } from "./fixtures/hyatt.mjs";
 
-for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "owner only"]]) test("hybrid rings once and asks to hold after Hyatt pickup, early reply=" + earlyReply + (joins ? ", joined: " + joins : ""), {timeout: 20000}, async t => {
+for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "owner only"], [false, "after losing the stream"]]) test("hybrid rings once and asks to hold after Hyatt pickup, early reply=" + earlyReply + (joins ? ", joined: " + joins : ""), {timeout: 20000}, async t => {
   const greeting = "Front desk, good afternoon";
   const owner = "+12025550111", hotel = "+12025550112", from = "+12025550113";
   process.env.CALLWRIGHT_RESULTS_DIR = mkdtempSync(path.join(tmpdir(), "hybrid-"));
@@ -97,17 +97,23 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
     const { realtimeHandoff } = provider, attempt = realtimeHandoff.snapshot().attempt_id;
     realtimeHandoff.onOwnerKey("1", ownerSid);
     const join = CallSid => realtimeHandoff.onOwnerConferenceJoin({ StatusCallbackEvent: "participant-join", ConferenceSid: "CF1", CallSid }, attempt);
+    session.callSid = callSid;
+    session.metadata.transcript = [{ role: "user", text: greeting }];
+    const lost = joins === "after losing the stream";
+    if (lost) {
+      await callEnded(session);
+      assert.equal(realtimeHandoff.snapshot().phase, "bridging");
+      assert.equal(provider.isBusy(), true);
+    }
     join(ownerSid);
     await wait(20);
     assert.equal(realtimeHandoff.snapshot().outcome, "bridged");
     // The caller can still hang up during the announcement, before they join.
-    if (joins === "both") join(callSid);
-    session.callSid = callSid;
-    session.metadata.transcript = [{ role: "user", text: greeting }];
-    await callEnded(session);
+    if (joins !== "owner only") join(callSid);
+    if (!lost) await callEnded(session);
     realtimeHandoff.onCallerStatus({ CallSid: callSid, CallStatus: "completed" }, attempt);
     await wait(50);
-    assert.match(request.input[1].content, joins === "both" ? /user accepted and joined the call/ : /user never joined the call/);
+    assert.match(request.input[1].content, joins !== "owner only" ? /user accepted and joined the call/ : /user never joined the call/);
     return;
   }
   provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "no-answer" }, provider.realtimeHandoff.snapshot().attempt_id);

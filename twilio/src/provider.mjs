@@ -843,12 +843,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       note("handoff.stream_closed", { callSid, streamSid });
       return;
     }
-    if (call.hybrid && realtime.snapshot()?.call_id === callSid) realtime.onCallerLeaving();
-    if (call.direction === "inbound") {
+    if (call.direction === "inbound" || call.hybrid) {
       const live = realtime.snapshot();
       const liveHandoff = live && live.call_id === callSid && !live.terminal;
       const recoverable = liveHandoff && !call.callerCompleted
-        && ["ringing", "screening", "bridging"].includes(live.phase);
+        // On an outbound call, only once the owner has accepted. Before that, end as usual.
+        && (call.hybrid ? ["bridging"] : ["ringing", "screening", "bridging"]).includes(live.phase);
       if (recoverable) {
         call.finalTranscript = [...(call.handoffTranscript || []), ...transcript];
         call.streamClosed = true;
@@ -858,7 +858,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         return;
       }
       if (liveHandoff) realtime.onCallerLeaving();
-      handoff.end(callSid);
+      if (!call.hybrid) handoff.end(callSid);
     }
     call.ended = true;
     const allTurns = [...(call.handoffTranscript || []), ...transcript];

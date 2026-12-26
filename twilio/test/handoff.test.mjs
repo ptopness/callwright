@@ -290,7 +290,7 @@ test("the controller briefs the owner in the dial itself and bridges on press 1"
     assert.match(updates[0].twiml, /Phil is on the line now\.<\/Say><Dial><Conference/);
     assert.equal(call.handoffBridging, true);
     assert.equal(controller.snapshot().outcome, "bridged");
-    assert.match(controller.onOwnerKey("1", "CAowner"), /<Hangup\/>/);
+    assert.equal(controller.onOwnerKey("1", "CAowner"), joined);
     assert.equal(controller.holding(), false);
     assert.deepEqual(joins, []);
     for (const room of ["wrong", "CF123", "CF123"]) join("CAcaller", room);

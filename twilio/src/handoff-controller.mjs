@@ -393,7 +393,7 @@ export function createHandoffController({
     onOwnerKey(digit, callSid) {
       const hangup = "<Response><Hangup/></Response>";
       // Twilio can repeat a request when it loses our response. Give the same answer.
-      if (state?.phase === "bridging" && digit === "1" && callSid && callSid === ownerSid && acceptedTwiml) return acceptedTwiml;
+      if (["bridging", "bridged"].includes(state?.phase) && digit === "1" && callSid && callSid === ownerSid && acceptedTwiml) return acceptedTwiml;
       if (!state || (state.phase !== "ringing" && state.phase !== "screening")) return hangup;
       if (callSid && !ownerSid) ownerSid = callSid;
       const attemptId = state.attemptId;
