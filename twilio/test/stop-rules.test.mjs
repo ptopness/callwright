@@ -169,12 +169,14 @@ function setup({recordStopRules=true,ending={ending:"none",evidence:0},decide=()
   // The media stream connects after the menu is created.
   const call={callSid:"fake"};
   let active=true;
-  const provider={getWebSocket:()=>({readyState:1,OPEN:1,send:(_,cb)=>cb()})};
+  const frames=[];
+  const socket={readyState:1,OPEN:1,send:(frame,cb)=>{frames.push(JSON.parse(frame));cb();}};
+  const provider={getWebSocket:()=>socket};
   const menu=createMenuInspection({call,mode:"navigate",stateful:true,silentIvrV2:true,recordStopRules,objective:"Learn how to request X-rays",
     isActive:()=>active,onDecision:(evt,d)=>{onDecision(evt);events.push({evt,...d});},onTone:()=>{},
     decide:async input=>{inputs.push(input);return input.silentNavigation.phase==="ending"?(typeof ending==="function"?ending():ending):decide(input);}});
   call.connectedAt=1;
-  return {events,inputs,call,menu,tick:at=>{menu.frame?.(at,false);return menu.tick(at);},hear:(text,at)=>menu.transcript(at,provider,"stream",text),
+  return {events,inputs,frames,call,menu,tick:at=>{menu.frame?.(at,false);return menu.tick(at);},hear:(text,at)=>menu.transcript(at,provider,"stream",text),
     close:()=>{active=false;return menu.finishNavigation();}};
 }
 const live=events=>events.filter(e=>e.evt!=="phone_menu.stop_rule").map(({elapsedMs,...e})=>e);
@@ -207,6 +209,46 @@ test("recording changes no keypress, hangup, answer, event or request count",asy
   assert.deepEqual(names(rules(on.events)),[["repeat","choose_once_or_hang_up"],["silence","hang_up"],["dead_end","report_closed"]]);
   assert.equal(rules(on.events).at(-1).atMs,79999);
   assert.doesNotMatch(JSON.stringify(rules(on.events)),/Medi-Copy|appointment/);
+});
+
+test("recording changes neither a sent key nor the answer that ends the call",async()=>{
+  const wait={scene:"menu",transition:"initial",action:"wait",key:"",route:"",offer:0,access:"none",progress:"missing",answer:"",evidence:0};
+  const replay=async recordStopRules=>{
+    const h=setup({recordStopRules,decide:({silentNavigation:{segments,tones}})=>segments.length===1
+      ?{...wait,action:"press",key:"5",route:"clinical questions",offer:1,access:"public"}
+      :tones.length&&segments.length>2?{...wait,scene:"recording",progress:"complete",answer:"Open 9 to 5",evidence:3}:wait});
+    const ticks=[];
+    const step=async at=>{ticks.push(h.tick(at));await drain();};
+    h.hear(intro+menu,1000);
+    await step(1501);
+    // Nothing is read until the matching playback arrives.
+    h.hear(" One moment.",2000);
+    await step(2501);
+    const beforePlayback=h.inputs.length;
+    const played=h.menu.playback(1,3000);
+    await step(3001);
+    h.hear(" We are open 9 to 5.",4000);
+    await step(4501);
+    h.hear(" Goodbye.",5000);
+    await step(5501);
+    await step(5502);
+    const result=await h.close();
+    return {...h,ticks,beforePlayback,played,result};
+  };
+  const off=await replay(false);
+  const on=await replay(true);
+  for(const h of [off,on]){
+    assert.equal(h.beforePlayback,1);
+    assert.equal(h.played,true);
+    assert.deepEqual(h.frames,[{event:"dtmf",streamSid:"stream",dtmf:{digits:"5"}}]);
+    assert.equal(h.ticks.at(-1),"hangup.menu_navigation_complete");
+    assert.equal(h.result.answer,"Open 9 to 5");
+  }
+  const phases=h=>h.inputs.map(i=>i.silentNavigation.phase).filter(p=>p!=="ending");
+  assert.deepEqual(phases(on),phases(off));
+  assert.deepEqual(live(on.events),live(off.events));
+  assert.deepEqual(on.ticks,off.ticks);
+  assert.deepEqual(on.result,off.result);
 });
 
 test("a failed or unsupported ending read only leaves that rule out",async()=>{
