@@ -1065,6 +1065,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           const limit = answerOnly && action === "found" ? 720 : 240;
           const quote = candidate && candidate.length <= limit && (source === "exact" || inputText.includes(candidate)) ? candidate : "";
           if (proposal && history.endsWith(inputText)) proposal.option_span = evidenceSpan(inputText, quote, requestedChars);
+          // A menu can outrun every check, so none is current enough to confirm
+          // it. Earlier evidence cannot press a key, but it can keep the voice
+          // from saying one.
+          if (auto && !preview && requestedRevision !== revision && quote && ["press", "menu"].includes(action) &&
+              result.inputMode === "keypad" && !voiceOffered && !hybridVoiceConversation && autoHistory.startsWith(history) &&
+              isActive() && !ended && !humanAt && !voicemail && !prepared && !recordingReady) pauseSpeech();
           // Later audio cannot erase an answer already in the request snapshot.
           // Actions such as keypresses still require a current prompt.
           const recordedAnswer = navigate && !early && action === "found" && Boolean(quote);

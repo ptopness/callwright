@@ -171,6 +171,54 @@ test("Grand Hyatt hybrid reply can precede the settled voice classification", as
   assert.equal(r.menu.speechAllowed, true);
 });
 
+const longMenu = ["For hotel information and valet, press one.", " For dining, press two.", " For billing, press three.",
+  " For lost and found, press four.", " For reservations, press six.", " For the hotel operator, press nine."];
+
+// More of the menu always arrives while a check is running.
+async function hearMenu(t, result, call) {
+  let answer;
+  const r = replay(t, { mode: "auto", call, decide: () => new Promise(resolve => { answer = () => resolve(result); }) });
+  let ms = 1;
+  for (const text of longMenu) {
+    r.hear(text, ms);
+    answer?.();
+    r.menu.audio(ms);
+    await r.tick(ms + 400);
+    await r.tick(ms += 3000);
+  }
+  return { ...r, answer: () => answer() };
+}
+const operator = { action: "press", keys: "1", quote: longMenu[0], destination: "hotel information", inputMode: "keypad" };
+
+test("Fairmont: a keypad menu that outruns every check still keeps the voice silent", async t => {
+  for (const result of [operator, { action: "menu", quote: longMenu[0], inputMode: "keypad" }]) {
+    const r = await hearMenu(t, result);
+    assert.ok(r.events.some(e => e.reason === "stale"), "a check was outrun");
+    assert.equal(r.menu.speechAllowed, false);
+    t.mock.timers.reset();
+  }
+});
+
+test("a person who answers after an outrun keypad menu still gets a reply", async t => {
+  const result = { ...operator };
+  const r = await hearMenu(t, result);
+  assert.equal(r.menu.speechAllowed, false);
+  Object.assign(result, { action: "human", quote: "Front desk, this is Dana.", livePerson: true });
+  r.hear(" Front desk, this is Dana.", 20000);
+  for (let ms = 21000; ms < 30000; ms += 500) { await r.tick(ms); r.answer(); }
+  assert.equal(r.menu.speechAllowed, true);
+  assert.ok(r.events.some(e => e.action === "human"));
+});
+
+test("a menu that outruns its checks stays answerable by voice when it takes speech or is unclear", async t => {
+  for (const inputMode of ["voice", "both", "unknown", undefined]) {
+    const r = await hearMenu(t, { action: "menu", quote: longMenu[0], inputMode });
+    assert.equal(r.events.some(e => e.evt === "phone_menu.speech_paused"), false, String(inputMode));
+    assert.equal(r.menu.speechAllowed, true);
+    t.mock.timers.reset();
+  }
+});
+
 test("hybrid voice replies stop at voicemail", async t => {
   const quote = "What can I help you with?";
   const r = replay(t, { mode: "auto", allowVoicemail: true,

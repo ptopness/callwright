@@ -4,7 +4,7 @@
 // consumers see an identical shape.
 import { createRequire } from "node:module";
 import path from "node:path";
-import { REPO_ROOT } from "./brief.mjs";
+import { REPO_ROOT, namedGreeting } from "./brief.mjs";
 import { inboundCallerId } from "./inbound.mjs";
 import { goalOutcome, scoreGoals, capturedValue } from "./goals.mjs";
 
@@ -269,7 +269,7 @@ function scoredCall(plan, parsed, transport) {
 }
 
 export async function analyzeCall({
-  transcript, vars, plan, information = false, booking, finalStatus, voicemail = false, keypadTones, ownerJoined,
+  transcript, vars, plan, information = false, booking, finalStatus, voicemail = false, keypadTones, ownerJoined, disclosureMode,
   apiKey = process.env.OPENAI_API_KEY, model, fetchImpl = fetch,
 }) {
   const analysisModel = model || process.env.CALLWRIGHT_ANALYSIS_MODEL || "gpt-5.6-terra";
@@ -303,11 +303,13 @@ export async function analyzeCall({
       "Use the authorized ISO dates to resolve the year of confirmed booking dates when the transcript clearly matches one window. " +
       "If an answer is conditional, record the answer to the prerequisite separately. Return only the captured data each goal asks for."
     : "You analyze a completed phone call placed by an AI assistant on someone's behalf. Judge strictly from the transcript. Do not invent details.";
+  const greeting = namedGreeting({ disclosureMode, vars });
   const context = scored
     ? `Goal type: ${plan.type}\nGoals: ${JSON.stringify(plan.goals)}\n` +
       (booking ? `Booking confirmation goal key: ${plan.goals[0].key}\nAuthorized scheduling windows: ${JSON.stringify(booking.windows)}\nBooking details: ${JSON.stringify(booking.details)}\n` : "") +
       (plan.constraints?.length ? `Mandatory ${booking ? "booking" : "call"} constraints: ${JSON.stringify(plan.constraints)}\n` : "") +
       (booking?.name ? `Expected booking name: ${JSON.stringify(booking.name)}\n` : "") +
+      (greeting ? `Greeting approved by the user: ${JSON.stringify(greeting)}. Saying that name, in the greeting or later, does not break a restriction on offering or sharing personal details. Any other personal detail still can, and so does the name if a restriction rules out the name itself.\n` : "") +
       (voicemail ? "The provider detected that a voicemail recording began.\n" : "")
     : `Must confirm: ${vars.must_confirm}\n`;
   const base = !scored ? ANALYSIS_SCHEMA : ownerJoined === undefined ? GOAL_ANALYSIS_SCHEMA : CONNECT_ANALYSIS_SCHEMA;

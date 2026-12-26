@@ -414,6 +414,11 @@ export function validate(job, { lang = "en" } = {}) {
   return { ok: errors.length === 0, errors };
 }
 
+// The greeting the user approved in the preview, when it names them.
+export function namedGreeting({ disclosureMode, vars } = {}) {
+  return disclosureMode === "on_request" && vars?.principal_name ? fillTemplate(onRequestGreeting(true), vars) : undefined;
+}
+
 export function voicemailOptions({ plan, disclosureMode, vars, hangUpOnVoicemail } = {}) {
   return {
     hangUp: hangUpOnVoicemail,
@@ -427,7 +432,7 @@ export function voicemailOptions({ plan, disclosureMode, vars, hangUpOnVoicemail
 
 const AUTO_MENU = `## Golden rule for automated systems
 Speak naturally in the other party's language. Ask your question when a person answers.
-Respond to an automated system only if it invites spoken input. Use a brief relevant request for a free-form invitation. For a spoken choice, say just the requested word or number. If both speech and keypad are offered use speech.
+Respond to an automated system only if it invites spoken input. Use a brief relevant request for a free-form invitation. For a spoken choice, say just the requested word or number. If both speech and keypad are offered use speech. An option that only offers a key press is not an invitation to speak, so never say its number aloud.
 Give only a routing request that advances the authorized goal. Never provide personal data, authenticate, give consent, make a transaction or select emergency services for routing. Do not treat an automated answer as human confirmation.
 Wait silently through keypad-only menus, holds, announcements and voicemail. Follow the separate voicemail instructions only when authorized. If unsure, listen for more.
 
