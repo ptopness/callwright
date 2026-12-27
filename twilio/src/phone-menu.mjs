@@ -198,20 +198,37 @@ function wordReplay(text) {
   }
 }
 
-// Repeated words alone could be a hold message. They count as a looping menu
-// when they include words the selector recognized as this menu. Otherwise
-// require two distinct sentences to come round again.
+// One option read twice is not the menu starting over. An option heard before
+// the repeating part, but missing from it, shows that the rest is still to come.
+function repeatsWholeMenu(text, { cycle, first }, quote = "") {
+  const keys = new Set(announcedKeys(cycle));
+  if (announcedKeys(menuText(text).slice(0, first)).some(key => !keys.has(key))) return false;
+  if (keys.size > 1) return true;
+  const count = words => words.split(" ").filter(Boolean).length;
+  return count(cycle) >= 12 && count(cycle) - count(quote) >= 5;
+}
+
+// Repeated words alone could be a hold message. A looping menu must include
+// words the selector recognized as this menu, or announce a key.
 export function menuReplay(text, menuQuotes = []) {
+  const recognized = cycle => {
+    // A quote can span the point where the recording starts over.
+    const heard = " " + cycle.repeat(2);
+    return [...menuQuotes].map(menuText).filter(quote => quote && heard.includes(" " + quote + " "))
+      .reduce((longest, quote) => quote.length > longest.length ? quote : longest, "");
+  };
   const words = wordReplay(text);
-  // A quote can span the point where the recording starts over.
-  const heard = words && " " + words.cycle.repeat(2);
-  const recognized = words && [...menuQuotes].some(quote => menuText(quote) && heard.includes(" " + menuText(quote) + " "));
-  return recognized ? words : sentenceReplay(text);
+  const quote = words && recognized(words.cycle);
+  if (quote && repeatsWholeMenu(text, words, quote)) return words;
+  const sentences = sentenceReplay(text);
+  if (sentences && (recognized(sentences.cycle) || announcedKeys(sentences.cycle).length)) return sentences;
 }
 
 // The menu has started over, so every option in it has been heard.
 export function menuRestarted(text) {
-  return Boolean(sentenceReplay(text) ?? wordReplay(text));
+  if (sentenceReplay(text)) return true;
+  const words = wordReplay(text);
+  return Boolean(words && repeatsWholeMenu(text, words));
 }
 
 export function sameMenuReplay(snapshot, current) {

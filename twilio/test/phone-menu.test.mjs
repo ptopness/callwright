@@ -32,3 +32,10 @@ test("a replay is recognized without any punctuation, and unseen words still bre
   assert.equal(sameMenuReplay(snapshot, snapshot + " are closed"), false);
   assert.equal(sameMenuReplay(pass, pass + "thank you"), false);
 });
+
+test("an option read twice does not count as the menu restarting", async () => {
+  const { menuRestarted } = await import("../src/phone-menu.mjs");
+  const staff = " to speak with our friendly store staff today please press any other key";
+  assert.equal(menuRestarted("for hours press 1" + staff + staff), false);
+  assert.equal(menuRestarted("for hours press 1" + staff + " for hours press 1" + staff), true);
+});

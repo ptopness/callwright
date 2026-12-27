@@ -955,6 +955,32 @@ for (const stop of ["", "."]) test("a repeated hold message after a menu is not 
   assert.ok(!r.events.some(e => e.evt === "phone_menu.loop_detected"));
 });
 
+for (const [one, two] of [[".", "."], [".", ""], ["", ""]]) test("a two-sentence hold message after a menu is not a loop, breaks " + JSON.stringify([one, two]), async t => {
+  const hold = stop => " Please continue to hold" + stop + " Your call will be answered in the order it was received" + stop;
+  const r = replay(t, { mode: "auto", decide: x => x.transcript.includes("continue to hold") ? { action: "wait" } : { action: "menu", quote: hotels[0].quote } });
+  r.hear(hotels[0].menu);
+  await r.tick(501);
+  for (const [at, stop] of [[6000, one], [12000, two], [18000, two]]) {
+    r.hear(hold(stop), at);
+    assert.equal(await r.tick(at + 1), null);
+    assert.equal(await r.tick(at + 2500), null);
+  }
+  assert.ok(!r.events.some(e => e.evt === "phone_menu.loop_detected"));
+});
+
+for (const quote of ["For directions and parking please press 2", "press 2"]) for (const stop of [".", ""]) {
+  test("one option read twice is not the menu starting over, quote " + quote + JSON.stringify(stop), async t => {
+    const option = " For directions and parking please press 2" + stop;
+    const r = replay(t, { mode: "auto", decide: x => ({ action: "menu", quote: x.transcript.includes(quote) ? quote : "press 1" }) });
+    r.hear("For store hours press 1" + stop + option);
+    await r.tick(2000);
+    r.hear(option, 6000);
+    assert.equal(await r.tick(6001), null);
+    assert.equal(await r.tick(8500), null);
+    assert.ok(!r.events.some(e => e.evt === "phone_menu.loop_detected"));
+  });
+}
+
 test("the final unpaired auto request cannot propose or send a key", async t => {
   let schema;
   const r = replay(t, { mode: "auto", decide: input => input.readOnly
