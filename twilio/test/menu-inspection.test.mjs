@@ -555,15 +555,38 @@ for (const result of ["pickup", "error", "new audio"]) test("early hybrid pickup
   assert.equal(r.rings.length, result === "new audio" ? 0 : 1);
 });
 
-test("early hybrid pickup leaves at least 96 of 120 checks to the normal path", async t => {
+for (const music of [true, false]) test("a hybrid call holds for two hours of repeating announcements, then rings, music " + music, async t => {
+  const menuPrompt = "For membership, press one. For orders, press two.";
+  const hold = " Thank you for holding. Your call is important to us. Please stay on the line and the next agent will be with you.";
+  const r = hybridReplay(t, x => x.transcript.includes(pickup) ? confirmedPickup
+    : x.transcript.includes(menuPrompt) ? { action: "menu", quote: menuPrompt } : { action: "wait" });
+  r.hear(menuPrompt);
+  await r.tick(2000);
+  let now = 2000;
+  for (let n = 1; n <= 240; n++) {
+    for (let step = 0; step < 60; step++) {
+      now += 500;
+      if (music) r.menu.audio(now);
+      if (step === 20) r.hear(hold, now);
+      assert.equal(await r.tick(now), null);
+    }
+  }
+  assert.ok(r.requests.length > 120 && r.requests.length < 1000, String(r.requests.length));
+  assert.deepEqual(r.rings, []);
+  r.hear(" " + pickup, now + 500);
+  for (let i = 1; i <= 16; i++) await r.tick(now + 500 + i * 500);
+  assert.equal(r.rings.length, 1);
+});
+
+test("early hybrid pickup takes at most a fifth of 3000 checks", async t => {
   const r = hybridReplay(t, () => ({ action: "wait" }));
-  for (let n = 1; n <= 100; n++) {
+  for (let n = 1; n <= 2500; n++) {
     r.hear("Hold.", n * 2500);
     await r.tick(n * 2500 + 300);
     await r.tick(n * 2500 + 2000);
   }
-  assert.equal(r.requests.filter(x => x.humanOnly).length, 24);
-  assert.equal(r.requests.length, 120);
+  assert.equal(r.requests.filter(x => x.humanOnly).length, 600);
+  assert.equal(r.requests.length, 3000);
   assert.equal(r.events.filter(e => e.evt === "phone_menu.budget_warning").length, 1);
 });
 

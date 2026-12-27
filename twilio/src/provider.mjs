@@ -63,8 +63,12 @@ const SEGMENT_GAP_MS = Number(process.env.CALLWRIGHT_SEGMENT_GAP_MS || 700);
 // Inbound: end if neither side has spoken for this long (caller left or line went quiet).
 const INBOUND_IDLE_MS = Number(process.env.CALLWRIGHT_INBOUND_IDLE_MS || 20000);
 const INBOUND_MEDIA_TIMEOUT_MS = 20_000;
-// Hard cap for any call (outbound also has Twilio's timeLimit).
+// Hard cap for any other call (outbound also has Twilio's timeLimit).
 const MAX_CALL_MS = Number(process.env.CALLWRIGHT_MAX_CALL_MS || 600000);
+// A call that connects the owner may wait on hold first, and Twilio's limit keeps
+// running after they join. Four hours is Twilio's default maximum.
+const MAX_HYBRID_CALL_MS = 4 * 3600000;
+const maxCallMs = (call) => (call.hybrid ? MAX_HYBRID_CALL_MS : MAX_CALL_MS);
 // Voicemail: after the agent's message, hang up once it's been quiet this long.
 const VOICEMAIL_DONE_SILENCE_MS = Number(process.env.CALLWRIGHT_VOICEMAIL_DONE_SILENCE_MS || 3000);
 const VOICEMAIL_MAX_MS = 60000;
@@ -640,9 +644,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     ));
     realtime.tick(now, { lastAgentAudioAt: probe.lastAgentAudioAt, lastCallerAt });
     publishRealtime();
-    if (active.hybrid && realtime.holding() && now - active.startedMs < MAX_CALL_MS) return;
+    if (active.hybrid && realtime.holding() && now - active.startedMs < maxCallMs(active)) return;
     // Handoff timing takes precedence over ordinary dead-air prompts.
-    if (handedOff || (waitingForHandoff && now - active.startedMs < MAX_CALL_MS)) return;
+    if (handedOff || (waitingForHandoff && now - active.startedMs < maxCallMs(active))) return;
     const resumedAt = realtime.resumedAt();
     if (resumedAt && resumedAt !== anchoredResume) {
       anchoredResume = resumedAt;
@@ -652,7 +656,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       active.silentGoodbyeSent = false;
     }
     if (active.listenOnly) {
-      if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
+      if (now - active.startedMs >= maxCallMs(active)) return endActive("hangup.max_duration", { maxMs: maxCallMs(active) });
       if (active.keypadMarkAt && now - active.keypadMarkAt >= KEYPAD_TEST_READBACK_MS) return endActive("hangup.keypad_test_complete");
       if (active.connectedAt && now - active.connectedAt >= KEYPAD_TEST_MAX_MS) return endActive("hangup.keypad_test_timeout");
       return;
@@ -661,13 +665,13 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return endActive("hangup.phone_menu_loop");
     }
     if (active.menuObserver?.speechAllowed === false) {
-      if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
+      if (now - active.startedMs >= maxCallMs(active)) return endActive("hangup.max_duration", { maxMs: maxCallMs(active) });
       return;
     }
     const opening = { now, direction: active.direction, connectedAt: active.connectedAt, voicemailAt: active.voicemailAt,
       lastCallerSpeechAt: probe.lastUserAt, sustainedAt: active.openingAudio?.sustainedAt };
     if (active.menuInspection && active.connectedAt && !active.menuInspection.continueConversation) {
-      if (now - active.startedMs >= MAX_CALL_MS) return endActive("hangup.max_duration", { maxMs: MAX_CALL_MS });
+      if (now - active.startedMs >= maxCallMs(active)) return endActive("hangup.max_duration", { maxMs: maxCallMs(active) });
       const timeout = active.menuInspection.inquiry && openingTimeout(opening, LIMITS);
       if (timeout) return endActive(timeout.reason, timeout.data);
       // Only a carrier-identified human on a silent line can open the usual Hello prompt.
@@ -685,7 +689,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       lastAgentSpeechAt: handoffIdleAnchor(probe.lastAgentAudioAt, realtime.resumedAt()),
       possibleMachineAt: active.possibleMachineAt, machineAgentChars: active.machineAgentChars,
       agentSpokeAfterMachineAt: active.agentSpokeAfterMachineAt,
-    }, LIMITS);
+    }, { ...LIMITS, maxCallMs: maxCallMs(active) });
     if (r && !(realtime.holding() && r.reason === "hangup.inbound_idle")) return endActive(r.reason, r.data);
     if (realtime.holding()) return;
     // Inbound dead air: check in, then say goodbye (the goodbye-silence rule hangs up after).
@@ -1432,7 +1436,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         sessionConfig: voiceConfig,
         // DetectMessageEnd: Twilio reports a machine only after the greeting/beep, so
         // the voicemail message is left at the right moment (not over the greeting).
-        callOptions: { machineDetection: "DetectMessageEnd", asyncAmd: true, timeLimit: navigate ? navigateLimit : listenOnly || inspect ? 75 : 600, timeout: 30 },
+        callOptions: { machineDetection: "DetectMessageEnd", asyncAmd: true, timeLimit: navigate ? navigateLimit : listenOnly || inspect ? 75 : hybrid ? MAX_HYBRID_CALL_MS / 1000 : 600, timeout: 30 },
       };
       let callSid;
       dialing = true;
@@ -1464,7 +1468,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           if (call !== active || call.ownerAttempt || call.ended || call.inquiryClosed || call.ending || call.finished || call.voicemailAt) return;
           const to = notetaker.owner;
           const guard = checkDial(to, { history: [...dialHistory(), { to: dialTo, startedAt: call.startedAt }] });
-          if (!guard.ok || Date.now() - call.startedMs >= MAX_CALL_MS) return endActive("handoff.blocked");
+          if (!guard.ok || Date.now() - call.startedMs >= maxCallMs(call)) return endActive("handoff.blocked");
           call.ownerAttempt = { to, startedAt: new Date().toISOString() };
           call.handoffRule = { label: call.job.business_name, evidence: job.request.summary };
           call.reachedPerson = introducedAs(greeting, call.job.business_name);

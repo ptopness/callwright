@@ -12,8 +12,7 @@ export const MENU_INQUIRY_INSTRUCTIONS =
 
 const QUIET_MS = 1700;
 const PICKUP_QUIET_MS = 250;
-const MAX_PICKUP_CHECKS = 24;
-const MENU_WARNING = 96;
+const PICKUP_SHARE = 0.2;   // of the request limit
 const EARLY_STABLE_MS = 300;
 const EARLY_QUIET_MS = 600;
 const MAX_EARLY_PER_MENU = 2;
@@ -23,6 +22,9 @@ const INSPECT_TIMEOUT_MS = 60000;
 const NAVIGATION_TIMEOUT_MS = 210000;
 const MAX_NAVIGATION_ACTIONS = 8;
 export const MENU_REQUEST_LIMIT = 120;
+// A call that will connect the owner can hold for hours. Without a check left it
+// cannot tell that a person picked up. This covers four hours at one every 5 s.
+const HYBRID_REQUEST_LIMIT = 3000;
 // Silent V2 only. A records menu with a transfer needs over 200 seconds, and
 // V2 reads about every 2.5 seconds, so both limits have to rise together.
 export const SILENT_NAVIGATION_TIMEOUT_MS = 300000;
@@ -208,8 +210,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   });
 
   const silentV2 = stateful && usesSilentV2({ silentIvrV2, mode, option, sequence, pin, phoneNumber, wrongNumber });
-  const requestLimit = silentV2 ? SILENT_REQUEST_LIMIT : MENU_REQUEST_LIMIT;
-  const requestWarning = silentV2 ? SILENT_REQUEST_LIMIT * 0.8 : MENU_WARNING;
+  const requestLimit = silentV2 ? SILENT_REQUEST_LIMIT : call.onHuman ? HYBRID_REQUEST_LIMIT : MENU_REQUEST_LIMIT;
+  const requestWarning = requestLimit * 0.8;
+  // Hold announcements repeat too. A call waiting for a person stays on, and
+  // repeats do not earn extra checks.
+  const endsOnLoop = auto && !call.onHuman;
 
   function ask(input) {
     used++;
@@ -232,7 +237,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   // an obsolete snapshot once the outstanding check finishes.
   function checkPickup(now) {
     if (!auto || !call.onHuman || pickupPending || pickupVersion === transcriptVersion ||
-        pickupChecks >= MAX_PICKUP_CHECKS || used >= MENU_WARNING || !spoken.trim()) return;
+        pickupChecks >= requestLimit * PICKUP_SHARE || used >= requestWarning || !spoken.trim()) return;
     const quiet = now - Math.max(latestAudio, latestText);
     if (quiet < PICKUP_QUIET_MS || quiet >= QUIET_MS || !pickupAllowed()) return;
     pickupVersion = transcriptVersion;
@@ -551,7 +556,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       confirmed.push(queuedRoute);
       queuedRoute = undefined;
     }
-    if (transcriptTurn !== audioTurn || now < nextRouteAt || used >= MENU_REQUEST_LIMIT) return;
+    if (transcriptTurn !== audioTurn || now < nextRouteAt || used >= requestLimit) return;
     const transcript = spoken;
     const version = considered = transcriptVersion;
     // Consume evidence once. Errors, partial results and route changes break the pair.
@@ -581,7 +586,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           d = await ask({ ...context, navigation });
         } catch (error) {
           // Only retry inference. Once a send was attempted its delivery may be unknown.
-          if (current() && retriedVersion !== version && used < MENU_REQUEST_LIMIT) {
+          if (current() && retriedVersion !== version && used < requestLimit) {
             retriedVersion = version;
             considered = -1;
             nextRouteAt = now + (Date.now() - startedAt) + 1000;
@@ -677,7 +682,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         if (!eligible) { reason = "route_rejected"; return; }
         reason = await apply({ action, keys: d.keys }, "", transcript, { send, route: true, destination: d.destination });
         if (reason === "stale") staleCause = "transport";
-        if (reason === "queued" && used < MENU_WARNING) {
+        if (reason === "queued" && used < requestWarning) {
           proposal = { digit: d.keys, monitor: true, verification: "pending" };
           void monitorRoute(context, request, d.keys);
         }
@@ -733,7 +738,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (resumeHuman || checkingHandoff) return false;
       if ((prepared || voicemailVersion !== undefined) && !voicemail && !humanAt) return false;
       if (hybridVoiceConversation && !recordingReady) return true;
-      const exhausted = used >= MENU_REQUEST_LIMIT && !pending && !pendingLoop;
+      const exhausted = used >= requestLimit && !pending && !pendingLoop;
       return (auto && (exhausted || voiceReplyRevision === revision || Date.now() >= quietUntil)) || voicemail || humanAt !== 0;
     },
     markRecordingReady(answeredBy) {
@@ -857,7 +862,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           resetMenu();
         }
         autoHistory = (autoHistory + delta).slice(-4000);
-        if (menuActive && used < MENU_REQUEST_LIMIT) quietUntil = now + 15000;
+        if (menuActive && used < requestLimit) quietUntil = now + 15000;
       }
       draining = false;
       if (auto && !spoken) {
@@ -945,7 +950,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       // A preview may finish between incoming words. Recheck new text with
       // the full classifier even when there is never a quiet window.
       const autoListen = listening && auto && (menuActive || previewed);
-      if (autoListen && (lastCheck === transcriptVersion || (!newCycle && !replay?.complete && now < nextCheck))) return null;
+      if (autoListen && (lastCheck === transcriptVersion || (!(endsOnLoop && (newCycle || replay?.complete)) && now < nextCheck))) return null;
       const preview = listening && auto && !autoListen;
       const streaming = listening && navigate && !sequence;
       if (listening && !streaming && !preview && !autoListen) return null;
@@ -1038,9 +1043,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         if (!listening) spoken = "";
       }
       // Keep the last automatic check read-only at the budget boundary.
-      const readOnly = auto && used === MENU_REQUEST_LIMIT - 1;
-      if (used >= MENU_REQUEST_LIMIT - (navigate && !sequence && !answerOnly ? 1 : 0)) {
-        if (auto && menuActive && replay?.complete) pendingLoop = { text: history, audio: latestText };
+      const readOnly = auto && used === requestLimit - 1;
+      if (used >= requestLimit - (navigate && !sequence && !answerOnly ? 1 : 0)) {
+        if (endsOnLoop && menuActive && replay?.complete) pendingLoop = { text: history, audio: latestText };
         return null;
       }
       const send = keypad.open(transport);
@@ -1129,7 +1134,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           const audit = async (cycle = false, continuation = "") => {
             if (!quote || typeof result.keys !== "string" || !/^[0-9]$/.test(result.keys) ||
                 !groundedOption(inputText, quote)) return "ungrounded";
-            if (used >= MENU_REQUEST_LIMIT) return "limit";
+            if (used >= requestLimit) return "limit";
             const check = await ask({ objective, mode, transcript: inputText + continuation, continuation, verifyRoute: true,
               previousMenu, attemptedOptions: tried, verifyCycle: cycle, previousCandidate: provisional?.quote,
               afterKeypress: attempts > 0, signal: (observationController ?? earlyController)?.signal });
@@ -1345,7 +1350,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           // A receptionist can interrupt a recorded option within one transcript
           // delta. Recheck only a settled post-key turn, without keypad authority.
           if (auto && !listening && action === "incomplete" && attempts && call.playedTone === attempts && quietUntil > Date.now() &&
-              !recordingReady && !prepared && !invitation && used < MENU_REQUEST_LIMIT) {
+              !recordingReady && !prepared && !invitation && used < requestLimit) {
             // Quiet checks consumed spoken. Preserve its prefix while the model
             // listens for a greeting so a continuation can complete the option.
             spoken = transcript;
@@ -1382,7 +1387,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           if (earlyController?.signal.aborted || observationController?.signal.aborted) reason = "stale";
           else if (isActive()) onDecision("phone_menu.decision_failed");
         } finally {
-          if (epoch === generation && auto && menuActive && isActive() && !humanAt && !voicemail && replay?.complete &&
+          if (epoch === generation && endsOnLoop && menuActive && isActive() && !humanAt && !voicemail && replay?.complete &&
               (history === autoHistory || sameMenuReplay(history, autoHistory)) &&
               ["menu", "wait", "route_rejected", "duplicate", "conflict", "speech_conflict"].includes(reason)) {
             pendingLoop = { text: history, audio: audioAtRequest };
