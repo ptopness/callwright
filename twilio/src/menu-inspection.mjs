@@ -275,8 +275,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     draft = undefined;
     invitation = undefined;
     menuTakesSpeech = provisionalMute = false;
-    restartReply = undefined;
     if (newRoute) {
+      // A quiet gap alone does not settle a reply that nobody heard, or let
+      // the tail of one that is still draining be heard.
+      replySuppressed = false;
+      restartReply = undefined;
       prepared = false;
       spokeOnMenu = false;
       voiceOffered = false;
@@ -442,6 +445,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       if (result?.action === "menu" && quote) {
         if (hybridVoiceConversation && ["voice", "both"].includes(result.inputMode) && !recordingReady) return "menu";
+        // The voice must reach a person on these calls. An unclear input mode
+        // is no evidence of a keypad menu, so it cannot start a mute or end a
+        // spoken exchange that is already under way.
+        if (call.onHuman && result.inputMode === "unknown" && (!menuActive || hybridVoiceConversation) && !recordingReady) return "menu";
         confirmMenu(transcriptVersion);
         return "menu";
       }
@@ -731,6 +738,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     },
     get speechAllowed() {
       if (resumeHuman || checkingHandoff) return false;
+      // The muted reply is still draining. Its tail must not be heard.
+      if (restartReply && !humanAt && !voicemail) return false;
       if ((prepared || voicemailVersion !== undefined) && !voicemail && !humanAt) return false;
       if (hybridVoiceConversation && !recordingReady) return true;
       const exhausted = used >= MENU_REQUEST_LIMIT && !pending && !pendingLoop;
@@ -807,6 +816,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (muted) replySuppressed = true;
       else {
         replyDelivered = spokeOnMenu = true;
+        // Speech after a gap is a fresh reply, not the tail of the muted one.
+        if (Date.now() - lastMutedSpeech >= SPEECH_GAP_MS) replySuppressed = provisionalMute = false;
         if (call.onHuman) lastAudibleChars = incomingChars;
         trackVoiceConversation();
         const boundary = { text: autoHistory, chars: incomingChars };
@@ -861,9 +872,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       draining = false;
       if (auto && !spoken) {
+        // A muted reply stays owed until a fresh one starts or a new route opens.
         replyDelivered = false;
-        // A provisionally muted reply is still owed until a fresh one starts.
-        if (!provisionalMute) replySuppressed = false;
       }
       if (!observeAfter) observeAfter = now + OBSERVE_INTERVAL_MS;
       latestText = now;
@@ -1275,10 +1285,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             reason = await apply(result, quote, transcript, { send });
             // A settled speech invitation may finish classifying before Live
             // answers. Never release a muted suffix or carry it to new audio.
+            // A muted reply was lost, so ask for a new one. Otherwise one
+            // misread prompt would silence every later answer.
             if (["voice", "both"].includes(result.inputMode) && !listening &&
                 !recordingReady && (!attempts || call.playedTone === attempts)) {
-              if (provisionalMute && replySuppressed) restartReply = { revision: requestedRevision, version: requestedVersion, transcript };
-              else if (!replySuppressed && !stale()) {
+              if (replySuppressed) restartReply = { revision: requestedRevision, version: requestedVersion, transcript };
+              else if (!stale()) {
                 voiceReplyRevision = revision;
                 trackVoiceConversation();
                 onDecision("phone_menu.speech_resumed");

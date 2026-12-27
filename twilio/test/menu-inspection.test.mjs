@@ -172,6 +172,142 @@ test("Grand Hyatt hybrid reply can precede the settled voice classification", as
   assert.equal(r.menu.speechAllowed, true);
 });
 
+// Costco member services, 2026-12-27. The reply was cut off at the first
+// prompt and nothing was heard again until an employee answered.
+const costco = [
+  "Hello, I am Costco's AI virtual assistant, not a live agent. I can help you with membership renewals and more. Tell me, how can I help you",
+  "I am sorry, I did not catch that. I can help you with membership renewals and more. So, how can I help you today",
+  "Do you have a membership with Costco",
+];
+const freshReply = /could not hear any earlier reply/;
+
+for (const hybrid of [true, false]) test("Costco: one voice prompt misread as a keypad menu does not silence later answers, hybrid=" + hybrid, async t => {
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", ...(hybrid && { onHuman: assert.fail }) },
+    decide: x => x.humanOnly ? { action: "wait" }
+      : { action: "menu", quote: x.transcript.trim(), inputMode: x.transcript.includes("Hello") ? "keypad" : "voice" } });
+  r.hear(costco[0]);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  assert.equal(r.menu.speechAllowed, false, "the misread cuts off the reply");
+  r.hear(costco[1], 9000);
+  r.menu.agentAudio(true); // The voice answers at once, but nobody hears it.
+  await r.tick(11000);
+  await r.tick(11100);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
+  r.menu.agentAudio(false);
+  // After a long gap the next prompt is checked before the voice is heard.
+  r.hear(costco[2], 20000);
+  r.menu.agentAudio(true);
+  await r.tick(22000);
+  await r.tick(22100);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 2);
+  assert.deepEqual(r.frames, []);
+});
+
+test("Costco: a prompt with an unclear input mode never mutes a call that must reach a person", async t => {
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", onHuman: assert.fail },
+    decide: x => x.humanOnly ? { action: "wait" } : x.transcript.includes("press one") ? operator
+      : { action: "menu", quote: x.transcript.trim(), inputMode: "unknown" } });
+  let ms = 1;
+  for (const prompt of costco) {
+    r.hear(prompt, ms);
+    r.menu.agentAudio(false);
+    await r.tick(ms + 2000);
+    assert.equal(r.menu.speechAllowed, true, prompt);
+    ms += 7000;
+  }
+  r.hear(longMenu[0], ms);
+  await r.tick(ms + 2000);
+  assert.equal(r.menu.speechAllowed, false, "a clear keypad menu still mutes");
+});
+
+test("an unclear check does not end a spoken exchange already under way", async t => {
+  const next = "Are you a member with us";
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", onHuman: assert.fail },
+    decide: x => x.humanOnly ? { action: "wait" }
+      : { action: "menu", quote: x.transcript.trim(), inputMode: x.transcript.includes(next) ? "unknown" : "voice" } });
+  r.hear("How can I help you?");
+  await r.tick(2000);
+  r.menu.agentAudio(false);
+  r.hear(next, 5000);
+  r.menu.agentAudio(false);
+  await r.tick(7000);
+  assert.ok(r.requests.some(x => !x.humanOnly && x.transcript.includes(next)), "the unclear check ran");
+  assert.equal(r.menu.speechAllowed, true);
+});
+
+// The first prompt is misread, then the second is recognized as taking speech.
+async function owedReply(t) {
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", onHuman: assert.fail },
+    decide: x => x.humanOnly ? { action: "wait" }
+      : { action: "menu", quote: x.transcript.trim(), inputMode: x.transcript.includes("Hello") ? "keypad" : "voice" } });
+  r.hear(costco[0]);
+  await r.tick(2000);
+  r.hear(costco[1], 5000);
+  t.mock.timers.setTime(6900);
+  r.menu.agentAudio(true);
+  await r.tick(7000);
+  assert.equal(r.speech.length, 0, "the muted reply is still draining");
+  return r;
+}
+
+test("a long muted reply is never heard while its replacement waits", async t => {
+  const r = await owedReply(t);
+  for (let ms = 7100; ms < 24000; ms += 500) {
+    t.mock.timers.setTime(ms);
+    assert.equal(r.menu.speechAllowed, false, String(ms));
+    r.menu.agentAudio(true);
+    await r.tick(ms);
+  }
+  await r.tick(25000);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
+});
+
+test("a late word does not lose the reply that is still owed", async t => {
+  const r = await owedReply(t);
+  r.hear(" please", 7200);
+  await r.tick(7700);
+  await r.tick(9000);
+  await r.tick(9100);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
+  // Once the fresh reply is heard, nothing more is owed.
+  r.menu.agentAudio(false);
+  r.hear(costco[2], 12000);
+  await r.tick(14000);
+  await r.tick(14100);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
+});
+
+test("a quiet gap does not lose the reply that is still owed", async t => {
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", onHuman: assert.fail },
+    decide: x => x.humanOnly ? { action: "wait" }
+      : { action: "menu", quote: x.transcript.trim(), inputMode: x.transcript.includes("Hello") ? "keypad" : "voice" } });
+  r.hear(costco[0]);
+  await r.tick(2000);
+  r.menu.agentAudio(true); // Lost, and the voice then waits for an answer.
+  r.hear(costco[1], 12000);
+  await r.tick(14000);
+  await r.tick(14100);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
+});
+
+test("new words after a quiet gap do not let the old muted reply be heard", async t => {
+  const r = await owedReply(t);
+  for (let ms = 7100; ms < 30000; ms += 500) {
+    t.mock.timers.setTime(ms);
+    if (ms === 14100) r.hear(costco[2], ms);
+    assert.equal(r.menu.speechAllowed, false, String(ms));
+    r.menu.agentAudio(true);
+    if (ms > 14000) r.menu.audio(ms); // Sound keeps every later check waiting.
+    await r.tick(ms);
+  }
+});
+
 const longMenu = ["For hotel information and valet, press one.", " For dining, press two.", " For billing, press three.",
   " For lost and found, press four.", " For reservations, press six.", " For the hotel operator, press nine."];
 
