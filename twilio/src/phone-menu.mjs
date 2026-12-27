@@ -34,6 +34,21 @@ function announcedKeys(text) {
   return keys;
 }
 
+// The quote includes its own key instruction. "For service, press" ahead of
+// "four" does not. Wording this cannot recognize counts as missing, so it waits.
+// A number elsewhere in the quote, such as "Terminal 2", is not a key.
+const ANY_KEY_WORD = /^(?:any|cualquier|jede|beliebige)$/i;
+export function quotesKey(text, start, end) {
+  let named = false;
+  for (const cue of text.matchAll(KEY_CUE)) {
+    const from = cue.index;
+    const to = from + cue[0].length;
+    if (from < end && to > end) return false;
+    if (from >= start && to <= end && (announcedKeys(cue[0]).length || ANY_KEY_WORD.test(cue[1]))) named = true;
+  }
+  return named;
+}
+
 export function inspectionPin(job) {
   const { phone_menu_key: key, phone_menu_prompt: prompt } = job.scenario_details ?? {};
   return key === undefined && prompt === undefined ? null : { key, prompt };
@@ -232,12 +247,14 @@ export function menuReplay(text, menuQuotes = []) {
 }
 
 // The menu has started over, so every option in it has been heard. The replay
-// must begin before the option. Options that share a prefix are not a restart.
+// must begin before the option, or cover the whole menu when that option is
+// first. Options that share a prefix are not a restart.
 export function menuRestarted(text, quote) {
   const replay = sentenceReplay(text) ?? wordReplay(text);
   if (!replay || skipsOption(text, replay)) return false;
   const repeated = menuText(text).slice(replay.first + replay.cycle.length).trim();
-  return replay.cycle.indexOf(menuText(quote)) > 0 && repeated.split(" ").length >= 5;
+  const option = replay.cycle.indexOf(menuText(quote));
+  return option === 0 ? repeated.length >= replay.cycle.trim().length : option > 0 && repeated.split(" ").length >= 5;
 }
 
 export function sameMenuReplay(snapshot, current) {

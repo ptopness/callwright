@@ -51,3 +51,35 @@ test("a shared option prefix is not a menu restart", async () => {
     assert.equal(menuRestarted(menu + "Thank you for calling the store" + stop + "For", staff), true);
   }
 });
+
+test("a quote must include its own key instruction", async () => {
+  const { quotesKey } = await import("../src/phone-menu.mjs");
+  for (const [text, quote, expected] of [
+    ["For service, press four or hold", "For service, press", false],
+    ["For service, press the number four or hold", "For service, press the", false],
+    ["Para repuestos, marque tres o espere", "Para repuestos, marque", false],
+    ["Pour le service, tapez quatre ou patientez", "Pour le service, tapez", false],
+    ["Pour le service, tapez 4 ou patientez", "Pour le service, tapez 4", false],
+    ["For Terminal 2 information please press four or hold", "For Terminal 2 information", false],
+    ["For service, press or say four", "For service, press or say", false],
+    ["Para hablar con nosotros, marque cualquier otra tecla", "Para hablar con nosotros, marque cualquier otra tecla", true],
+    ["For service, press 4 or hold", "For service, press 4", true],
+    ["For service please press four", "For service", false],
+    ["For service press four for sales press five", "For service press four", true],
+    ["Press four for service press five for sales", "Press four for service", true],
+    ["To reach our staff, press any other key You have not", "To reach our staff, press any other key", true],
+  ]) {
+    const start = text.indexOf(quote);
+    assert.equal(quotesKey(text, start, start + quote.length), expected, quote);
+  }
+});
+
+test("a first option waits for a full replay before it counts as a restart", async () => {
+  const { menuRestarted } = await import("../src/phone-menu.mjs");
+  const staff = "For our friendly staff, press any other key";
+  for (const stop of [". ", " "]) {
+    const menu = staff + stop + "For our opening hours, press 1" + stop;
+    assert.equal(menuRestarted(menu + staff + stop, staff), false);
+    assert.equal(menuRestarted(menu + menu, staff), true);
+  }
+});

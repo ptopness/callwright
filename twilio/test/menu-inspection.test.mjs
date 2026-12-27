@@ -3101,9 +3101,12 @@ for (const impliedKey of [true, false]) test("only an implied digit waits for op
 
 for (const [name, menu, quote, keys] of [
   ["a condition after a comma", "For service, press 1. For parts, press 3, unless this is an emergency", "For parts, press 3", "3"],
+  ["a spelled-out digit after the quote", "For sales, press one. For service, press four or stay on the line", "For service, press", "3"],
+  ["the key after a numbered destination", "For sales, press one. For Terminal 2 service please press four or stay on the line", "For Terminal 2 service", "2"],
+  ["a whole spelled-out key instruction", "For sales, press one. For service please press four or stay on the line", "For service", "3"],
   ["the digit after the quote", "For sales, press 1. For service, press 4 or stay on the line", "For service, press", "3"],
 ]) test("a quote that leaves out " + name + " is not pressed", async t => {
-  const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "menu", quote: "press 1", inputMode: "keypad" }
+  const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "menu", quote: "Please listen carefully.", inputMode: "keypad" }
     : { action: "press", keys, quote, destination: quote.includes("parts") ? "parts" : "service", inputMode: "keypad", impliedKey: false } });
   r.menu.audio(1);
   r.hear("Thank you for calling the dealership. Our hours have changed. Please listen carefully. " + menu);
