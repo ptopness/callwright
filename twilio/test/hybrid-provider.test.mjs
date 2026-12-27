@@ -95,14 +95,10 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
   await wait(20);
   assert.deepEqual(texts.map(({ to, from }) => [to, from]), [[owner, from]]);
   assert.match(texts[0].body, /Reached a person - Maria at Hotel\./);
+  const rejected = Object.assign(Error("rejected"), { status: 400 });
   if (joins) {
     const { realtimeHandoff } = provider, attempt = realtimeHandoff.snapshot().attempt_id;
-    // The owner cannot accept while a hang-up is under way, or after one that
-    // may still land. Once Twilio definitely refuses, they can.
-    const timeout = Error("socket hang up"), rejected = Object.assign(Error("rejected"), { status: 400 });
-    carrier = () => { throw timeout; };
-    assert.deepEqual(await provider.hangUp(callSid, "grok"), { status: "failed" });
-    assert.match(realtimeHandoff.onOwnerKey("1", ownerSid), /Press one to accept/);
+    // The owner cannot accept while a hang-up is under way. If Twilio refuses it, they can.
     let refuse;
     carrier = () => new Promise((_, reject) => { refuse = reject; });
     const hangingUp = provider.hangUp(callSid, "grok");
@@ -136,6 +132,13 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
     assert.match(request.input[1].content, joins !== "owner only" ? /user accepted and joined the call/ : /user never joined the call/);
     return;
   }
+  // A hang-up whose response was lost may still land, even after a refused retry.
+  for (const error of [Error("socket hang up"), rejected]) {
+    carrier = () => { throw error; };
+    assert.deepEqual(await provider.hangUp(callSid, "grok"), { status: "failed" });
+    assert.match(provider.realtimeHandoff.onOwnerKey("1", ownerSid), /Press one to accept/);
+  }
+  carrier = () => {};
   provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "no-answer" }, provider.realtimeHandoff.snapshot().attempt_id);
   assert.equal(provider.realtimeHandoff.snapshot().resumed_message_taking, false);
   assert.ok(messages.some(msg => msg?.includes("end_call")));

@@ -1466,7 +1466,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (mode) {
         const call = active;
         if (hybrid) call.onHuman = ({ replyStarted, greeting }) => {
-          if (call !== active || call.ownerAttempt || call.ended || call.inquiryClosed || call.ending || call.finished || call.voicemailAt) return;
+          if (call !== active || call.ownerAttempt || call.refuseOwner || call.ended || call.inquiryClosed || call.ending || call.finished || call.voicemailAt) return;
           const to = notetaker.owner;
           const guard = checkDial(to, { history: [...dialHistory(), { to: dialTo, startedAt: call.startedAt }] });
           if (!guard.ok || Date.now() - call.startedMs >= maxCallMs(call)) return endActive("handoff.blocked");
@@ -1526,7 +1526,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (call.ended || call.finished) return { status: "already_ended" };
       // Overlapping requests share one attempt, so only it restores the state.
       call.hangingUp ??= (async () => {
-        const wasEnding = call.ending;
+        const wasEnding = call.ending, wasRefusing = Boolean(call.refuseOwner);
         call.ending = true;
         call.refuseOwner = true;
         note("hangup.requested", { callSid: callId }, call);
@@ -1542,9 +1542,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           call.ending = wasEnding;
           call.hangingUp = null;
           // After a lost response the hang-up may still land, so the owner stays
-          // blocked. Only a definite refusal means the call can go on as before.
+          // blocked, even if a retry is then refused. A definite refusal alone
+          // means the call can go on as before.
           const http = Number(error?.status);
-          if (http >= 400 && http < 500 && http !== 408 && http !== 429) call.refuseOwner = false;
+          if (http >= 400 && http < 500 && http !== 408 && http !== 429) call.refuseOwner = wasRefusing;
           note("hangup.request_failed", { callSid: callId }, call);
           return { status: "failed" };
         }
