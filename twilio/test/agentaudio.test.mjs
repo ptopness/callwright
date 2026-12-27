@@ -71,3 +71,14 @@ test("stereo file: agent left, caller right, same clock", async () => {
   });
   assert.equal(saveBothSides(dir, "CA3", agent, null), null);   // not an owner call: nothing written
 });
+
+test("marks a recording that ran past the 15 minute cap", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "agentaudio-"));
+  const r = createAgentRecorder({ startMs: 0 });
+  r.add(chunk(160), 20);
+  assert.equal(saveAgentAudio(dir, "CAshort", r).truncated, undefined);
+  r.add(chunk(160), 16 * 60000);
+  const saved = saveAgentAudio(dir, "CAlong", r);
+  assert.equal(saved.truncated, true);
+  assert.equal(saved.seconds, 900);
+});

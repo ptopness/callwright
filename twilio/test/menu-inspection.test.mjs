@@ -578,16 +578,22 @@ for (const music of [true, false]) test("a hybrid call holds for two hours of re
   assert.equal(r.rings.length, 1);
 });
 
-test("early hybrid pickup takes at most a fifth of 3000 checks", async t => {
-  const r = hybridReplay(t, () => ({ action: "wait" }));
-  for (let n = 1; n <= 2500; n++) {
+test("a hybrid call still rings after four hours of announcements 2.5 s apart", async t => {
+  const r = hybridReplay(t, x => x.transcript.includes(pickup) ? confirmedPickup : { action: "wait" });
+  const total = 4 * 3600 / 2.5;
+  for (let n = 1; n <= total; n++) {
     r.hear("Hold.", n * 2500);
     await r.tick(n * 2500 + 300);
     await r.tick(n * 2500 + 2000);
   }
-  assert.equal(r.requests.filter(x => x.humanOnly).length, 600);
-  assert.equal(r.requests.length, 3000);
-  assert.equal(r.events.filter(e => e.evt === "phone_menu.budget_warning").length, 1);
+  assert.equal(r.requests.filter(x => x.humanOnly).length, 2000);
+  assert.equal(r.requests.length, 2000 + total);
+  assert.deepEqual(r.rings, []);
+  const end = (total + 1) * 2500;
+  r.hear(pickup, end);
+  await r.tick(end + 2000);
+  await r.tick(end + 4000);
+  assert.equal(r.rings.length, 1);
 });
 
 test("early hybrid pickup does not run on ordinary calls", async t => {

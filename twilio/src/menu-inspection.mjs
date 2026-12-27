@@ -23,8 +23,9 @@ const NAVIGATION_TIMEOUT_MS = 210000;
 const MAX_NAVIGATION_ACTIONS = 8;
 export const MENU_REQUEST_LIMIT = 120;
 // A call that will connect the owner can hold for hours. Without a check left it
-// cannot tell that a person picked up. This covers four hours at one every 5 s.
-const HYBRID_REQUEST_LIMIT = 3000;
+// cannot tell that a person picked up. Four hours of separate announcements 2.5 s
+// apart take 5,760 settled checks, plus the early pickup share.
+const HYBRID_REQUEST_LIMIT = 10000;
 // Silent V2 only. A records menu with a transfer needs over 200 seconds, and
 // V2 reads about every 2.5 seconds, so both limits have to rise together.
 export const SILENT_NAVIGATION_TIMEOUT_MS = 300000;

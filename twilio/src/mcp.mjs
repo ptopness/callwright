@@ -102,6 +102,14 @@ function toInboundMessage(r) {
   };
 }
 
+// A long hold makes thousands of checks. Return the ends, which hold the menu
+// choices and the pickup. The saved record keeps them all.
+const DECISIONS_EACH_END = 100;
+function endsOnly(list) {
+  return list.length <= 2 * DECISIONS_EACH_END ? list
+    : [...list.slice(0, DECISIONS_EACH_END), ...list.slice(-DECISIONS_EACH_END)];
+}
+
 export function toOutcome(r, { smsReadEnabled = false } = {}) {
   const analysis = inspectionAwareAnalysis(r);
   const events = r.events ?? [];
@@ -111,6 +119,7 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     .map(e => [e.request, e.proposal]));
   const playback = new Map(events.filter(e => e.evt === "phone_menu.playback_mark" && Number.isInteger(e.tone))
     .map(e => [e.tone, e.afterMs]));
+  const decisions = events.filter(e => e.evt === "phone_menu.decision_result");
   const stopRules = events.filter(e => e.evt === "phone_menu.stop_rule")
     .map(({ rule, would, atMs, endedMs, later }) => ({ rule, would, at_ms: atMs, ended_ms: endedMs, later }));
   return {
@@ -156,7 +165,8 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     menu_loop_ended: events.some(e => e.evt === "hangup.phone_menu_loop") || undefined,
     // What the stop rules would have done. None of them can end a call.
     menu_stop_rules: stopRules.length ? stopRules : undefined,
-    menu_decisions: (r.events ?? []).filter(e => e.evt === "phone_menu.decision_result")
+    menu_decisions_omitted: decisions.length - endsOnly(decisions).length || undefined,
+    menu_decisions: endsOnly(decisions)
       .map(({ request, mode, source, action, reason, scene, staleCause, elapsedMs, proposal }) => ({
         ...(["stop", "stop_unconfirmed"].includes(reason) && ["person", "voicemail"].includes(scene) && { scene }),
         ...(reason === "stale" && ["audio_turn","menu_level","call_state","transport","quiet_update","fragment",

@@ -15,15 +15,17 @@ import path from "node:path";
 
 const RATE = 8000;              // bytes per second (8-bit mu-law, 8 kHz, mono)
 const MULAW_SILENCE = 0xff;
-const MAX_BYTES = RATE * 60 * 15;   // 15 min cap, well over the 10 min call limit
+const MAX_BYTES = RATE * 60 * 15;   // 15 min cap. Calls that connect the owner can run longer: marked truncated
 
 export function createAgentRecorder({ startMs }) {
   const chunks = [];
   let bytes = 0;
+  let truncated = false;
   return {
     add(base64, now = Date.now()) {
       const buf = Buffer.from(String(base64 || ""), "base64");
-      if (!buf.length || bytes >= MAX_BYTES) return;
+      if (!buf.length) return;
+      if (bytes >= MAX_BYTES) { truncated = true; return; }
       const due = Math.floor(((now - startMs) / 1000) * RATE) - buf.length;   // where this chunk would start in real time
       if (due > bytes) {
         const pad = Math.min(due - bytes, MAX_BYTES - bytes);
@@ -33,8 +35,10 @@ export function createAgentRecorder({ startMs }) {
       const take = buf.subarray(0, Math.max(0, MAX_BYTES - bytes));
       chunks.push(take);
       bytes += take.length;
+      if (take.length < buf.length) truncated = true;
     },
     get bytes() { return bytes; },
+    get truncated() { return truncated; },
     audio() { return Buffer.concat(chunks, bytes); },
   };
 }
@@ -95,7 +99,8 @@ export function saveBothSides(dir, callSid, agentRecorder, callerRecorder) {
   const right = callerRecorder.audio();
   writeFileSync(path.join(audioDir, `${callSid}.both.wav`), mulawWavStereo(left, right));
   const seconds = Math.round((Math.max(left.length, right.length) / RATE) * 10) / 10;
-  return { file: `audio/${callSid}.both.wav`, seconds, channels: "left: agent, right: caller", side: "both (owner test call)" };
+  return { file: `audio/${callSid}.both.wav`, seconds, channels: "left: agent, right: caller", side: "both (owner test call)",
+    ...((agentRecorder?.truncated || callerRecorder.truncated) && { truncated: true }) };
 }
 
 // Writes <dir>/audio/<callSid>.wav; returns what to put on the call record (or null).
@@ -105,5 +110,6 @@ export function saveAgentAudio(dir, callSid, recorder) {
   mkdirSync(audioDir, { recursive: true });
   const file = path.join(audioDir, `${callSid}.wav`);
   writeFileSync(file, mulawWav(recorder.audio()));
-  return { file: `audio/${callSid}.wav`, seconds: Math.round((recorder.bytes / RATE) * 10) / 10, side: "agent only" };
+  return { file: `audio/${callSid}.wav`, seconds: Math.round((recorder.bytes / RATE) * 10) / 10, side: "agent only",
+    ...(recorder.truncated && { truncated: true }) };
 }
