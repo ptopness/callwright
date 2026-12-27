@@ -200,6 +200,11 @@ function unpunctuatedReplay(text) {
   }
 }
 
+// The menu has started over, so every option in it has been heard.
+export function menuRestarted(text) {
+  return Boolean(menuReplay(text) ?? unpunctuatedReplay(text));
+}
+
 export function sameMenuReplay(snapshot, current) {
   if (!current.startsWith(snapshot)) return false;
   const replay = menuReplay(snapshot) ?? unpunctuatedReplay(snapshot);
