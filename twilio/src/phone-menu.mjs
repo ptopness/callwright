@@ -198,11 +198,12 @@ function wordReplay(text) {
   }
 }
 
-// An option heard before the repeating part, but missing from it, shows that
-// only part of the menu was read twice and the rest may still be to come.
+// A repeating part with at most one option, after a different option was heard,
+// is one option read twice. The rest of the menu may still be to come. Several
+// repeating options can follow a one-time choice, such as a language.
 function skipsOption(text, { cycle, first }) {
-  const keys = announcedKeys(cycle);
-  return announcedKeys(menuText(text).slice(0, first)).some(key => !keys.includes(key));
+  const keys = new Set(announcedKeys(cycle));
+  return keys.size < 2 && announcedKeys(menuText(text).slice(0, first)).some(key => !keys.has(key));
 }
 
 // One option read twice is not the menu starting over.
@@ -227,7 +228,7 @@ export function menuReplay(text, menuQuotes = []) {
   const quote = words && recognized(words.cycle);
   if (quote && repeatsWholeMenu(text, words, quote)) return words;
   const sentences = sentenceReplay(text);
-  if (sentences && (recognized(sentences.cycle) || announcedKeys(sentences.cycle).length)) return sentences;
+  if (sentences && !skipsOption(text, sentences) && (recognized(sentences.cycle) || announcedKeys(sentences.cycle).length)) return sentences;
 }
 
 // The menu has started over, so every option in it has been heard. The replay

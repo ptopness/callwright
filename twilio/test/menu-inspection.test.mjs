@@ -968,9 +968,18 @@ for (const [one, two] of [[".", "."], [".", ""], ["", ""]]) test("a two-sentence
   assert.ok(!r.events.some(e => e.evt === "phone_menu.loop_detected"));
 });
 
-for (const quote of ["For directions and parking please press 2", "press 2"]) for (const stop of [".", ""]) {
-  test("one option read twice is not the menu starting over, quote " + quote + JSON.stringify(stop), async t => {
-    const option = " For directions and parking please press 2" + stop;
+for (const stop of [".", ""]) test("a one-time language choice does not hide a looping menu, sentence break " + JSON.stringify(stop), async t => {
+  const menu = " For sales press 1" + stop + " For service press 2" + stop;
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "menu", quote: "press 1" }) });
+  r.hear("For Spanish press 9" + stop + menu);
+  await r.tick(2000);
+  r.hear(menu, 6000);
+  assert.equal(await r.tick(8000), "hangup.phone_menu_loop");
+});
+
+for (const quote of ["directions and parking", "press 2"]) for (const [middle, stop] of [[" please", "."], [" please", ""], [". Please", "."]]) {
+  test("one option read twice is not the menu starting over, quote " + quote + JSON.stringify([middle, stop]), async t => {
+    const option = " For directions and parking" + middle + " press 2" + stop;
     const r = replay(t, { mode: "auto", decide: x => ({ action: "menu", quote: x.transcript.includes(quote) ? quote : "press 1" }) });
     r.hear("For store hours press 1" + stop + option);
     await r.tick(2000);
