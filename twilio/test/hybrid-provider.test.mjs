@@ -12,6 +12,8 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
   process.env.CALLWRIGHT_RESULTS_DIR = mkdtempSync(path.join(tmpdir(), "hybrid-"));
   process.env.CALLWRIGHT_ALLOWED_NUMBERS = [owner, hotel].join(",");
   process.env.OPENAI_API_KEY = "offline";
+  // The ordinary cap passes before the person answers. It must not end a hybrid call.
+  process.env.CALLWRIGHT_MAX_CALL_MS = "1000";
   process.env.CALLWRIGHT_SMS_PROGRAM_NAME = "Example Personal Assistant";
   const { createGptLiveProvider } = await import("../src/provider.mjs");
   const secret = "test", domain = "voice.invalid";
@@ -58,7 +60,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
     scenario_details: { opening_disclosure: "on_request" },
     principal: { name: "Alex Example" }, request: { summary: "Connect me with reception.", opening_ask: "May I speak with reception?" } };
   await provider.placeCall({ job, dialTo: hotel, placedBy: "grok", hybrid: true });
-  assert.equal(config.callOptions.timeLimit, 600);
+  assert.equal(config.callOptions.timeLimit, 14400);
   assert.match(config.sessionConfig.instructions, /live person/);
   const send = delta => model.dispatchModelEvent(callSid, session, {type:"session.input_transcript.delta", delta});
   await model.dispatchModelEvent(callSid, session, { type: "session.started" });

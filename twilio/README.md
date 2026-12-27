@@ -34,7 +34,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   to pause outgoing audio. It checks new menu text during playback and after
   1.7 seconds of quiet. A confirmed human ends observation. A menu pause ends
   on a confirmed person, authorized voicemail, or 15 seconds without menu text.
-  Each automatic call allows 120 menu model requests including handoff checks.
+  Each automatic call allows 120 menu model requests including handoff checks (10,000 on calls that connect you).
   A warning is logged at 96. The last request is read-only.
   Callwright requires one verbatim option and one digit for the stated goal.
   The selector supplies the destination and digit. Callwright checks the current
@@ -155,7 +155,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   - voicemail, once the message is left after the beep. Set `overrides.on_voicemail: hang_up`
     on `place_call` to hang up without leaving one. The default is `leave_message`.
   - inbound dead air, after 20 s
-  - every call, at 10 min
+  - every call, at 10 min. Calls that connect you (`connect_on_human`) get 4 hours
 - The AI disclosure is also enforced: if an interruption swallows it, the server prompts the agent
   once to say it.
 
@@ -374,9 +374,12 @@ After 250 ms of quiet, a hybrid call can ask Terra whether a person answered.
 Only one early check runs at a time. It cannot send digits or mute speech.
 New speech, a keypress or a voicemail signal invalidates a pending result.
 The normal menu detector continues independently. Early checks use at most
-24 of the 120 requests and stop at the 96-request warning. Look for
+2,000 of the 10,000 requests and stop at the 8,000-request warning. Look for
 `early_pickup` in the outcome's menu decisions to see the result and latency.
-The original ten-minute outbound call limit applies across the bridge.
+A hybrid call can last four hours in total, counting menus, hold time and the
+conversation after you join. Recordings that repeat on hold do not end it. OpenAI
+ends a GPT-Live session at its own limit (about two hours was reported in 2026,
+not documented), so a hold longer than that still drops before you join.
 
 For **incoming or hybrid handoffs**, open `watch_call` (omit the ID for the
 current call). Watch navigation while the agent speaks. After connection,
@@ -537,10 +540,10 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_INBOUND_GREET_DELAY_MS` | `1000` | inbound: pause after the line connects before greeting (skipped if the caller speaks first) |
 | `CALLWRIGHT_OUTBOUND_HELLO_MS` | `4000` | Earliest automatic "Hello?" on a quiet outbound call. Wait for 1.5 s without above-threshold audio. |
 | `CALLWRIGHT_OUTBOUND_SILENT_MS` | `20000` | Initial outbound silence limit from answer or the last sustained sound, before the first transcript. |
-| `CALLWRIGHT_MAX_CALL_MS` | `600000` | hard cap on any call |
+| `CALLWRIGHT_MAX_CALL_MS` | `600000` | hard cap on any call except hybrid ones, which get 4 hours |
 | `CALLWRIGHT_RECORD_OWNER_CALLS` | off | `1` also records the other side, but ONLY when it is your own phone (`CALLWRIGHT_HANDOFF_TARGET`), as `results/audio/<call_id>.both.wav` (left agent, right caller) |
 | `CALLWRIGHT_CALLER_SPEECH_RMS` | `500` | caller loudness counted as speech for the audio talk-over measure (`talkOverAudio`; each record logs the caller's loudness spread) |
-| `CALLWRIGHT_RECORD_AGENT_AUDIO` | off | `1` saves only the agent's own voice per call to `results/audio/<call_id>.wav` (never the other party; no recording consent needed) |
+| `CALLWRIGHT_RECORD_AGENT_AUDIO` | off | `1` saves only the agent's own voice per call to `results/audio/<call_id>.wav` (first 15 minutes; a longer call's record says `truncated`; never the other party; no recording consent needed) |
 | `CALLWRIGHT_VOICEMAIL_DONE_SILENCE_MS` | `3000` | quiet after a voicemail message before hanging up |
 
 Inbound message goals can also be set in `config.json` as `inbound.goals` (an array of strings).
