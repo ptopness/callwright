@@ -36,13 +36,15 @@ function announcedKeys(text) {
 
 // The quote includes its own key instruction. "For service, press" ahead of
 // "four" does not. Wording this cannot recognize counts as missing, so it waits.
+// A number elsewhere in the quote, such as "Terminal 2", is not a key.
+const ANY_KEY_WORD = /^(?:any|cualquier|jede|beliebige)$/i;
 export function quotesKey(text, start, end) {
-  let named = /\p{Nd}/u.test(text.slice(start, end));
+  let named = false;
   for (const cue of text.matchAll(KEY_CUE)) {
     const from = cue.index;
     const to = from + cue[0].length;
     if (from < end && to > end) return false;
-    if (from >= start && to <= end) named = true;
+    if (from >= start && to <= end && (announcedKeys(cue[0]).length || ANY_KEY_WORD.test(cue[1]))) named = true;
   }
   return named;
 }
