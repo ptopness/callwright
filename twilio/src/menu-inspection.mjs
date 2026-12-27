@@ -159,6 +159,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let lastCycle;
   let loopNoted = false;
   let pendingLoop;
+  // Exact excerpts the selector recognized as part of the current menu.
+  const menuQuotes = new Set();
   let requestCount = 0;
   let quietUntil = 0;
   let voiceReplyRevision;
@@ -291,6 +293,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     lastCycle = undefined;
     pendingLoop = undefined;
     loopNoted = false;
+    menuQuotes.clear();
     previewed = false;
     nextCheck = 0;
   }
@@ -946,7 +949,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         return null;
       }
       const listening = quietMs < QUIET_MS;
-      const replay = auto && menuActive && transcriptVersion > detectedAtVersion && hasReturningPhrase(autoHistory) ? menuReplay(autoHistory) : undefined;
+      const replay = auto && menuActive && transcriptVersion > detectedAtVersion ? menuReplay(autoHistory, menuQuotes) : undefined;
       const newCycle = replay && replay.cycle !== lastCycle;
       if (newCycle && !loopNoted) {
         onDecision("phone_menu.loop_detected");
@@ -1114,6 +1117,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           // Only read-only answers have headroom beyond the 480-character prompt target.
           const limit = answerOnly && action === "found" ? 720 : 240;
           const quote = candidate && candidate.length <= limit && (source === "exact" || inputText.includes(candidate)) ? candidate : "";
+          if (auto && quote && ["press", "menu"].includes(action)) menuQuotes.add(quote);
           if (proposal && history.endsWith(inputText)) proposal.option_span = evidenceSpan(inputText, quote, requestedChars);
           // A menu can outrun every check, so none is current enough to confirm
           // it. Earlier evidence cannot press a key, but it can keep the voice

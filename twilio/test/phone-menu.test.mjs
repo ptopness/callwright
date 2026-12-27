@@ -33,6 +33,17 @@ test("a replay is recognized without any punctuation, and unseen words still bre
   assert.equal(sameMenuReplay(pass, pass + "thank you"), false);
 });
 
+test("an option read twice does not count as the menu restarting", async () => {
+  const { menuRestarted } = await import("../src/phone-menu.mjs");
+  const staff = " to speak with our friendly store staff today please press any other key";
+  assert.equal(menuRestarted("for hours press 1" + staff + staff, "press any other key"), false);
+  assert.equal(menuRestarted("for hours press 1" + staff + " for hours press 1" + staff, "press any other key"), true);
+  for (const stop of ["", "."]) {
+    const menu = " For hours press 1" + stop + staff + stop;
+    assert.equal(menuRestarted("For Spanish press 9" + stop + menu + menu, "press any other key"), true);
+  }
+});
+
 test("a shared option prefix is not a menu restart", async () => {
   const { menuRestarted } = await import("../src/phone-menu.mjs");
   const staff = "To speak with one of our team members, press any other key";
@@ -74,5 +85,17 @@ test("a first option waits for a full replay before it counts as a restart", asy
     const menu = staff + stop + "For our opening hours, press 1" + stop;
     assert.equal(menuRestarted(menu + staff + stop, staff), false);
     assert.equal(menuRestarted(menu + menu, staff), true);
+  }
+});
+
+test("a menu that takes speech or keys repeats as a whole, whatever part was quoted", async () => {
+  const { menuReplay } = await import("../src/phone-menu.mjs");
+  for (const [one, two] of [
+    ["for sales press or say one", "for service press or say two"],
+    ["para ventas oprima o diga uno", "para servicio oprima o diga dos"],
+  ]) {
+    const menu = one + " " + two;
+    for (const quotes of [[one], [menu], [one, menu]]) assert.equal(menuReplay(menu + " " + menu, quotes)?.complete, true);
+    assert.equal(menuReplay(menu + " " + two + " " + two, [two]), undefined);
   }
 });
