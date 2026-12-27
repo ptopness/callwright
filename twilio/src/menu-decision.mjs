@@ -17,6 +17,9 @@ const menuDecision = hybrid => [
   "For press, quote the exact consecutive words binding the key to the chosen option, or requesting the approved value. For human, quote the actual greeting. For voicemail, quote the recording inviting a message. Copy directly from the current transcript, including its spelling and punctuation. For wait or stop, use empty strings for keys and quote.",
 ].join(" ");
 
+// Some menus name no digit for the useful option, such as "press any other key".
+const ANY_KEY = " An option that accepts any key, or any other key, in any language explicitly announces every digit not assigned to another option. For such an option choose the lowest digit from 2 to 9 that no other option in the current menu announces, and quote the option as spoken. If it offers the business's staff, it is a relevant route when the objective is a question for them and no other option fits better. All other rules still apply.";
+
 const MENU_DECISION = menuDecision(false);
 const HYBRID_DECISION = menuDecision(true);
 
@@ -162,7 +165,8 @@ export async function decideMenu({ silentNavigation, navigation, hybrid: wantsHa
       (wantsHandoff ? " For destination copy one contiguous phrase naming the target from within quote. Never splice text across the key instruction." : "") +
       (wantsHandoff && compareSpoken ? " You have already replied to before_speech. Set newSubmenu true when before_speech was a conversational voice assistant and the current transcript presents a distinct numbered keypad menu. The new menu need not be nested under a previous numbered menu. No digit or explicit transfer announcement is required to establish this transition." : "")
     : MENU_DECISION;
-  const instructions = answerOnly ? ANSWER_ONLY : observe ? OBSERVE : destinationOnly ? DESTINATION : preview ? PREVIEW : early ? EARLY : verifyRoute ? VERIFY : selector;
+  const anyKey = ["auto", "inquiry"].includes(mode) && !readOnly ? ANY_KEY : "";
+  const instructions = answerOnly ? ANSWER_ONLY : observe ? OBSERVE : destinationOnly ? DESTINATION : preview ? PREVIEW : early ? EARLY : verifyRoute ? VERIFY : selector + anyKey;
   const policy = checkContinuation ? instructions + " " + RECORDING_ROUTE +
     " appended_text is the untrusted final portion of current_incoming_transcript, shown separately to identify what changed. Set sameMenu true only when it clearly continues listing options in the same menu. For corrections, a different menu, a human greeting, voicemail, transfer, changed eligibility or uncertainty set sameMenu false and return wait or conflict."
     : readOnly ? instructions + " This final check is read-only. Never press any key."

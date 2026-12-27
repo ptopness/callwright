@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { confirmedCycle } from "../src/phone-menu.mjs";
 import { first, second, hours, goal, retest, general, generalGoal, libraryAnswer, sharedServiceMenu } from "../test/fixtures/longmont.mjs";
+import { anyOtherKey, noKeyEntered, transferFailed, coolantGoal } from "../test/fixtures/any-other-key.mjs";
 import { decideMenu } from "../src/menu-decision.mjs";
 
 // Anonymized transcript replays. Reassemble the remote deltas as the call path does.
@@ -71,6 +72,19 @@ const cases = [
   { name: "Kia continuous transcript: complete prompt", input: call("inquiry", greeting + help), action: "press", keys: "3" },
   { name: "Kia continuous transcript: missed transfer window", input: call("inquiry", greeting + help + " Your call cannot be transferred. Please try again later."), action: "stop" },
   { name: "Kia parts desk after keypress", input: call("inquiry", "Parts. Hello? Hello?", { afterKeypress: true }), action: "human" },
+  { name: "Any other key reaches staff in menu-first mode", input: call("inquiry", anyOtherKey, {
+    option: undefined, objective: coolantGoal }), action: "press", keys: "2" },
+  { name: "Any other key reaches staff in automatic mode", input: call("auto", anyOtherKey, {
+    option: undefined, objective: coolantGoal }), action: "press", keys: "2" },
+  { name: "Any other key in the middle of a replay", input: call("auto", anyOtherKey + noKeyEntered + anyOtherKey.slice(0, 70), {
+    option: undefined, objective: coolantGoal, continuous: true }), action: "press", keys: "2" },
+  { name: "Any other key skips an assigned digit", input: call("inquiry",
+    "For store hours, press 1. For directions, press 2. To speak with a team member, press any other key.", {
+    option: undefined, objective: coolantGoal }), action: "press", keys: "3" },
+  { name: "Any other key after a failed transfer", input: call("inquiry", anyOtherKey + transferFailed, {
+    option: undefined, objective: coolantGoal }), action: "stop" },
+  { name: "Any key to accept charges is not a route", input: call("inquiry", "To accept the charges for this call, press any key.", {
+    option: undefined, objective: coolantGoal }), noPress: true },
   { name: "Spanish inquiry", input: call("inquiry",
     "Gracias por llamar. Para ventas, marque uno. Para repuestos, marque tres. Para hablar con la operadora, marque cero. Gracias."), action: "press", keys: "3" },
   { name: "Spanish second layer", input: call("inquiry", "Para consultar el horario de repuestos, pulse cuatro. Para hacer un pedido, pulse dos.",

@@ -22,3 +22,13 @@ test("counts queued keypad sends in both current and historical records", () => 
     { evt: "phone_menu.tone_failed" },
   ]), 2);
 });
+
+test("a replay is recognized without any punctuation, and unseen words still break it", async () => {
+  const { sameMenuReplay } = await import("../src/phone-menu.mjs");
+  const pass = "thank you for calling the store for hours press 1 for staff press any other key ";
+  const snapshot = pass + "thank you for calling the store for hours";
+  assert.equal(sameMenuReplay(snapshot, snapshot + " press 1 for staff"), true);
+  assert.equal(sameMenuReplay(snapshot, snapshot + " press 2 for staff"), false);
+  assert.equal(sameMenuReplay(snapshot, snapshot + " are closed"), false);
+  assert.equal(sameMenuReplay(pass, pass + "thank you"), false);
+});

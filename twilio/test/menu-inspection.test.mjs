@@ -7,6 +7,7 @@ import { decideMenu } from "../src/menu-decision.mjs";
 import { seattle, returnedMenu, parking, concierge, hotels, objective as hotelGoal } from "./fixtures/hotels.mjs";
 import { first, second, hours, goal, retest, general, generalGoal, spokenMenu, libraryAnswer, recordedPass, capturedRecording, sharedServiceMenu } from "./fixtures/longmont.mjs";
 
+import { staff, anyOtherKey, noKeyEntered, transferFailed, coolantGoal } from "./fixtures/any-other-key.mjs";
 import { hyatt, pickup, followUp, operatorTransfer, operatorMenu } from "./fixtures/hyatt.mjs";
 
 for (const continuous of [true, false]) test("Hyatt operator is a direct hybrid route before the first key, continuous=" + continuous, async () => {
@@ -2909,4 +2910,81 @@ test("hang_up rechecks the greeting when an unreported beep makes the first chec
   await r.tick(9000);
   assert.equal(checks, 2);
   assert.ok(r.speech.includes("confirmed voicemail"));
+});
+
+const staffKey = { action: "press", keys: "2", quote: staff, destination: "one of our friendly team members", inputMode: "keypad", route: "direct" };
+
+test("the menu that lost every press gets its key during the replay, without a period", async t => {
+  const answer = Promise.withResolvers();
+  let asked = 0;
+  const r = replay(t, { mode: "auto", information: true, decide: x => {
+    if (x.preview || !x.transcript.includes(staff)) return { action: "menu", quote: "please press 1", inputMode: "keypad" };
+    return ++asked === 1 ? answer.promise : staffKey;
+  } });
+  r.hear(anyOtherKey);
+  await r.tick(2000);
+  assert.equal(asked, 1);
+  // The recording resumes before the first choice is ready.
+  r.hear(noKeyEntered, 3500);
+  answer.resolve(staffKey);
+  await r.tick(3600);
+  assert.deepEqual(r.frames, []);
+  let now = 3700;
+  for (const word of anyOtherKey.match(/\s*\S+/g)) {
+    r.menu.audio(now);
+    r.hear(word, now);
+    await r.tick(now += 330);
+    if (r.frames.length) break;
+  }
+  assert.deepEqual(r.frames, ["2"]);
+  assert.ok(now < 3700 + 330 * anyOtherKey.trim().split(/\s+/).length, "pressed before the replay ended");
+});
+
+test("an option at the clipped end of a speaking menu still waits for more words", async t => {
+  const quote = "For parts press 3";
+  const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "menu", quote: "press 1", inputMode: "keypad" }
+    : { action: "press", keys: "3", quote, destination: "parts", inputMode: "keypad" } });
+  r.menu.audio(1);
+  r.hear("Welcome to the dealership and thank you for calling us today. For service press 1 for sales press 2. " + quote);
+  await r.tick(100);
+  r.menu.audio(5200);
+  await r.tick(5300);
+  assert.equal(r.requests.at(-1).continuous, true);
+  assert.deepEqual(r.frames, []);
+  assert.equal(r.events.findLast(e => e.evt === "phone_menu.decision_result").reason, "stale");
+});
+
+for (const later of [transferFailed, " Hello, parts department, this is Sam."]) test("new words still cancel an unpunctuated press:" + later, async t => {
+  const answer = Promise.withResolvers();
+  const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "menu", quote: "please press 1", inputMode: "keypad" } : answer.promise });
+  r.menu.audio(1);
+  r.hear(anyOtherKey + noKeyEntered);
+  await r.tick(100);
+  r.menu.audio(5200);
+  await r.tick(5300);
+  assert.equal(r.requests.at(-1).continuous, true);
+  r.menu.audio(5400);
+  r.hear(later, 5400);
+  answer.resolve(staffKey);
+  await r.tick(5500);
+  assert.deepEqual(r.frames, []);
+});
+
+test("menu-first mode presses an any-other-key choice without a period", async t => {
+  const r = replay(t, { mode: "inquiry", decide: () => staffKey });
+  r.hear(anyOtherKey);
+  await r.tick(2000);
+  assert.deepEqual(r.frames, ["2"]);
+});
+
+test("any-other-key guidance reaches the automatic and menu-first selectors only", async () => {
+  for (const [input, expected] of [[{ mode: "auto" }, true], [{ mode: "auto", continuous: true }, true], [{ mode: "inquiry" }, true],
+    [{ mode: "auto", preview: true }, false], [{ mode: "auto", readOnly: true }, false], [{ mode: "navigate" }, false], [{ mode: "inspect" }, false]]) {
+    let policy;
+    await decideMenu({ transcript: anyOtherKey, objective: coolantGoal, ...input }, { model: "test", fetchImpl: async (_, opts) => {
+      policy = JSON.parse(opts.body).input[0].content;
+      return { ok: true, json: () => ({ output_text: '{"action":"wait"}' }) };
+    } });
+    assert.equal(policy.includes("lowest digit from 2 to 9"), expected, JSON.stringify(input));
+  }
 });

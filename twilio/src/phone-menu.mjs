@@ -183,9 +183,26 @@ export function menuReplay(text) {
   }
 }
 
+// The same strict replay, anchored on five words when the transcript has no
+// usable sentence breaks. Every later word must still match the first pass.
+function unpunctuatedReplay(text) {
+  const normalized = replayText(text);
+  const words = normalized.split(" ");
+  let first = 0;
+  for (let i = 0; i + 5 <= words.length; i++) {
+    const anchor = words.slice(i, i + 5).join(" ") + " ";
+    const next = normalized.indexOf(" " + anchor, first + anchor.length - 1) + 1;
+    if (next) {
+      const cycle = normalized.slice(first, next);
+      if (cycle.length > anchor.length && continuesPass(cycle, normalized.slice(first))) return { cycle, first };
+    }
+    first += words[i].length + 1;
+  }
+}
+
 export function sameMenuReplay(snapshot, current) {
   if (!current.startsWith(snapshot)) return false;
-  const replay = menuReplay(snapshot);
+  const replay = menuReplay(snapshot) ?? unpunctuatedReplay(snapshot);
   return Boolean(replay && continuesPass(replay.cycle, replayText(current).slice(replay.first)));
 }
 

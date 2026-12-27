@@ -1241,7 +1241,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
               return;
             }
             const evidence = routeContext ? transcript + latest.slice(history.length) : latest;
-            if (currentMenu(evidence) !== evidence || !canPressEarly(evidence, quote)) {
+            // Punctuation is a transcription detail. The selector judges whether
+            // the option is complete once it has also read the words after it.
+            const readPast = groundedOption(inputText, quote) && groundedOption(evidence, quote) &&
+              /[\p{L}\p{N}]/u.test(inputText.slice(inputText.indexOf(quote) + quote.length));
+            if (currentMenu(evidence) !== evidence || (!canPressEarly(evidence, quote) && !readPast)) {
               reason = "stale";
               return;
             }
