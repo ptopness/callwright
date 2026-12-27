@@ -1,7 +1,7 @@
 import { createKeypadSender } from "./keypad-action.mjs";
 import { createSilentNavigation } from "./ivr-v2/adapter.mjs";
 import { MENU_INPUT_MODES } from "./menu-decision.mjs";
-import { menuReplay, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
+import { menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -1242,6 +1242,13 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             if (attemptedOptions.some(text => menuText(text) === menuText(quote))) {
               confirmMenu(requestedVersion);
               reason = "duplicate";
+              return;
+            }
+            // "Any other key" depends on the options still to come. Wait until the
+            // menu starts over, or for the ordinary check after a pause.
+            if (result.impliedKey === true && !menuRestarted(history)) {
+              confirmMenu(requestedVersion);
+              reason = "incomplete";
               return;
             }
             const evidence = routeContext ? transcript + latest.slice(history.length) : latest;

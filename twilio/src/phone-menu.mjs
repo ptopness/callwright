@@ -209,6 +209,11 @@ export function menuReplay(text, menuQuotes = []) {
   return recognized ? words : sentenceReplay(text);
 }
 
+// The menu has started over, so every option in it has been heard.
+export function menuRestarted(text) {
+  return Boolean(sentenceReplay(text) ?? wordReplay(text));
+}
+
 export function sameMenuReplay(snapshot, current) {
   if (!current.startsWith(snapshot)) return false;
   const replay = sentenceReplay(snapshot) ?? wordReplay(snapshot);

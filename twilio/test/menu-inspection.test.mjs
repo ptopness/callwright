@@ -2966,7 +2966,7 @@ test("hang_up rechecks the greeting when an unreported beep makes the first chec
   assert.ok(r.speech.includes("confirmed voicemail"));
 });
 
-const staffKey = { action: "press", keys: "2", quote: staff, destination: "one of our friendly team members", inputMode: "keypad", route: "direct" };
+const staffKey = { action: "press", keys: "2", quote: staff, destination: "one of our friendly team members", inputMode: "keypad", impliedKey: true, route: "direct" };
 
 test("the menu that lost every press gets its key during the replay, without a period", async t => {
   const answer = Promise.withResolvers();
@@ -3041,4 +3041,25 @@ test("any-other-key guidance reaches the automatic and menu-first selectors only
     } });
     assert.equal(policy.includes("lowest digit from 2 to 9"), expected, JSON.stringify(input));
   }
+});
+
+for (const impliedKey of [true, false]) test("only an implied digit waits for options still to come, impliedKey=" + impliedKey, async t => {
+  const quote = impliedKey ? "To speak with staff, press any other key." : "To speak with staff, press 2.";
+  const start = "Thank you for calling the store. For our opening hours and address, please press 1. " + quote;
+  const later = " For emergencies, press 2.";
+  const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "menu", quote: "press 1", inputMode: "keypad" }
+    : { action: "press", keys: impliedKey && x.transcript.includes(later) ? "3" : "2", quote, destination: "staff", inputMode: "keypad", impliedKey } });
+  r.menu.audio(1);
+  r.hear(start);
+  await r.tick(100);
+  r.menu.audio(5200);
+  await r.tick(5300);
+  assert.equal(r.requests.at(-1).continuous, true);
+  assert.deepEqual(r.frames, impliedKey ? [] : ["2"]);
+  if (!impliedKey) return;
+  assert.equal(r.events.findLast(e => e.evt === "phone_menu.decision_result").reason, "incomplete");
+  r.menu.audio(5400);
+  r.hear(later, 5400);
+  await r.tick(7400);
+  assert.deepEqual(r.frames, ["3"]);
 });
