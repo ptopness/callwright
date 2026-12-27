@@ -360,7 +360,7 @@ while the call is in progress and the full saved result after completion.
 
 Ask your agent to end a call it placed. `hang_up_call` takes the ID from `place_call`
 and ends the call at once, without a goodbye. It works only for the client that placed
-the call. It refuses once you are connected through `connect_on_human`, because your own
+the call, so assistants that share one token can end each other's calls. It refuses once you accept or are connected through `connect_on_human`, because your own
 phone controls the call from then on. It does not apply to incoming or notetaker calls.
 
 ## Notetaker calls

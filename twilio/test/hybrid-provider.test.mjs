@@ -19,7 +19,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
   const secret = "test", domain = "voice.invalid";
   const callSid = "CA" + "4".repeat(32), ownerSid = "CA" + "5".repeat(32);
   const session = { metadata: { streamSid: "stream", transcript: [] } };
-  let model, config, request;
+  let model, config, request, carrier = () => {};
   const dials = [], messages = [], texts = [];
   t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
     accountSid: "AC" + "a".repeat(32), authToken: secret, apiKey: "SK" + "b".repeat(32),
@@ -29,7 +29,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
     model = this.provider; config = args; return { callSid };
   });
   t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({
-    calls: Object.assign(() => ({ update: async () => {} }), {
+    calls: Object.assign(() => ({ update: async (change) => carrier(change) }), {
       async create(options) { dials.push(options); return { sid: ownerSid }; },
     }),
     messages: { async create(options) { texts.push(options); return { sid: "SMtest" }; } },
@@ -97,7 +97,16 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
   assert.match(texts[0].body, /Reached a person - Maria at Hotel\./);
   if (joins) {
     const { realtimeHandoff } = provider, attempt = realtimeHandoff.snapshot().attempt_id;
-    realtimeHandoff.onOwnerKey("1", ownerSid);
+    // The owner cannot accept while a hang-up is under way. If it fails, they still can.
+    let refuse;
+    carrier = () => new Promise((_, reject) => { refuse = reject; });
+    const hangingUp = provider.hangUp(callSid, "grok");
+    assert.match(realtimeHandoff.onOwnerKey("1", ownerSid), /Press one to accept/);
+    assert.equal(realtimeHandoff.snapshot().phase, "ringing");
+    refuse(Error("Twilio is unreachable"));
+    assert.deepEqual(await hangingUp, { status: "failed" });
+    carrier = () => {};
+    assert.match(realtimeHandoff.onOwnerKey("1", ownerSid), /<Conference/);
     // Accepting is enough: from here on the call belongs to the owner.
     const refused = { status: "owner_connected" };
     assert.deepEqual(await provider.hangUp(callSid, "grok"), refused);

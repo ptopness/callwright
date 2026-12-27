@@ -69,7 +69,10 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   const endCall = t.mock.method(VoiceChannel.prototype, "endCall", async () => true);
   t.mock.method(VoiceChannel.prototype, "getConversationSession", (id) => mediaSessions.get(id));
   const createCall = t.mock.fn(async () => ({ sid: `CAfake${createCall.mock.callCount()}` }));
-  t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({ calls: { create: createCall } }));
+  const updateCall = t.mock.fn(async () => {});
+  t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({
+    calls: Object.assign((sid) => ({ update: (change) => updateCall(sid, change) }), { create: createCall }),
+  }));
   const dial = t.mock.method(VoiceChannel.prototype, "initiateOutboundConversation");
   // Twilio must not hang up before the call's own time limit. Other modes keep their caps.
   const navigation = { ...job, request: { ...job.request, summary: objective, opening_ask: objective }, scenario_details: { phone_menu_mode: "navigate" } };
@@ -144,20 +147,24 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
   }
 
-  await t.test("only the assistant that placed a call can hang it up, and a failed hang-up can be retried", async st => {
+  await t.test("only the assistant that placed a call can hang it up, and a failed hang-up can be retried", async () => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
-      let works = false;
-      const end = st.mock.method(VoiceChannel.prototype, "endCall", async () => works);
+      const before = updateCall.mock.callCount(), sdkHangups = endCall.mock.callCount();
+      const requests = () => updateCall.mock.calls.slice(before).map((c) => c.arguments);
       assert.deepEqual(await provider.hangUp("CAnone", "claude"), { status: "not_found" });
       const { call_id } = await provider.placeCall({ job: inquiry, dialTo: job.target.phone_number, placedBy: "claude" });
       assert.deepEqual(await provider.hangUp(call_id, "grok"), { status: "not_found" });
       assert.deepEqual(await provider.hangUp("CAother", "claude"), { status: "not_found" });
-      assert.equal(end.mock.callCount(), 0);
-      assert.deepEqual(await provider.hangUp(call_id, "claude"), { status: "failed" });
-      works = true;
+      assert.deepEqual(requests(), []);
+      // Two overlapping requests are one attempt. When it fails the call stays live.
+      updateCall.mock.mockImplementationOnce(async () => { throw Error("Twilio is unreachable"); });
+      assert.deepEqual(await Promise.all([provider.hangUp(call_id, "claude"), provider.hangUp(call_id, "claude")]), [{ status: "failed" }, { status: "failed" }]);
+      assert.equal(requests().length, 1);
+      assert.equal(provider.isBusy(), true);
       assert.deepEqual(await provider.hangUp(call_id, "claude"), { status: "ended" });
-      assert.deepEqual(end.mock.calls.map(({ arguments: [id] }) => id), [call_id, call_id]);
+      assert.deepEqual(requests(), [[call_id, { status: "completed" }], [call_id, { status: "completed" }]]);
+      assert.equal(endCall.mock.callCount(), sdkHangups, "the SDK's endCall drops the session even when Twilio refuses");
       await reportStatus({ callSid: call_id, callStatus: "completed" });
       assert.ok(provider.getOutcome(call_id).record.events.some(({ evt }) => evt === "hangup.requested"));
       assert.deepEqual(await provider.hangUp(call_id, "claude"), { status: "not_found" });

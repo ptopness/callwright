@@ -1515,25 +1515,33 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     },
 
     // The assistant that placed an outbound call can end it. Never drops a call
-    // once the owner has been put through, and never touches another call.
+    // once the owner has accepted it, and never touches another call.
     async hangUp(callId, client) {
       const call = active;
       if (!call || call.callSid !== callId || call.direction !== "outbound" || call.placedBy !== client) return { status: "not_found" };
       const view = realtime.snapshot();
-      const joining = view?.call_id === callId && !view.terminal && view.phase === "bridging";
-      if (call.ownerJoined || call.handoffTransfer || call.handoffBridging || call.handoffKeepAlive || call.handoffStreamIntent ||
-          joining || view?.call_id === callId && view.status === "bridged") return { status: "owner_connected" };
+      if (call.ownerJoined || call.handoffTransfer || call.handoffBridging ||
+          view?.call_id === callId && (view.phase === "bridging" || view.status === "bridged")) return { status: "owner_connected" };
       if (call.ended || call.finished) return { status: "already_ended" };
-      const wasEnding = call.ending;
-      call.ending = true;
-      note("hangup.requested", { callSid: callId }, call);
-      const ended = await voiceChannel.endCall(callId).catch(() => false);
-      if (ended === false) {
-        call.ending = wasEnding;
-        note("hangup.request_failed", { callSid: callId }, call);
-        return { status: "failed" };
-      }
-      return { status: "ended" };
+      // Overlapping requests share one attempt, so only it restores the state.
+      // While it is set, the owner cannot accept the call.
+      call.hangingUp ??= (async () => {
+        const wasEnding = call.ending;
+        call.ending = true;
+        note("hangup.requested", { callSid: callId }, call);
+        try {
+          // Not voiceChannel.endCall: it drops the session even when Twilio
+          // refuses, and the call could then not be retried.
+          await phone().calls(callId).update({ status: "completed" });
+          return { status: "ended" };
+        } catch {
+          call.ending = wasEnding;
+          call.hangingUp = null;
+          note("hangup.request_failed", { callSid: callId }, call);
+          return { status: "failed" };
+        }
+      })();
+      return call.hangingUp;
     },
 
     getLiveTranscript(callId = active?.callSid) {
