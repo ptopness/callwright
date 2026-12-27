@@ -1,7 +1,7 @@
 import { createKeypadSender } from "./keypad-action.mjs";
 import { createSilentNavigation } from "./ivr-v2/adapter.mjs";
 import { MENU_INPUT_MODES } from "./menu-decision.mjs";
-import { menuReplay, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
+import { quotesKey, menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -1026,6 +1026,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         : undefined;
       const pass = observe && !previousMenu && repeatedPass(transcript);
       const inputText = pass ? pass.trim() : transcript;
+      // A quiet check reads only the newest words. "Any other key" also depends
+      // on the digits that this menu assigned before its last pause.
+      const earlierMenu = auto && !preview && history.endsWith(inputText) &&
+        history.slice(0, -inputText.length).trim() ? history.slice(0, -inputText.length) : undefined;
       const handoffContext = call.onHuman && history.endsWith(inputText)
         ? (routeHistory + history.slice(0, -inputText.length)).slice(-4000) : undefined;
       if (auto) {
@@ -1067,7 +1071,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           } else {
             result = await ask({ confirmationQuote, objective, mode, option, sequence, phoneNumber, handoffContext, afterKeypress: attempts > 0,
               allowVoicemail: Boolean(onVoicemail), transcript: inputText, destinationOnly, preview, early, observe, answerOnly, readOnly, continuous: autoListen, signal: (observationController ?? earlyController)?.signal,
-              ...routeContext, beforeSpeech, attemptedOptions: tried, previousMenu: previousMenu ?? (firstMenu || undefined) });
+              ...routeContext, earlierMenu, beforeSpeech, attemptedOptions: tried, previousMenu: previousMenu ?? (firstMenu || undefined) });
           }
           if (navigate && !sequence && !pin && result?.action === "press") {
             // Capture the selector's choice before a newer transcript can invalidate it.
@@ -1240,8 +1244,22 @@ export function createMenuInspection({ call, information = false, isActive, onTo
               reason = "duplicate";
               return;
             }
+            // "Any other key" depends on the options still to come. Wait until the
+            // menu starts over, or for the ordinary check after a pause.
+            if (result.impliedKey === true && !menuRestarted(history, quote)) {
+              confirmMenu(requestedVersion);
+              reason = "incomplete";
+              return;
+            }
             const evidence = routeContext ? transcript + latest.slice(history.length) : latest;
-            if (currentMenu(evidence) !== evidence || !canPressEarly(evidence, quote)) {
+            // Punctuation is a transcription detail. The selector judges whether
+            // the option is complete once it has also read the words after it. The quote
+            // must show its key, and a comma or key right after it means a part is missing.
+            const quotedAt = inputText.indexOf(quote);
+            const readPast = groundedOption(inputText, quote) && groundedOption(evidence, quote) &&
+              /^\s+\p{L}/u.test(inputText.slice(quotedAt + quote.length)) &&
+              quotesKey(inputText, quotedAt, quotedAt + quote.length);
+            if (currentMenu(evidence) !== evidence || (!canPressEarly(evidence, quote) && !readPast)) {
               reason = "stale";
               return;
             }
