@@ -32,3 +32,15 @@ test("a replay is recognized without any punctuation, and unseen words still bre
   assert.equal(sameMenuReplay(snapshot, snapshot + " are closed"), false);
   assert.equal(sameMenuReplay(pass, pass + "thank you"), false);
 });
+
+test("a shared option prefix is not a menu restart", async () => {
+  const { menuRestarted } = await import("../src/phone-menu.mjs");
+  const staff = "To speak with one of our team members, press any other key";
+  for (const stop of [". ", " "]) {
+    const menu = "Thank you for calling the store" + stop + "For hours press 1" + stop + staff + stop;
+    assert.equal(menuRestarted(menu, staff), false);
+    assert.equal(menuRestarted(menu + "To speak with one of our", staff), false);
+    assert.equal(menuRestarted(menu + "Thank you for", staff), false);
+    assert.equal(menuRestarted(menu + "Thank you for calling the store" + stop + "For", staff), true);
+  }
+});

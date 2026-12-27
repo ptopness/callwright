@@ -200,9 +200,13 @@ function unpunctuatedReplay(text) {
   }
 }
 
-// The menu has started over, so every option in it has been heard.
-export function menuRestarted(text) {
-  return Boolean(menuReplay(text) ?? unpunctuatedReplay(text));
+// The menu has started over, so every option in it has been heard. The replay
+// must begin before the option. Options that share a prefix are not a restart.
+export function menuRestarted(text, quote) {
+  const replay = menuReplay(text) ?? unpunctuatedReplay(text);
+  if (!replay) return false;
+  const repeated = replayText(text).slice(replay.first + replay.cycle.length).trim();
+  return replay.cycle.indexOf(replayText(quote)) > 0 && repeated.split(" ").length >= 5;
 }
 
 export function sameMenuReplay(snapshot, current) {

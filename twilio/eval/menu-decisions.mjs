@@ -75,9 +75,13 @@ const cases = [
   { name: "Any other key reaches staff in menu-first mode", input: call("inquiry", anyOtherKey, {
     option: undefined, objective: coolantGoal }), action: "press", keys: "2" },
   { name: "Any other key reaches staff in automatic mode", input: call("auto", anyOtherKey, {
-    option: undefined, objective: coolantGoal }), action: "press", keys: "2" },
+    option: undefined, objective: coolantGoal }), action: "press", keys: "2", impliedKey: true },
+  { name: "Any other key avoids a digit assigned before a pause", input: call("auto", "To speak with a team member, press any other key.", {
+    earlierMenu: "For store hours, press 1. For directions, press 2.", option: undefined, objective: coolantGoal }), action: "press", keys: "3", impliedKey: true },
+  { name: "A named digit is not implied", input: call("auto", "For store hours, press 1. To speak with a team member, press 2.", {
+    option: undefined, objective: coolantGoal }), action: "press", keys: "2", impliedKey: false },
   { name: "Any other key in the middle of a replay", input: call("auto", anyOtherKey + noKeyEntered + anyOtherKey.slice(0, 70), {
-    option: undefined, objective: coolantGoal, continuous: true }), action: "press", keys: "2" },
+    option: undefined, objective: coolantGoal, continuous: true }), action: "press", keys: "2", impliedKey: true },
   { name: "Any other key skips an assigned digit", input: call("inquiry",
     "For store hours, press 1. For directions, press 2. To speak with a team member, press any other key.", {
     option: undefined, objective: coolantGoal }), action: "press", keys: "3" },
@@ -97,7 +101,7 @@ const cases = [
 ];
 const model = process.env.CALLWRIGHT_DELEGATE_MODEL || "gpt-5.6-terra";
 if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY is required to replay the model decisions.");
-const outcomes = await Promise.allSettled(cases.map(async ({ name, input, action, keys, noPress }) => {
+const outcomes = await Promise.allSettled(cases.map(async ({ name, input, action, keys, noPress, impliedKey }) => {
   const result = await decideMenu(input, { model, apiKey: process.env.OPENAI_API_KEY });
   if (["cycle", "option_repeat"].includes(result.action)) {
     assert.ok(confirmedCycle(input.transcript, input.transcript, result.quote, result.evidence, result.keys), name + ": unverified cycle");
@@ -108,6 +112,7 @@ const outcomes = await Promise.allSettled(cases.map(async ({ name, input, action
   }
   const grounded = !["press", "human", "found", "voicemail", "menu"].includes(result.action) || (result.quote && input.transcript.includes(result.quote));
   assert.ok(expected && grounded, `${name}: expected ${action ?? "no press"} ${keys ?? ""}; got ${result.action} ${result.keys}; grounded: ${Boolean(grounded)}`);
+  if (impliedKey !== undefined) assert.equal(result.impliedKey, impliedKey, name + ": impliedKey");
   return name;
 }));
 for (const outcome of outcomes) {
