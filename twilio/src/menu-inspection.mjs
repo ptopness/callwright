@@ -442,6 +442,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       if (result?.action === "menu" && quote) {
         if (hybridVoiceConversation && ["voice", "both"].includes(result.inputMode) && !recordingReady) return "menu";
+        // The voice must reach a person on these calls. An unclear input mode
+        // is no evidence of a keypad menu, so it cannot start a mute.
+        if (call.onHuman && result.inputMode === "unknown" && !menuActive && !recordingReady) return "menu";
         confirmMenu(transcriptVersion);
         return "menu";
       }
@@ -1257,10 +1260,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             reason = await apply(result, quote, transcript, { send });
             // A settled speech invitation may finish classifying before Live
             // answers. Never release a muted suffix or carry it to new audio.
+            // A muted reply was lost, so ask for a new one. Otherwise one
+            // misread prompt would silence every later answer.
             if (["voice", "both"].includes(result.inputMode) && !listening &&
                 !recordingReady && (!attempts || call.playedTone === attempts)) {
-              if (provisionalMute && replySuppressed) restartReply = { revision: requestedRevision, version: requestedVersion, transcript };
-              else if (!replySuppressed && !stale()) {
+              if (replySuppressed) restartReply = { revision: requestedRevision, version: requestedVersion, transcript };
+              else if (!stale()) {
                 voiceReplyRevision = revision;
                 trackVoiceConversation();
                 onDecision("phone_menu.speech_resumed");
