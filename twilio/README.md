@@ -53,6 +53,8 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   Automatic routing uses a single selector to recognize restricted actions. Explicit
   recorded navigation retains its existing blocking checks. Two complete repeated passes
   of a confirmed menu without a viable route can end the call.
+  Repeated passes are matched on their words, so missing or different punctuation in the
+  transcript does not matter. A changed word does.
   Transcription and interpretation can still err.
   Automatic routing does not enter account numbers or PINs.
   `get_call_outcome` includes `menu_decisions` with request number, mode, source, action,

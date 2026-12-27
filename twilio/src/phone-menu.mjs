@@ -158,18 +158,14 @@ export function hasReturningPhrase(text, previousMenu = "") {
   return false;
 }
 
-function replayText(text) {
-  return text.toLowerCase().replace(/[.,!?;:。！？\s]+/gu, " ").trim();
-}
-
 // A one-time greeting can precede the repeating portion of a recording.
 // Match only ordered replays with two distinct phrases. This is never an
 // authorization to press a key: the choice and verifier still need exact quotes.
-export function menuReplay(text) {
-  const normalized = replayText(text);
+function sentenceReplay(text) {
+  const normalized = menuText(text);
   const seen = new Set();
   for (const sentence of text.split(/[.!?。！？\n]/u).slice(0, -1)) {
-    const anchor = replayText(sentence);
+    const anchor = menuText(sentence);
     if (anchor.length < 8 || seen.has(anchor)) continue;
     seen.add(anchor);
     const first = normalized.indexOf(anchor);
@@ -183,10 +179,10 @@ export function menuReplay(text) {
   }
 }
 
-// The same strict replay, anchored on five words when the transcript has no
-// usable sentence breaks. Every later word must still match the first pass.
-function unpunctuatedReplay(text) {
-  const normalized = replayText(text);
+// The same strict replay, anchored on five words so it does not depend on
+// sentence breaks in the transcript. Every later word must still match the first pass.
+function wordReplay(text) {
+  const normalized = menuText(text);
   const words = normalized.split(" ");
   let first = 0;
   for (let i = 0; i + 5 <= words.length; i++) {
@@ -194,16 +190,29 @@ function unpunctuatedReplay(text) {
     const next = normalized.indexOf(" " + anchor, first + anchor.length - 1) + 1;
     if (next) {
       const cycle = normalized.slice(first, next);
-      if (cycle.length > anchor.length && continuesPass(cycle, normalized.slice(first))) return { cycle, first };
+      if (cycle.length > anchor.length && continuesPass(cycle, normalized.slice(first))) {
+        return { cycle, first, complete: normalized.length - first >= 2 * cycle.length - 1 };
+      }
     }
     first += words[i].length + 1;
   }
 }
 
+// Repeated words alone could be a hold message. They count as a looping menu
+// when they include words the selector recognized as this menu. Otherwise
+// require two distinct sentences to come round again.
+export function menuReplay(text, menuQuotes = []) {
+  const words = wordReplay(text);
+  // A quote can span the point where the recording starts over.
+  const heard = words && " " + words.cycle.repeat(2);
+  const recognized = words && [...menuQuotes].some(quote => menuText(quote) && heard.includes(" " + menuText(quote) + " "));
+  return recognized ? words : sentenceReplay(text);
+}
+
 export function sameMenuReplay(snapshot, current) {
   if (!current.startsWith(snapshot)) return false;
-  const replay = menuReplay(snapshot) ?? unpunctuatedReplay(snapshot);
-  return Boolean(replay && continuesPass(replay.cycle, replayText(current).slice(replay.first)));
+  const replay = sentenceReplay(snapshot) ?? wordReplay(snapshot);
+  return Boolean(replay && continuesPass(replay.cycle, menuText(current).slice(replay.first)));
 }
 
 // The model identifies a semantic cycle. Verify two distinct options in
@@ -220,14 +229,14 @@ export function confirmedCycle(snapshot, current, quote, evidence, key) {
   if (current === snapshot) return true;
   // No unseen words may authorize a tone. Only the same continuation of
   // the previously heard cycle may arrive while the decision is pending.
-  const continuation = replayText(current.slice(last + evidence.length));
-  const known = replayText(between);
+  const continuation = menuText(current.slice(last + evidence.length));
+  const known = menuText(between);
   if (known.startsWith(continuation)) return true;
   // An identical option can start again while the decision is in flight.
   // Permit the wrap only when the complete intervening text, the option
   // itself, and the following prefix have all been heard in this order.
   if (quote !== evidence) return false;
-  const cycle = replayText(snapshot.slice(first + quote.length, last + evidence.length));
+  const cycle = menuText(snapshot.slice(first + quote.length, last + evidence.length));
   return (cycle + " " + known).startsWith(continuation);
 }
 

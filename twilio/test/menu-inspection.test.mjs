@@ -901,6 +901,60 @@ for (const { name, intro, menu: pass, quote, keys, destination } of hotels) {
   });
 }
 
+// Transcription often leaves out some or all sentence breaks.
+const unpunctuated = text => text.replace(/[.,!?]/gu, "");
+const firstPassOnly = text => text.replace(/\.(?=.)/gu, "");
+for (const { name, intro, menu: pass, quote } of hotels) for (const [style, one, two] of [
+  ["none", unpunctuated(pass), unpunctuated(pass)],
+  ["only at the end of each pass", firstPassOnly(pass), firstPassOnly(pass)],
+  ["different on each pass", unpunctuated(pass), pass],
+]) {
+  test(name + " loop ends with sentence breaks " + style, async t => {
+    const option = one.includes(quote) ? quote : [firstPassOnly(quote), unpunctuated(quote), firstPassOnly(quote).slice(0, -1)].find(x => one.includes(x));
+    assert.ok(option);
+    const r = replay(t, { mode: "auto", objective: hotelGoal, decide: () => ({ action: "menu", quote: option }) });
+    r.hear(unpunctuated(intro) + one);
+    await r.tick(501);
+    await r.tick(6001);
+    r.menu.audio(10900);
+    r.hear(" " + two.slice(0, 70), 11000);
+    assert.equal(await r.tick(11001), null);
+    assert.equal(r.events.filter(e => e.evt === "phone_menu.loop_detected").length, 1);
+    r.menu.audio(18000);
+    await r.tick(18001);
+    r.hear(two.slice(70), 20000);
+    assert.equal(await r.tick(20001), "hangup.phone_menu_loop");
+    assert.deepEqual(r.frames, []);
+  });
+}
+
+for (const [name, second] of [["a changed option", unpunctuated(hotels[0].menu).replace("press zero", "press nine")],
+  ["a person answering", unpunctuated(hotels[0].menu).slice(0, -12) + " hello front desk how can I help"]]) {
+  test("an unpunctuated second pass with " + name + " is not a loop", async t => {
+    const menu = unpunctuated(hotels[0].menu);
+    const r = replay(t, { mode: "auto", decide: () => ({ action: "menu", quote: unpunctuated(hotels[0].quote) }) });
+    r.hear(menu);
+    await r.tick(501);
+    r.hear(" " + second, 7000);
+    assert.equal(await r.tick(7001), null);
+    assert.equal(await r.tick(9500), null);
+  });
+}
+
+for (const stop of ["", "."]) test("a repeated hold message after a menu is not a loop, sentence break " + JSON.stringify(stop), async t => {
+  const menu = unpunctuated(hotels[0].menu);
+  const hold = " please continue to hold and your call will be answered in the order it was received" + stop;
+  const r = replay(t, { mode: "auto", decide: x => x.transcript.includes("continue to hold") ? { action: "wait" } : { action: "menu", quote: unpunctuated(hotels[0].quote) } });
+  r.hear(menu + stop);
+  await r.tick(501);
+  for (const at of [6000, 12000, 18000]) {
+    r.hear(hold, at);
+    assert.equal(await r.tick(at + 1), null);
+    assert.equal(await r.tick(at + 2500), null);
+  }
+  assert.ok(!r.events.some(e => e.evt === "phone_menu.loop_detected"));
+});
+
 test("the final unpaired auto request cannot propose or send a key", async t => {
   let schema;
   const r = replay(t, { mode: "auto", decide: input => input.readOnly
