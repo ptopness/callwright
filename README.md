@@ -99,6 +99,7 @@ From a clone instead: `npm ci`, then `npm start` and `npm run verify`.
 | `get_setup_status` | What's configured or missing, and what this server can't do |
 | `place_call` | **Dry-run by default** (returns read-back); `confirm:true` to dial |
 | `get_call_outcome` | Outcome + analysis + transcript by `call_id`, plus any callbacks and texts linked to it |
+| `hang_up_call` | End a live call this assistant placed, before the user is connected |
 | `list_recent_calls` | Recent calls, inbound and outbound |
 | `list_inbound_messages` | Messages taken on inbound calls, and inbound texts |
 | `get_recent_sms` / `wait_for_code` | Opt-in (`CALLWRIGHT_ENABLE_SMS_READ=1`): read texts, or wait for a one-time code |

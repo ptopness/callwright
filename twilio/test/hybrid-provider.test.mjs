@@ -19,7 +19,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
   const secret = "test", domain = "voice.invalid";
   const callSid = "CA" + "4".repeat(32), ownerSid = "CA" + "5".repeat(32);
   const session = { metadata: { streamSid: "stream", transcript: [] } };
-  let model, config, request;
+  let model, config, request, carrier = () => {};
   const dials = [], messages = [], texts = [];
   t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
     accountSid: "AC" + "a".repeat(32), authToken: secret, apiKey: "SK" + "b".repeat(32),
@@ -29,7 +29,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
     model = this.provider; config = args; return { callSid };
   });
   t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({
-    calls: Object.assign(() => ({ update: async () => {} }), {
+    calls: Object.assign(() => ({ update: async (change) => carrier(change) }), {
       async create(options) { dials.push(options); return { sid: ownerSid }; },
     }),
     messages: { async create(options) { texts.push(options); return { sid: "SMtest" }; } },
@@ -95,9 +95,22 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
   await wait(20);
   assert.deepEqual(texts.map(({ to, from }) => [to, from]), [[owner, from]]);
   assert.match(texts[0].body, /Reached a person - Maria at Hotel\./);
+  const rejected = Object.assign(Error("rejected"), { status: 400 });
   if (joins) {
     const { realtimeHandoff } = provider, attempt = realtimeHandoff.snapshot().attempt_id;
-    realtimeHandoff.onOwnerKey("1", ownerSid);
+    // The owner cannot accept while a hang-up is under way. If Twilio refuses it, they can.
+    let refuse;
+    carrier = () => new Promise((_, reject) => { refuse = reject; });
+    const hangingUp = provider.hangUp(callSid, "grok");
+    assert.match(realtimeHandoff.onOwnerKey("1", ownerSid), /Press one to accept/);
+    assert.equal(realtimeHandoff.snapshot().phase, "ringing");
+    refuse(rejected);
+    assert.deepEqual(await hangingUp, { status: "failed" });
+    carrier = () => {};
+    assert.match(realtimeHandoff.onOwnerKey("1", ownerSid), /<Conference/);
+    // Accepting is enough: from here on the call belongs to the owner.
+    const refused = { status: "owner_connected" };
+    assert.deepEqual(await provider.hangUp(callSid, "grok"), refused);
     const join = CallSid => realtimeHandoff.onOwnerConferenceJoin({ StatusCallbackEvent: "participant-join", ConferenceSid: "CF1", CallSid }, attempt);
     session.callSid = callSid;
     session.metadata.transcript = [{ role: "user", text: greeting }];
@@ -110,6 +123,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
     join(ownerSid);
     await wait(20);
     assert.equal(realtimeHandoff.snapshot().outcome, "bridged");
+    assert.deepEqual(await provider.hangUp(callSid, "grok"), refused);
     // The caller can still hang up during the announcement, before they join.
     if (joins !== "owner only") join(callSid);
     if (!lost) await callEnded(session);
@@ -118,6 +132,13 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
     assert.match(request.input[1].content, joins !== "owner only" ? /user accepted and joined the call/ : /user never joined the call/);
     return;
   }
+  // A hang-up whose response was lost may still land, even after a refused retry.
+  for (const error of [Error("socket hang up"), rejected]) {
+    carrier = () => { throw error; };
+    assert.deepEqual(await provider.hangUp(callSid, "grok"), { status: "failed" });
+    assert.match(provider.realtimeHandoff.onOwnerKey("1", ownerSid), /Press one to accept/);
+  }
+  carrier = () => {};
   provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "no-answer" }, provider.realtimeHandoff.snapshot().attempt_id);
   assert.equal(provider.realtimeHandoff.snapshot().resumed_message_taking, false);
   assert.ok(messages.some(msg => msg?.includes("end_call")));

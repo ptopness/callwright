@@ -224,13 +224,24 @@ test("tools match Callwright names; SMS reading is off by default", async () => 
   const names = (await client.listTools()).tools.map((t) => t.name).sort();
   assert.deepEqual(names, [
     "arm_callback_handoff", "cancel_callback_handoff", "connect_inbound_call",
-    "get_call_outcome", "get_live_transcript", "get_setup_status", "list_callback_handoffs",
+    "get_call_outcome", "get_live_transcript", "get_setup_status", "hang_up_call", "list_callback_handoffs",
     "list_inbound_messages", "list_recent_calls", "place_call", "watch_call",
   ]);
   const handoff = await client.callTool({ name: "connect_inbound_call", arguments: { call_id: "CAfake", target_number: "+12025550111" } });
   assert.equal(parse(handoff).status, "disabled");
   const withSms = await connect({ smsReadEnabled: true });
   assert.ok((await withSms.client.listTools()).tools.some((t) => t.name === "get_recent_sms"));
+});
+
+test("hang_up_call passes the caller's identity and reports what happened", async () => {
+  const { client, provider } = await connect();
+  const asked = [];
+  let status = "ended";
+  provider.hangUp = async (...args) => { asked.push(args); return { status }; };
+  const hangUp = () => client.callTool({ name: "hang_up_call", arguments: { call_id: "CAlive" } });
+  assert.deepEqual(parse(await hangUp()), { call_id: "CAlive", status: "ended" });
+  assert.deepEqual(asked, [["CAlive", "local"]]);
+  for (status of ["not_found", "owner_connected", "failed"]) assert.equal((await hangUp()).isError, true, status);
 });
 
 test("connect_inbound_call only dials the configured owner number", async () => {

@@ -396,6 +396,8 @@ export function createHandoffController({
       if (["bridging", "bridged"].includes(state?.phase) && digit === "1" && callSid && callSid === ownerSid && acceptedTwiml) return acceptedTwiml;
       if (!state || (state.phase !== "ringing" && state.phase !== "screening")) return hangup;
       if (callSid && !ownerSid) ownerSid = callSid;
+      // The call is being hung up. Ask again, in case Twilio refuses.
+      if (digit === "1" && callRef?.refuseOwner) digit = "";
       const attemptId = state.attemptId;
       log("handoff.owner_key", { attemptId, accepted: digit === "1", declined: digit === "2" });
       if (digit === "2") {

@@ -19,7 +19,7 @@ are in [`docs/gpt-live-spike-findings.md`](../docs/gpt-live-spike-findings.md).
 | **Callbacks** | When a business you called calls back (same number, within 14 days), the agent knows what the call was about and asks for what was left open. The answers attach to the original call's `get_call_outcome`. Your own call records only; no LLM or calendar involved. |
 | **Inbound texts** | Stores texts sent to your number (signature-verified). Empty TwiML reply. A text from a number you called (within the callback window) is linked to that call and shown on its `get_call_outcome` as `texts`. Texts also appear in `list_inbound_messages` (`channel: "sms"`). A whole-message STOP or START is recorded for outbound opt-out. |
 | **After each call** | Transcript plus structured analysis. Outbound gets the same fields as Retell's post-call analysis; inbound gets a message with caller, organization, reason, dates resolved to ISO, and urgency. |
-| **MCP tools** | `get_setup_status`, `place_call`, `get_call_outcome`, `list_recent_calls`, `list_inbound_messages`, plus opt-in `send_sms`, `list_sms_allowlist`, `add_sms_allowlist`, and `remove_sms_allowlist` (`CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`), `get_recent_sms` and `wait_for_code`. Names and `place_call` shape match the Retell server. |
+| **MCP tools** | `get_setup_status`, `place_call`, `get_call_outcome`, `hang_up_call`, `list_recent_calls`, `list_inbound_messages`, plus opt-in `send_sms`, `list_sms_allowlist`, `add_sms_allowlist`, and `remove_sms_allowlist` (`CALLWRIGHT_ENABLE_OUTBOUND_SMS=1`), `get_recent_sms` and `wait_for_code`. Names and `place_call` shape match the Retell server. |
 
 For calls, `list_inbound_messages` and `get_call_outcome.inbound_message` expose the carrier-reported `caller_id` to authenticated clients. Hidden or invalid IDs return `null`. A caller ID can be spoofed. Use `message.callback_number` and `message.callback_source` to see whether the caller supplied a number or confirmed the originating line. Confirming the line does not require reading digits aloud.
 
@@ -355,6 +355,13 @@ Text-only clients can call `get_live_transcript` for the latest speaker-labeled 
 Both tools use the same authentication as the rest of Callwright. Clients without
 these tools can poll `get_call_outcome` with the call ID. It includes `live_transcript`
 while the call is in progress and the full saved result after completion.
+
+## Hanging up
+
+Ask your agent to end a call it placed. `hang_up_call` takes the ID from `place_call`
+and ends the call at once, without a goodbye. It works only for the client that placed
+the call, so assistants that share one token can end each other's calls. It refuses once you accept or are connected through `connect_on_human`, because your own
+phone controls the call from then on. It does not apply to incoming or notetaker calls.
 
 ## Notetaker calls
 
