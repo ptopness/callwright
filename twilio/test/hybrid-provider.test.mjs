@@ -96,6 +96,9 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
   if (joins) {
     const { realtimeHandoff } = provider, attempt = realtimeHandoff.snapshot().attempt_id;
     realtimeHandoff.onOwnerKey("1", ownerSid);
+    // Accepting is enough: from here on the call belongs to the owner.
+    const refused = { status: "owner_connected" };
+    assert.deepEqual(await provider.hangUp(callSid, "grok"), refused);
     const join = CallSid => realtimeHandoff.onOwnerConferenceJoin({ StatusCallbackEvent: "participant-join", ConferenceSid: "CF1", CallSid }, attempt);
     session.callSid = callSid;
     session.metadata.transcript = [{ role: "user", text: greeting }];
@@ -108,6 +111,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
     join(ownerSid);
     await wait(20);
     assert.equal(realtimeHandoff.snapshot().outcome, "bridged");
+    assert.deepEqual(await provider.hangUp(callSid, "grok"), refused);
     // The caller can still hang up during the announcement, before they join.
     if (joins !== "owner only") join(callSid);
     if (!lost) await callEnded(session);

@@ -1510,6 +1510,28 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return { ready: false, status: "unknown_call_id" };
     },
 
+    // The assistant that placed an outbound call can end it. Never drops a call
+    // once the owner has been put through, and never touches another call.
+    async hangUp(callId, client) {
+      const call = active;
+      if (!call || call.callSid !== callId || call.direction !== "outbound" || call.placedBy !== client) return { status: "not_found" };
+      const view = realtime.snapshot();
+      const joining = view?.call_id === callId && !view.terminal && view.phase === "bridging";
+      if (call.ownerJoined || call.handoffTransfer || call.handoffBridging || call.handoffKeepAlive || call.handoffStreamIntent ||
+          joining || view?.call_id === callId && view.status === "bridged") return { status: "owner_connected" };
+      if (call.ended || call.finished) return { status: "already_ended" };
+      const wasEnding = call.ending;
+      call.ending = true;
+      note("hangup.requested", { callSid: callId }, call);
+      const ended = await voiceChannel.endCall(callId).catch(() => false);
+      if (ended === false) {
+        call.ending = wasEnding;
+        note("hangup.request_failed", { callSid: callId }, call);
+        return { status: "failed" };
+      }
+      return { status: "ended" };
+    },
+
     getLiveTranscript(callId = active?.callSid) {
       if (!callId) return { status: "no_active_call" };
       const live = liveCall(callId);

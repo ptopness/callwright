@@ -144,6 +144,26 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
   }
 
+  await t.test("only the assistant that placed a call can hang it up, and a failed hang-up can be retried", async st => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      let works = false;
+      const end = st.mock.method(VoiceChannel.prototype, "endCall", async () => works);
+      assert.deepEqual(await provider.hangUp("CAnone", "claude"), { status: "not_found" });
+      const { call_id } = await provider.placeCall({ job: inquiry, dialTo: job.target.phone_number, placedBy: "claude" });
+      assert.deepEqual(await provider.hangUp(call_id, "grok"), { status: "not_found" });
+      assert.deepEqual(await provider.hangUp("CAother", "claude"), { status: "not_found" });
+      assert.equal(end.mock.callCount(), 0);
+      assert.deepEqual(await provider.hangUp(call_id, "claude"), { status: "failed" });
+      works = true;
+      assert.deepEqual(await provider.hangUp(call_id, "claude"), { status: "ended" });
+      assert.deepEqual(end.mock.calls.map(({ arguments: [id] }) => id), [call_id, call_id]);
+      await reportStatus({ callSid: call_id, callStatus: "completed" });
+      assert.ok(provider.getOutcome(call_id).record.events.some(({ evt }) => evt === "hangup.requested"));
+      assert.deepEqual(await provider.hangUp(call_id, "claude"), { status: "not_found" });
+    } finally { await provider.fastify.close(); }
+  });
+
   await t.test("an answered call that drops before media frees the line", async () => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
