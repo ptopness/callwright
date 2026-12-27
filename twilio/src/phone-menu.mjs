@@ -213,19 +213,26 @@ function wordReplay(text) {
   }
 }
 
+// Distinct choices a menu offers. "Any other key" is a choice without a digit.
+function offeredChoices(text) {
+  const choices = new Set(announcedKeys(text));
+  for (const [, token] of text.matchAll(KEY_CUE)) if (ANY_KEY_WORD.test(token)) choices.add("any");
+  return choices;
+}
+
 // A repeating part with at most one option, after a different option was heard,
 // is one option read twice. The rest of the menu may still be to come. Several
 // repeating options can follow a one-time choice, such as a language.
 function skipsOption(text, { cycle, first }) {
-  const keys = new Set(announcedKeys(cycle));
-  return keys.size < 2 && announcedKeys(menuText(text).slice(0, first)).some(key => !keys.has(key));
+  const choices = offeredChoices(cycle);
+  return choices.size < 2 && [...offeredChoices(menuText(text).slice(0, first))].some(choice => !choices.has(choice));
 }
 
 // One option read twice is not the menu starting over.
 function repeatsWholeMenu(text, replay, quote) {
   const { cycle } = replay;
   if (skipsOption(text, replay)) return false;
-  if (new Set(announcedKeys(cycle)).size > 1) return true;
+  if (offeredChoices(cycle).size > 1) return true;
   const count = words => words.split(" ").filter(Boolean).length;
   return count(cycle) >= 12 && count(cycle) - count(quote) >= 5;
 }
@@ -243,7 +250,7 @@ export function menuReplay(text, menuQuotes = []) {
   const quote = words && recognized(words.cycle);
   if (quote && repeatsWholeMenu(text, words, quote)) return words;
   const sentences = sentenceReplay(text);
-  if (sentences && !skipsOption(text, sentences) && (recognized(sentences.cycle) || announcedKeys(sentences.cycle).length)) return sentences;
+  if (sentences && !skipsOption(text, sentences) && (recognized(sentences.cycle) || offeredChoices(sentences.cycle).size)) return sentences;
 }
 
 // The menu has started over, so every option in it has been heard. The replay

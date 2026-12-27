@@ -38,6 +38,10 @@ test("an option read twice does not count as the menu restarting", async () => {
   const staff = " to speak with our friendly store staff today please press any other key";
   assert.equal(menuRestarted("for hours press 1" + staff + staff, "press any other key"), false);
   assert.equal(menuRestarted("for hours press 1" + staff + " for hours press 1" + staff, "press any other key"), true);
+  for (const stop of ["", "."]) {
+    const menu = " For hours press 1" + stop + staff + stop;
+    assert.equal(menuRestarted("For Spanish press 9" + stop + menu + menu, "press any other key"), true);
+  }
 });
 
 test("a shared option prefix is not a menu restart", async () => {

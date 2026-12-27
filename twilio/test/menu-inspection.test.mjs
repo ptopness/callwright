@@ -968,8 +968,9 @@ for (const [one, two] of [[".", "."], [".", ""], ["", ""]]) test("a two-sentence
   assert.ok(!r.events.some(e => e.evt === "phone_menu.loop_detected"));
 });
 
-for (const stop of [".", ""]) test("a one-time language choice does not hide a looping menu, sentence break " + JSON.stringify(stop), async t => {
-  const menu = " For sales press 1" + stop + " For service press 2" + stop;
+for (const second of ["For service press 2", "To speak with our friendly staff please press any other key"])
+for (const stop of [".", ""]) test("a one-time language choice does not hide a looping menu, " + second + JSON.stringify(stop), async t => {
+  const menu = " For sales press 1" + stop + " " + second + stop;
   const r = replay(t, { mode: "auto", decide: () => ({ action: "menu", quote: "press 1" }) });
   r.hear("For Spanish press 9" + stop + menu);
   await r.tick(2000);
