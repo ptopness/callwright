@@ -213,8 +213,11 @@ function wordReplay(text) {
   }
 }
 
-// Distinct choices a menu offers. "Any other key" is a choice without a digit.
-function offeredChoices(text) {
+// Distinct choices a menu offers. "Any other key" is a choice without a digit,
+// and "press or say one" offers the same key as "press one".
+const OR_SAY = /\b(press|dial|push|pulse|presione|marque|oprima|drücken sie|wählen sie)\s+(?:or|o|oder)\s+(?:say|diga|sagen sie)\b/giu;
+function offeredChoices(spoken) {
+  const text = spoken.replace(OR_SAY, "$1");
   const choices = new Set(announcedKeys(text));
   for (const [, token] of text.matchAll(KEY_CUE)) if (ANY_KEY_WORD.test(token)) choices.add("any");
   return choices;
@@ -234,6 +237,8 @@ function repeatsWholeMenu(text, replay, quote) {
   if (skipsOption(text, replay)) return false;
   if (offeredChoices(cycle).size > 1) return true;
   const count = words => words.split(" ").filter(Boolean).length;
+  // The wording is not recognized as several choices. Missing a loop only keeps
+  // the call listening, so one long option must not pass for a whole menu.
   return count(cycle) >= 12 && count(cycle) - count(quote) >= 5;
 }
 

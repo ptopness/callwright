@@ -87,3 +87,15 @@ test("a first option waits for a full replay before it counts as a restart", asy
     assert.equal(menuRestarted(menu + menu, staff), true);
   }
 });
+
+test("a menu that takes speech or keys repeats as a whole, whatever part was quoted", async () => {
+  const { menuReplay } = await import("../src/phone-menu.mjs");
+  for (const [one, two] of [
+    ["for sales press or say one", "for service press or say two"],
+    ["para ventas oprima o diga uno", "para servicio oprima o diga dos"],
+  ]) {
+    const menu = one + " " + two;
+    for (const quotes of [[one], [menu], [one, menu]]) assert.equal(menuReplay(menu + " " + menu, quotes)?.complete, true);
+    assert.equal(menuReplay(menu + " " + two + " " + two, [two]), undefined);
+  }
+});
