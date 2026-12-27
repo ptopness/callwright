@@ -97,13 +97,18 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
   assert.match(texts[0].body, /Reached a person - Maria at Hotel\./);
   if (joins) {
     const { realtimeHandoff } = provider, attempt = realtimeHandoff.snapshot().attempt_id;
-    // The owner cannot accept while a hang-up is under way. If it fails, they still can.
+    // The owner cannot accept while a hang-up is under way, or after one that
+    // may still land. Once Twilio definitely refuses, they can.
+    const timeout = Error("socket hang up"), rejected = Object.assign(Error("rejected"), { status: 400 });
+    carrier = () => { throw timeout; };
+    assert.deepEqual(await provider.hangUp(callSid, "grok"), { status: "failed" });
+    assert.match(realtimeHandoff.onOwnerKey("1", ownerSid), /Press one to accept/);
     let refuse;
     carrier = () => new Promise((_, reject) => { refuse = reject; });
     const hangingUp = provider.hangUp(callSid, "grok");
     assert.match(realtimeHandoff.onOwnerKey("1", ownerSid), /Press one to accept/);
     assert.equal(realtimeHandoff.snapshot().phase, "ringing");
-    refuse(Error("Twilio is unreachable"));
+    refuse(rejected);
     assert.deepEqual(await hangingUp, { status: "failed" });
     carrier = () => {};
     assert.match(realtimeHandoff.onOwnerKey("1", ownerSid), /<Conference/);

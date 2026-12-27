@@ -776,7 +776,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
   });
 
-  voiceChannel.onCallStatus(async (event) => {
+  async function handleCallStatus(event) {
     const status = String(event.callStatus ?? event.status);
     note("call.status", { callSid: event.callSid, status });
     const call = (active && active.callSid === event.callSid) ? active : pendingBySid.get(event.callSid);
@@ -804,7 +804,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         await finishCall(call, [], null);
       }
     }
-  });
+  }
+  voiceChannel.onCallStatus(handleCallStatus);
 
   const finalized = new Set();
   voiceChannel.onCallEnded(async (session) => {
@@ -1524,19 +1525,26 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           view?.call_id === callId && (view.phase === "bridging" || view.status === "bridged")) return { status: "owner_connected" };
       if (call.ended || call.finished) return { status: "already_ended" };
       // Overlapping requests share one attempt, so only it restores the state.
-      // While it is set, the owner cannot accept the call.
       call.hangingUp ??= (async () => {
         const wasEnding = call.ending;
         call.ending = true;
+        call.refuseOwner = true;
         note("hangup.requested", { callSid: callId }, call);
         try {
           // Not voiceChannel.endCall: it drops the session even when Twilio
           // refuses, and the call could then not be retried.
-          await phone().calls(callId).update({ status: "completed" });
+          const result = await phone().calls(callId).update({ status: "completed" });
+          // Twilio sends no callback for a call canceled before it was dialed.
+          if (result?.status === "canceled") await handleCallStatus({ callSid: callId, status: result.status });
           return { status: "ended" };
-        } catch {
+        } catch (error) {
+          await null; // let ??= store the attempt first, in case Twilio's client threw at once
           call.ending = wasEnding;
           call.hangingUp = null;
+          // After a lost response the hang-up may still land, so the owner stays
+          // blocked. Only a definite refusal means the call can go on as before.
+          const http = Number(error?.status);
+          if (http >= 400 && http < 500 && http !== 408 && http !== 429) call.refuseOwner = false;
           note("hangup.request_failed", { callSid: callId }, call);
           return { status: "failed" };
         }

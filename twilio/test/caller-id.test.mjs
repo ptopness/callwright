@@ -171,6 +171,21 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     } finally { await provider.fastify.close(); }
   });
 
+  await t.test("hanging up before Twilio dials frees the line, though no callback follows", async () => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      const { call_id } = await provider.placeCall({ job: inquiry, dialTo: job.target.phone_number, placedBy: "claude" });
+      // A client that throws at once must not leave the failed attempt in place.
+      const getClient = t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => { throw Error("no client"); });
+      assert.deepEqual(await provider.hangUp(call_id, "claude"), { status: "failed" });
+      getClient.mock.mockImplementation(() => ({ calls: () => ({ update: async () => ({ status: "canceled" }) }) }));
+      assert.deepEqual(await provider.hangUp(call_id, "claude"), { status: "ended" });
+      getClient.mock.restore();
+      assert.equal(provider.isBusy(), false);
+      assert.equal(provider.getOutcome(call_id).record.finalStatus, "canceled");
+    } finally { await provider.fastify.close(); }
+  });
+
   await t.test("an answered call that drops before media frees the line", async () => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
