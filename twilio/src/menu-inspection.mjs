@@ -1,7 +1,7 @@
 import { createKeypadSender } from "./keypad-action.mjs";
 import { createSilentNavigation } from "./ivr-v2/adapter.mjs";
 import { MENU_INPUT_MODES } from "./menu-decision.mjs";
-import { menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
+import { cutsOffKey, menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -1255,8 +1255,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             // Punctuation is a transcription detail. The selector judges whether
             // the option is complete once it has also read the words after it. A key
             // or a comma right after the quote means that part of the option is missing.
+            const quotedAt = inputText.indexOf(quote);
             const readPast = groundedOption(inputText, quote) && groundedOption(evidence, quote) &&
-              /^\s+\p{L}/u.test(inputText.slice(inputText.indexOf(quote) + quote.length));
+              /^\s+\p{L}/u.test(inputText.slice(quotedAt + quote.length)) &&
+              !cutsOffKey(inputText, quotedAt, quotedAt + quote.length);
             if (currentMenu(evidence) !== evidence || (!canPressEarly(evidence, quote) && !readPast)) {
               reason = "stale";
               return;

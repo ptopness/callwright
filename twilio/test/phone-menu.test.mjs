@@ -44,3 +44,20 @@ test("a shared option prefix is not a menu restart", async () => {
     assert.equal(menuRestarted(menu + "Thank you for calling the store" + stop + "For", staff), true);
   }
 });
+
+test("only a quote that stops before its own key is cut off", async () => {
+  const { cutsOffKey } = await import("../src/phone-menu.mjs");
+  for (const [text, quote, expected] of [
+    ["For service, press four or hold", "For service, press", true],
+    ["For service, press the number four or hold", "For service, press the", true],
+    ["Para repuestos, marque tres o espere", "Para repuestos, marque", true],
+    ["For service please press four", "For service", true],
+    ["For service press four for sales press five", "For service press four", false],
+    ["Press four for service press five for sales", "Press four for service", false],
+    ["To reach our staff, press any other key You have not", "To reach our staff, press any other key", false],
+    ["To reach our staff, press any other key You have not", "To reach our staff, press any", false],
+  ]) {
+    const start = text.indexOf(quote);
+    assert.equal(cutsOffKey(text, start, start + quote.length), expected, quote);
+  }
+});

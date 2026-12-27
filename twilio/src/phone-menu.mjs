@@ -34,6 +34,20 @@ function announcedKeys(text) {
   return keys;
 }
 
+// The quote stops before the key it needs, such as "For service, press" ahead
+// of "four". Without punctuation this must not pass for a finished option.
+export function cutsOffKey(text, start, end) {
+  let named = false;
+  for (const cue of text.matchAll(KEY_CUE)) {
+    const from = cue.index;
+    const to = from + cue[0].length;
+    if (from < end && to > end) return true;
+    if (from >= start && to <= end) named = true;
+    if (from >= end) return !named && /^\s*(?:(?:please|por favor|bitte)\s+)?$/iu.test(text.slice(end, from));
+  }
+  return false;
+}
+
 export function inspectionPin(job) {
   const { phone_menu_key: key, phone_menu_prompt: prompt } = job.scenario_details ?? {};
   return key === undefined && prompt === undefined ? null : { key, prompt };
