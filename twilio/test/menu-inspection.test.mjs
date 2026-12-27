@@ -281,6 +281,20 @@ test("a late word does not lose the reply that is still owed", async t => {
   assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
 });
 
+test("a quiet gap does not lose the reply that is still owed", async t => {
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", onHuman: assert.fail },
+    decide: x => x.humanOnly ? { action: "wait" }
+      : { action: "menu", quote: x.transcript.trim(), inputMode: x.transcript.includes("Hello") ? "keypad" : "voice" } });
+  r.hear(costco[0]);
+  await r.tick(2000);
+  r.menu.agentAudio(true); // Lost, and the voice then waits for an answer.
+  r.hear(costco[1], 12000);
+  await r.tick(14000);
+  await r.tick(14100);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
+});
+
 const longMenu = ["For hotel information and valet, press one.", " For dining, press two.", " For billing, press three.",
   " For lost and found, press four.", " For reservations, press six.", " For the hotel operator, press nine."];
 

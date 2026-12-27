@@ -274,9 +274,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     heldReply = undefined;
     draft = undefined;
     invitation = undefined;
-    menuTakesSpeech = provisionalMute = replySuppressed = false;
+    menuTakesSpeech = provisionalMute = false;
     restartReply = undefined;
     if (newRoute) {
+      // A quiet gap alone does not settle a reply that nobody heard.
+      replySuppressed = false;
       prepared = false;
       spokeOnMenu = false;
       voiceOffered = false;
@@ -869,7 +871,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       draining = false;
       if (auto && !spoken) {
-        // A muted reply stays owed until a fresh one starts or the menu is left.
+        // A muted reply stays owed until a fresh one starts or a new route opens.
         replyDelivered = false;
       }
       if (!observeAfter) observeAfter = now + OBSERVE_INTERVAL_MS;
