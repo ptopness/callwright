@@ -3089,3 +3089,37 @@ for (const impliedKey of [true, false]) test("only an implied digit waits for op
   await r.tick(7400);
   assert.deepEqual(r.frames, ["3"]);
 });
+
+for (const [name, menu, quote, keys] of [
+  ["a condition after a comma", "For service, press 1. For parts, press 3, unless this is an emergency", "For parts, press 3", "3"],
+  ["the digit after the quote", "For sales, press 1. For service, press 4 or stay on the line", "For service, press", "3"],
+]) test("a quote that leaves out " + name + " is not pressed", async t => {
+  const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "menu", quote: "press 1", inputMode: "keypad" }
+    : { action: "press", keys, quote, destination: quote.includes("parts") ? "parts" : "service", inputMode: "keypad", impliedKey: false } });
+  r.menu.audio(1);
+  r.hear("Thank you for calling the dealership. Our hours have changed. Please listen carefully. " + menu);
+  await r.tick(100);
+  r.menu.audio(5200);
+  await r.tick(5300);
+  assert.equal(r.requests.at(-1).continuous, true);
+  assert.deepEqual(r.frames, []);
+});
+
+test("a quiet check is told which digits the menu assigned before a pause", async t => {
+  const start = "Thank you for calling. For directions, press 2.";
+  const r = replay(t, { mode: "auto", decide: x => x.earlierMenu?.includes(start) ? staffKey : { action: "menu", quote: "press 2", inputMode: "keypad" } });
+  r.hear(start);
+  await r.tick(2000);
+  assert.equal(r.requests[0].earlierMenu, undefined);
+  r.hear(" " + staff, 3000);
+  await r.tick(5000);
+  assert.equal(r.requests.at(-1).transcript.trim(), staff);
+  assert.equal(r.requests.at(-1).earlierMenu, start);
+  let body;
+  await decideMenu({ ...r.requests.at(-1), objective: coolantGoal }, { model: "test", fetchImpl: async (_, opts) => {
+    body = JSON.parse(opts.body);
+    return { ok: true, json: () => ({ output_text: '{"action":"wait"}' }) };
+  } });
+  assert.equal(JSON.parse(body.input[1].content).earlier_menu_text, start);
+  assert.match(body.input[0].content, /earlier_menu_text.*Never quote it/);
+});

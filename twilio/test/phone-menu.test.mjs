@@ -36,6 +36,18 @@ test("a replay is recognized without any punctuation, and unseen words still bre
 test("an option read twice does not count as the menu restarting", async () => {
   const { menuRestarted } = await import("../src/phone-menu.mjs");
   const staff = " to speak with our friendly store staff today please press any other key";
-  assert.equal(menuRestarted("for hours press 1" + staff + staff), false);
-  assert.equal(menuRestarted("for hours press 1" + staff + " for hours press 1" + staff), true);
+  assert.equal(menuRestarted("for hours press 1" + staff + staff, "press any other key"), false);
+  assert.equal(menuRestarted("for hours press 1" + staff + " for hours press 1" + staff, "press any other key"), true);
+});
+
+test("a shared option prefix is not a menu restart", async () => {
+  const { menuRestarted } = await import("../src/phone-menu.mjs");
+  const staff = "To speak with one of our team members, press any other key";
+  for (const stop of [". ", " "]) {
+    const menu = "Thank you for calling the store" + stop + "For hours press 1" + stop + staff + stop;
+    assert.equal(menuRestarted(menu, staff), false);
+    assert.equal(menuRestarted(menu + "To speak with one of our", staff), false);
+    assert.equal(menuRestarted(menu + "Thank you for", staff), false);
+    assert.equal(menuRestarted(menu + "Thank you for calling the store" + stop + "For", staff), true);
+  }
 });

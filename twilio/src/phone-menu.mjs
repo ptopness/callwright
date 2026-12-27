@@ -198,12 +198,18 @@ function wordReplay(text) {
   }
 }
 
-// One option read twice is not the menu starting over. An option heard before
-// the repeating part, but missing from it, shows that the rest is still to come.
-function repeatsWholeMenu(text, { cycle, first }, quote = "") {
-  const keys = new Set(announcedKeys(cycle));
-  if (announcedKeys(menuText(text).slice(0, first)).some(key => !keys.has(key))) return false;
-  if (keys.size > 1) return true;
+// An option heard before the repeating part, but missing from it, shows that
+// only part of the menu was read twice and the rest may still be to come.
+function skipsOption(text, { cycle, first }) {
+  const keys = announcedKeys(cycle);
+  return announcedKeys(menuText(text).slice(0, first)).some(key => !keys.includes(key));
+}
+
+// One option read twice is not the menu starting over.
+function repeatsWholeMenu(text, replay, quote) {
+  const { cycle } = replay;
+  if (skipsOption(text, replay)) return false;
+  if (new Set(announcedKeys(cycle)).size > 1) return true;
   const count = words => words.split(" ").filter(Boolean).length;
   return count(cycle) >= 12 && count(cycle) - count(quote) >= 5;
 }
@@ -224,11 +230,13 @@ export function menuReplay(text, menuQuotes = []) {
   if (sentences && (recognized(sentences.cycle) || announcedKeys(sentences.cycle).length)) return sentences;
 }
 
-// The menu has started over, so every option in it has been heard.
-export function menuRestarted(text) {
-  if (sentenceReplay(text)) return true;
-  const words = wordReplay(text);
-  return Boolean(words && repeatsWholeMenu(text, words));
+// The menu has started over, so every option in it has been heard. The replay
+// must begin before the option. Options that share a prefix are not a restart.
+export function menuRestarted(text, quote) {
+  const replay = sentenceReplay(text) ?? wordReplay(text);
+  if (!replay || skipsOption(text, replay)) return false;
+  const repeated = menuText(text).slice(replay.first + replay.cycle.length).trim();
+  return replay.cycle.indexOf(menuText(quote)) > 0 && repeated.split(" ").length >= 5;
 }
 
 export function sameMenuReplay(snapshot, current) {
