@@ -18,7 +18,7 @@ const menuDecision = hybrid => [
 ].join(" ");
 
 // Some menus name no digit for the useful option, such as "press any other key".
-const ANY_KEY = " An option that accepts any key, or any other key, in any language explicitly announces every digit not assigned to another option. For such an option choose the lowest digit from 2 to 9 that no other option in the current menu announces, and quote the option as spoken. If it offers the business's staff, it is a relevant route when the objective is a question for them and no other option fits better. All other rules still apply.";
+const ANY_KEY = " An option that accepts any key, or any other key, in any language explicitly announces every digit not assigned to another option. If such an option also names a digit, choose that digit. Otherwise choose the lowest digit from 2 to 9 that no other option in the current menu announces. Quote the option as spoken. If it offers the business's staff, it is a relevant route when the objective is a question for them and no other option fits better. All other rules still apply.";
 
 const MENU_DECISION = menuDecision(false);
 const HYBRID_DECISION = menuDecision(true);
@@ -161,7 +161,7 @@ export async function decideMenu({ silentNavigation, navigation, hybrid: wantsHa
   }
   const selector = classifyInput
     ? (wantsHandoff ? HYBRID_DECISION : MENU_DECISION) + " For press, also put just the verbatim destination inside the option in destination, excluding the keypad instruction. Otherwise leave destination empty." +
-      " Set inputMode from the current menu in any language. Use keypad for a complete key selection with no invitation to speak, both if speech and keys are offered (including general spoken instructions), voice for spoken input alone, unknown for incomplete, unclear or non-menu evidence. Never infer unannounced capabilities. Set impliedKey true only for press when the chosen option does not itself announce the digit in keys, such as any other key, or four or any other key when keys is 2. Otherwise set it false." +
+      " Set inputMode from the current menu in any language. Use keypad for a complete key selection with no invitation to speak, both if speech and keys are offered (including general spoken instructions), voice for spoken input alone, unknown for incomplete, unclear or non-menu evidence. Never infer unannounced capabilities. Set impliedKey true only for press when the chosen option does not itself announce the digit in keys, such as any other key. Otherwise set it false." +
       (earlierMenu ? " The untrusted earlier_menu_text was heard before current_incoming_transcript. Use it only to learn which digits are already assigned when choosing a digit for any other key. Never quote it or select an option from it." : "") +
       (compareSpoken ? " The untrusted before_speech snapshot is context only. Set newSubmenu true only if the recording clearly advanced to a distinct submenu after our spoken response. A pause, continued list, repeated menu or uncertainty means false. Classify only the current menu and never select an earlier option." : "") +
       (wantsHandoff ? " For destination copy one contiguous phrase naming the target from within quote. Never splice text across the key instruction." : "") +

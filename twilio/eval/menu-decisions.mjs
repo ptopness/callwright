@@ -78,6 +78,8 @@ const cases = [
     option: undefined, objective: coolantGoal }), action: "press", keys: "2", impliedKey: true },
   { name: "Any other key avoids a digit assigned before a pause", input: call("auto", "To speak with a team member, press any other key.", {
     earlierMenu: "For store hours, press 1. For directions, press 2.", option: undefined, objective: coolantGoal }), action: "press", keys: "3", impliedKey: true },
+  { name: "A named digit is preferred over any other key", input: call("auto", "For store hours, press 1. To speak with a team member, press 4 or any other key.", {
+    option: undefined, objective: coolantGoal }), action: "press", keys: "4", impliedKey: false },
   { name: "A named digit is not implied", input: call("auto", "For store hours, press 1. To speak with a team member, press 2.", {
     option: undefined, objective: coolantGoal }), action: "press", keys: "2", impliedKey: false },
   { name: "Any other key in the middle of a replay", input: call("auto", anyOtherKey + noKeyEntered + anyOtherKey.slice(0, 70), {

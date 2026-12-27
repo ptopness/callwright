@@ -34,18 +34,17 @@ function announcedKeys(text) {
   return keys;
 }
 
-// The quote stops before the key it needs, such as "For service, press" ahead
-// of "four". Without punctuation this must not pass for a finished option.
-export function cutsOffKey(text, start, end) {
-  let named = false;
+// The quote includes its own key instruction. "For service, press" ahead of
+// "four" does not. Wording this cannot recognize counts as missing, so it waits.
+export function quotesKey(text, start, end) {
+  let named = /\p{Nd}/u.test(text.slice(start, end));
   for (const cue of text.matchAll(KEY_CUE)) {
     const from = cue.index;
     const to = from + cue[0].length;
-    if (from < end && to > end) return true;
+    if (from < end && to > end) return false;
     if (from >= start && to <= end) named = true;
-    if (from >= end) return !named && /^\s*(?:(?:please|por favor|bitte)\s+)?$/iu.test(text.slice(end, from));
   }
-  return false;
+  return named;
 }
 
 export function inspectionPin(job) {
@@ -215,12 +214,14 @@ function unpunctuatedReplay(text) {
 }
 
 // The menu has started over, so every option in it has been heard. The replay
-// must begin before the option. Options that share a prefix are not a restart.
+// must begin before the option, or cover the whole menu when that option is
+// first. Options that share a prefix are not a restart.
 export function menuRestarted(text, quote) {
   const replay = menuReplay(text) ?? unpunctuatedReplay(text);
   if (!replay) return false;
   const repeated = replayText(text).slice(replay.first + replay.cycle.length).trim();
-  return replay.cycle.indexOf(replayText(quote)) > 0 && repeated.split(" ").length >= 5;
+  const option = replay.cycle.indexOf(replayText(quote));
+  return option === 0 ? repeated.length >= replay.cycle.trim().length : option > 0 && repeated.split(" ").length >= 5;
 }
 
 export function sameMenuReplay(snapshot, current) {
