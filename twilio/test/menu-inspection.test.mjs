@@ -692,16 +692,45 @@ for (const result of ["pickup", "error", "new audio"]) test("early hybrid pickup
   assert.equal(r.rings.length, result === "new audio" ? 0 : 1);
 });
 
-test("early hybrid pickup leaves at least 96 of 120 checks to the normal path", async t => {
-  const r = hybridReplay(t, () => ({ action: "wait" }));
-  for (let n = 1; n <= 100; n++) {
+for (const music of [true, false]) test("a hybrid call holds for two hours of repeating announcements, then rings, music " + music, async t => {
+  const menuPrompt = "For membership, press one. For orders, press two.";
+  const hold = " Thank you for holding. Your call is important to us. Please stay on the line and the next agent will be with you.";
+  const r = hybridReplay(t, x => x.transcript.includes(pickup) ? confirmedPickup
+    : x.transcript.includes(menuPrompt) ? { action: "menu", quote: menuPrompt } : { action: "wait" });
+  r.hear(menuPrompt);
+  await r.tick(2000);
+  let now = 2000;
+  for (let n = 1; n <= 240; n++) {
+    for (let step = 0; step < 60; step++) {
+      now += 500;
+      if (music) r.menu.audio(now);
+      if (step === 20) r.hear(hold, now);
+      assert.equal(await r.tick(now), null);
+    }
+  }
+  assert.ok(r.requests.length > 120 && r.requests.length < 1000, String(r.requests.length));
+  assert.deepEqual(r.rings, []);
+  r.hear(" " + pickup, now + 500);
+  for (let i = 1; i <= 16; i++) await r.tick(now + 500 + i * 500);
+  assert.equal(r.rings.length, 1);
+});
+
+test("a hybrid call still rings after four hours of announcements 2.5 s apart", async t => {
+  const r = hybridReplay(t, x => x.transcript.includes(pickup) ? confirmedPickup : { action: "wait" });
+  const total = 4 * 3600 / 2.5;
+  for (let n = 1; n <= total; n++) {
     r.hear("Hold.", n * 2500);
     await r.tick(n * 2500 + 300);
     await r.tick(n * 2500 + 2000);
   }
-  assert.equal(r.requests.filter(x => x.humanOnly).length, 24);
-  assert.equal(r.requests.length, 120);
-  assert.equal(r.events.filter(e => e.evt === "phone_menu.budget_warning").length, 1);
+  assert.equal(r.requests.filter(x => x.humanOnly).length, 2000);
+  assert.equal(r.requests.length, 2000 + total);
+  assert.deepEqual(r.rings, []);
+  const end = (total + 1) * 2500;
+  r.hear(pickup, end);
+  await r.tick(end + 2000);
+  await r.tick(end + 4000);
+  assert.equal(r.rings.length, 1);
 });
 
 test("early hybrid pickup does not run on ordinary calls", async t => {

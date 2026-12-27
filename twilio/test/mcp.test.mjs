@@ -677,3 +677,14 @@ test("late auto monitors join the correct selection without overwriting dispatch
     [[2, "queued", true, "3", "quote_mismatch"], [5, "queued", true, "9", "accepted"]]);
   assert.doesNotMatch(JSON.stringify(result), /private/);
 });
+
+test("a long hold returns the first and last menu decisions and counts the rest", async () => {
+  const { client, provider } = await connect();
+  const events = Array.from({ length: 5000 }, (_, i) => ({ evt: "phone_menu.decision_result", request: i + 1, mode: "auto", action: "wait", reason: "wait" }));
+  provider.getOutcome = () => ({ ready: true, record: { callSid: "CAhold", direction: "outbound", finalStatus: "completed", events } });
+  const result = parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAhold" } }));
+  assert.equal(result.menu_decisions.length, 200);
+  assert.equal(result.menu_decisions[99].request, 100);
+  assert.equal(result.menu_decisions[100].request, 4901);
+  assert.equal(result.menu_decisions_omitted, 4800);
+});

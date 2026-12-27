@@ -382,6 +382,27 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     } finally { endCall.mock.resetCalls(); await provider.fastify.close(); }
   });
 
+  // Ordinary calls end at the configured cap. Only a call that connects the owner gets four hours.
+  for (const [hybrid, capMs] of [[false, 70000], [true, 4 * 3600000]]) await t.test("a quiet hold ends at its cap, hybrid " + hybrid, async st => {
+    st.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ output_text: JSON.stringify({ action: "wait", quote: "" }) }) }));
+    const provider = await createGptLiveProvider({ ...config, handoffTarget: "+12025550111", handoffScreenFirst: true,
+      twilio: { ...callerIdConfig(numberEnv), authToken: "test-auth-placeholder", publicDomain: "voice.example.test" } }, { log: () => {} });
+    try {
+      const startedAt = Date.now();
+      const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number, placedBy: "default", hybrid });
+      const session = { metadata: { streamSid: "MZcap" } };
+      await channel.provider.dispatchModelEvent(call_id, session, { type: "session.started" });
+      await channel.provider.dispatchModelEvent(call_id, session, { type: "session.input_transcript.delta", delta: "Please hold." });
+      t.mock.timers.tick(startedAt + capMs - 1000 - Date.now());
+      assert.equal(endCall.mock.callCount(), 0);
+      t.mock.timers.tick(1500);
+      assert.deepEqual(endCall.mock.calls.map(c => c.arguments), [[call_id]]);
+      await finishCall({ callSid: call_id });
+      const ended = provider.getOutcome(call_id).record.events.filter(e => e.evt.startsWith("hangup."));
+      assert.deepEqual(ended.map(({ evt, maxMs }) => [evt, maxMs]), [["hangup.max_duration", capMs]]);
+    } finally { endCall.mock.resetCalls(); await provider.fastify.close(); }
+  });
+
   await t.test("Palace timeout distinguishes incoming media and attempted model writes from text", async st => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
     try {
