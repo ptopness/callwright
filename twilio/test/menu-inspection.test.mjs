@@ -295,6 +295,18 @@ test("a quiet gap does not lose the reply that is still owed", async t => {
   assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
 });
 
+test("new words after a quiet gap do not let the old muted reply be heard", async t => {
+  const r = await owedReply(t);
+  for (let ms = 7100; ms < 30000; ms += 500) {
+    t.mock.timers.setTime(ms);
+    if (ms === 14100) r.hear(costco[2], ms);
+    assert.equal(r.menu.speechAllowed, false, String(ms));
+    r.menu.agentAudio(true);
+    if (ms > 14000) r.menu.audio(ms); // Sound keeps every later check waiting.
+    await r.tick(ms);
+  }
+});
+
 const longMenu = ["For hotel information and valet, press one.", " For dining, press two.", " For billing, press three.",
   " For lost and found, press four.", " For reservations, press six.", " For the hotel operator, press nine."];
 

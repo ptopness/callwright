@@ -275,10 +275,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     draft = undefined;
     invitation = undefined;
     menuTakesSpeech = provisionalMute = false;
-    restartReply = undefined;
     if (newRoute) {
-      // A quiet gap alone does not settle a reply that nobody heard.
+      // A quiet gap alone does not settle a reply that nobody heard, or let
+      // the tail of one that is still draining be heard.
       replySuppressed = false;
+      restartReply = undefined;
       prepared = false;
       spokeOnMenu = false;
       voiceOffered = false;
