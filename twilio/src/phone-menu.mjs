@@ -34,6 +34,21 @@ function announcedKeys(text) {
   return keys;
 }
 
+// The quote includes its own key instruction. "For service, press" ahead of
+// "four" does not. Wording this cannot recognize counts as missing, so it waits.
+// A number elsewhere in the quote, such as "Terminal 2", is not a key.
+const ANY_KEY_WORD = /^(?:any|cualquier|jede|beliebige)$/i;
+export function quotesKey(text, start, end) {
+  let named = false;
+  for (const cue of text.matchAll(KEY_CUE)) {
+    const from = cue.index;
+    const to = from + cue[0].length;
+    if (from < end && to > end) return false;
+    if (from >= start && to <= end && (announcedKeys(cue[0]).length || ANY_KEY_WORD.test(cue[1]))) named = true;
+  }
+  return named;
+}
+
 export function inspectionPin(job) {
   const { phone_menu_key: key, phone_menu_prompt: prompt } = job.scenario_details ?? {};
   return key === undefined && prompt === undefined ? null : { key, prompt };
@@ -183,9 +198,37 @@ export function menuReplay(text) {
   }
 }
 
+// The same strict replay, anchored on five words when the transcript has no
+// usable sentence breaks. Every later word must still match the first pass.
+function unpunctuatedReplay(text) {
+  const normalized = replayText(text);
+  const words = normalized.split(" ");
+  let first = 0;
+  for (let i = 0; i + 5 <= words.length; i++) {
+    const anchor = words.slice(i, i + 5).join(" ") + " ";
+    const next = normalized.indexOf(" " + anchor, first + anchor.length - 1) + 1;
+    if (next) {
+      const cycle = normalized.slice(first, next);
+      if (cycle.length > anchor.length && continuesPass(cycle, normalized.slice(first))) return { cycle, first };
+    }
+    first += words[i].length + 1;
+  }
+}
+
+// The menu has started over, so every option in it has been heard. The replay
+// must begin before the option, or cover the whole menu when that option is
+// first. Options that share a prefix are not a restart.
+export function menuRestarted(text, quote) {
+  const replay = menuReplay(text) ?? unpunctuatedReplay(text);
+  if (!replay) return false;
+  const repeated = replayText(text).slice(replay.first + replay.cycle.length).trim();
+  const option = replay.cycle.indexOf(replayText(quote));
+  return option === 0 ? repeated.length >= replay.cycle.trim().length : option > 0 && repeated.split(" ").length >= 5;
+}
+
 export function sameMenuReplay(snapshot, current) {
   if (!current.startsWith(snapshot)) return false;
-  const replay = menuReplay(snapshot);
+  const replay = menuReplay(snapshot) ?? unpunctuatedReplay(snapshot);
   return Boolean(replay && continuesPass(replay.cycle, replayText(current).slice(replay.first)));
 }
 
