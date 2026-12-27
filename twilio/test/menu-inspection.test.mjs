@@ -222,6 +222,65 @@ test("Costco: a prompt with an unclear input mode never mutes a call that must r
   assert.equal(r.menu.speechAllowed, false, "a clear keypad menu still mutes");
 });
 
+test("an unclear check does not end a spoken exchange already under way", async t => {
+  const next = "Are you a member with us";
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", onHuman: assert.fail },
+    decide: x => x.humanOnly ? { action: "wait" }
+      : { action: "menu", quote: x.transcript.trim(), inputMode: x.transcript.includes(next) ? "unknown" : "voice" } });
+  r.hear("How can I help you?");
+  await r.tick(2000);
+  r.menu.agentAudio(false);
+  r.hear(next, 5000);
+  r.menu.agentAudio(false);
+  await r.tick(7000);
+  assert.ok(r.requests.some(x => !x.humanOnly && x.transcript.includes(next)), "the unclear check ran");
+  assert.equal(r.menu.speechAllowed, true);
+});
+
+// The first prompt is misread, then the second is recognized as taking speech.
+async function owedReply(t) {
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", onHuman: assert.fail },
+    decide: x => x.humanOnly ? { action: "wait" }
+      : { action: "menu", quote: x.transcript.trim(), inputMode: x.transcript.includes("Hello") ? "keypad" : "voice" } });
+  r.hear(costco[0]);
+  await r.tick(2000);
+  r.hear(costco[1], 5000);
+  t.mock.timers.setTime(6900);
+  r.menu.agentAudio(true);
+  await r.tick(7000);
+  assert.equal(r.speech.length, 0, "the muted reply is still draining");
+  return r;
+}
+
+test("a long muted reply is never heard while its replacement waits", async t => {
+  const r = await owedReply(t);
+  for (let ms = 7100; ms < 24000; ms += 500) {
+    t.mock.timers.setTime(ms);
+    assert.equal(r.menu.speechAllowed, false, String(ms));
+    r.menu.agentAudio(true);
+    await r.tick(ms);
+  }
+  await r.tick(25000);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
+});
+
+test("a late word does not lose the reply that is still owed", async t => {
+  const r = await owedReply(t);
+  r.hear(" please", 7200);
+  await r.tick(7700);
+  await r.tick(9000);
+  await r.tick(9100);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
+  // Once the fresh reply is heard, nothing more is owed.
+  r.menu.agentAudio(false);
+  r.hear(costco[2], 12000);
+  await r.tick(14000);
+  await r.tick(14100);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
+});
+
 const longMenu = ["For hotel information and valet, press one.", " For dining, press two.", " For billing, press three.",
   " For lost and found, press four.", " For reservations, press six.", " For the hotel operator, press nine."];
 
