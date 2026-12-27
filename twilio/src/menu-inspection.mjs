@@ -1,7 +1,7 @@
 import { createKeypadSender } from "./keypad-action.mjs";
 import { createSilentNavigation } from "./ivr-v2/adapter.mjs";
 import { MENU_INPUT_MODES } from "./menu-decision.mjs";
-import { menuReplay, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
+import { quotesKey, menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -162,6 +162,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let lastCycle;
   let loopNoted = false;
   let pendingLoop;
+  // Exact excerpts the selector recognized as part of the current menu.
+  const menuQuotes = new Set();
   let requestCount = 0;
   let quietUntil = 0;
   let voiceReplyRevision;
@@ -281,8 +283,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     draft = undefined;
     invitation = undefined;
     menuTakesSpeech = provisionalMute = false;
-    restartReply = undefined;
     if (newRoute) {
+      // A quiet gap alone does not settle a reply that nobody heard, or let
+      // the tail of one that is still draining be heard.
+      replySuppressed = false;
+      restartReply = undefined;
       prepared = false;
       spokeOnMenu = false;
       voiceOffered = false;
@@ -294,6 +299,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     lastCycle = undefined;
     pendingLoop = undefined;
     loopNoted = false;
+    menuQuotes.clear();
     previewed = false;
     nextCheck = 0;
   }
@@ -448,6 +454,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       if (result?.action === "menu" && quote) {
         if (hybridVoiceConversation && ["voice", "both"].includes(result.inputMode) && !recordingReady) return "menu";
+        // The voice must reach a person on these calls. An unclear input mode
+        // is no evidence of a keypad menu, so it cannot start a mute or end a
+        // spoken exchange that is already under way.
+        if (call.onHuman && result.inputMode === "unknown" && (!menuActive || hybridVoiceConversation) && !recordingReady) return "menu";
         confirmMenu(transcriptVersion);
         return "menu";
       }
@@ -737,6 +747,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     },
     get speechAllowed() {
       if (resumeHuman || checkingHandoff) return false;
+      // The muted reply is still draining. Its tail must not be heard.
+      if (restartReply && !humanAt && !voicemail) return false;
       if ((prepared || voicemailVersion !== undefined) && !voicemail && !humanAt) return false;
       if (hybridVoiceConversation && !recordingReady) return true;
       const exhausted = used >= requestLimit && !pending && !pendingLoop;
@@ -813,6 +825,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (muted) replySuppressed = true;
       else {
         replyDelivered = spokeOnMenu = true;
+        // Speech after a gap is a fresh reply, not the tail of the muted one.
+        if (Date.now() - lastMutedSpeech >= SPEECH_GAP_MS) replySuppressed = provisionalMute = false;
         if (call.onHuman) lastAudibleChars = incomingChars;
         trackVoiceConversation();
         const boundary = { text: autoHistory, chars: incomingChars };
@@ -867,9 +881,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       draining = false;
       if (auto && !spoken) {
+        // A muted reply stays owed until a fresh one starts or a new route opens.
         replyDelivered = false;
-        // A provisionally muted reply is still owed until a fresh one starts.
-        if (!provisionalMute) replySuppressed = false;
       }
       if (!observeAfter) observeAfter = now + OBSERVE_INTERVAL_MS;
       latestText = now;
@@ -942,7 +955,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         return null;
       }
       const listening = quietMs < QUIET_MS;
-      const replay = auto && menuActive && transcriptVersion > detectedAtVersion && hasReturningPhrase(autoHistory) ? menuReplay(autoHistory) : undefined;
+      const replay = auto && menuActive && transcriptVersion > detectedAtVersion ? menuReplay(autoHistory, menuQuotes) : undefined;
       const newCycle = replay && replay.cycle !== lastCycle;
       if (newCycle && !loopNoted) {
         onDecision("phone_menu.loop_detected");
@@ -1032,6 +1045,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         : undefined;
       const pass = observe && !previousMenu && repeatedPass(transcript);
       const inputText = pass ? pass.trim() : transcript;
+      // A quiet check reads only the newest words. "Any other key" also depends
+      // on the digits that this menu assigned before its last pause.
+      const earlierMenu = auto && !preview && history.endsWith(inputText) &&
+        history.slice(0, -inputText.length).trim() ? history.slice(0, -inputText.length) : undefined;
       const handoffContext = call.onHuman && history.endsWith(inputText)
         ? (routeHistory + history.slice(0, -inputText.length)).slice(-4000) : undefined;
       if (auto) {
@@ -1073,7 +1090,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           } else {
             result = await ask({ confirmationQuote, objective, mode, option, sequence, phoneNumber, handoffContext, afterKeypress: attempts > 0,
               allowVoicemail: Boolean(onVoicemail), transcript: inputText, destinationOnly, preview, early, observe, answerOnly, readOnly, continuous: autoListen, signal: (observationController ?? earlyController)?.signal,
-              ...routeContext, beforeSpeech, attemptedOptions: tried, previousMenu: previousMenu ?? (firstMenu || undefined) });
+              ...routeContext, earlierMenu, beforeSpeech, attemptedOptions: tried, previousMenu: previousMenu ?? (firstMenu || undefined) });
           }
           if (navigate && !sequence && !pin && result?.action === "press") {
             // Capture the selector's choice before a newer transcript can invalidate it.
@@ -1106,6 +1123,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           // Only read-only answers have headroom beyond the 480-character prompt target.
           const limit = answerOnly && action === "found" ? 720 : 240;
           const quote = candidate && candidate.length <= limit && (source === "exact" || inputText.includes(candidate)) ? candidate : "";
+          if (auto && quote && ["press", "menu"].includes(action)) menuQuotes.add(quote);
           if (proposal && history.endsWith(inputText)) proposal.option_span = evidenceSpan(inputText, quote, requestedChars);
           // A menu can outrun every check, so none is current enough to confirm
           // it. Earlier evidence cannot press a key, but it can keep the voice
@@ -1246,8 +1264,22 @@ export function createMenuInspection({ call, information = false, isActive, onTo
               reason = "duplicate";
               return;
             }
+            // "Any other key" depends on the options still to come. Wait until the
+            // menu starts over, or for the ordinary check after a pause.
+            if (result.impliedKey === true && !menuRestarted(history, quote)) {
+              confirmMenu(requestedVersion);
+              reason = "incomplete";
+              return;
+            }
             const evidence = routeContext ? transcript + latest.slice(history.length) : latest;
-            if (currentMenu(evidence) !== evidence || !canPressEarly(evidence, quote)) {
+            // Punctuation is a transcription detail. The selector judges whether
+            // the option is complete once it has also read the words after it. The quote
+            // must show its key, and a comma or key right after it means a part is missing.
+            const quotedAt = inputText.indexOf(quote);
+            const readPast = groundedOption(inputText, quote) && groundedOption(evidence, quote) &&
+              /^\s+\p{L}/u.test(inputText.slice(quotedAt + quote.length)) &&
+              quotesKey(inputText, quotedAt, quotedAt + quote.length);
+            if (currentMenu(evidence) !== evidence || (!canPressEarly(evidence, quote) && !readPast)) {
               reason = "stale";
               return;
             }
@@ -1263,10 +1295,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             reason = await apply(result, quote, transcript, { send });
             // A settled speech invitation may finish classifying before Live
             // answers. Never release a muted suffix or carry it to new audio.
+            // A muted reply was lost, so ask for a new one. Otherwise one
+            // misread prompt would silence every later answer.
             if (["voice", "both"].includes(result.inputMode) && !listening &&
                 !recordingReady && (!attempts || call.playedTone === attempts)) {
-              if (provisionalMute && replySuppressed) restartReply = { revision: requestedRevision, version: requestedVersion, transcript };
-              else if (!replySuppressed && !stale()) {
+              if (replySuppressed) restartReply = { revision: requestedRevision, version: requestedVersion, transcript };
+              else if (!stale()) {
                 voiceReplyRevision = revision;
                 trackVoiceConversation();
                 onDecision("phone_menu.speech_resumed");

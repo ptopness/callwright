@@ -53,6 +53,8 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   Automatic routing uses a single selector to recognize restricted actions. Explicit
   recorded navigation retains its existing blocking checks. Two complete repeated passes
   of a confirmed menu without a viable route can end the call.
+  Repeated passes are matched on their words, so missing or different punctuation in the
+  transcript does not matter. A changed word does.
   Transcription and interpretation can still err.
   Automatic routing does not enter account numbers or PINs.
   `get_call_outcome` includes `menu_decisions` with request number, mode, source, action,
@@ -79,6 +81,9 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   follow-up check for a live greeting. It can only return human or wait. A confirmed
   greeting can release the current buffered opening without a second hello.
   Decision events omit free text, private sequences and raw errors.
+  A choice does not need a period in the transcript once the menu has gone on to later words.
+  When a menu offers "any other key", Callwright presses the lowest unassigned digit from 2 to 9,
+  after a pause or once the menu starts over, so a later option cannot claim that digit.
   Set `scenario_details.phone_menu_mode: off` to disable it.
   For menu-first listening, set `scenario_details.phone_menu_mode: inquiry` or supply
   `scenario_details.phone_menu_option: parts` for an approved destination. In auto and inquiry modes,

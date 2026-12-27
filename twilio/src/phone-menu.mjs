@@ -34,6 +34,21 @@ function announcedKeys(text) {
   return keys;
 }
 
+// The quote includes its own key instruction. "For service, press" ahead of
+// "four" does not. Wording this cannot recognize counts as missing, so it waits.
+// A number elsewhere in the quote, such as "Terminal 2", is not a key.
+const ANY_KEY_WORD = /^(?:any|cualquier|jede|beliebige)$/i;
+export function quotesKey(text, start, end) {
+  let named = false;
+  for (const cue of text.matchAll(KEY_CUE)) {
+    const from = cue.index;
+    const to = from + cue[0].length;
+    if (from < end && to > end) return false;
+    if (from >= start && to <= end && (announcedKeys(cue[0]).length || ANY_KEY_WORD.test(cue[1]))) named = true;
+  }
+  return named;
+}
+
 export function inspectionPin(job) {
   const { phone_menu_key: key, phone_menu_prompt: prompt } = job.scenario_details ?? {};
   return key === undefined && prompt === undefined ? null : { key, prompt };
@@ -158,18 +173,14 @@ export function hasReturningPhrase(text, previousMenu = "") {
   return false;
 }
 
-function replayText(text) {
-  return text.toLowerCase().replace(/[.,!?;:。！？\s]+/gu, " ").trim();
-}
-
 // A one-time greeting can precede the repeating portion of a recording.
 // Match only ordered replays with two distinct phrases. This is never an
 // authorization to press a key: the choice and verifier still need exact quotes.
-export function menuReplay(text) {
-  const normalized = replayText(text);
+function sentenceReplay(text) {
+  const normalized = menuText(text);
   const seen = new Set();
   for (const sentence of text.split(/[.!?。！？\n]/u).slice(0, -1)) {
-    const anchor = replayText(sentence);
+    const anchor = menuText(sentence);
     if (anchor.length < 8 || seen.has(anchor)) continue;
     seen.add(anchor);
     const first = normalized.indexOf(anchor);
@@ -183,10 +194,85 @@ export function menuReplay(text) {
   }
 }
 
+// The same strict replay, anchored on five words so it does not depend on
+// sentence breaks in the transcript. Every later word must still match the first pass.
+function wordReplay(text) {
+  const normalized = menuText(text);
+  const words = normalized.split(" ");
+  let first = 0;
+  for (let i = 0; i + 5 <= words.length; i++) {
+    const anchor = words.slice(i, i + 5).join(" ") + " ";
+    const next = normalized.indexOf(" " + anchor, first + anchor.length - 1) + 1;
+    if (next) {
+      const cycle = normalized.slice(first, next);
+      if (cycle.length > anchor.length && continuesPass(cycle, normalized.slice(first))) {
+        return { cycle, first, complete: normalized.length - first >= 2 * cycle.length - 1 };
+      }
+    }
+    first += words[i].length + 1;
+  }
+}
+
+// Distinct choices a menu offers. "Any other key" is a choice without a digit,
+// and "press or say one" offers the same key as "press one".
+const OR_SAY = /\b(press|dial|push|pulse|presione|marque|oprima|drücken sie|wählen sie)\s+(?:or|o|oder)\s+(?:say|diga|sagen sie)\b/giu;
+function offeredChoices(spoken) {
+  const text = spoken.replace(OR_SAY, "$1");
+  const choices = new Set(announcedKeys(text));
+  for (const [, token] of text.matchAll(KEY_CUE)) if (ANY_KEY_WORD.test(token)) choices.add("any");
+  return choices;
+}
+
+// A repeating part with at most one option, after a different option was heard,
+// is one option read twice. The rest of the menu may still be to come. Several
+// repeating options can follow a one-time choice, such as a language.
+function skipsOption(text, { cycle, first }) {
+  const choices = offeredChoices(cycle);
+  return choices.size < 2 && [...offeredChoices(menuText(text).slice(0, first))].some(choice => !choices.has(choice));
+}
+
+// One option read twice is not the menu starting over.
+function repeatsWholeMenu(text, replay, quote) {
+  const { cycle } = replay;
+  if (skipsOption(text, replay)) return false;
+  if (offeredChoices(cycle).size > 1) return true;
+  const count = words => words.split(" ").filter(Boolean).length;
+  // The wording is not recognized as several choices. Missing a loop only keeps
+  // the call listening, so one long option must not pass for a whole menu.
+  return count(cycle) >= 12 && count(cycle) - count(quote) >= 5;
+}
+
+// Repeated words alone could be a hold message. A looping menu must include
+// words the selector recognized as this menu, or announce a key.
+export function menuReplay(text, menuQuotes = []) {
+  const recognized = cycle => {
+    // A quote can span the point where the recording starts over.
+    const heard = " " + cycle.repeat(2);
+    return [...menuQuotes].map(menuText).filter(quote => quote && heard.includes(" " + quote + " "))
+      .reduce((longest, quote) => quote.length > longest.length ? quote : longest, "");
+  };
+  const words = wordReplay(text);
+  const quote = words && recognized(words.cycle);
+  if (quote && repeatsWholeMenu(text, words, quote)) return words;
+  const sentences = sentenceReplay(text);
+  if (sentences && !skipsOption(text, sentences) && (recognized(sentences.cycle) || offeredChoices(sentences.cycle).size)) return sentences;
+}
+
+// The menu has started over, so every option in it has been heard. The replay
+// must begin before the option, or cover the whole menu when that option is
+// first. Options that share a prefix are not a restart.
+export function menuRestarted(text, quote) {
+  const replay = sentenceReplay(text) ?? wordReplay(text);
+  if (!replay || skipsOption(text, replay)) return false;
+  const repeated = menuText(text).slice(replay.first + replay.cycle.length).trim();
+  const option = replay.cycle.indexOf(menuText(quote));
+  return option === 0 ? repeated.length >= replay.cycle.trim().length : option > 0 && repeated.split(" ").length >= 5;
+}
+
 export function sameMenuReplay(snapshot, current) {
   if (!current.startsWith(snapshot)) return false;
-  const replay = menuReplay(snapshot);
-  return Boolean(replay && continuesPass(replay.cycle, replayText(current).slice(replay.first)));
+  const replay = sentenceReplay(snapshot) ?? wordReplay(snapshot);
+  return Boolean(replay && continuesPass(replay.cycle, menuText(current).slice(replay.first)));
 }
 
 // The model identifies a semantic cycle. Verify two distinct options in
@@ -203,14 +289,14 @@ export function confirmedCycle(snapshot, current, quote, evidence, key) {
   if (current === snapshot) return true;
   // No unseen words may authorize a tone. Only the same continuation of
   // the previously heard cycle may arrive while the decision is pending.
-  const continuation = replayText(current.slice(last + evidence.length));
-  const known = replayText(between);
+  const continuation = menuText(current.slice(last + evidence.length));
+  const known = menuText(between);
   if (known.startsWith(continuation)) return true;
   // An identical option can start again while the decision is in flight.
   // Permit the wrap only when the complete intervening text, the option
   // itself, and the following prefix have all been heard in this order.
   if (quote !== evidence) return false;
-  const cycle = replayText(snapshot.slice(first + quote.length, last + evidence.length));
+  const cycle = menuText(snapshot.slice(first + quote.length, last + evidence.length));
   return (cycle + " " + known).startsWith(continuation);
 }
 

@@ -7,6 +7,7 @@ import { decideMenu } from "../src/menu-decision.mjs";
 import { seattle, returnedMenu, parking, concierge, hotels, objective as hotelGoal } from "./fixtures/hotels.mjs";
 import { first, second, hours, goal, retest, general, generalGoal, spokenMenu, libraryAnswer, recordedPass, capturedRecording, sharedServiceMenu } from "./fixtures/longmont.mjs";
 
+import { staff, anyOtherKey, noKeyEntered, transferFailed, coolantGoal } from "./fixtures/any-other-key.mjs";
 import { hyatt, pickup, followUp, operatorTransfer, operatorMenu } from "./fixtures/hyatt.mjs";
 
 for (const continuous of [true, false]) test("Hyatt operator is a direct hybrid route before the first key, continuous=" + continuous, async () => {
@@ -169,6 +170,142 @@ test("Grand Hyatt hybrid reply can precede the settled voice classification", as
   await r.tick(2000);
   r.hear("Before I connect you, is there anything I can help you with?", 3000);
   assert.equal(r.menu.speechAllowed, true);
+});
+
+// Costco member services, 2026-12-27. The reply was cut off at the first
+// prompt and nothing was heard again until an employee answered.
+const costco = [
+  "Hello, I am Costco's AI virtual assistant, not a live agent. I can help you with membership renewals and more. Tell me, how can I help you",
+  "I am sorry, I did not catch that. I can help you with membership renewals and more. So, how can I help you today",
+  "Do you have a membership with Costco",
+];
+const freshReply = /could not hear any earlier reply/;
+
+for (const hybrid of [true, false]) test("Costco: one voice prompt misread as a keypad menu does not silence later answers, hybrid=" + hybrid, async t => {
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", ...(hybrid && { onHuman: assert.fail }) },
+    decide: x => x.humanOnly ? { action: "wait" }
+      : { action: "menu", quote: x.transcript.trim(), inputMode: x.transcript.includes("Hello") ? "keypad" : "voice" } });
+  r.hear(costco[0]);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  assert.equal(r.menu.speechAllowed, false, "the misread cuts off the reply");
+  r.hear(costco[1], 9000);
+  r.menu.agentAudio(true); // The voice answers at once, but nobody hears it.
+  await r.tick(11000);
+  await r.tick(11100);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
+  r.menu.agentAudio(false);
+  // After a long gap the next prompt is checked before the voice is heard.
+  r.hear(costco[2], 20000);
+  r.menu.agentAudio(true);
+  await r.tick(22000);
+  await r.tick(22100);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 2);
+  assert.deepEqual(r.frames, []);
+});
+
+test("Costco: a prompt with an unclear input mode never mutes a call that must reach a person", async t => {
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", onHuman: assert.fail },
+    decide: x => x.humanOnly ? { action: "wait" } : x.transcript.includes("press one") ? operator
+      : { action: "menu", quote: x.transcript.trim(), inputMode: "unknown" } });
+  let ms = 1;
+  for (const prompt of costco) {
+    r.hear(prompt, ms);
+    r.menu.agentAudio(false);
+    await r.tick(ms + 2000);
+    assert.equal(r.menu.speechAllowed, true, prompt);
+    ms += 7000;
+  }
+  r.hear(longMenu[0], ms);
+  await r.tick(ms + 2000);
+  assert.equal(r.menu.speechAllowed, false, "a clear keypad menu still mutes");
+});
+
+test("an unclear check does not end a spoken exchange already under way", async t => {
+  const next = "Are you a member with us";
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", onHuman: assert.fail },
+    decide: x => x.humanOnly ? { action: "wait" }
+      : { action: "menu", quote: x.transcript.trim(), inputMode: x.transcript.includes(next) ? "unknown" : "voice" } });
+  r.hear("How can I help you?");
+  await r.tick(2000);
+  r.menu.agentAudio(false);
+  r.hear(next, 5000);
+  r.menu.agentAudio(false);
+  await r.tick(7000);
+  assert.ok(r.requests.some(x => !x.humanOnly && x.transcript.includes(next)), "the unclear check ran");
+  assert.equal(r.menu.speechAllowed, true);
+});
+
+// The first prompt is misread, then the second is recognized as taking speech.
+async function owedReply(t) {
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", onHuman: assert.fail },
+    decide: x => x.humanOnly ? { action: "wait" }
+      : { action: "menu", quote: x.transcript.trim(), inputMode: x.transcript.includes("Hello") ? "keypad" : "voice" } });
+  r.hear(costco[0]);
+  await r.tick(2000);
+  r.hear(costco[1], 5000);
+  t.mock.timers.setTime(6900);
+  r.menu.agentAudio(true);
+  await r.tick(7000);
+  assert.equal(r.speech.length, 0, "the muted reply is still draining");
+  return r;
+}
+
+test("a long muted reply is never heard while its replacement waits", async t => {
+  const r = await owedReply(t);
+  for (let ms = 7100; ms < 24000; ms += 500) {
+    t.mock.timers.setTime(ms);
+    assert.equal(r.menu.speechAllowed, false, String(ms));
+    r.menu.agentAudio(true);
+    await r.tick(ms);
+  }
+  await r.tick(25000);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
+});
+
+test("a late word does not lose the reply that is still owed", async t => {
+  const r = await owedReply(t);
+  r.hear(" please", 7200);
+  await r.tick(7700);
+  await r.tick(9000);
+  await r.tick(9100);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
+  // Once the fresh reply is heard, nothing more is owed.
+  r.menu.agentAudio(false);
+  r.hear(costco[2], 12000);
+  await r.tick(14000);
+  await r.tick(14100);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
+});
+
+test("a quiet gap does not lose the reply that is still owed", async t => {
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", onHuman: assert.fail },
+    decide: x => x.humanOnly ? { action: "wait" }
+      : { action: "menu", quote: x.transcript.trim(), inputMode: x.transcript.includes("Hello") ? "keypad" : "voice" } });
+  r.hear(costco[0]);
+  await r.tick(2000);
+  r.menu.agentAudio(true); // Lost, and the voice then waits for an answer.
+  r.hear(costco[1], 12000);
+  await r.tick(14000);
+  await r.tick(14100);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
+});
+
+test("new words after a quiet gap do not let the old muted reply be heard", async t => {
+  const r = await owedReply(t);
+  for (let ms = 7100; ms < 30000; ms += 500) {
+    t.mock.timers.setTime(ms);
+    if (ms === 14100) r.hear(costco[2], ms);
+    assert.equal(r.menu.speechAllowed, false, String(ms));
+    r.menu.agentAudio(true);
+    if (ms > 14000) r.menu.audio(ms); // Sound keeps every later check waiting.
+    await r.tick(ms);
+  }
 });
 
 const longMenu = ["For hotel information and valet, press one.", " For dining, press two.", " For billing, press three.",
@@ -926,6 +1063,96 @@ for (const { name, intro, menu: pass, quote, keys, destination } of hotels) {
     r.hear(pass.slice(70), 20000);
     assert.equal(await r.tick(20001), "hangup.phone_menu_loop");
     assert.deepEqual(r.frames, []);
+  });
+}
+
+// Transcription often leaves out some or all sentence breaks.
+const unpunctuated = text => text.replace(/[.,!?]/gu, "");
+const firstPassOnly = text => text.replace(/\.(?=.)/gu, "");
+for (const { name, intro, menu: pass, quote } of hotels) for (const [style, one, two] of [
+  ["none", unpunctuated(pass), unpunctuated(pass)],
+  ["only at the end of each pass", firstPassOnly(pass), firstPassOnly(pass)],
+  ["different on each pass", unpunctuated(pass), pass],
+]) {
+  test(name + " loop ends with sentence breaks " + style, async t => {
+    const option = one.includes(quote) ? quote : [firstPassOnly(quote), unpunctuated(quote), firstPassOnly(quote).slice(0, -1)].find(x => one.includes(x));
+    assert.ok(option);
+    const r = replay(t, { mode: "auto", objective: hotelGoal, decide: () => ({ action: "menu", quote: option }) });
+    r.hear(unpunctuated(intro) + one);
+    await r.tick(501);
+    await r.tick(6001);
+    r.menu.audio(10900);
+    r.hear(" " + two.slice(0, 70), 11000);
+    assert.equal(await r.tick(11001), null);
+    assert.equal(r.events.filter(e => e.evt === "phone_menu.loop_detected").length, 1);
+    r.menu.audio(18000);
+    await r.tick(18001);
+    r.hear(two.slice(70), 20000);
+    assert.equal(await r.tick(20001), "hangup.phone_menu_loop");
+    assert.deepEqual(r.frames, []);
+  });
+}
+
+for (const [name, second] of [["a changed option", unpunctuated(hotels[0].menu).replace("press zero", "press nine")],
+  ["a person answering", unpunctuated(hotels[0].menu).slice(0, -12) + " hello front desk how can I help"]]) {
+  test("an unpunctuated second pass with " + name + " is not a loop", async t => {
+    const menu = unpunctuated(hotels[0].menu);
+    const r = replay(t, { mode: "auto", decide: () => ({ action: "menu", quote: unpunctuated(hotels[0].quote) }) });
+    r.hear(menu);
+    await r.tick(501);
+    r.hear(" " + second, 7000);
+    assert.equal(await r.tick(7001), null);
+    assert.equal(await r.tick(9500), null);
+  });
+}
+
+for (const stop of ["", "."]) test("a repeated hold message after a menu is not a loop, sentence break " + JSON.stringify(stop), async t => {
+  const menu = unpunctuated(hotels[0].menu);
+  const hold = " please continue to hold and your call will be answered in the order it was received" + stop;
+  const r = replay(t, { mode: "auto", decide: x => x.transcript.includes("continue to hold") ? { action: "wait" } : { action: "menu", quote: unpunctuated(hotels[0].quote) } });
+  r.hear(menu + stop);
+  await r.tick(501);
+  for (const at of [6000, 12000, 18000]) {
+    r.hear(hold, at);
+    assert.equal(await r.tick(at + 1), null);
+    assert.equal(await r.tick(at + 2500), null);
+  }
+  assert.ok(!r.events.some(e => e.evt === "phone_menu.loop_detected"));
+});
+
+for (const [one, two] of [[".", "."], [".", ""], ["", ""]]) test("a two-sentence hold message after a menu is not a loop, breaks " + JSON.stringify([one, two]), async t => {
+  const hold = stop => " Please continue to hold" + stop + " Your call will be answered in the order it was received" + stop;
+  const r = replay(t, { mode: "auto", decide: x => x.transcript.includes("continue to hold") ? { action: "wait" } : { action: "menu", quote: hotels[0].quote } });
+  r.hear(hotels[0].menu);
+  await r.tick(501);
+  for (const [at, stop] of [[6000, one], [12000, two], [18000, two]]) {
+    r.hear(hold(stop), at);
+    assert.equal(await r.tick(at + 1), null);
+    assert.equal(await r.tick(at + 2500), null);
+  }
+  assert.ok(!r.events.some(e => e.evt === "phone_menu.loop_detected"));
+});
+
+for (const second of ["For service press 2", "To speak with our friendly staff please press any other key"])
+for (const stop of [".", ""]) test("a one-time language choice does not hide a looping menu, " + second + JSON.stringify(stop), async t => {
+  const menu = " For sales press 1" + stop + " " + second + stop;
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "menu", quote: "press 1" }) });
+  r.hear("For Spanish press 9" + stop + menu);
+  await r.tick(2000);
+  r.hear(menu, 6000);
+  assert.equal(await r.tick(8000), "hangup.phone_menu_loop");
+});
+
+for (const quote of ["directions and parking", "press 2"]) for (const [middle, stop] of [[" please", "."], [" please", ""], [". Please", "."]]) {
+  test("one option read twice is not the menu starting over, quote " + quote + JSON.stringify([middle, stop]), async t => {
+    const option = " For directions and parking" + middle + " press 2" + stop;
+    const r = replay(t, { mode: "auto", decide: x => ({ action: "menu", quote: x.transcript.includes(quote) ? quote : "press 1" }) });
+    r.hear("For store hours press 1" + stop + option);
+    await r.tick(2000);
+    r.hear(option, 6000);
+    assert.equal(await r.tick(6001), null);
+    assert.equal(await r.tick(8500), null);
+    assert.ok(!r.events.some(e => e.evt === "phone_menu.loop_detected"));
   });
 }
 
@@ -2938,4 +3165,139 @@ test("hang_up rechecks the greeting when an unreported beep makes the first chec
   await r.tick(9000);
   assert.equal(checks, 2);
   assert.ok(r.speech.includes("confirmed voicemail"));
+});
+
+const staffKey = { action: "press", keys: "2", quote: staff, destination: "one of our friendly team members", inputMode: "keypad", impliedKey: true, route: "direct" };
+
+test("the menu that lost every press gets its key during the replay, without a period", async t => {
+  const answer = Promise.withResolvers();
+  let asked = 0;
+  const r = replay(t, { mode: "auto", information: true, decide: x => {
+    if (x.preview || !x.transcript.includes(staff)) return { action: "menu", quote: "please press 1", inputMode: "keypad" };
+    return ++asked === 1 ? answer.promise : staffKey;
+  } });
+  r.hear(anyOtherKey);
+  await r.tick(2000);
+  assert.equal(asked, 1);
+  // The recording resumes before the first choice is ready.
+  r.hear(noKeyEntered, 3500);
+  answer.resolve(staffKey);
+  await r.tick(3600);
+  assert.deepEqual(r.frames, []);
+  let now = 3700;
+  for (const word of anyOtherKey.match(/\s*\S+/g)) {
+    r.menu.audio(now);
+    r.hear(word, now);
+    await r.tick(now += 330);
+    if (r.frames.length) break;
+  }
+  assert.deepEqual(r.frames, ["2"]);
+  assert.ok(now < 3700 + 330 * anyOtherKey.trim().split(/\s+/).length, "pressed before the replay ended");
+});
+
+test("an option at the clipped end of a speaking menu still waits for more words", async t => {
+  const quote = "For parts press 3";
+  const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "menu", quote: "press 1", inputMode: "keypad" }
+    : { action: "press", keys: "3", quote, destination: "parts", inputMode: "keypad" } });
+  r.menu.audio(1);
+  r.hear("Welcome to the dealership and thank you for calling us today. For service press 1 for sales press 2. " + quote);
+  await r.tick(100);
+  r.menu.audio(5200);
+  await r.tick(5300);
+  assert.equal(r.requests.at(-1).continuous, true);
+  assert.deepEqual(r.frames, []);
+  assert.equal(r.events.findLast(e => e.evt === "phone_menu.decision_result").reason, "stale");
+});
+
+for (const later of [transferFailed, " Hello, parts department, this is Sam."]) test("new words still cancel an unpunctuated press:" + later, async t => {
+  const answer = Promise.withResolvers();
+  const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "menu", quote: "please press 1", inputMode: "keypad" } : answer.promise });
+  r.menu.audio(1);
+  r.hear(anyOtherKey + noKeyEntered);
+  await r.tick(100);
+  r.menu.audio(5200);
+  await r.tick(5300);
+  assert.equal(r.requests.at(-1).continuous, true);
+  r.menu.audio(5400);
+  r.hear(later, 5400);
+  answer.resolve(staffKey);
+  await r.tick(5500);
+  assert.deepEqual(r.frames, []);
+});
+
+test("menu-first mode presses an any-other-key choice without a period", async t => {
+  const r = replay(t, { mode: "inquiry", decide: () => staffKey });
+  r.hear(anyOtherKey);
+  await r.tick(2000);
+  assert.deepEqual(r.frames, ["2"]);
+});
+
+test("any-other-key guidance reaches the automatic and menu-first selectors only", async () => {
+  for (const [input, expected] of [[{ mode: "auto" }, true], [{ mode: "auto", continuous: true }, true], [{ mode: "inquiry" }, true],
+    [{ mode: "auto", preview: true }, false], [{ mode: "auto", readOnly: true }, false], [{ mode: "navigate" }, false], [{ mode: "inspect" }, false]]) {
+    let policy;
+    await decideMenu({ transcript: anyOtherKey, objective: coolantGoal, ...input }, { model: "test", fetchImpl: async (_, opts) => {
+      policy = JSON.parse(opts.body).input[0].content;
+      return { ok: true, json: () => ({ output_text: '{"action":"wait"}' }) };
+    } });
+    assert.equal(policy.includes("lowest digit from 2 to 9"), expected, JSON.stringify(input));
+  }
+});
+
+for (const impliedKey of [true, false]) test("only an implied digit waits for options still to come, impliedKey=" + impliedKey, async t => {
+  const quote = impliedKey ? "To speak with staff, press any other key." : "To speak with staff, press 2.";
+  const start = "Thank you for calling the store. For our opening hours and address, please press 1. " + quote;
+  const later = " For emergencies, press 2.";
+  const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "menu", quote: "press 1", inputMode: "keypad" }
+    : { action: "press", keys: impliedKey && x.transcript.includes(later) ? "3" : "2", quote, destination: "staff", inputMode: "keypad", impliedKey } });
+  r.menu.audio(1);
+  r.hear(start);
+  await r.tick(100);
+  r.menu.audio(5200);
+  await r.tick(5300);
+  assert.equal(r.requests.at(-1).continuous, true);
+  assert.deepEqual(r.frames, impliedKey ? [] : ["2"]);
+  if (!impliedKey) return;
+  assert.equal(r.events.findLast(e => e.evt === "phone_menu.decision_result").reason, "incomplete");
+  r.menu.audio(5400);
+  r.hear(later, 5400);
+  await r.tick(7400);
+  assert.deepEqual(r.frames, ["3"]);
+});
+
+for (const [name, menu, quote, keys] of [
+  ["a condition after a comma", "For service, press 1. For parts, press 3, unless this is an emergency", "For parts, press 3", "3"],
+  ["a spelled-out digit after the quote", "For sales, press one. For service, press four or stay on the line", "For service, press", "3"],
+  ["the key after a numbered destination", "For sales, press one. For Terminal 2 service please press four or stay on the line", "For Terminal 2 service", "2"],
+  ["a whole spelled-out key instruction", "For sales, press one. For service please press four or stay on the line", "For service", "3"],
+  ["the digit after the quote", "For sales, press 1. For service, press 4 or stay on the line", "For service, press", "3"],
+]) test("a quote that leaves out " + name + " is not pressed", async t => {
+  const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "menu", quote: "Please listen carefully.", inputMode: "keypad" }
+    : { action: "press", keys, quote, destination: quote.includes("parts") ? "parts" : "service", inputMode: "keypad", impliedKey: false } });
+  r.menu.audio(1);
+  r.hear("Thank you for calling the dealership. Our hours have changed. Please listen carefully. " + menu);
+  await r.tick(100);
+  r.menu.audio(5200);
+  await r.tick(5300);
+  assert.equal(r.requests.at(-1).continuous, true);
+  assert.deepEqual(r.frames, []);
+});
+
+test("a quiet check is told which digits the menu assigned before a pause", async t => {
+  const start = "Thank you for calling. For directions, press 2.";
+  const r = replay(t, { mode: "auto", decide: x => x.earlierMenu?.includes(start) ? staffKey : { action: "menu", quote: "press 2", inputMode: "keypad" } });
+  r.hear(start);
+  await r.tick(2000);
+  assert.equal(r.requests[0].earlierMenu, undefined);
+  r.hear(" " + staff, 3000);
+  await r.tick(5000);
+  assert.equal(r.requests.at(-1).transcript.trim(), staff);
+  assert.equal(r.requests.at(-1).earlierMenu, start);
+  let body;
+  await decideMenu({ ...r.requests.at(-1), objective: coolantGoal }, { model: "test", fetchImpl: async (_, opts) => {
+    body = JSON.parse(opts.body);
+    return { ok: true, json: () => ({ output_text: '{"action":"wait"}' }) };
+  } });
+  assert.equal(JSON.parse(body.input[1].content).earlier_menu_text, start);
+  assert.match(body.input[0].content, /earlier_menu_text.*Never quote it/);
 });
