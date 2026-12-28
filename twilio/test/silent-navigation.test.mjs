@@ -5,6 +5,7 @@ import {createMenuInspection,menuInspectionOutcome,menuObjectives} from "../src/
 import {objective,forecast,returningMenu} from "./fixtures/tucson.mjs";
 import {generalGoal} from "./fixtures/longmont.mjs";
 import {decideMenu} from "../src/menu-decision.mjs";
+import {toOutcome} from "../src/mcp.mjs";
 import {interpretationRequest} from "../src/ivr-v2/interpretation.mjs";
 
 const choice={scene:"menu",transition:"initial",action:"press",key:"2",route:"weather",offer:1,
@@ -1059,6 +1060,10 @@ test("a person who answers before any key gets a second look, and a recorded wel
   await h.answer(2,person);
   assert.equal(h.menu.tick(2400),"hangup.menu_inspection_stopped");
   assert.deepEqual(h.reasons().at(-1),[2,"stop"]);
+  // The stop names the check that settled it, with that check's own start and length.
+  const [check,stop]=h.events.filter(e=>e.evt==="phone_menu.decision_result"&&e.request===2);
+  assert.equal(stop.atMs,h.reads[1].at-1);
+  assert.deepEqual([stop.atMs,stop.heardChars],[check.atMs,check.heardChars]);
   assert.equal(h.events.filter(e=>e.evt==="phone_menu.human_answered").length,1);
   const w=overlapping();
   await w.at(1,"Hello.");
@@ -1133,5 +1138,44 @@ test("a suspicion ends the call and reports why when no request is left for a se
     assert.equal(event().reason,"stop");
     assert.equal(event().scene,scene);
     assert.equal(h.reads.length,178);
+  }
+});
+
+test("each check reports when it started and the last words it had heard, even if it failed or was superseded",async()=>{
+  const h=overlapping();
+  await h.records();
+  const text="For medical records, press 9.";
+  const menu=" If you are a patient, press one.", again=" Sorry, we didn't get that.";
+  await h.at(2000,menu);
+  await h.at(2500);
+  await h.at(4500," ");
+  await h.at(4600,again.trim());
+  await h.at(5100);
+  await h.answer(3,wait);
+  await h.at(9000," Please try again.");
+  await h.at(9500);
+  await h.answer(4,Error("timeout"));
+  const results=h.events.filter(e=>e.evt==="phone_menu.decision_result");
+  assert.doesNotMatch(JSON.stringify(results),/patient|Sorry/,"events carry no recorded words");
+  const all=text+menu+again+" Please try again.";
+  const out=toOutcome({callSid:"x",direction:"outbound",finalStatus:"completed",events:h.events,transcript:[{role:"user",text:all+" Goodbye."}]});
+  const at=out.menu_decisions.map(d=>[d.request,d.reason,d.atMs,d.heardTo]).sort(([a],[b])=>a-b);
+  const start=h.reads.map(r=>r.at-1);
+  assert.deepEqual(at,[
+    [1,"queued",start[0],"For medical records, press 9."],
+    [2,"superseded",start[1],"9. If you are a patient, press one."],
+    [3,"wait",start[2],"patient, press one. Sorry, we didn't get that."],
+    [4,"error",start[3],"Sorry, we didn't get that. Please try again."],
+  ]);
+  assert.equal(out.menu_decisions.find(d=>d.request===4).heardChars,all.length);
+});
+
+test("the last words heard are left out when a length cannot mark a spot in the transcript",()=>{
+  const events=[{evt:"phone_menu.decision_result",request:1,mode:"navigate",reason:"wait",atMs:500,heardChars:5}];
+  const read=transcript=>toOutcome({callSid:"x",direction:"outbound",finalStatus:"completed",events,transcript}).menu_decisions[0];
+  assert.equal(read([{role:"user",text:"Hello there"}]).heardTo,"Hello");
+  for(const transcript of [undefined,[],[{role:"user",text:"Hi"}],[{role:"agent",text:"Hello there"}],[{role:"user",text:"Hello"},{role:"user",text:"there"}]]){
+    assert.equal(read(transcript).heardTo,undefined);
+    assert.equal(read(transcript).atMs,500);
   }
 });

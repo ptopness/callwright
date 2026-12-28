@@ -201,7 +201,9 @@ function setup({recordStopRules=true,ending={ending:"none",evidence:0},decide=()
   return {events,inputs,frames,call,menu,tick:at=>{feed(at);return menu.tick(at);},hear:(text,at)=>menu.transcript(at,provider,"stream",text),
     close:()=>{active=false;return menu.finishNavigation();}};
 }
-const live=events=>events.filter(e=>e.evt!=="phone_menu.stop_rule").map(({elapsedMs,...e})=>e);
+// The reads after the call run on the real clock here, so their times differ between runs.
+const live=events=>events.filter(e=>e.evt!=="phone_menu.stop_rule")
+  .map(({elapsedMs,atMs,...e})=>["navigation_v2_final","navigation_v2_reread"].includes(e.source)?e:{...e,atMs});
 const rules=events=>events.filter(e=>e.evt==="phone_menu.stop_rule");
 
 async function play(options){

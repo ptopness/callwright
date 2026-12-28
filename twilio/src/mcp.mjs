@@ -110,6 +110,16 @@ function endsOnly(list) {
     : [...list.slice(0, DECISIONS_EACH_END), ...list.slice(-DECISIONS_EACH_END)];
 }
 
+// The last words a check had heard. A silent call's checks read its one
+// unbroken caller turn from the start, so a length marks the spot.
+function heardTo(transcript, chars) {
+  if (!Number.isInteger(chars) || chars <= 0 || transcript?.length !== 1 || transcript[0].role !== "user") return undefined;
+  const heard = transcript[0].text;
+  if (typeof heard !== "string" || chars > heard.length) return undefined;
+  const words = heard.slice(0, chars).trim().split(/\s+/);
+  return words.slice(-8).join(" ").slice(-80);
+}
+
 export function toOutcome(r, { smsReadEnabled = false } = {}) {
   const analysis = inspectionAwareAnalysis(r);
   const events = r.events ?? [];
@@ -167,10 +177,12 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     menu_stop_rules: stopRules.length ? stopRules : undefined,
     menu_decisions_omitted: decisions.length - endsOnly(decisions).length || undefined,
     menu_decisions: endsOnly(decisions)
-      .map(({ request, mode, source, action, reason, scene, staleCause, elapsedMs, proposal }) => ({
+      .map(({ request, mode, source, action, reason, scene, staleCause, elapsedMs, atMs, heardChars, proposal }) => ({
         ...(["stop", "stop_unconfirmed"].includes(reason) && ["person", "voicemail"].includes(scene) && { scene }),
         ...(reason === "stale" && ["audio_turn","menu_level","call_state","transport","quiet_update","fragment",
           "ineligible_selection","transcript_update"].includes(staleCause) && { staleCause }),
+        ...(Number.isInteger(atMs) && { atMs }),
+        ...(Number.isInteger(heardChars) && { heardChars, heardTo: heardTo(r.transcript, heardChars) }),
         request, mode, source, action, reason, elapsedMs, proposal: menuProposal({ mode, action, proposal: monitors.get(request) ?? proposal }),
       })),
     menu_inspection_key: r.events?.find(({ evt, key }) => evt === "phone_menu.tone_queued" && key)?.key,

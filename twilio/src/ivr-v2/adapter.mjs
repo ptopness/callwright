@@ -25,6 +25,8 @@ export function createSilentNavigation({
     }
   }
   const running = new Map();
+  // When each check started and how much it had heard, as a length and never the words.
+  const snapshots = new Map();
   let readyAt, pressing, finished;
   let whitespace = "";
 
@@ -49,7 +51,10 @@ export function createSilentNavigation({
     const started = clock();
     const source = q.phase === "reread" ? "navigation_v2_reread" : final ? "navigation_v2_final" :
       q.phase === "confirm" ? "navigation_v2_confirm" : "navigation_v2";
-    const meta = { request: q.id, mode: "navigate", source };
+    const snapshot = { ...(Number.isFinite(call.connectedAt) && { atMs: q.at - call.connectedAt }),
+      heardChars: q.segments.reduce((sum, { text }) => sum + text.length, 0) };
+    snapshots.set(q.id, snapshot);
+    const meta = { request: q.id, mode: "navigate", source, ...snapshot };
     onDecision("phone_menu.decision_requested", meta);
     let d;
     try {
@@ -123,6 +128,7 @@ export function createSilentNavigation({
     if (state.ended) {
       if (state.ended === "person") onDecision("phone_menu.human_answered");
       onDecision("phone_menu.decision_result", { request: state.lastRequest, mode: "navigate", source: "navigation_v2",
+        ...snapshots.get(state.lastRequest),
         reason: "stop", scene: state.ended, elapsedMs: 0, action: "wait" });
       return "hangup.menu_inspection_stopped";
     }
