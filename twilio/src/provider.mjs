@@ -1026,7 +1026,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   // Would a restart lose anything? Wider than isBusy: it also covers a caller
   // ringing or talking to the owner directly, and a finished call whose result is
   // still being written. The limit keeps one failed save from blocking deploys.
-  const hasLiveCall = () => isBusy() || handoff.connecting() ||
+  const hasLiveCall = () => isBusy() || handoff.connecting() || Boolean(notetaker?.saving()) ||
     [...pendingBySid.values()].some((call) => call.finished && Date.now() - call.finishedMs < SAVING_MAX_MS);
   function attachNotes(call, ownerSid) {
     if (!call || call !== active || call.finished || call.ended || call.callerCompleted) return;

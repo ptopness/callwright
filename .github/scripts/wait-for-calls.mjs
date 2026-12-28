@@ -50,17 +50,17 @@ export async function waitForCalls({ read, now = Date.now, log = console.log,
     const state = await read();
     unknown = state === "unknown" ? unknown + 1 : 0;
     if (state !== "busy" && state !== "unknown") {
-      log({ idle: "No call is live. Deploying.", old: "The running version can't report calls. Deploying.",
+      log({ idle: "No call is live. Deploying.", old: "::warning::The running version is from before this check and can't report calls. Deploying, as before.",
         down: "The app isn't running, so no call can be live. Deploying." }[state]);
       return true;
     }
-    if (unknown >= MAX_UNKNOWN || now() + EVERY_MS > deadline) {
+    if (unknown >= MAX_UNKNOWN || now() >= deadline) {
       log(`::error::Not deployed: ${state === "busy" ? "a call is still live after 30 minutes" : "could not tell whether a call is live"}. ` +
         "Run the Deploy workflow on main later, or tick \"Deploy even if a call is live\" to cut it off.");
       return false;
     }
     log(state === "busy" ? "A call is live. Checking again in a minute." : "No clear answer. Checking again in a minute.");
-    await sleep(EVERY_MS);
+    await sleep(Math.min(EVERY_MS, deadline - now()));
   }
 }
 

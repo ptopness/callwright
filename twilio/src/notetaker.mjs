@@ -253,6 +253,8 @@ export function createNotetaker({ app, config, getClient, busy }) {
   return {
     owner,
     busy: () => !!current,
+    // An ended call still waiting for its last sentences.
+    saving: () => closing.size > 0,
     // An existing bridge owns the phone legs. Never create or redirect a call here.
     attach({ callSid, ownerSid, party, direction, client }) {
       if (current || !callSid || !ownerSid || attached.has(callSid)) return;

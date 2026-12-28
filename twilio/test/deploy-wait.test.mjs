@@ -36,6 +36,11 @@ test("a deploy gives up after 30 minutes of a live call, or five checks without 
   const busy = await wait(["busy"]);
   assert.deepEqual([busy.deployed, busy.minutes], [false, 30]);
   assert.match(busy.last, /^::error::Not deployed: a call is still live/);
+  // Slow checks must not cost the last one, made at the full 30 minutes.
+  let clock = 0, reads = 0;
+  assert.equal(await waitForCalls({ now: () => clock, sleep: async (ms) => { clock += ms; }, log() {},
+    read: async () => { reads++; const idle = clock >= 29.75 * MINUTE; clock += 1000; return idle ? "idle" : "busy"; } }), true);
+  assert.equal(reads, 31);
   const unknown = await wait(["unknown"]);
   assert.deepEqual([unknown.deployed, unknown.minutes], [false, 4]);
   assert.match(unknown.last, /could not tell/);
@@ -79,11 +84,12 @@ test("the command run on the machine reads the app's real answer", async (t) => 
 test("nobody outside the machine can see whether a call is live", async () => {
   const app = Fastify();
   registerLiveCallRoute(app, { hasLiveCall: () => true });
-  const get = (options) => app.inject({ url: "/live-call", ...options });
+  const get = (options) => app.inject({ url: "/live-call", ...options, headers: { host: "127.0.0.1:8080", ...options.headers } });
   assert.deepEqual((await get({ remoteAddress: "127.0.0.1" })).json(), { live: true });
   for (const options of [{ remoteAddress: "172.19.0.1" },
     { remoteAddress: "127.0.0.1", headers: { "fly-client-ip": "203.0.113.5" } },
-    { remoteAddress: "127.0.0.1", headers: { "x-forwarded-for": "203.0.113.5" } }]) {
+    { remoteAddress: "127.0.0.1", headers: { "x-real-ip": "203.0.113.5" } },
+    { remoteAddress: "127.0.0.1", headers: { host: "app.example" } }]) {
     const res = await get(options);
     assert.deepEqual([res.statusCode, res.body], [403, ""]);
   }
