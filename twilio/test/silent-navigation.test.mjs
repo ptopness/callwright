@@ -1060,6 +1060,10 @@ test("a person who answers before any key gets a second look, and a recorded wel
   await h.answer(2,person);
   assert.equal(h.menu.tick(2400),"hangup.menu_inspection_stopped");
   assert.deepEqual(h.reasons().at(-1),[2,"stop"]);
+  // The stop names the check that settled it, with that check's own start and length.
+  const [check,stop]=h.events.filter(e=>e.evt==="phone_menu.decision_result"&&e.request===2);
+  assert.equal(stop.atMs,h.reads[1].at-1);
+  assert.deepEqual([stop.atMs,stop.heardChars],[check.atMs,check.heardChars]);
   assert.equal(h.events.filter(e=>e.evt==="phone_menu.human_answered").length,1);
   const w=overlapping();
   await w.at(1,"Hello.");
