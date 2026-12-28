@@ -262,14 +262,17 @@ The live app is deployed only from GitHub. Do not run `flyctl deploy` from a lap
 deploy is how the running image drifted from `main`.
 
 Merging to `main` or pushing an explicit `callwright-gptlive-v*` release tag runs `.github/workflows/deploy.yml`. That workflow runs `npm test`, then,
-only if the tests pass, deploys from the repo root:
+only if the tests pass, builds the image from the repo root, waits until no call is live, and deploys it.
 
-```bash
-flyctl deploy --remote-only --ha=false \
-  --config twilio/fly.toml \
-  --dockerfile twilio/Dockerfile \
-  -a callwright-gptlive .
-```
+**Waiting for calls.** A deploy restarts the app, which cuts off a live call. The workflow asks the
+app once a minute, for up to 30 minutes, whether a call is live or its result is still being saved.
+If one still is, or five checks in a row get no clear answer, the run fails and nothing is deployed. Use
+**Run workflow** on `main` later, or tick **Deploy even if a call is live** to cut the call off.
+Don't re-run an old failed run: it deploys that run's commit, which may be older than what is live.
+A call that starts in the few seconds between the last check and the restart is still cut off.
+
+The check runs on the machine with `flyctl machine exec` and reads `/live-call`, which refuses
+requests from outside it. `FLY_API_TOKEN` must be allowed to run commands on the machine.
 
 That config is the live app: volume `gptlive_data`, port 8080. The repo-root `fly.toml` is a
 different app (`virtuphil`, volume `virtuphil_data`, port 8787). Do not deploy it for

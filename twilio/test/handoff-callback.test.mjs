@@ -57,6 +57,24 @@ test("a signed owner leg initiation triggers the saved callback notification onc
   assert.deepEqual(JSON.parse(JSON.stringify(events)),[{to:target,source:"saved_rule",callerId:caller}]);
 });
 
+test("a saved-rule caller counts as connecting until the bridge ends, or its callback is long overdue", () => {
+  let clock = 0;
+  const { controller } = setup({ now: () => clock });
+  const arm = () => controller.arm({ caller, destination: target, label: "Saved", ttlHours: 24 });
+  arm();
+  assert.equal(controller.connecting(), false);
+  const first = controller.begin(inbound(11));
+  assert.equal(controller.connecting(), true);
+  controller.accept(first.token, "1", callId(12));
+  assert.equal(controller.connecting(), true, "the owner is talking to the caller");
+  controller.done(first.token, callId(11), "completed", true, 60);
+  assert.equal(controller.connecting(), false);
+  arm();
+  assert.ok(controller.begin(inbound(13)));
+  clock = 4 * 3600000;
+  assert.equal(controller.connecting(), false);
+});
+
 test("a pre-saved caller gets the same bridge and completion only once", () => {
   const connected = [];
   const { controller, finished } = setup({ onAccepted: (call, sid) => connected.push([call.callId, sid]) });

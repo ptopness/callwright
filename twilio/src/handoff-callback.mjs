@@ -378,6 +378,9 @@ export function createCallbackHandoff({
   }
 
   return {
+    // A saved-rule caller rings the owner straight from Twilio, with no agent call.
+    // Twilio ends any call at four hours, so an older entry only missed its callback.
+    connecting: () => [...calls.values()].some((call) => call.phase === "dialing" && now() - call.startedAt < 4 * HOUR_MS),
     enabled, arm, list, cancel, begin, ready, connect, voiceResponse, screen, accept, done, end, bridge, parentEnded, legEnded,
     matchingRule, claim, release, track, adoptSavedRule, noteRealtime,
     legInitiated(token, body) {

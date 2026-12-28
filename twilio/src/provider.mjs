@@ -72,6 +72,7 @@ const maxCallMs = (call) => (call.hybrid ? MAX_HYBRID_CALL_MS : MAX_CALL_MS);
 // Voicemail: after the agent's message, hang up once it's been quiet this long.
 const VOICEMAIL_DONE_SILENCE_MS = Number(process.env.CALLWRIGHT_VOICEMAIL_DONE_SILENCE_MS || 3000);
 const VOICEMAIL_MAX_MS = 60000;
+const SAVING_MAX_MS = 5 * 60000;
 // Outbound dead air after answer: "Hello?" after the first, hang up at the second if they never spoke.
 const OUTBOUND_HELLO_MS = Number(process.env.CALLWRIGHT_OUTBOUND_HELLO_MS || 4000);
 const OUTBOUND_SILENT_MS = Number(process.env.CALLWRIGHT_OUTBOUND_SILENT_MS || 20000);
@@ -874,6 +875,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   async function finishCall(call, transcript, gptLiveSessionId) {
     if (!call?.callSid || call.finished || finalized.has(call.callSid)) return;
     call.finished = true;
+    call.finishedMs = Date.now();
     notetaker?.detach(call.callSid);
     finalized.add(call.callSid);
     // The media session can disappear before post-call analysis is saved.
@@ -1021,6 +1023,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     getClient: () => voiceChannel.getTwilioClientInternal(),
   });
   const isBusy = () => agentBusy() || Boolean(notetaker?.busy());
+  // Would a restart lose anything? Wider than isBusy: it also covers a caller
+  // ringing or talking to the owner directly, and a finished call whose result is
+  // still being written. The limit keeps one failed save from blocking deploys.
+  const hasLiveCall = () => isBusy() || handoff.connecting() ||
+    [...pendingBySid.values()].some((call) => call.finished && Date.now() - call.finishedMs < SAVING_MAX_MS);
   function attachNotes(call, ownerSid) {
     if (!call || call !== active || call.finished || call.ended || call.callerCompleted) return;
     notetaker?.attach({ callSid: call.callSid, ownerSid, party: call.job?.business_name || "Caller",
@@ -1397,7 +1404,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return server.start();
     },
     realtimeHandoff: realtime,
-    isBusy, notetaker,
+    isBusy, hasLiveCall, notetaker,
 
     // README method 4. job = Callwright place_call job; dialTo must already be allow-listed.
     async placeCall({ job, lang = "en", speak = null, dialTo, fromNumber, ifTheyCallBack = [], placedBy = null, hybrid = false }) {

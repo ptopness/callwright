@@ -131,9 +131,12 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
         const wrappingUp = provider.getLiveTranscript(call_id);
         assert.equal(wrappingUp.status, "wrapping_up");
         assert.deepEqual(wrappingUp.transcript, transcript);
+        // The line is free, but a restart now would lose the result.
+        assert.deepEqual([provider.isBusy(), provider.hasLiveCall()], [false, true]);
         analyzed({ ok: true, json: async () => ({ output_text: '{"status":"completed","call_successful":true}' }) });
         await finishing;
         fetchMock.mock.restore();
+        assert.equal(provider.hasLiveCall(), false);
         const ended = provider.getLiveTranscript(call_id);
         assert.equal(ended.status, "ended");
         assert.deepEqual(ended.transcript, transcript);
@@ -162,6 +165,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.deepEqual(await Promise.all([provider.hangUp(call_id, "claude"), provider.hangUp(call_id, "claude")]), [{ status: "failed" }, { status: "failed" }]);
       assert.equal(requests().length, 1);
       assert.equal(provider.isBusy(), true);
+      assert.equal(provider.hasLiveCall(), true);
       assert.deepEqual(await provider.hangUp(call_id, "claude"), { status: "ended" });
       assert.deepEqual(requests(), [[call_id, { status: "completed" }], [call_id, { status: "completed" }]]);
       assert.equal(endCall.mock.callCount(), sdkHangups, "the SDK's endCall drops the session even when Twilio refuses");

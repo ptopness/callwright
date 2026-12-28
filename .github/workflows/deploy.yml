@@ -12,6 +12,11 @@ on:
         description: Branch, tag, or SHA to deploy. Empty deploys this workflow's commit. Merge that branch to main afterward.
         required: false
         type: string
+      force:
+        description: Deploy even if a call is live. The call is cut off.
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -47,9 +52,10 @@ jobs:
         with:
           ref: ${{ needs.test.outputs.sha }}
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # v1.6
-      - name: Deploy callwright-gptlive
+      - name: Build, wait for live calls, deploy
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FORCE: ${{ inputs.force }}
         # twilio/fly.toml is callwright-gptlive (gptlive_data, port 8080).
         # The repo-root fly.toml is virtuphil and must not be used here.
         run: |
@@ -60,9 +66,22 @@ jobs:
           fi
           echo "::add-mask::$FLY_API_TOKEN"
           flyctl status -a callwright-gptlive > /dev/null
-          flyctl deploy --remote-only --ha=false \
+          # Build first, so little time passes between the last check and the restart.
+          flyctl deploy --remote-only --build-only --push \
             --config twilio/fly.toml \
             --dockerfile twilio/Dockerfile \
             --build-arg "GIT_SHA=${{ needs.test.outputs.sha }}" \
             --image-label "git-${{ needs.test.outputs.sha }}" \
             -a callwright-gptlive .
+          if [[ "$FORCE" == "true" ]]; then
+            echo '::warning::Deploying without checking for a live call.'
+          else
+            # From the workflow's own commit: an older ref being redeployed has no such script.
+            git fetch --quiet --depth 1 origin "$GITHUB_SHA"
+            git show "$GITHUB_SHA:.github/scripts/wait-for-calls.mjs" > "$RUNNER_TEMP/wait-for-calls.mjs"
+            node "$RUNNER_TEMP/wait-for-calls.mjs" callwright-gptlive
+          fi
+          flyctl deploy --ha=false \
+            --config twilio/fly.toml \
+            --image "registry.fly.io/callwright-gptlive:git-${{ needs.test.outputs.sha }}" \
+            -a callwright-gptlive

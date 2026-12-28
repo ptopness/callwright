@@ -16,6 +16,7 @@ import { notifyCallFinished } from "./outbound-sms.mjs";
 import { createWebhookSender, callEvent, smsEvent } from "./webhook.mjs";
 import { assertDialAllowed } from "./guard.mjs";
 import { SMS_DIR, dialHistory } from "./store.mjs";
+import { registerLiveCallRoute } from "./live-call.mjs";
 
 const missing = missingEnv();
 if (missing.length) {
@@ -58,6 +59,7 @@ const smsUrl = registerSmsRoute(provider.fastify, {
 registerMcpRoute(provider.fastify, { provider, config });
 // Liveness for Fly's health check. The git SHA is the only extra field.
 provider.fastify.get("/health", async () => ({ ok: true, sha: process.env.GIT_SHA || null }));
+registerLiveCallRoute(provider.fastify, provider);
 
 await provider.start();
 const d = config.twilio.publicDomain;
