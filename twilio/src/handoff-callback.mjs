@@ -303,6 +303,7 @@ export function createCallbackHandoff({
         : status === "no-answer" || status === "busy" ? "target_no_answer"
           : status === "failed" ? "carrier_error" : "target_unconfirmed";
       call.phase = "resuming";
+      call.resumingAt = now();
     }
     response.redirect("/twiml?handoff_fallback=1");
     return response.toString();
@@ -315,7 +316,8 @@ export function createCallbackHandoff({
     attempt.duration = duration;
     attempt.retryable = retryable;
     call.phase = resuming ? "resuming" : outcome === "bridged" || outcome === "caller_hung_up" ? "complete" : "answered";
-    if (!resuming) report(attempt);
+    if (resuming) call.resumingAt = now();
+    else report(attempt);
     if (outcome === "bridged") onFinished?.(call, describe(attempt));
     if (outcome === "caller_hung_up") onCallerEnded?.(call, describe(attempt));
     return true;
@@ -378,6 +380,13 @@ export function createCallbackHandoff({
   }
 
   return {
+    // A saved-rule caller rings the owner straight from Twilio, with no agent call.
+    // After a miss they are "resuming" until message-taking picks them up, within
+    // seconds. They may also hang up or be turned away then, which nothing reports.
+    // Twilio ends any call at four hours, so an older entry only missed its callback.
+    connecting: () => [...calls.values()].some((call) =>
+      call.phase === "dialing" ? now() - call.startedAt < 4 * HOUR_MS
+        : call.phase === "resuming" && now() - call.resumingAt < 60_000),
     enabled, arm, list, cancel, begin, ready, connect, voiceResponse, screen, accept, done, end, bridge, parentEnded, legEnded,
     matchingRule, claim, release, track, adoptSavedRule, noteRealtime,
     legInitiated(token, body) {

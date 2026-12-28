@@ -125,6 +125,7 @@ test("hybrid uses owner track labels and private notes survive a separate ordina
   saveCall({ callSid: root, transcript: ["navigation"], endedAt: new Date().toISOString() });
   f.notes.detach(root);
   assert.equal(f.notes.read(root, "assistant").status, "wrapping_up");
+  assert.deepEqual([f.notes.busy(), f.notes.saving()], [false, true]);
   await f.speech(3, "inbound", "Actually, Monday.");
   await f.request("speech", { TranscriptionEvent: "transcription-stopped", TranscriptionSid: "GT" + "f".repeat(32) });
   assert.deepEqual(f.notes.read(root, "assistant").transcript, [
