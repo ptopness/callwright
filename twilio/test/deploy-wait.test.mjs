@@ -54,6 +54,7 @@ test("the state comes from every running machine, and an unreadable one is never
   assert.equal(await readState("app", fly([up("a"), up("b")], { a: "live_call=idle", b: "live_call=busy" })), "busy");
   assert.equal(await readState("app", fly([up("a")], { a: "live_call=unknown" })), "unknown");
   assert.equal(await readState("app", fly([up("a")], {})), "unknown");
+  assert.equal(await readState("app", fly([up("a"), up("b")], { a: "live_call=busy" })), "busy", "one failed check hides no call");
   assert.equal(await readState("app", fly([{ id: "a", state: "stopped" }], {})), "down");
   assert.equal(await readState("app", async () => "not json"), "unknown");
 });

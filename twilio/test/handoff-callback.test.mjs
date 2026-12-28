@@ -73,10 +73,10 @@ test("a saved-rule caller counts as connecting until the bridge ends, or its cal
   const missed = controller.begin(inbound(12));
   controller.done(missed.token, callId(12), "no-answer", false);
   assert.equal(controller.connecting(), true, "the caller is still on the line, on the way to message-taking");
-  controller.ready(callId(12));
-  assert.equal(controller.connecting(), false);
+  clock += 60_000;
+  assert.equal(controller.connecting(), false, "the caller hung up or was turned away on the way");
   assert.ok(controller.begin(inbound(13)));
-  clock = 4 * 3600000;
+  clock += 4 * 3600000;
   assert.equal(controller.connecting(), false);
 });
 

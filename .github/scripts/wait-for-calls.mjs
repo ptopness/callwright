@@ -27,19 +27,22 @@ const run = promisify(execFile);
 const flyctl = async (...args) => (await run("flyctl", args, { timeout: 60_000 })).stdout;
 
 export async function readState(app, fly = flyctl) {
-  try {
-    const machines = JSON.parse(await fly("machine", "list", "-a", app, "--json"));
-    const states = [];
-    for (const { id, state } of machines) {
-      if (["stopped", "suspended", "destroyed"].includes(state)) continue;
-      const out = await fly("machine", "exec", id, PROBE, "-a", app, "--timeout", "20");
-      states.push(/live_call=(busy|idle|old|down)\b/.exec(out)?.[1] ?? "unknown");
-    }
-    return ["busy", "unknown", "old", "idle"].find((s) => states.includes(s)) ?? "down";
-  } catch (error) {
+  const failed = (error) => {
     console.log(`Could not ask the app: ${String(error.stderr || error.message).trim().split("\n")[0]}`);
     return "unknown";
+  };
+  let machines;
+  try { machines = JSON.parse(await fly("machine", "list", "-a", app, "--json")); }
+  catch (error) { return failed(error); }
+  const states = [];
+  for (const { id, state } of machines) {
+    if (["stopped", "suspended", "destroyed"].includes(state)) continue;
+    try {
+      const out = await fly("machine", "exec", id, PROBE, "-a", app, "--timeout", "20");
+      states.push(/live_call=(busy|idle|old|down)\b/.exec(out)?.[1] ?? "unknown");
+    } catch (error) { states.push(failed(error)); }
   }
+  return ["busy", "unknown", "old", "idle"].find((s) => states.includes(s)) ?? "down";
 }
 
 export async function waitForCalls({ read, now = Date.now, log = console.log,
