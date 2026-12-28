@@ -49,7 +49,10 @@ export function createSilentNavigation({
     const started = clock();
     const source = q.phase === "reread" ? "navigation_v2_reread" : final ? "navigation_v2_final" :
       q.phase === "confirm" ? "navigation_v2_confirm" : "navigation_v2";
-    const meta = { request: q.id, mode: "navigate", source };
+    // When it started and how much it had heard, as a length and never the words.
+    const meta = { request: q.id, mode: "navigate", source,
+      ...(Number.isFinite(call.connectedAt) && { atMs: q.at - call.connectedAt }),
+      heardChars: q.segments.reduce((sum, { text }) => sum + text.length, 0) };
     onDecision("phone_menu.decision_requested", meta);
     let d;
     try {
