@@ -53,50 +53,57 @@ export function verifyWebhookSignature({ secret, timestamp, signature, rawBody, 
 
 const RETRY_DELAYS_MS = [1000, 4000, 15000];   // 3 retries after the first attempt
 
-export function createWebhookSender(cfg, {
-  fetchImpl = globalThis.fetch, log = () => {}, timeoutMs = 5000,
+// POST with retries on network errors, 429 and 5xx. `headers` runs per attempt, so a
+// signature can carry a fresh timestamp. Logs the event, id, host and status only.
+export async function postWithRetry(url, {
+  event, id, rawBody, headers, fetchImpl = globalThis.fetch, log = () => {}, logName = "webhook", timeoutMs = 5000,
   retryDelaysMs = RETRY_DELAYS_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms).unref?.()),
-} = {}) {
+}) {
+  const host = new URL(url).host;
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+    if (attempt) await sleep(retryDelaysMs[attempt - 1]);
+    let status = null, error = null;
+    try {
+      const res = await fetchImpl(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", "user-agent": "callwright-gptlive-webhook/0.1", ...headers() },
+        body: rawBody,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      status = res.status;
+      try { await res.arrayBuffer(); } catch { /* drain */ }
+    } catch (e) {
+      error = e?.name === "TimeoutError" ? "timeout" : "network error";
+    }
+    if (status !== null && status >= 200 && status < 300) {
+      log(`${logName}.delivered`, { event, id, host, status, attempt: attempt + 1 });
+      return { ok: true, status, attempts: attempt + 1 };
+    }
+    const retryable = status === null || status === 429 || status >= 500;
+    log(`${logName}.failed`, { event, id, host, status: status ?? undefined, error: error ?? undefined, attempt: attempt + 1, willRetry: retryable && attempt < retryDelaysMs.length });
+    if (!retryable) return { ok: false, status, attempts: attempt + 1 };
+  }
+  return { ok: false, attempts: retryDelaysMs.length + 1 };
+}
+
+export function createWebhookSender(cfg, options = {}) {
   const enabled = Boolean(cfg?.enabled && cfg.urls?.length && cfg.secret);
 
-  async function deliver(url, eventName, id, rawBody) {
-    const host = new URL(url).host;
-    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
-      if (attempt) await sleep(retryDelaysMs[attempt - 1]);
+  const deliver = (url, eventName, id, rawBody) => postWithRetry(url, {
+    ...options, event: eventName, id, rawBody,
+    headers: () => {
       const timestamp = String(Math.floor(Date.now() / 1000));
       const signature = signWebhook(cfg.secret, timestamp, rawBody);
-      let status = null, error = null;
-      try {
-        const res = await fetchImpl(url, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "user-agent": "callwright-gptlive-webhook/0.1",
-            "x-callwright-event": eventName,
-            "x-callwright-delivery": id,
-            "x-callwright-timestamp": timestamp,
-            "x-callwright-signature": signature,
-            // Same HMAC as one combined "t=...,v1=..." header, for receivers that expect that form.
-            "callwright-signature": `t=${timestamp},v1=${signature}`,
-          },
-          body: rawBody,
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        status = res.status;
-        try { await res.arrayBuffer(); } catch { /* drain */ }
-      } catch (e) {
-        error = e?.name === "TimeoutError" ? "timeout" : "network error";
-      }
-      if (status !== null && status >= 200 && status < 300) {
-        log("webhook.delivered", { event: eventName, id, host, status, attempt: attempt + 1 });
-        return { ok: true, status, attempts: attempt + 1 };
-      }
-      const retryable = status === null || status === 429 || status >= 500;
-      log("webhook.failed", { event: eventName, id, host, status: status ?? undefined, error: error ?? undefined, attempt: attempt + 1, willRetry: retryable && attempt < retryDelaysMs.length });
-      if (!retryable) return { ok: false, status, attempts: attempt + 1 };
-    }
-    return { ok: false, attempts: retryDelaysMs.length + 1 };
-  }
+      return {
+        "x-callwright-event": eventName,
+        "x-callwright-delivery": id,
+        "x-callwright-timestamp": timestamp,
+        "x-callwright-signature": signature,
+        // Same HMAC as one combined "t=...,v1=..." header, for receivers that expect that form.
+        "callwright-signature": `t=${timestamp},v1=${signature}`,
+      };
+    },
+  });
 
   return {
     enabled,

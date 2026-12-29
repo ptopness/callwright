@@ -538,6 +538,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_SMS_COUNTRIES` | `+1` | Calling codes allowed under `confirm`, comma-separated (e.g. `+1,+44`). Each prefix is `+` and digits. A bare `+` is ignored |
 | `CALLWRIGHT_SMS_REPLY_WINDOW_HOURS` | `720` | Hours after an inbound text that sender can be texted back, even if they are not on the allowlist (720 is 30 days). A STOP does not open this window |
 | `CALLWRIGHT_WEBHOOK_URL`, `CALLWRIGHT_WEBHOOK_SECRET` | off | push events to your endpoint (see [Webhooks](#webhooks)); secret 16+ chars |
+| `CALLWRIGHT_TEXT_CHECK_URL`, `CALLWRIGHT_TEXT_CHECK_TOKEN` | off | start a Claude scheduled task for every inbound text (see [Text check](#text-check)) |
 | `CALLWRIGHT_DEFAULT_CALLBACK` | `1` | give businesses this number as the callback number |
 | `CALLWRIGHT_CALLBACK_WINDOW_DAYS` | `14` | how long a call from a number we dialed counts as a callback (test calls, dialed via `test_to`, never count) |
 | `CALLWRIGHT_RESULTS_DIR` | `<CALLWRIGHT_DATA_DIR>/results`, else `./results` | where call and text records go (`/data/results` on Fly) |
@@ -668,6 +669,16 @@ In Python the check is `hmac.compare_digest(hmac.new(secret, f"{ts}.{raw}".encod
 
 Delivery: 5 s timeout; on a network error, timeout, 429 or 5xx it retries 3 times (after 1 s, 4 s, 15 s); other 4xx are not retried. It never delays Twilio or the call. Events aren't queued across restarts, so MCP stays the source of truth. Logs show the event, id, host and status only.
 
+## Text check
+
+Texts otherwise wait until someone looks. With a text check, every inbound text starts a run of a Claude scheduled task, which decides whether to notify you.
+
+1. Create a scheduled task at [claude.ai/code/routines](https://claude.ai/code/routines), outside any project, and **remove every connector** (Advanced settings, Connectors tab). All of them are included by default, and a project's runs get the project's connectors. Anyone can text your number, so the run should have nothing it could misuse. The prompt should say when to notify you, refer to the `routine-fire-payload` block, and forbid everything else.
+2. Edit the task, add an **API** trigger, copy the **Fire URL** and generate a token.
+3. Set `CALLWRIGHT_TEXT_CHECK_URL` and `CALLWRIGHT_TEXT_CHECK_TOKEN`. `CALLWRIGHT_ENABLE_SMS_READ=1` is also required, because the text's words are sent to the task.
+
+`get_setup_status` reports `text_check.enabled`. The run gets `from`, `received_at`, `body`, `media_count`, `from_owner` and, if the sender is a number you recently called, `related_call` (`business`, `purpose`, `placed_at`). Twilio retries of the same text start one run. A failed request is retried 3 times. After that, or past Claude's limit of 30 runs an hour per task, the text is still stored but not checked.
+
 ## Safety defaults
 
 - **Outbound dial policy:**
@@ -693,6 +704,7 @@ Delivery: 5 s timeout; on a network error, timeout, 429 or 5xx it retries 3 time
 | `src/analyze.mjs` | post-call analysis (outbound, Retell-compatible) and inbound message extraction |
 | `src/sms.mjs` | inbound SMS webhook, including STOP/START |
 | `src/outbound-sms.mjs` | outbound SMS: From number or Messaging Service, allowlist, opt-out, rate limit |
+| `src/text-check.mjs` | starts a Claude scheduled task for each inbound text |
 | `src/webhook.mjs` | signed outbound webhooks (events for texts and finished calls) |
 | `src/endrules.mjs`, `src/hangup.mjs`, `src/audio.mjs` | when to end a call; goodbye detection; µ-law speech detection |
 | `src/disclosure.mjs` | code-enforced AI disclosure |
