@@ -48,6 +48,11 @@ const VOICEMAIL_QUIET_MS = 3000;
 const VOICEMAIL_SOUND_QUIET_MS = 6000;
 // How long a confirmed voicemail may wait for the carrier to say it is recording.
 const VOICEMAIL_SIGNAL_MS = 8000;
+// Sound after a confirmed voicemail may be a person whose words are not
+// transcribed yet. Wait this long after it stops, but not forever: a beep or a
+// noisy line never gets a transcript.
+const UNHEARD_QUIET_MS = 1700;
+const UNHEARD_LIMIT_MS = 5000;
 // The longest a person waits for a muted reply to stop.
 const PERSON_DRAIN_MS = 3000;
 
@@ -272,7 +277,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   // Two checks agreed on voicemail. Leave a message only once the carrier has
   // said it is recording, as on every other call. Later words are checked first,
   // so a person or a new menu that takes over cancels it.
-  let voicemailSince;
+  let voicemailSince, unheardSince;
   // Unset until the model has read the caller's own limits. A failed check is
   // asked again until the wait runs out, and never counts as permission.
   let messageAllowed, askingPermission = false;
@@ -294,11 +299,14 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     voicemailVersion = current ? transcriptVersion : undefined;
     if (!current) {
       draining = false;
+      unheardSince = undefined;
       return null;
     }
+    if (!hangUpOnVoicemail && onVoicemail) checkPermission();
+    if (latestAudio <= latestText || now - latestAudio >= UNHEARD_QUIET_MS) unheardSince = undefined;
+    else if (now - (unheardSince ??= now) < UNHEARD_LIMIT_MS) return null;
     if (!onVoicemail) return endReason("voicemail");
     if (hangUpOnVoicemail) recordingReady = true;
-    else checkPermission();
     if (messageAllowed === false) return endReason("voicemail");
     if (hangUpOnVoicemail || messageAllowed) speakToVoicemail();
     return !voicemail && !draining && now - voicemailSince >= VOICEMAIL_SIGNAL_MS ? endReason("voicemail") : null;

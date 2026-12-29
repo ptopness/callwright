@@ -265,6 +265,44 @@ test("a person or a new menu can still take over while a voicemail waits to reco
   assert.deepEqual(next.digits, ["2"]);
 });
 
+test("speech still being transcribed holds the voicemail message, but a beep does not for long", async t => {
+  const h = setup(t, [voicemail, voicemail, person]);
+  h.hear("Leave a message after the tone.");
+  await h.run(4000);
+  h.menu.audio(Date.now());
+  h.menu.markRecordingReady("machine_end_silence");
+  await h.run(1000);
+  assert.deepEqual(h.messages, []);
+  h.hear(" Hello, this is Sam.");
+  assert.equal(await h.run(10000), null);
+  assert.deepEqual(h.messages, []);
+  assert.match(h.said.at(-1), /live person/);
+  t.mock.timers.reset();
+
+  const beep = setup(t, [voicemail]);
+  beep.hear("Leave a message after the tone.");
+  await beep.run(4000);
+  beep.menu.audio(Date.now());
+  beep.menu.markRecordingReady("machine_end_beep");
+  assert.deepEqual(beep.messages, []);
+  await beep.run(2000);
+  assert.equal(beep.messages.length, 1);
+  t.mock.timers.reset();
+
+  // A line that never goes quiet cannot hold the message forever.
+  const hum = setup(t, [voicemail]);
+  hum.hear("Leave a message after the tone.");
+  await hum.run(4000);
+  const from = Date.now();
+  hum.menu.audio(from);
+  hum.menu.markRecordingReady("machine_end_beep");
+  while (!hum.messages.length && Date.now() - from < 9000) {
+    hum.menu.audio(Date.now());
+    await hum.run(500);
+  }
+  assert.equal(hum.messages[0] - from, 5000);
+});
+
 test("a muted reply finishes before the voicemail message starts", async t => {
   const h = setup(t, [voicemail]);
   h.hear("Leave a message after the tone.");
