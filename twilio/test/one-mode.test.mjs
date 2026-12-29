@@ -348,6 +348,18 @@ test("an unannounced digit waits until no later option can claim it", async t =>
   await sound.run(2000);
   assert.deepEqual(sound.digits, ["2"]);
   t.mock.timers.reset();
+  // It keeps looking, however many checks a sound holds back.
+  const state = navigation("Hours?", { confirmStop: true, pickup: true });
+  state.hear(start, 1);
+  let at = 600;
+  for (let i = 0; i < 3; i++) {
+    const read = state.request(at, { quiet: true });
+    assert.ok(read, "read " + (i + 1));
+    state.audio(at + 1000);
+    assert.equal(state.resolve(read.id, implied, at + 1100), null);
+    at += 1800;
+  }
+  assert.deepEqual(state.resolve(state.request(at, { quiet: true }).id, implied, at + 1000), { id: 1, key: "2" });
   // A menu that starts over adds no option, and an announced digit never waits.
   for (const [text, read, newer] of [[start, implied, " For reservations press 1."], [start, press("1", 1), " For billing press 2."],
     ["For parts press two.", press("2", 1), " For sales press 4."]]) {

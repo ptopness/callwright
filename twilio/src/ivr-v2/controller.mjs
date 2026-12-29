@@ -145,8 +145,9 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
         : !quiet || (at-Math.max(lastActivity,lastSound) < 1700 && at-suspect.at < 5000)) return null;
     } else if (segments.length === lastRead) {
       const implied = last?.result === "implied_too_soon";
-      if (!quiet || at-lastActivity < (implied ? 700 : 1700) || retried === lastRead || !(implied ||
-          (last?.result === "wait" && last.scene === "menu" && last.progress === "missing"))) return null;
+      // Sound can hold back an unannounced digit more than once, so look again each time.
+      if (!quiet || at-lastActivity < (implied ? 700 : 1700) || (!implied && (retried === lastRead ||
+          last?.result !== "wait" || last.scene !== "menu" || last.progress !== "missing"))) return null;
       retried = lastRead;
     }
     lastRead = segments.length;
