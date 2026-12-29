@@ -22,7 +22,7 @@ const DIGIT_WORDS = [
 ].map(line => line.split(" "));
 const KEY_CUE = /\b(?:press|dial|push|pulse|presione|marque|oprima|drücken sie|wählen sie)\s+(?:(?:the|el|die)\s+)?(?:(?:number|key|número|taste)\s+)?([\p{L}\d]+)(?![\p{L}\d])/giu;
 
-function announcedKeys(text) {
+export function announcedKeys(text) {
   const keys = [];
   for (const [, token] of text.matchAll(KEY_CUE)) {
     if (/^\d$/.test(token)) keys.push(token);

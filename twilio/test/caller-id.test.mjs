@@ -381,6 +381,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.equal(endCall.mock.callCount(), 2);
       endCall.mock.resetCalls();
       await finishCall({ callSid: call_id });
+      assert.deepEqual(provider.getOutcome(call_id).record.events.map(e => e.evt).filter(e => /^hangup\.(end|request)/.test(e)),
+        ["hangup.end_call", "hangup.request_failed", "hangup.end_call"]);
     } finally { await provider.fastify.close(); }
   });
 
@@ -394,6 +396,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const sent = [];
       voice.calls.set(call_id, { twilioWs: ws, modelWs: { readyState: 1, send: data => sent.push(JSON.parse(data)) } });
       await voice.dispatchModelEvent(call_id, { metadata: { streamSid: "MZhold" } }, { type: "session.started" });
+      endCall.mock.mockImplementationOnce(async () => false);
       const frame = JSON.stringify({ event: "media", media: { track: "inbound", payload: Buffer.alloc(160, 52).toString("base64") } });
       for (let elapsed = 0; elapsed < 70000; elapsed += 20) {
         ws.emit("message", frame);
@@ -404,7 +407,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.ok(!events.some(e => e.evt === "outbound.hello_nudged"));
       assert.equal(events.filter(e => e.evt === "outbound.sustained_audio").length, 1);
       assert.ok(!sent.some(e => e.content?.includes("Hello?")));
-      assert.equal(events.find(e => e.evt.startsWith("hangup."))?.evt, "hangup.max_duration");
+      // A refused automatic hang-up is recorded too.
+      assert.deepEqual(events.map(e => e.evt).filter(e => e.startsWith("hangup.")), ["hangup.max_duration", "hangup.request_failed"]);
     } finally { endCall.mock.resetCalls(); await provider.fastify.close(); }
   });
 
@@ -935,6 +939,52 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     } finally {
       await provider.fastify.close();
     }
+  });
+
+  for (const ending of ["recording", "person"]) await t.test("inquiry on the silent engine ends with a " + ending, async st => {
+    endCall.mock.resetCalls();
+    const provider = await createGptLiveProvider({ ...config, silentIvrV2: true, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    try {
+      const { call_id } = await provider.placeCall({ job: { ...inquiry, scenario_details: { phone_menu_mode: "inquiry" } }, dialTo: job.target.phone_number });
+      assert.equal(dial.mock.calls.at(-1).arguments[0].callOptions.timeLimit, 600);
+      const voice = channel.provider;
+      const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send(_, cb) { cb?.(); } });
+      st.mock.method(voice, "getWebSocket", () => socket);
+      const said = st.mock.method(voice, "modelSend", () => {});
+      let scorings = 0;
+      const none = { action: "wait", key: "", route: "", access: "none", transition: "unclear", offer: 0, evidence: 0, progress: "missing", answer: "" };
+      st.mock.method(globalThis, "fetch", async (_, opts) => {
+        const body = JSON.parse(opts.body);
+        let d;
+        if (body.text.format.name === "call_analysis") {
+          scorings++;
+          const goals = JSON.parse(body.input[1].content.match(/^Goals: (.*)$/m)[1]);
+          d = { goals: goals.map(({ key, capture }) => ({ key, status: "met", value: capture === "boolean" ? true : capture ? ["19:00"] : null, reason: "Heard." })),
+            follow_up: false, voicemail: false, call_summary: "Heard it.", booked_date: null, booked_time: null, confirmation_ref: null };
+        } else d = ending === "person" ? { ...none, scene: "person" }
+          : { ...none, scene: "recording", progress: "complete", answer: "Yes, tables are free.",
+            evidence: JSON.parse(body.input[1].content).segments.at(-1).id };
+        return { ok: true, json: async () => ({ output_text: JSON.stringify(d) }) };
+      });
+      const session = { metadata: { streamSid: "MZone" } };
+      voice.calls.set(call_id, { twilioWs: socket });
+      const emit = (type, delta) => voice.dispatchModelEvent(call_id, session, { type, delta });
+      const pass = async (ticks) => { for (let i = 0; i < ticks; i++) { t.mock.timers.tick(500); await new Promise(setImmediate); } };
+      await emit("session.started");
+      await emit("session.input_transcript.delta", ending === "person" ? "Hello, this is Sam." : "We have tables free tonight.");
+      await pass(3);
+      if (ending === "recording") await emit("session.input_transcript.delta", " Please come by.");
+      await pass(8);
+      assert.equal(endCall.mock.callCount(), ending === "recording" ? 1 : 0);
+      assert.equal(said.mock.calls.some(c => /live person appears to have answered/.test(c.arguments[1].content)), ending === "person");
+      await finishCall({ callSid: call_id, metadata: session.metadata });
+      const { record } = provider.getOutcome(call_id);
+      assert.equal(scorings, 1);
+      assert.equal(record.analysis.outcome.successful, true);
+      assert.ok(record.analysis.goals.length && record.analysis.goals.every(g => g.status === "met"));
+      assert.equal(record.analysis.custom_analysis_data.recorded_answer, ending === "recording" ? "Yes, tables are free." : undefined);
+      assert.equal(record.analysis.outcome.status, ending === "recording" ? "completed" : "info_gathered");
+    } finally { endCall.mock.resetCalls(); await provider.fastify.close(); }
   });
 
   await t.test("silent V2 saves an answer that a later check drops in the private record only", async st => {

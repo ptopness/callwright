@@ -15,7 +15,7 @@ import {
 } from "twilio-agent-connect";
 import { liveSessionConfig } from "./live-session.mjs";
 import { sendKeypadFrame } from "./keypad-action.mjs";
-import { createMenuInspection, usesSilentV2, SILENT_NAVIGATION_TIMEOUT_MS, inspectionAwareAnalysis, menuInspectionOutcome, menuObjectives, MENU_INSPECT_INSTRUCTIONS, MENU_INQUIRY_INSTRUCTIONS, MENU_NAVIGATE_INSTRUCTIONS, MENU_WRONG_NUMBER_INSTRUCTIONS } from "./menu-inspection.mjs";
+import { createMenuInspection, usesSilentV2, SILENT_NAVIGATION_TIMEOUT_MS, inspectionAwareAnalysis, menuInspectionOutcome, recordedInquiryAnalysis, menuObjectives, MENU_INSPECT_INSTRUCTIONS, MENU_INQUIRY_INSTRUCTIONS, MENU_NAVIGATE_INSTRUCTIONS, MENU_WRONG_NUMBER_INSTRUCTIONS } from "./menu-inspection.mjs";
 import { decideMenu } from "./menu-decision.mjs";
 import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -457,7 +457,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         if (closingVoicemail && closing.voicemailAt !== closingVoicemail) return;
         if (active?.callSid === sid && (active.liveRoom?.ownerJoinedAt ||
             (active.hybrid && (realtime.holding() || active.handoff?.outcome === "bridged")))) return;
+        const ending = active === closing && !closing.ended && !closing.ending;
+        if (ending) note("hangup.end_call", { callSid: sid }, closing);
         const disconnected = await voiceChannel.endCall(sid).catch(() => false);
+        if (disconnected === false && ending) note("hangup.request_failed", { callSid: sid }, closing);
         if (disconnected === false && active === closing && closing.inquiryClosed) {
           closing.inquiryClosed = false;
           note("inquiry.disconnect_failed");
@@ -598,7 +601,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (!active?.callSid || active.ended || active.ending) return;
     active.ending = true;
     note(reason, { callSid: active.callSid, ...data });
-    voiceChannel.endCall(active.callSid).catch(() => {});
+    const call = active;
+    const failed = () => note("hangup.request_failed", { callSid: call.callSid }, call);
+    voiceChannel.endCall(call.callSid).then(ended => { if (ended === false) failed(); }, failed);
   }
 
   function inboundWithoutMedia(call) {
@@ -931,12 +936,24 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const interrupted = "Post-call analysis was interrupted. The transcript was saved.";
     try { saveCall({ ...record, analysisPending: true, analysis: withoutAnalysis(interrupted, interrupted) }); }
     catch (err) { log(`[callwright] early save failed: ${err.message}`); }
+    const scoreTranscript = () => analyzeCall({
+      transcript,
+      vars: call.brief?.vars || {},
+      information: call.information,
+      plan: call.brief?.plan,
+      booking: call.brief?.booking,
+      namedGreeting: call.brief?.namedGreeting,
+      finalStatus: record.finalStatus,
+      voicemail: Boolean(call.voicemailAt) || call.events.some(({ evt }) => evt === "hangup.phone_menu_inquiry_voicemail"),
+      keypadTones: queuedKeypadTones(record.events),
+      ownerJoined: call.hybrid ? Boolean(call.ownerJoined) : undefined,
+    });
     try {
       if (call.direction === "inbound") {
         if (call.handoff?.outcome !== "bridged") {
           record.inbound_message = await analyzeInbound({ transcript, callerId: call.callerId, timezone: config.timezone, callback: call.callback || null });
         }
-      } else if (call.menuInspection && !call.menuInspection.inquiry) {
+      } else if (call.menuInspection && (!call.menuInspection.inquiry || (call.menuInspection.finishNavigation && !call.menuInspection.answered))) {
         // Store answer text in the call record, never in operational logs.
         const result = await call.menuInspection.finishNavigation?.();
         if (result?.answer) record.events.push({
@@ -945,21 +962,17 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         else if (result?.closed !== undefined) record.events.push({
           evt: "phone_menu.office_closed", t: new Date().toISOString(), callSid: call.callSid, message: result.closed,
         });
-        record.analysis = menuInspectionOutcome(record.events);
-      } else {
-        record.analysis = await analyzeCall({
-          transcript,
-          vars: call.brief?.vars || {},
-          information: call.information,
-          plan: call.brief?.plan,
-          booking: call.brief?.booking,
-          namedGreeting: call.brief?.namedGreeting,
-          finalStatus: record.finalStatus,
-          voicemail: Boolean(call.voicemailAt),
-          keypadTones: queuedKeypadTones(record.events),
-          ownerJoined: call.hybrid ? Boolean(call.ownerJoined) : undefined,
-        });
-      }
+        const heard = Boolean(result?.answer) || result?.closed !== undefined;
+        if (!call.menuInspection.inquiry) record.analysis = menuInspectionOutcome(record.events);
+        else if (!heard) record.analysis = await scoreTranscript();
+        else {
+          // The recorded result stands even if scoring the goals fails.
+          const scored = call.brief?.plan && !call.brief.plan.legacy
+            ? await scoreTranscript().catch((err) => { note("analysis.goals_unavailable", {}, call); return { goals: scoreGoals(call.brief.plan), error: String(err.message || err) }; })
+            : undefined;
+          record.analysis = recordedInquiryAnalysis(record.events, scored);
+        }
+      } else record.analysis = await scoreTranscript();
     } catch (err) {
       record.analysis = withoutAnalysis(String(err.message || err), "Post-call analysis was unavailable.");
     }
@@ -1503,7 +1516,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           silentIvrV2: config.silentIvrV2 === true,
           recordStopRules: config.recordStopRules === true,
           stateful: true, information, mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
-          ...menuObjectives(job),
+          ...menuObjectives(job, mode === "inquiry" && brief.recordedAnswers ? brief.plan : undefined),
+          recordedAnswers: brief.recordedAnswers,
           hangUpOnVoicemail: !hybrid && brief.hangUpOnVoicemail,
           onDraft: provider => { if (!hybrid) requestVoicemail(call, provider); },
           onVoicemail: hybrid ? () => endActive("handoff.voicemail") :
@@ -1513,8 +1527,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           onDecision: (event, details) => note(event, { callSid, ...details }, call),
           onTone: (socket, streamSid, key) => {
             const tone = (call.keypadMarkCount ?? 0) + 1;
-            const digit = (navigate || mode === "auto") && typeof key === "string" && /^[0-9]$/.test(key) ? key : undefined;
-            note("phone_menu.tone_queued", { callSid, tone, digit, key: navigate || mode === "auto" ? undefined : key });
+            const digit = (navigate || mode === "auto" || mode === "inquiry") && typeof key === "string" && /^[0-9]$/.test(key) ? key : undefined;
+            note("phone_menu.tone_queued", { callSid, tone, digit, key: mode === "inspect" ? key : undefined });
             trackKeypadPlayback(socket, streamSid, call);
           },
         });

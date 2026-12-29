@@ -334,6 +334,8 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
         }
         return l;
       })
+      .map((line) => line.startsWith("Opens with:") && outboundMenuMode(job) === "inquiry" && !wrongNumber
+        ? line.replace(/^Opens with:\s+/, "Opens with:  silent listening. When a person answers: ") : line)
       .concat(plan.goals.length ? ["Success means:", ...plan.goals.map((goal) => `  - ${describeGoal(goal)}`)] : [])
       .concat(plan.legacy && job.must_confirm?.length ? [`Must confirm: ${job.must_confirm.join("; ")}`] : [])
       .concat(spoken && !listenOnly ? [`Language:    ${spoken.name} (spoken) — experimental`] : [])
@@ -343,18 +345,28 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
           ? `Disclosure:  "I'm an AI assistant" up front, question last; enforced if someone talks over it`
           : "Disclosure:  original prompt wording; enforced if someone talks over it",
       ])
-      .concat(`Phone menus: ${keypadReadback(job, listenOnly)}`);
+      .concat(`Phone menus: ${keypadReadback(job, listenOnly, plan)}`);
   });
 }
 
-function keypadReadback(job, listenOnly) {
+// Only a person can take a booking or a message, or hear "Sorry, wrong number".
+// Older clients had to send a preferred time even with a factual question.
+export function canFinishOnRecording(job, plan) {
+  return job.scenario_details?.phone_menu_exit !== "wrong_number" && plan.type !== "message" &&
+    (!plan.scheduling || (plan.legacy && job.call_type === "general_inquiry"));
+}
+
+function keypadReadback(job, listenOnly, plan) {
+  // Only the current silent engine can finish on a recorded answer.
+  const finish = process.env.CALLWRIGHT_SILENT_IVR_V2 === "1" && canFinishOnRecording(job, plan)
+    ? ", finish if a recording gives the answer" : "";
   const pin = inspectionPin(job);
   if (pin) return 'press only ' + pin.key + ' once after matching "' + pin.prompt + '" at the end of the menu, listen to the next announcement, then hang up silently';
   if (job.scenario_details?.phone_menu_mode === "navigate") return "follow the recorded options for the request, entering any approved sequence only when prompted";
   if (job.scenario_details?.phone_menu_mode === "inspect") return "choose at most one announced key based on the request, capture the next announcement, then hang up";
-  if (job.scenario_details?.phone_menu_mode === "inquiry") return "follow applicable recorded options toward the call goal, then continue when a person answers";
+  if (job.scenario_details?.phone_menu_mode === "inquiry") return `follow applicable recorded options toward the call goal${finish}, then continue when a person answers`;
   const route = phoneKeypadRoute(job);
-  if (route?.option) return `follow recorded options toward "${route.option}", then continue when a person answers`;
+  if (route?.option) return `follow recorded options toward "${route.option}"${finish}, then continue when a person answers`;
   if (route?.prompt) {
     const wait = listenOnly ? "waiting four seconds after the rest of the announcement" : "waiting four seconds";
     return `press ${route.digit} once after hearing "${route.prompt}" and ${wait}`;
@@ -514,6 +526,7 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
       hangUpOnVoicemail,
       vars: composed.vars,
       plan,
+      recordedAnswers: canFinishOnRecording(job, plan),
       booking,
       lang: composed.lang,
       missingRecommended: composed.missingRecommended,
