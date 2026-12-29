@@ -33,7 +33,7 @@ export function createHandoffRuleStore(file) {
 export function createCallbackHandoff({
   target, served = [], principalName, rules, redirect, warm, screenFirst = false,
   onResult, onFinished, onCallerEnded, onAccepted, onDisconnected, onOwnerDial, now = Date.now,
-  // Key 3 on a direct ring needs REST access to move both phones into a conference.
+  // A transcript on a direct ring needs REST access to move both phones into a conference.
   client, publicDomain, canTranscribe = () => false, onTranscribe, moveDelayMs = 500, voice = twilioVoice,
 }) {
   const enabled = isCanonicalE164(target) && !served.includes(target);
@@ -267,14 +267,15 @@ export function createCallbackHandoff({
   function accept(token, digits, ownerSid) {
     const response = new twilio.twiml.VoiceResponse();
     const attempt = tokens.get(token);
-    const withTranscript = digits === "3" && attempt?.transcribeOffered && SID.test(ownerSid || "");
-    if (withTranscript) digits = "1";
+    // 1 joins with a transcript where one is possible, and 3 joins without one.
+    const withTranscript = digits === "1" && attempt?.transcribeOffered && SID.test(ownerSid || "") && canTranscribe();
+    if (digits === "3" && attempt?.transcribeOffered) digits = "1";
     if (attempt?.call.phase === "dialing" && !attempt.outcome && digits === "1" && !attempt.declined) {
       if (withTranscript && !attempt.accepted) startTranscriptMove(attempt, ownerSid);
       if (attempt.transcript) {
         attempt.accepted = true;
         // Holds the owner while their leg is moved. If Twilio refuses the move,
-        // this ends and the two are connected as if they had pressed 1.
+        // this ends and the two are connected as if they had pressed 3.
         response.pause({ length: 5 });
         return response.toString();
       }
@@ -289,10 +290,10 @@ export function createCallbackHandoff({
     return response.toString();
   }
 
-  // Key 3. On this path Twilio joins the two phones itself, so nothing can be
+  // Joining with a transcript. On this path Twilio joins the two phones itself, so nothing can be
   // said to the caller. Moving the owner's leg to a conference ends that Dial,
   // which asks us what to do with the caller: play the notice, then join them.
-  // The caller hears ringing until then. Key 1 never comes through here.
+  // The caller hears ringing until then. Key 3 never comes through here.
   function startTranscriptMove(attempt, ownerSid) {
     const t = attempt.transcript = { ownerSid, joined: new Set() };
     t.timer = setTimeout(() => void dropToMessage(attempt), 15_000).unref();

@@ -280,15 +280,13 @@ export function createHandoffController({
       source: state.source, screening, evidence: state.rule?.evidence,
       label: callRef?.hybrid ? callRef.job?.business_name : state.rule?.label,
     });
-    const requested = Boolean(callRef?.transcriptRequested);
-    voice.prepare(brief, pressKeyLine(transcribeOffered, requested), [false, ...(transcribeOffered ? [true] : [])]
+    voice.prepare(brief, pressKeyLine(transcribeOffered), [false, ...(transcribeOffered ? [true] : [])]
       .flatMap((withTranscript) => [ownerConnectingLine(withTranscript), callerBridgeLine(state.principalName, withTranscript)]));
     ownerTwiml = ownerScreenTwiml({
       brief,
       action: `https://${publicDomain}/handoff/owner-digit?attempt=${encodeURIComponent(attemptId)}`,
       timeout: 10,
       transcribe: transcribeOffered,
-      requested,
     });
     const from = typeof fromNumber === "function" ? fromNumber() : fromNumber;
     if (!phone || !ownerNumber || !from) {
@@ -410,9 +408,11 @@ export function createHandoffController({
     // The TwiML for the owner's leg after a key press on the private brief.
     onOwnerKey(digit, callSid) {
       const hangup = "<Response><Hangup/></Response>";
-      // 3 is 1 plus a transcript. Where it was not offered it is a stray key.
-      const withTranscript = digit === "3" && transcribeOffered;
-      if (withTranscript) digit = "1";
+      // 1 joins with a transcript where one is possible, and 3 joins without one.
+      // Where no transcript was offered, 3 is a stray key.
+      // Another call may have taken the one transcript while this phone rang.
+      const withTranscript = digit === "1" && transcribeOffered && canTranscribe(callRef);
+      if (digit === "3" && transcribeOffered) digit = "1";
       // Twilio can repeat a request when it loses our response. Give the same answer.
       if (["bridging", "bridged"].includes(state?.phase) && digit === "1" && callSid && callSid === ownerSid && acceptedTwiml) return acceptedTwiml;
       if (!state || (state.phase !== "ringing" && state.phase !== "screening")) return hangup;

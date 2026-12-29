@@ -1048,8 +1048,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     notetaker?.attach({ callSid: call.callSid, ownerSid, party: call.job?.business_name || "Caller",
       direction: call.direction, client: call.placedBy });
   }
-  // Offer key 3 only when someone could read the transcript afterwards.
-  const canTranscribe = (call) => Boolean(call && notetaker &&
+  // A transcript is on by default, but only when someone could read it afterwards,
+  // the call is in English, and no other call is using the one transcript.
+  const canTranscribe = (call) => Boolean(call && notetaker && !notetaker.busy() && !call.noTranscript && !call.speak &&
     (call.direction === "inbound" ? config.notesClients?.length : call.placedBy));
   const transcribeForOwner = (callSid) => void notetaker?.startForOwner(callSid).catch(() => log("[callwright] owner transcript failed"));
   const voice = config.handoffVoice === "assistant" && isCanonicalE164(config.handoffTarget) ? createVoiceClips({
@@ -1437,7 +1438,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     start: async () => {
       await realtime.attach(server.fastify);
       // The lines that are the same on every call. The rest are recorded while the phone rings.
-      voice.prepare(TRANSCRIPTION_NOTICE, busyLine, pressKeyLine(false), pressKeyLine(true), pressKeyLine(true, true),
+      voice.prepare(TRANSCRIPTION_NOTICE, busyLine, pressKeyLine(false), pressKeyLine(true),
         [false, true].flatMap((transcribe) => [ownerConnectingLine(transcribe), callerBridgeLine(config.principalName, transcribe)]));
       return server.start();
     },
@@ -1445,7 +1446,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     isBusy, hasLiveCall, notetaker,
 
     // README method 4. job = Callwright place_call job; dialTo must already be allow-listed.
-    async placeCall({ job, lang = "en", speak = null, dialTo, fromNumber, ifTheyCallBack = [], placedBy = null, hybrid = false, withTranscript = false }) {
+    async placeCall({ job, lang = "en", speak = null, dialTo, fromNumber, ifTheyCallBack = [], placedBy = null, hybrid = false, withTranscript = true }) {
       if (isBusy()) throw new Error("A call is already in progress (this provider handles one call at a time).");
       const from = resolveCallerId(config.twilio, fromNumber);
       job = withDefaultCallback(job, from);
@@ -1491,7 +1492,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       } finally { dialing = false; }
       resetCallState();
       active = {
-        callSid, direction: "outbound", hybrid, transcriptRequested: Boolean(hybrid && withTranscript), anonymous: job.principal?.anonymous,
+        callSid, direction: "outbound", hybrid, noTranscript: !withTranscript, anonymous: job.principal?.anonymous,
         inputAudio: { inboundFrames: 0, appendAttempts: 0, socketNotOpen: 0, transcriptDeltas: 0 },
         // Non-PII job context, kept so a callback from this number can be recognised and finished.
         job: {

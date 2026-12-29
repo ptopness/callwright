@@ -260,12 +260,12 @@ function transcribing(options = {}) {
   return { ...parts, updates, events, fail, token, join };
 }
 
-test("key 3 on a direct ring tells the caller first, then transcribes once both have joined", async () => {
+test("key 1 on a direct ring tells the caller first, then transcribes once both have joined", async () => {
   const { controller, finished, updates, events, token, join } = transcribing();
-  assert.match(controller.screen(token), /three to accept with a transcript/);
-  const held = controller.accept(token, "3", callId(2));
+  assert.match(controller.screen(token), /one to accept with a transcript, .* or three to accept without one/);
+  const held = controller.accept(token, "1", callId(2));
   assert.match(held, /<Pause length="5"\/>/);
-  assert.equal(controller.accept(token, "3", callId(2)), held);
+  assert.equal(controller.accept(token, "1", callId(2)), held);
   await tick();
   assert.equal(updates.length, 1);
   assert.equal(updates[0].sid, callId(2));
@@ -287,22 +287,22 @@ test("key 3 on a direct ring tells the caller first, then transcribes once both 
   assert.deepEqual(controller.list().rules, [], "the one-time rule is used up");
 });
 
-test("key 3 on a direct ring connects without a transcript when the caller could not hear the notice", async () => {
+test("a direct ring connects without a transcript when the caller could not hear the notice", async () => {
   for (const heard of [true, false]) {
     const voice = { prepare() {}, render: (xml) => xml.replace(/<Say>.*?<\/Say>/g, "<Play>clip</Play>"), fetched: () => heard };
     const { controller, events, token, join } = transcribing({ voice });
     controller.screen(token);
-    controller.accept(token, "3", callId(2));
+    controller.accept(token, "1", callId(2));
     assert.match(await controller.done(token, callId(1), "completed", false), /<Play>clip<\/Play><Dial/);
     join(2); join(1);
     assert.deepEqual(events, [heard ? ["transcribe", callId(1), callId(2)] : "accepted"]);
   }
 });
 
-test("key 1 on a direct ring never moves either phone", async () => {
+test("key 3 on a direct ring never moves either phone", async () => {
   const { controller, finished, updates, events, token } = transcribing();
   controller.screen(token);
-  assert.doesNotMatch(controller.accept(token, "1", callId(2)), /Pause|Hangup/);
+  assert.doesNotMatch(controller.accept(token, "3", callId(2)), /Pause|Hangup/);
   await tick();
   assert.deepEqual([updates, events], [[], ["accepted"]]);
   assert.match(controller.done(token, callId(1), "completed", true, 9), /<Hangup/);
@@ -312,11 +312,21 @@ test("key 1 on a direct ring never moves either phone", async () => {
   assert.match(off.controller.accept(off.token, "3", callId(2)), /<Gather/);
 });
 
-test("a refused move connects the two as key 1 would", async () => {
+test("a direct ring connects without a transcript when another call took it while the phone rang", async () => {
+  let free = true;
+  const { controller, updates, events, token } = transcribing({ canTranscribe: () => free });
+  assert.match(controller.screen(token), /three/);
+  free = false;
+  assert.doesNotMatch(controller.accept(token, "1", callId(2)), /Pause|Hangup|Gather/);
+  await tick();
+  assert.deepEqual([updates, events], [[], ["accepted"]]);
+});
+
+test("a refused move connects the two as key 3 would", async () => {
   const { controller, finished, events, fail, token } = transcribing();
   fail[callId(2)] = Object.assign(Error("refused"), { status: 400 });
   controller.screen(token);
-  controller.accept(token, "3", callId(2));
+  controller.accept(token, "1", callId(2));
   await tick();
   assert.deepEqual(events, ["accepted"]);
   assert.match(controller.done(token, callId(1), "completed", true, 12), /<Hangup/);
@@ -327,7 +337,7 @@ test("an owner who leaves during the move sends the caller to message-taking and
   for (const when of ["before the caller moves", "after the caller moves"]) {
     const { controller, finished, updates, events, token, join } = transcribing();
     controller.screen(token);
-    controller.accept(token, "3", callId(2));
+    controller.accept(token, "1", callId(2));
     await tick();
     join(2);
     if (when.startsWith("before")) {
@@ -354,7 +364,7 @@ test("a caller who hangs up during the notice releases the owner", async (t) => 
   const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
   const { controller, updates, events, fail, token, join } = transcribing();
   controller.screen(token);
-  controller.accept(token, "3", callId(2));
+  controller.accept(token, "1", callId(2));
   t.mock.timers.tick(1);
   await settle();
   await controller.done(token, callId(1), "completed", false);
