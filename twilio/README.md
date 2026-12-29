@@ -87,8 +87,10 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   When a menu offers "any other key", Callwright presses the lowest unassigned digit from 2 to 9,
   after a pause or once the menu starts over, so a later option cannot claim that digit.
   Set `scenario_details.phone_menu_mode: off` to disable it.
-  For menu-first listening, set `scenario_details.phone_menu_mode: inquiry` or supply
-  `scenario_details.phone_menu_option: parts` for an approved destination. In auto and inquiry modes,
+  For a line that may answer with a recording, a person or both, set
+  `scenario_details.phone_menu_mode: inquiry`, or supply
+  `scenario_details.phone_menu_option: parts` for an approved destination. See
+  [one mode for recordings and people](#one-mode-for-recordings-and-people). In auto and inquiry modes,
   voicemail requires both a recorded invitation and the carrier's end-of-greeting signal.
   With `overrides.on_voicemail: hang_up`, 3 seconds of quiet after the invitation
   also counts, or 6 seconds if there was further sound, such as an unreported beep.
@@ -110,9 +112,24 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   prompt to check whether the phone system accepted the key.
 - **Silent navigation V2** is enabled on `callwright-gptlive` by `twilio/fly.toml`.
   Set `CALLWRIGHT_SILENT_IVR_V2=1` before starting the provider to select V2 for
-  goal-only `scenario_details.phone_menu_mode: navigate`. Unset it or use `0` for V1.
-  Automatic and hybrid conversations, inquiries, inspections, supplied options, PINs,
-  sequences and explicit keypad prompts stay on their existing paths.
+  goal-only `scenario_details.phone_menu_mode: navigate` and for every `inquiry`. Unset it or use `0` for V1.
+  Automatic and hybrid conversations, inspections, PINs, sequences and explicit keypad
+  prompts stay on their existing paths.
+  <a id="one-mode-for-recordings-and-people"></a>
+  **One mode for recordings and people.** With V2 on, `inquiry` listens silently and presses keys. It then:
+  - hangs up without speaking once a recording has given the whole answer, as `navigate` does. The result
+    has `analysis.recorded_answer` and the scored `goals`. If scoring disagrees, the answer is kept and the
+    result is `partial` or `answered_unverified`. Booking and message calls never finish on a recording.
+  - starts talking under the usual call brief once two checks agree that a person answered. On a direct pickup,
+    one check is enough if the carrier also reports a person. The person hears silence until then.
+  - leaves a voicemail only once two checks agree and the carrier has signaled recording since the last key.
+    Without that signal it hangs up after 8 seconds. With `on_voicemail: hang_up` it ends at once.
+
+  Until something answers it follows the V2 limits below, including 300 seconds. After that the ordinary
+  10-minute cap applies. Unlike `navigate`, it may choose a staffed department, key 0, "any other key" or,
+  as a last resort, an operator. It does not talk to voice assistants that take only speech. Use `auto` for those.
+  `get_call_outcome` lists each key in `navigation_digits` and why Callwright hung up in `end_reason`.
+
   V2 uses the configured delegate model, the existing DTMF sender and matching playback
   marks. Each call has 300 seconds, 12 keys and 180 model requests, with a warning at 144.
   After the first key, a read with newer words can start 2 seconds after a slow one, up to 3 at once.

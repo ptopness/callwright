@@ -334,6 +334,8 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
         }
         return l;
       })
+      .map((line) => line.startsWith("Opens with:") && outboundMenuMode(job) === "inquiry" && !wrongNumber
+        ? line.replace(/^Opens with:\s+/, "Opens with:  silent listening. When a person answers: ") : line)
       .concat(plan.goals.length ? ["Success means:", ...plan.goals.map((goal) => `  - ${describeGoal(goal)}`)] : [])
       .concat(plan.legacy && job.must_confirm?.length ? [`Must confirm: ${job.must_confirm.join("; ")}`] : [])
       .concat(spoken && !listenOnly ? [`Language:    ${spoken.name} (spoken) — experimental`] : [])
@@ -347,14 +349,17 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
   });
 }
 
+// Only the current silent engine can finish on a recorded answer.
+const finishesOnRecording = () => process.env.CALLWRIGHT_SILENT_IVR_V2 === "1" ? ", finish if a recording gives the answer" : "";
+
 function keypadReadback(job, listenOnly) {
   const pin = inspectionPin(job);
   if (pin) return 'press only ' + pin.key + ' once after matching "' + pin.prompt + '" at the end of the menu, listen to the next announcement, then hang up silently';
   if (job.scenario_details?.phone_menu_mode === "navigate") return "follow the recorded options for the request, entering any approved sequence only when prompted";
   if (job.scenario_details?.phone_menu_mode === "inspect") return "choose at most one announced key based on the request, capture the next announcement, then hang up";
-  if (job.scenario_details?.phone_menu_mode === "inquiry") return "follow applicable recorded options toward the call goal, then continue when a person answers";
+  if (job.scenario_details?.phone_menu_mode === "inquiry") return `follow applicable recorded options toward the call goal${finishesOnRecording()}, then continue when a person answers`;
   const route = phoneKeypadRoute(job);
-  if (route?.option) return `follow recorded options toward "${route.option}", then continue when a person answers`;
+  if (route?.option) return `follow recorded options toward "${route.option}"${finishesOnRecording()}, then continue when a person answers`;
   if (route?.prompt) {
     const wait = listenOnly ? "waiting four seconds after the rest of the announcement" : "waiting four seconds";
     return `press ${route.digit} once after hearing "${route.prompt}" and ${wait}`;

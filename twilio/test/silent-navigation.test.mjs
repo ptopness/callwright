@@ -117,9 +117,11 @@ test("V2 keeps required facts in constraints and legacy jobs ignore empty entrie
   assert.equal(menuObjectives({request}).silentObjective,summary);
 });
 
-test("V2 is opt-in only for unpinned, silent autonomous navigation",()=>{
+test("V2 is opt-in only for inquiries and unpinned, silent autonomous navigation",()=>{
   assert.equal(typeof setup(()=>wait).menu.finishNavigation,"function");
-  for(const extra of [{mode:"auto"},{mode:"inspect"},{mode:"inquiry"},{mode:"off"},
+  for(const extra of [{mode:"inquiry"},{mode:"inquiry",option:"Parts"},{mode:"inquiry",wrongNumber:true}])
+    assert.equal(typeof setup(()=>wait,extra).menu.finishNavigation,"function");
+  for(const extra of [{mode:"auto"},{mode:"inspect"},{mode:"inquiry",silentIvrV2:false},{mode:"off"},
     {option:"2"},{sequence:"321"},{phoneNumber:true},{wrongNumber:true},{pin:{key:"1",prompt:"a"}},
     {silentIvrV2:false},{stateful:false}])
     assert.equal(setup(()=>wait,extra).menu.finishNavigation,undefined);

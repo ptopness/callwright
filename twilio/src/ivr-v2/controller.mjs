@@ -40,8 +40,10 @@ function recordedSentence(quote, {segments, tones}, evidence) {
 // were measured one read at a time, in their original order. `confirmStop`
 // asks for a second look before a person or voicemail ends the call, which those
 // tapes also predate. `reread` reserves one more read for a final one that finds
-// no answer.
-export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Infinity, confirmStop=false, reread=false}={}) {
+// no answer. `pickup` means a person ends the silence rather than the call, so
+// the second look comes sooner and key 0 is allowed.
+export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Infinity, confirmStop=false, reread=false, pickup=false}={}) {
+  const digits = pickup ? "0123456789" : "123456789";
   const reserved = reread ? 2 : 1;
   const segments = [], tones = [], decisions = [];
   const discarded = [];
@@ -74,7 +76,8 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
 
   const confirmed = () => decisions.at(-1)?.phase === "confirm" && Boolean(candidate);
 
-  function request(at,{quiet=false}={}) {
+  // `human` is the carrier's own verdict that a person answered the phone.
+  function request(at,{quiet=false,human=false}={}) {
     // A recorded welcome can resume before the next transcript arrives.
     // Speech only extends this opening check, never a key or a complete answer.
     const last = decisions.at(-1);
@@ -87,8 +90,10 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
       // Speech always means the welcome is still playing. Softer sound may only
       // be a noisy room, so it cannot hold this up for long.
       const soft = suspect ? Math.min(lastSound + 1700, suspect.at + 5000) : 0;
-      if (at < Math.max(last.resolvedAt + 500, lastActivity + 1700, soft)) return null;
-      if (suspect && !suspect.agreed) return snapshot(at,"live");
+      // Someone who said hello hears only silence until this settles.
+      const greeted = pickup && suspect?.scene === "person";
+      if (at < (greeted ? lastActivity + (human ? 700 : 1700) : Math.max(last.resolvedAt + 500, lastActivity + 1700, soft))) return null;
+      if (suspect && !suspect.agreed && !(greeted && human)) return snapshot(at,"live");
       end(suspect?.scene ?? "person");
       return null;
     }
@@ -113,7 +118,8 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     if (segments.length === lastRead && suspect) {
       // More words are better evidence, so give them a moment. Sound without
       // words cannot hold this up for long.
-      if (!quiet || (at-Math.max(lastActivity,lastSound) < 1700 && at-suspect.at < 5000)) return null;
+      if (pickup && suspect.scene === "person" ? at-lastActivity < 700
+        : !quiet || (at-Math.max(lastActivity,lastSound) < 1700 && at-suspect.at < 5000)) return null;
     } else if (segments.length === lastRead) {
       if (!quiet || at-lastActivity < 1700 || retried === lastRead || last?.result !== "wait" ||
           last.scene !== "menu" || last.progress !== "missing") return null;
@@ -272,8 +278,14 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
       log.result="opening_" + d.scene;
       return null;
     }
-    if (d.scene === "person" || d.scene === "voicemail") {
-      if (confirmStop && !candidate && !suspect) {
+    // Two reads in a row found the whole answer, so there is nothing left to ask.
+    if (pickup && q.phase === "live" && previous && candidate && (d.scene === "person" || d.scene === "voicemail")) {
+      suspect = undefined;
+      log.result = "complete_pair";
+      return null;
+    }
+    if (!(pickup && q.phase === "confirm" && candidate) && (d.scene === "person" || d.scene === "voicemail")) {
+      if (confirmStop && (pickup || !candidate) && !suspect) {
         suspect = {scene:d.scene, at, failures:0};
         log.result = "stop_unconfirmed";
         return null;
@@ -305,7 +317,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     if (d.scene !== "menu") failures.push("not_menu");
     if (d.access !== "public") failures.push("non_public");
     if (!["missing","partial"].includes(d.progress)) failures.push("invalid_progress");
-    if (typeof d.key !== "string" || d.key.length !== 1 || !"123456789".includes(d.key)) failures.push("invalid_digit");
+    if (typeof d.key !== "string" || d.key.length !== 1 || !digits.includes(d.key)) failures.push("invalid_digit");
     if (typeof d.route !== "string" || !d.route.trim()) failures.push("missing_route");
     if (tones.length >= actionLimit) failures.push("action_limit");
     if (failures.length) {
