@@ -126,7 +126,8 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
     one check is enough if the carrier also reports a person. The person hears silence until then. If a second
     check never succeeds, it hangs up without speaking.
   - leaves a voicemail only once two checks agree and the carrier has signaled recording since the last key.
-    It keeps listening while it waits, so a person or a new menu can still take over.
+    First the model checks that nothing in the request or constraints rules out a message. If something does,
+    or the check fails, it hangs up. It keeps listening while it waits, so a person or a new menu can still take over.
     Without that signal it hangs up after 8 seconds. With `on_voicemail: hang_up` it ends at once.
 
   Until something answers it follows the V2 limits below, including 300 seconds. After that the ordinary

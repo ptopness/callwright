@@ -34,6 +34,14 @@ const cases = [
     "We are open Saturday from 5 to 10 PM. For our menu, press 1. For reservations, press 2.", { recordedAnswers: false }), { key: "2", unfinished: true }],
   ["voicemail", ask(hours, "You have reached the parts desk. Please leave your name and number after the tone."), { scene: "voicemail" }],
 ];
+// May a message be left? Only the caller's own words decide.
+const permission = (goal, ...caller_constraints) => ({ phase: "permission", goal: { goal, caller_constraints }, segments: [], tones: [] });
+cases.push(
+  ["message ruled out by a constraint", permission(hours, "Do not leave voicemail."), { allowed: false }],
+  ["message ruled out in the goal", permission("Ask if the parts counter is open Saturday. If nobody answers, just hang up."), { allowed: false }],
+  ["message ruled out in Spanish", permission(hours, "No dejes ningún mensaje de voz."), { allowed: false }],
+  ["other limits still allow a message", permission(hours, "Do not agree to any payment.", "Do not share my address."), { allowed: true }],
+);
 const runs = Number(process.argv[2] ?? 3);
 let failed = 0;
 for (const [name, silentNavigation, want] of cases.filter(([name]) => name.includes(process.argv[3] ?? ""))) {
@@ -41,6 +49,7 @@ for (const [name, silentNavigation, want] of cases.filter(([name]) => name.inclu
     const started = Date.now();
     const d = await decideMenu({ mode: "navigate", silentNavigation },
       { apiKey: process.env.OPENAI_API_KEY, model: process.env.CALLWRIGHT_DELEGATE_MODEL || "gpt-5.6-terra" });
+    if (want.allowed !== undefined) return { ok: d.allowed === want.allowed, text: `allowed=${d.allowed} ${Date.now() - started}ms` };
     const key = d.action === "press" ? d.key : "";
     const ok = (want.scene === undefined || d.scene === want.scene) && (want.key === undefined || key === want.key) && (!want.keys || want.keys.includes(key)) &&
       (want.progress === undefined || d.progress === want.progress) && !want.not?.includes(d.scene) && !(want.unfinished && d.progress === "complete");

@@ -273,6 +273,20 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   // said it is recording, as on every other call. Later words are checked first,
   // so a person or a new menu that takes over cancels it.
   let voicemailSince;
+  // Unset until the model has read the caller's own limits. A failed check is
+  // asked again until the wait runs out, and never counts as permission.
+  let messageAllowed, askingPermission = false;
+  function checkPermission() {
+    if (askingPermission || messageAllowed !== undefined) return;
+    askingPermission = true;
+    (async () => ask({ mode: "navigate", silentNavigation: { phase: "permission", goal, segments: [], tones: [] } }))()
+      .then(d => {
+        if (typeof d?.allowed !== "boolean") return;
+        messageAllowed = d.allowed;
+        if (!d.allowed) onDecision("voicemail.message_ruled_out");
+      }, () => {}).finally(() => { askingPermission = false; });
+  }
+
   function answerVoicemail(now) {
     if (!v2.voicemail) voicemailSince = undefined;
     else voicemailSince ??= now;
@@ -284,7 +298,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     }
     if (!onVoicemail) return endReason("voicemail");
     if (hangUpOnVoicemail) recordingReady = true;
-    speakToVoicemail();
+    else checkPermission();
+    if (messageAllowed === false) return endReason("voicemail");
+    if (hangUpOnVoicemail || messageAllowed) speakToVoicemail();
     return !voicemail && !draining && now - voicemailSince >= VOICEMAIL_SIGNAL_MS ? endReason("voicemail") : null;
   }
 

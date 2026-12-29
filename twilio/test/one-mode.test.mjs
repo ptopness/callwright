@@ -19,7 +19,7 @@ const answer = { ...wait, scene: "recording", progress: "complete", answer: "Ope
 // `reads` answers each check in turn. The last one repeats.
 function setup(t, reads, extra = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
-  const events = [], inputs = [], digits = [], said = [], messages = [];
+  const events = [], inputs = [], digits = [], said = [], messages = [], permissions = [];
   const call = { callSid: "fake", connectedAt: 1, ...extra.call };
   const state = { active: true };
   const socket = { readyState: 1, OPEN: 1, send(frame, cb) { digits.push(JSON.parse(frame).dtmf.digits); cb(); } };
@@ -29,6 +29,11 @@ function setup(t, reads, extra = {}) {
     isActive: () => state.active, onDecision: (evt, d) => events.push({ evt, ...d }), onTone() {},
     onVoicemail: () => { messages.push(Date.now()); state.active = false; },
     decide: async input => {
+      if (input.silentNavigation.phase === "permission") {
+        permissions.push(input.silentNavigation);
+        if (extra.allowed === "fail") throw Error("unavailable");
+        return { allowed: extra.allowed ?? true };
+      }
       inputs.push(input);
       const read = reads[Math.min(inputs.length, reads.length) - 1];
       if (read === "fail") throw Error("unavailable");
@@ -36,7 +41,7 @@ function setup(t, reads, extra = {}) {
     }, ...extra,
   });
   const h = {
-    menu, events, inputs, digits, said, messages, state, call, ended: null,
+    menu, events, inputs, digits, said, messages, permissions, state, call, ended: null,
     hear(text) { menu.audio(Date.now()); menu.transcript(Date.now(), provider, "stream", text); },
     // The same half-second poll as the live server.
     async run(ms) {
@@ -166,6 +171,24 @@ test("voicemail gets a message only once the carrier says it is recording", asyn
   assert.equal(h.menu.answered, true);
 });
 
+test("no message is left when the caller ruled it out or that check fails", async t => {
+  const silentObjective = { goal: "Is it open?", caller_constraints: ["Do not leave voicemail."] };
+  for (const [allowed, checks] of [[false, 1], ["fail", 2]]) {
+    const h = setup(t, [voicemail], { allowed, silentObjective });
+    h.hear("Leave a message after the tone.");
+    await h.run(2500);
+    h.menu.markRecordingReady("machine_end_beep");
+    assert.equal(await h.run(12000), "hangup.phone_menu_inquiry_voicemail");
+    assert.deepEqual([h.messages, h.said], [[], []]);
+    assert.ok(allowed === false ? h.permissions.length === checks : h.permissions.length >= checks);
+    assert.deepEqual(h.permissions[0].goal, silentObjective);
+    t.mock.timers.reset();
+  }
+  const { input, schema } = interpretationRequest({ phase: "permission", goal: silentObjective, segments: [], tones: [] });
+  assert.deepEqual(JSON.parse(input[1].content), silentObjective);
+  assert.deepEqual(Object.keys(schema.properties), ["allowed"]);
+});
+
 test("voicemail without that signal ends silently, and hang_up ends at once", async t => {
   const h = setup(t, [voicemail]);
   h.hear("Leave a message after the tone.");
@@ -222,7 +245,7 @@ test("a person or a new menu can still take over while a voicemail waits to reco
   const h = setup(t, [voicemail, voicemail, person]);
   h.hear("Leave a message after the tone.");
   await h.run(5000);
-  assert.equal(h.events.at(-1).reason, "opening_voicemail");
+  assert.equal(h.events.findLast(e => e.reason).reason, "opening_voicemail");
   const checks = h.inputs.length;
   assert.equal(checks, 2, "nothing is read again without new words");
   h.hear(" Hello, this is Sam.");

@@ -3,6 +3,7 @@
 // help is a useful route even when no recording holds the answer.
 // `recordedAnswers: false`: only a person can do what this caller needs.
 export function interpretationRequest({phase, goal: objective, segments, tones, accepted, pickup = false, recordedAnswers = true}) {
+  if (phase === "permission") return permissionRequest(objective);
   if (phase === "ending") return endingRequest(objective, segments);
   if (phase === "reread") return rereadRequest(objective, segments, tones);
   const live = phase === "live";
@@ -76,6 +77,17 @@ export function interpretationRequest({phase, goal: objective, segments, tones, 
     segmentIds:new Set(grouped.map(s=>s.id)),
     input:[{role:"system",content:system+(limits?" "+limits:"")},{role:"user",content:JSON.stringify({phase,goal,segments:grouped,...(live && {tones}),...(review && {accepted_answer:accepted.answer,accepted_through:accepted.through}),caller_constraints})}],
     schema:{type:"object",additionalProperties:false,properties,required:Object.keys(properties)}
+  };
+}
+
+// Reaching voicemail says nothing about whether this caller wants a message left.
+// Only the caller's own words are sent, so a recording cannot grant permission.
+function permissionRequest(objective) {
+  const {goal, caller_constraints} = typeof objective === "string" ? {goal: objective} : objective;
+  return {
+    input:[{role:"system",content:"A phone call reached voicemail. Decide whether goal or caller_constraints, in any language, rule out leaving a message. Set allowed to false if either says not to leave a voicemail or message, or only to speak with a live person. If a limit could reasonably mean that, also set false. A question to ask, a task that needs an answer, or limits on what to share, pay, book or agree to do not rule out a message. Without such a limit set allowed to true."},
+      {role:"user",content:JSON.stringify({goal,caller_constraints})}],
+    schema:{type:"object",additionalProperties:false,properties:{allowed:{type:"boolean"}},required:["allowed"]}
   };
 }
 
