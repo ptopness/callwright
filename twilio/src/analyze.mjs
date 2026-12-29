@@ -248,20 +248,24 @@ const JOINED = "The user joined the call.";
 
 // The transcript shows who answered, never whether the user joined them. The
 // telephony log settles that, so the model only judges the rest of the goal.
-function applyJoin(goal, ownerJoined) {
+function applyJoin(goal, ownerJoined, capture) {
   if (ownerJoined === undefined || !goal.requires_user_on_call) return goal;
   if (!ownerJoined) return { ...goal, status: "missed", value: null, reason: NOT_JOINED };
   const rest = goal.rest_of_goal;
   if (!rest) return goal;
   if (rest === "none" || rest === "met") {
-    return { ...goal, status: "met", reason: goal.status === "met" && goal.reason ? goal.reason : JOINED };
+    // A yes/no goal only about joining takes its answer from the log too.
+    const value = rest === "none" && capture === "boolean" ? true : goal.value;
+    return { ...goal, value, status: "met", reason: goal.status === "met" && goal.reason ? goal.reason : JOINED };
   }
-  const reason = goal.reason || "";
-  return { ...goal, status: rest, reason: /\bjoined\b/i.test(reason) ? reason : `${JOINED} ${reason}`.trim() };
+  // Drop an explanation that contradicts the log.
+  const denies = /(?:\b(?:not|never|no)\b|n['’]t\b)[^.;]*\b(?:join|connect|brought|bring)/i.test(goal.reason || "");
+  return { ...goal, status: rest, reason: `${JOINED} ${denies ? "The rest of the goal was not confirmed." : goal.reason || ""}`.trim() };
 }
 
 function scoredCall(plan, parsed, transport) {
-  const assessments = (parsed?.goals || []).map((goal) => applyJoin(goal, transport.ownerJoined));
+  const assessments = (parsed?.goals || []).map((goal) => applyJoin(
+    goal, transport.ownerJoined, plan.goals.find(({ key }) => key === goal.key)?.capture));
   const goals = scoreGoals(plan, assessments);
   let outcome = goalOutcome(plan, goals, {
     ...transport,
