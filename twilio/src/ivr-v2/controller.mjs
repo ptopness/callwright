@@ -45,15 +45,18 @@ function impliedTooSoon(key, menu, newer, quiet) {
   return menuGoesOn(menu, newer, quiet);
 }
 
-// Words the check has not read may hold a better option, so they always wait for
-// another check. That check says itself when the menu started over. If it keeps
-// hesitating, a repeat too long to be a familiar beginning settles it.
+// Words the check has not read may hold a better option, so they wait for another
+// check. That check says itself when the menu started over. If it keeps hesitating
+// on a menu that never pauses, a repeat too long to be a familiar beginning
+// settles it, as long as the unread words only carry on that repeat.
 const REPLAY_WORDS = 20;
 function menuGoesOn(menu, newer, quiet) {
-  if (quiet && !words(newer).length) return false;
+  const added = words(newer);
+  if (quiet && !added.length) return false;
   const heard = words(menu);
-  const latest = heard.slice(-REPLAY_WORDS);
-  return latest.length < REPLAY_WORDS || !` ${heard.slice(0, -1).join(" ")} `.includes(` ${latest.join(" ")} `);
+  const played = list => ` ${heard.slice(0, -1).join(" ")} `.includes(` ${list.join(" ")} `);
+  return heard.length <= REPLAY_WORDS || !played(heard.slice(-REPLAY_WORDS)) ||
+    (added.length > 0 && !played(added));
 }
 
 // Shared by the silent call adapter and offline replays. Only a matching
