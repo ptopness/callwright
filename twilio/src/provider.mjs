@@ -1426,7 +1426,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (hybrid) {
         if (!notetaker || !placedBy || mode !== "auto" || wrongNumber || sameNumber(dialTo, notetaker.owner))
           throw Error("Hybrid requires automatic routing and a configured owner.");
-        brief.instructions += "\nYour task is to reach a live person for the user. Navigate menus and hold. If a bot repeats itself, ask for a representative and politely persist if asked for more information. If uncertain, ask a brief clarifying question. For a live person, wait for the exact opening from call control instead of using the ordinary opening or transfer greeting. Say that line once. Do not leave voicemail, book, or complete the transaction yourself.";
+        brief.instructions += "\nYour task is to reach a live person for the user. Navigate menus and hold. If a bot still does not understand your short retry, ask for a representative. If it asks for more information, give the reason in two to five words. If uncertain, ask a brief clarifying question. For a live person, wait for the exact opening from call control instead of using the ordinary opening or transfer greeting. Say that line once. Do not leave voicemail, book, or complete the transaction yourself.";
       }
       const voiceConfig = information ? liveSessionConfig(config.models, brief.instructions, [inquiryEnd, transfer])
         : navigate || pin ? liveSessionConfig(config.models, MENU_NAVIGATE_INSTRUCTIONS, [])

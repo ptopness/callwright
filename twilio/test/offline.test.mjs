@@ -141,6 +141,10 @@ test("only auto invites spoken routing without overriding hold or voicemail", ()
     assert.match(instructions, /Respond to an automated system only if it invites spoken input/);
     assert.match(instructions, /brief relevant request for a free-form invitation/);
     assert.match(instructions, /say just the requested word or number/);
+    assert.match(instructions, /did not understand you or repeats its question, do not say the same sentence again/);
+    assert.match(instructions, /On the first repeat, clarify your routing need once in two to five words/);
+    assert.doesNotMatch(instructions, /routing need once in one short sentence/);
+    assert.match(instructions, /"Human representative, please\."/);
     assert.match(instructions, /If both speech and keypad are offered use speech/);
     assert.match(instructions, /Wait silently through keypad-only menus, holds, announcements and voicemail/);
     assert.match(instructions, /Callwright explicitly confirms voicemail is recording/);
@@ -149,7 +153,8 @@ test("only auto invites spoken routing without overriding hold or voicemail", ()
   }
   for (const mode of ["off", "inquiry", "inspect", "navigate"]) {
     const { instructions } = buildBrief({ ...job, scenario_details: { phone_menu_mode: mode } });
-    assert.doesNotMatch(instructions, /say just the requested word or number/);
+    assert.doesNotMatch(instructions, /say just the requested word or number|two to five words/);
+    assert.match(instructions, /routing need once in one short sentence/);
     assert.match(instructions, /Never say a digit aloud/);
   }
 });
