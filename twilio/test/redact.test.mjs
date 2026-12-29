@@ -17,6 +17,9 @@ test("numbers are found as digits, words and letters with digits", () => {
   // These words can be numbers, so the model decides. "Oh, hi" is not a zero, but a line with only "oh" can be.
   assert.deepEqual(values("I'm the one, just this second"), ["1", "2"]);
   assert.deepEqual(values("one hundred twenty three, or one hundred and six. Two thousand nineteen. Six hundred and counting"), ["123", "106", "2019", "600"]);
+  assert.deepEqual(values("one thousand two hundred thirty four. Twenty five hundred. Two million three thousand and five. 25 thousand. One two hundred"),
+    ["1234", "2500", "2003005", "25000", "1200"]);
+  assert.deepEqual([values("O O"), values("o o seven"), values("nineteen eighty seven")], [["00"], ["007"], ["1987"]]);
   assert.deepEqual([values("double oh"), values("triple oh seven"), values("a B")], [["00"], ["0007"], []]);
   assert.deepEqual([values("Oh, hi"), values("Oh."), values("oh oh")], [[], ["0"], ["00"]]);
 });

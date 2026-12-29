@@ -56,7 +56,7 @@ export function numbersIn(text) {
   }
   const whole = /^[^\p{L}]*oh?[^\p{L}]*$/iu.test(text);
   return runs.filter(({ parts }) => whole || parts.some(p => /\p{Nd}/u.test(p.value) && p.alone !== false) ||
-    parts.some(p => p.alone === false) && parts.length > 1 && parts.some(p => p.word && p.word !== "o")).map(({ start, end, parts }) => ({
+    parts.some(p => p.alone === false) && parts.length > 1 && (parts.some(p => p.word && p.word !== "o") || parts.filter(p => p.word === "o").length > 1)).map(({ start, end, parts }) => ({
     start, end, value: spoken(parts), mask: parts.map(p => p.gap + p.mask).join(""),
     plain: parts.every(p => ["one", "first", "second"].includes(p.word)),
   }));
@@ -64,25 +64,31 @@ export function numbersIn(text) {
 
 // "forty two, double five" is 4255. "One hundred and six" is 106.
 function spoken(parts) {
-  const chunks = [];
-  let repeat = 1, room = 0;   // room: what may still be added to the last chunk
+  let out = "", repeat = 1, card = null;
+  // card is one amount being said: whole thousands, then what is below them.
+  const close = () => { if (card) out += String(card.high + card.low); card = null; };
   for (const { word, value } of parts) {
     if (word === "and") continue;
     if (word === "double" || word === "triple") { repeat = word === "double" ? 2 : 3; continue; }
-    const last = chunks.length - 1, scale = SCALES[word];
-    if (scale && /^\d{1,6}$/.test(chunks[last] ?? "1")) {
-      chunks[Math.max(last, 0)] = String(Number(chunks[last] ?? "1") * scale);
-      room = scale;
-    } else if (word && repeat === 1 && room > Number(value) && Number(value)) {
-      chunks[last] = String(Number(chunks[last]) + Number(value));
-      room = Object.hasOwn(TENS, word) ? 10 : 0;
+    const scale = SCALES[word], n = Number(value);
+    if (scale) {
+      card ??= { high: 0, low: 1, room: 0 };
+      if (scale === 100) card.low = (card.low || 1) * 100;
+      else { card.high += (card.low || 1) * scale; card.low = 0; }
+      card.room = scale;
+    } else if (card && word && repeat === 1 && n > 0 && n < card.room) {
+      card.low += n;
+      card.room = Object.hasOwn(TENS, word) ? 10 : 0;
     } else {
-      chunks.push(value.repeat(repeat));
-      room = Object.hasOwn(TENS, word || "") ? 10 : 0;
+      close();
+      if (word && repeat === 1 && n > 0) card = { high: 0, low: n, room: Object.hasOwn(TENS, word) ? 10 : 0 };
+      else if (/^\d{1,3}$/.test(value) && repeat === 1 && n > 0 && value[0] !== "0") card = { high: 0, low: n, room: 0 };
+      else out += value.repeat(repeat);
     }
     repeat = 1;
   }
-  return chunks.join("");
+  close();
+  return out;
 }
 
 // 0 to 9 for a digit of any script. Each script's digits are in order.
