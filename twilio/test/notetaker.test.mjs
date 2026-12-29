@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import twilio from "twilio";
@@ -320,4 +320,24 @@ test("a transcript the owner chose starts once and only eligible assistants can 
   assert.deepEqual(["a", "b", "c", undefined].map(x => mayReadNote({ placedBy: "a", readers: ["a", "b"] }, x)), [true, true, false, false]);
   await assert.rejects(f.notes.stop(root, "other"));
   assert.equal((await f.notes.stop(root, "grok")).discarded, true);
+});
+
+test("the owner's sensitive numbers are hidden live and never reach the saved notes", async t => {
+  const f = await fixture(t);
+  await f.answer(); await f.connect();
+  await f.speech(1, "outbound", "What is your member number?");
+  await f.speech(2, "inbound", "It's 447", false);
+  assert.equal(f.read().transcript[1].text, "It's [number hidden]");
+  await f.speech(3, "inbound", "It's 4471902");
+  await f.speech(4, "outbound", "Thanks. My direct line is 555-010-8842.");
+  const wanted = ["What is your member number?", "It's [number hidden]", "Thanks. My direct line is 555-010-8842."];
+  assert.deepEqual(f.read().transcript.map(x => x.text), wanted);
+  await f.hangup();
+  const saved = () => readdirSync(process.env.CALLWRIGHT_RESULTS_DIR, { recursive: true }).filter(n => n.includes(f.id))
+    .map(n => readFileSync(path.join(process.env.CALLWRIGHT_RESULTS_DIR, n), "utf8")).join("");
+  assert.match(saved(), /555-010-8842/);
+  assert.doesNotMatch(saved(), /4471902|It's 447/);
+  await f.request("speech", { TranscriptionEvent: "transcription-stopped", TranscriptionSid: "GT" + "f".repeat(32) });
+  assert.doesNotMatch(saved(), /4471902/);
+  assert.deepEqual(f.read().transcript.map(x => x.text), wanted);
 });
