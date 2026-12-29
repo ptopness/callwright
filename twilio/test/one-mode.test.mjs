@@ -475,19 +475,23 @@ test("a menu that loops without a pause is settled by a long repeat, in any lang
 
 test("a new option after a long repeat is still read first", async t => {
   const loop = "To schedule an appointment, press 3. For Rx refills, press 4. For clinical and post-op questions, press 5. For surgery scheduling, press 6. ";
-  let release;
-  const slow = new Promise(resolve => { release = resolve; });
-  const h = setup(t, [slow, { ...press("9", 2), match: "clear" }]);
-  h.hear(loop + loop);
-  await h.run(500);
-  h.hear(" For medical records, press 9.");
-  release(possible("5", 1));
-  await drain();
-  assert.deepEqual(h.digits, []);
-  await h.run(1000);
-  assert.deepEqual(h.digits, ["9"]);
+  // The second one begins with words from elsewhere in the menu.
+  for (const [intro, added, rest] of [["", " For medical records, press 9.", ""], ["For medical records, have your chart ready. ", " For medical records", ", press 9."]]) {
+    let release;
+    const slow = new Promise(resolve => { release = resolve; });
+    const h = setup(t, [slow, { ...press("9", rest ? 3 : 2), match: "clear" }]);
+    h.hear(intro + loop + loop);
+    await h.run(500);
+    h.hear(added);
+    release(possible("5", 1));
+    await drain();
+    assert.deepEqual(h.digits, []);
+    if (rest) h.hear(rest);
+    await h.run(1000);
+    assert.deepEqual(h.digits, ["9"]);
+    t.mock.timers.reset();
+  }
 });
-
 test("a new option that begins like an earlier one is not the menu starting over", async t => {
   const start = "If you would like to speak with someone about prescriptions, press ";
   const cases = [["4.", possible("4", 1)], ["any other key.", press("2", 1)]];

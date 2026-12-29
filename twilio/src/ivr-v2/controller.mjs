@@ -54,9 +54,9 @@ function menuGoesOn(menu, newer, quiet) {
   const added = words(newer);
   if (quiet && !added.length) return false;
   const heard = words(menu);
-  const played = list => ` ${heard.slice(0, -1).join(" ")} `.includes(` ${list.join(" ")} `);
-  return heard.length <= REPLAY_WORDS || !played(heard.slice(-REPLAY_WORDS)) ||
-    (added.length > 0 && !played(added));
+  // One passage: the same words from elsewhere in the menu are not a continuation.
+  const latest = [...heard.slice(-REPLAY_WORDS), ...added];
+  return heard.length <= REPLAY_WORDS || !` ${heard.slice(0, -1).join(" ")} `.includes(` ${latest.join(" ")} `);
 }
 
 // Shared by the silent call adapter and offline replays. Only a matching
