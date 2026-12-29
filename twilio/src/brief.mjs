@@ -349,10 +349,11 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
   });
 }
 
-// Only a person can take a booking or a message, or hear "Sorry, wrong number".
+// Only a person can take a booking or a message. A wrong-number call can still
+// learn its answer from a recording: the exit only says what a person would hear.
 // Older clients had to send a preferred time even with a factual question.
 export function canFinishOnRecording(job, plan) {
-  return job.scenario_details?.phone_menu_exit !== "wrong_number" && plan.type !== "message" &&
+  return plan.type !== "message" &&
     (!plan.scheduling || (plan.legacy && job.call_type === "general_inquiry"));
 }
 
