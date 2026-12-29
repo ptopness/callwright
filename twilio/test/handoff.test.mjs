@@ -749,8 +749,8 @@ test("inbound prompt asks the realtime voice to connect, and stays a message-tak
   assert.doesNotMatch(off, /Connecting you to Phil now/);
 });
 
-test("press 3 bridges like press 1, tells the other person first and asks for a transcript", async () => {
-  for (const [offered, digit, transcribe, transcriptRequested] of [[true, "3", true], [true, "1", false], [true, "3", true, true], [true, "1", false, true], [false, "3", false]]) {
+test("press 1 tells the other person first and asks for a transcript, press 3 joins without one", async () => {
+  for (const [offered, digit, transcribe] of [[true, "1", true], [true, "3", false], [false, "1", false], [false, "3", false]]) {
     const updates = [], dials = [], joins = [];
     const controller = createHandoffController({
       enabled: true, principalName: "Phil", ownerNumber: "+15550001111", fromNumber: "+15550009999",
@@ -762,12 +762,11 @@ test("press 3 bridges like press 1, tells the other person first and asks for a 
         async hangup() {},
       },
     });
-    const attempt = controller.begin({ callSid: "CAcaller", direction: "outbound", hybrid: true, transcriptRequested }, { source: "hybrid" }).attempt_id;
+    const attempt = controller.begin({ callSid: "CAcaller", direction: "outbound", hybrid: true }, { source: "hybrid" }).attempt_id;
     await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(/or three to accept with a transcript/.test(dials[0].twiml), offered && !transcriptRequested);
-    assert.equal(/Press three to accept with the transcript you asked for, one to accept without it, or two to decline\./.test(dials[0].twiml), Boolean(transcriptRequested));
+    assert.equal(/Press one to accept with a transcript, two to decline, or three to accept without one\./.test(dials[0].twiml), offered);
     const accepted = controller.onOwnerKey(digit, "CAowner");
-    if (!offered) {
+    if (!offered && digit === "3") {
       assert.equal(accepted, dials[0].twiml, "a key that was not offered repeats the prompt");
       continue;
     }

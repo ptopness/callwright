@@ -246,7 +246,7 @@ export function createWarmHandoff({
     if (!["screen", "accept"].includes(step) || !isTarget(warm, leg)) return null;
     if (attempt.outcome) return hangup();
     warm.answered = true;
-    // 3 is 1 plus a transcript. Any key that was not offered repeats the prompt.
+    // 1 joins with a transcript where one is possible, 3 without. A key that was not offered repeats the prompt.
     const accepting = digits === "1" || (digits === "3" && warm.transcribeOffered);
     if (step === "screen" || (!accepting && digits !== "2" && !warm.declined)) {
       if (warm.accepted) return ownerRoom(attempt);
@@ -257,7 +257,7 @@ export function createWarmHandoff({
       });
     }
     if (accepting && !warm.declined) {
-      if (!warm.accepted) warm.transcribe = digits === "3";
+      if (!warm.accepted) warm.transcribe = digits === "1" && warm.transcribeOffered;
       warm.accepted = true;
       return ownerRoom(attempt);
     }

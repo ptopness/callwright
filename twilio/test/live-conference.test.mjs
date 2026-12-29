@@ -51,8 +51,8 @@ test("screened wait updates follow quiet audio and stop when the ring resolves",
 });
 
 const NOTICE = " This call is being transcribed.";
-for (const [digit, spoken] of [["1", ""], ["3", NOTICE], ["3", " This call is being"]]) test(`screening rings the owner in parallel and the original AI session leaves both phones connected, key ${digit}, notice "${spoken}"`, { timeout: 8000 }, async (t) => {
-  if (digit === "3") await new Promise((resolve) => setTimeout(resolve, 1500));   // the shared text rate limit
+for (const [digit, spoken] of [["3", ""], ["1", NOTICE], ["1", " This call is being"]]) test(`screening rings the owner in parallel and the original AI session leaves both phones connected, key ${digit}, notice "${spoken}"`, { timeout: 8000 }, async (t) => {
+  if (digit === "1") await new Promise((resolve) => setTimeout(resolve, 1500));   // the shared text rate limit
   const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-live-conference-"));
   process.env.CALLWRIGHT_RESULTS_DIR = dir;
   process.env.OPENAI_API_KEY = "test-openai-placeholder";
@@ -168,7 +168,7 @@ for (const [digit, spoken] of [["1", ""], ["3", NOTICE], ["3", " This call is be
   assert.equal(updates.length, 0, "screening must keep the caller's live audio in place");
   assert.equal(socket.readyState, socket.OPEN);
   const screen = new URL(dials[0].url).pathname;
-  assert.match((await post(screen, { CallSid: owner })).body, /name is Cathy.*an appointment.*three to accept with a transcript/);
+  assert.match((await post(screen, { CallSid: owner })).body, /name is Cathy.*an appointment.*or three to accept without one/);
   await event("participant-join", "owner", owner);
   const introCount = () => modelEvents.filter(({ content }) => content?.includes("the owner has joined")).length;
   assert.equal(introCount(), 0, "joining must be confirmed after the owner presses 1");
@@ -180,7 +180,7 @@ for (const [digit, spoken] of [["1", ""], ["3", NOTICE], ["3", " This call is be
   assert.equal(introCount(), 1);
   const intro = modelEvents.find(({ content }) => content?.includes("the owner has joined"));
   assert.match(intro.content, /Introduce the caller to the owner once/);
-  assert.equal(intro.content.includes("Say exactly: This call is being transcribed. I'll let you two talk."), digit === "3");
+  assert.equal(intro.content.includes("Say exactly: This call is being transcribed. I'll let you two talk."), digit === "1");
   assert.match(intro.content, /A hello or greeting is not a request to repeat the introduction/);
   assert.equal(updates.length, 0, "neither call leg should be redirected after joining");
 
@@ -207,7 +207,7 @@ for (const [digit, spoken] of [["1", ""], ["3", NOTICE], ["3", " This call is be
   assert.equal(appProvider.notetaker.read(caller, "other"), null);
 
   if (spoken === NOTICE) await new Promise(setImmediate);
-  if (digit === "1" || spoken === NOTICE) assert.deepEqual(notices, [], "Twilio does not repeat the assistant");
+  if (digit === "3" || spoken === NOTICE) assert.deepEqual(notices, [], "Twilio does not repeat the assistant");
   else {
     const notice = new URL(notices[0].announceUrl).pathname;
     assert.equal((await post(notice, {}, false)).statusCode, 403);
@@ -219,7 +219,7 @@ for (const [digit, spoken] of [["1", ""], ["3", NOTICE], ["3", " This call is be
     assert.equal(appProvider.notetaker.read(caller, "grok").transcription, "active");
     assert.equal(notices.length, 1);
   }
-  assert.deepEqual(transcriptions, digit === "3" ? [owner] : []);
+  assert.deepEqual(transcriptions, digit === "1" ? [owner] : []);
 
   await event("conference-end", null, null, new Date(joinedAt.getTime() + 8000));
   const record = await saved.promise;
@@ -237,8 +237,8 @@ for (const [digit, spoken] of [["1", ""], ["3", NOTICE], ["3", " This call is be
   assert.equal(appProvider.handoff.arm({ caller: saver, destination: ownerNumber, label: "Kia" }).status, "armed");
   const ring = await post("/twiml", { CallSid: direct, To: calledNumber, From: saver });
   const step = (name) => ring.body.match(/url="([^"]+)\/screen"/)[1] + "/" + name;
-  assert.match((await post(step("screen"), { CallSid: owner })).body, /three to accept with a transcript/);
-  assert.match((await post(step("accept"), { CallSid: owner, Digits: "3" })).body, /<Pause/);
+  assert.match((await post(step("screen"), { CallSid: owner })).body, /or three to accept without one/);
+  assert.match((await post(step("accept"), { CallSid: owner, Digits: "1" })).body, /<Pause/);
   const caller3 = await post(step("done"), { CallSid: direct, DialCallStatus: "completed", DialBridged: "false" });
   assert.match(updates.at(-1).twiml, /<Conference/);
   assert.match(caller3.body, /<Say>This call is being transcribed\.<\/Say><Dial/);
