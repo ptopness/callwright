@@ -179,6 +179,7 @@ test("hybrid readback and confirmation are explicit, Start Notes needs prior con
   assert.match(parse(await place(false)).read_back, /Press 1 to accept with a transcript \(the other person is told\), 2 to decline, or 3 to accept without one/);
   const asked = (extra) => client.callTool({ name: "place_call", arguments: { ...args, with_transcript: false, ...extra } });
   assert.match(parse(await asked()).read_back, /Press 1 to accept or 2 to decline\. No transcript, as requested/);
+  assert.match(parse(await asked({ with_transcript: undefined, speak: "de" })).read_back, /Press 1 to accept or 2 to decline\. No transcript, because it works only in English/);
   assert.ok((await asked({ connect_on_human: false })).isError);
   assert.equal(parse(await asked({ confirm: true })).placed, true);
   assert.equal(provider.placed[1].withTranscript, false);

@@ -268,7 +268,7 @@ export function createCallbackHandoff({
     const response = new twilio.twiml.VoiceResponse();
     const attempt = tokens.get(token);
     // 1 joins with a transcript where one is possible, and 3 joins without one.
-    const withTranscript = digits === "1" && attempt?.transcribeOffered && SID.test(ownerSid || "");
+    const withTranscript = digits === "1" && attempt?.transcribeOffered && SID.test(ownerSid || "") && canTranscribe();
     if (digits === "3" && attempt?.transcribeOffered) digits = "1";
     if (attempt?.call.phase === "dialing" && !attempt.outcome && digits === "1" && !attempt.declined) {
       if (withTranscript && !attempt.accepted) startTranscriptMove(attempt, ownerSid);

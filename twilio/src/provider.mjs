@@ -1048,8 +1048,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     notetaker?.attach({ callSid: call.callSid, ownerSid, party: call.job?.business_name || "Caller",
       direction: call.direction, client: call.placedBy });
   }
-  // A transcript is on by default, but only when someone could read it afterwards.
-  const canTranscribe = (call) => Boolean(call && notetaker && !call.noTranscript &&
+  // A transcript is on by default, but only when someone could read it afterwards,
+  // the call is in English, and no other call is using the one transcript.
+  const canTranscribe = (call) => Boolean(call && notetaker && !notetaker.busy() && !call.noTranscript && !call.speak &&
     (call.direction === "inbound" ? config.notesClients?.length : call.placedBy));
   const transcribeForOwner = (callSid) => void notetaker?.startForOwner(callSid).catch(() => log("[callwright] owner transcript failed"));
   const voice = config.handoffVoice === "assistant" && isCanonicalE164(config.handoffTarget) ? createVoiceClips({

@@ -750,11 +750,12 @@ test("inbound prompt asks the realtime voice to connect, and stays a message-tak
 });
 
 test("press 1 tells the other person first and asks for a transcript, press 3 joins without one", async () => {
-  for (const [offered, digit, transcribe] of [[true, "1", true], [true, "3", false], [false, "1", false], [false, "3", false]]) {
+  for (const [offered, digit, transcribe] of [[true, "1", true], [true, "3", false], [false, "1", false], [false, "3", false], [true, "1", false]]) {
     const updates = [], dials = [], joins = [];
+    let free = offered;
     const controller = createHandoffController({
       enabled: true, principalName: "Phil", ownerNumber: "+15550001111", fromNumber: "+15550009999",
-      publicDomain: "voice.example.test", timing, canTranscribe: () => offered,
+      publicDomain: "voice.example.test", timing, canTranscribe: () => free,
       onConnected: (_call, _sid, options) => joins.push(options),
       telephony: {
         async dial(params) { dials.push(params); return "CAowner"; },
@@ -765,6 +766,7 @@ test("press 1 tells the other person first and asks for a transcript, press 3 jo
     const attempt = controller.begin({ callSid: "CAcaller", direction: "outbound", hybrid: true }, { source: "hybrid" }).attempt_id;
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(/Press one to accept with a transcript, two to decline, or three to accept without one\./.test(dials[0].twiml), offered);
+    if (digit === "1" && !transcribe) free = false;   // another call took the transcript meanwhile
     const accepted = controller.onOwnerKey(digit, "CAowner");
     if (!offered && digit === "3") {
       assert.equal(accepted, dials[0].twiml, "a key that was not offered repeats the prompt");

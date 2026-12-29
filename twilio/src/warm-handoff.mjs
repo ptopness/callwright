@@ -257,7 +257,7 @@ export function createWarmHandoff({
       });
     }
     if (accepting && !warm.declined) {
-      if (!warm.accepted) warm.transcribe = digits === "1" && warm.transcribeOffered;
+      if (!warm.accepted) warm.transcribe = digits === "1" && warm.transcribeOffered && canTranscribe(attempt);
       warm.accepted = true;
       return ownerRoom(attempt);
     }

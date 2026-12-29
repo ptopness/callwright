@@ -65,6 +65,9 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
     scenario_details: { opening_disclosure: "on_request" },
     principal: { name: "Alex Example" }, request: { summary: "Connect me with reception.", opening_ask: "May I speak with reception?" } };
   await provider.placeCall({ job, dialTo: hotel, placedBy: "grok", hybrid: true, ...(optedOut && { withTranscript: false }) });
+  const taken = joins === "both";   // another call is using the one transcript
+  if (taken) provider.notetaker.attach({ callSid: "CA" + "6".repeat(32), ownerSid: "CA" + "7".repeat(32), party: "Other", direction: "outbound", client: "grok" });
+  const notOffered = optedOut || taken;
   assert.equal(config.callOptions.timeLimit, 14400);
   assert.match(config.sessionConfig.instructions, /live person/);
   const send = delta => model.dispatchModelEvent(callSid, session, {type:"session.input_transcript.delta", delta});
@@ -95,7 +98,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   assert.doesNotMatch(messages.join(" "), /Connecting you to/);
   assert.doesNotMatch(config.sessionConfig.instructions, /ask them to stay on while you connect/);
   // The owner's text needs no general allowlist entry, and arrives while the phone rings.
-  assert.match(dials[0].twiml, optedOut ? /<Say>Callwright reached a person at Hotel\.<\/Say><Say>Press one to accept, or two to decline\./
+  assert.match(dials[0].twiml, notOffered ? /<Say>Callwright reached a person at Hotel\.<\/Say><Say>Press one to accept, or two to decline\./
     : /<Say>Callwright reached a person at Hotel\.<\/Say><Say>Press one to accept with a transcript, two to decline, or three to accept without one\./);
   provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "initiated", To: owner }, provider.realtimeHandoff.snapshot().attempt_id);
   await wait(20);
@@ -113,7 +116,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
     refuse(rejected);
     assert.deepEqual(await hangingUp, { status: "failed" });
     carrier = () => {};
-    assert.match(realtimeHandoff.onOwnerKey(withTranscript || optedOut ? "1" : "3", ownerSid), /<Conference/);
+    assert.match(realtimeHandoff.onOwnerKey(withTranscript || notOffered ? "1" : "3", ownerSid), /<Conference/);
     // Accepting is enough: from here on the call belongs to the owner.
     const refused = { status: "owner_connected" };
     assert.deepEqual(await provider.hangUp(callSid, "grok"), refused);

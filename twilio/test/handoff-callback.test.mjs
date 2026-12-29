@@ -312,6 +312,16 @@ test("key 3 on a direct ring never moves either phone", async () => {
   assert.match(off.controller.accept(off.token, "3", callId(2)), /<Gather/);
 });
 
+test("a direct ring connects without a transcript when another call took it while the phone rang", async () => {
+  let free = true;
+  const { controller, updates, events, token } = transcribing({ canTranscribe: () => free });
+  assert.match(controller.screen(token), /three/);
+  free = false;
+  assert.doesNotMatch(controller.accept(token, "1", callId(2)), /Pause|Hangup|Gather/);
+  await tick();
+  assert.deepEqual([updates, events], [[], ["accepted"]]);
+});
+
 test("a refused move connects the two as key 3 would", async () => {
   const { controller, finished, events, fail, token } = transcribing();
   fail[callId(2)] = Object.assign(Error("refused"), { status: 400 });

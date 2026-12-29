@@ -444,7 +444,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         lang: z.literal("en").optional().describe("Only 'en' is supported by this provider."),
         speak: z.enum(["de"]).optional().describe("Experimental: hold the call in this language (German). The prompt stays English; the agent is told to speak German throughout, with a fixed German AI disclosure."),
         connect_on_human: z.boolean().optional().describe("Hybrid outbound only on explicit request. Navigate automatically, then ring the owner once for a live person. The owner presses 1 to join with a transcript, which get_call_outcome then returns, or 3 to join without one. Open watch_call for optional Start Notes after connection."),
-        with_transcript: z.boolean().optional().describe("Only with connect_on_human, where a transcript of the conversation the owner joins is on by default. Set false only when the user asks for no transcript on this call. Then pressing 1 connects them without one."),
+        with_transcript: z.boolean().optional().describe("Only with connect_on_human, where a transcript of the conversation the owner joins is on by default (English calls only). Set false only when the user asks for no transcript on this call. Then pressing 1 connects them without one."),
         from_number: z.string().optional().describe("Override the outbound caller ID with a served number in E.164. Defaults to the server's configured caller ID."),
         test_to: z.string().optional().describe("Route the actual dial to this number (e.g. the user's own phone) while keeping the business in the read-back."),
         notify: z.object({
@@ -497,8 +497,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
             sameNumber(dialTo, notes.owner)) return errText("Hybrid needs an owner and a different destination with automatic routing.");
         const second = checkDial(notes.owner, { history: [...history, { to: dialTo, startedAt: new Date().toISOString() }] });
         if (!second.ok) dialError = second.reason;
-        readbackLines.push("Hybrid: ring " + notes.owner + " once for a live person. " + (withTranscript === false
-          ? "Press 1 to accept or 2 to decline. No transcript, as requested."
+        readbackLines.push("Hybrid: ring " + notes.owner + " once for a live person. " + (withTranscript === false || speak
+          ? "Press 1 to accept or 2 to decline. No transcript, " + (speak ? "because it works only in English." : "as requested.")
           : "Press 1 to accept with a transcript (the other person is told), 2 to decline, or 3 to accept without one.") + " No voicemail. Optional Start Notes only after everyone agrees.");
         const opening = hybridHoldLine(job.principal, config, outboundDisclosureMode(job, { lang, speak }));
         if (opening) readbackLines.push(`At human handoff: "${opening}"`);

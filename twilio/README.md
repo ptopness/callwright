@@ -455,6 +455,9 @@ in `before_handoff`. An outgoing call's transcript can be read by the assistant
 that placed it. An incoming call's can be read by every client in
 `CALLWRIGHT_NOTES_CLIENTS`. If that list is empty, incoming calls
 have no transcript: the prompt offers only 1 and 2, and 1 connects you without one.
+The same goes for a call placed in German, because transcription is English only, and
+while another call is using the transcript, because there is one at a time. If another
+call takes it while your phone rings, 1 connects you without one and no notice plays.
 
 ### The voice you hear at pickup
 

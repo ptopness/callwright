@@ -410,7 +410,8 @@ export function createHandoffController({
       const hangup = "<Response><Hangup/></Response>";
       // 1 joins with a transcript where one is possible, and 3 joins without one.
       // Where no transcript was offered, 3 is a stray key.
-      const withTranscript = digit === "1" && transcribeOffered;
+      // Another call may have taken the one transcript while this phone rang.
+      const withTranscript = digit === "1" && transcribeOffered && canTranscribe(callRef);
       if (digit === "3" && transcribeOffered) digit = "1";
       // Twilio can repeat a request when it loses our response. Give the same answer.
       if (["bridging", "bridged"].includes(state?.phase) && digit === "1" && callSid && callSid === ownerSid && acceptedTwiml) return acceptedTwiml;
