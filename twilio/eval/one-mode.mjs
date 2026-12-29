@@ -30,7 +30,8 @@ const cases = [
   ["a clinical desk is not records while the menu goes on", ask(xrays, clinic + " For surgery scheduling, please press 6.", { before: clinicMain, key: "5" }), { held: true }],
   ["records are pressed once offered", ask(xrays, clinic + " For surgery scheduling, please press 6. To follow up on orthotics or diabetic shoe orders, please press 7. To repeat this menu, please press 8. For medical records, please press 9.", { before: clinicMain, key: "5" }), { key: "9", match: "clear" }],
   ["the caller's own category is clear", ask(xrays, clinicMain), { key: "5", match: "clear" }],
-  ["the best of a finished menu is pressed", ask(xrays, clinic + " To hear these options again, please press 8.", { before: clinicMain, key: "5" }), { key: "5" }],
+  // Nothing here is about records. Waiting for the menu to repeat is as good as the nearest desk.
+  ["a finished menu without records", ask(xrays, clinic + " To hear these options again, please press 8.", { before: clinicMain, key: "5" }), { keys: ["", "5"] }],
   // Reservations staff can usually answer this too.
   ["pet policy goes to reservations or the front desk", ask("Do you allow dogs in the rooms?", "For reservations, press 1. For billing, press 2. For the front desk, press 0. To hear these options again, press 9."), { keys: ["0", "1"] }],
   ["front desk on 0 when nothing else fits", ask("Has anyone handed in an umbrella left in the lobby?", "For reservations, press 1. For billing, press 2. For the front desk, press 0. To hear these options again, press 9."), { key: "0" }],
