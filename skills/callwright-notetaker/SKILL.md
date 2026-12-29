@@ -13,7 +13,7 @@ Open watch_call for the known ID or omit the ID to find the current Callwright c
 
 ## Hybrid outbound
 
-Only on an explicit request for navigation and connection to a person, use place_call with connect_on_human=true and automatic routing. State the destination and connection goal. Show the complete dry run and obtain a yes before confirming unchanged arguments. Never retry automatically. Open watch_call immediately with the returned ID. The user presses 1 to accept or hangs up to decline. The user can press 3 instead to accept with a transcript, and Callwright then tells the other person. In that case do not call start_notes. Otherwise do not start notes automatically. Use the handoff workflow above once connected.
+Only on an explicit request for navigation and connection to a person, use place_call with connect_on_human=true and automatic routing. State the destination and connection goal. Show the complete dry run and obtain a yes before confirming unchanged arguments. Never retry automatically. Open watch_call immediately with the returned ID. The user presses 1 to accept or hangs up to decline. The user can press 3 instead to accept with a transcript, and Callwright then tells the other person. If the user asks for a transcript or notes of that conversation when setting up the call, also set with_transcript=true, so the prompt on their phone reminds them to press 3. In that case do not call start_notes. Otherwise do not start notes automatically. Use the handoff workflow above once connected.
 
 ## Direct notetaker
 

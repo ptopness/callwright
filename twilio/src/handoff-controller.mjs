@@ -278,6 +278,7 @@ export function createHandoffController({
       action: `https://${publicDomain}/handoff/owner-digit?attempt=${encodeURIComponent(attemptId)}`,
       timeout: 10,
       transcribe: transcribeOffered,
+      requested: Boolean(callRef?.transcriptRequested),
     });
     const from = typeof fromNumber === "function" ? fromNumber() : fromNumber;
     if (!phone || !ownerNumber || !from) {

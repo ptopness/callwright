@@ -50,7 +50,8 @@ test("screened wait updates follow quiet audio and stop when the ring resolves",
   assert.equal(messages.length, 4, "no further updates after a timeout");
 });
 
-for (const digit of ["1", "3"]) test("screening rings the owner in parallel and the original AI session leaves both phones connected, key " + digit, { timeout: 8000 }, async (t) => {
+const NOTICE = " This call is being transcribed.";
+for (const [digit, spoken] of [["1", ""], ["3", NOTICE], ["3", " This call is being"]]) test(`screening rings the owner in parallel and the original AI session leaves both phones connected, key ${digit}, notice "${spoken}"`, { timeout: 8000 }, async (t) => {
   if (digit === "3") await new Promise((resolve) => setTimeout(resolve, 1500));   // the shared text rate limit
   const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-live-conference-"));
   process.env.CALLWRIGHT_RESULTS_DIR = dir;
@@ -61,7 +62,7 @@ for (const digit of ["1", "3"]) test("screening rings the owner in parallel and 
   const callerNumber = "+12025550112";
   const calledNumber = "+12025550113";
   const ownerNumber = "+12025550111";
-  const caller = "CA" + "1".repeat(32);
+  const caller = "CA" + (spoken === NOTICE ? "a" : spoken ? "b" : "1").repeat(32);   // saved calls outlive each run
   const agent = "CA" + "2".repeat(32);
   const owner = "CA" + "3".repeat(32);
   const conference = "CF" + "4".repeat(32);
@@ -179,6 +180,7 @@ for (const digit of ["1", "3"]) test("screening rings the owner in parallel and 
   assert.equal(introCount(), 1);
   const intro = modelEvents.find(({ content }) => content?.includes("the owner has joined"));
   assert.match(intro.content, /Introduce the caller to the owner once/);
+  assert.equal(intro.content.includes("Say exactly: This call is being transcribed. I'll let you two talk."), digit === "3");
   assert.match(intro.content, /A hello or greeting is not a request to repeat the introduction/);
   assert.equal(updates.length, 0, "neither call leg should be redirected after joining");
 
@@ -189,7 +191,7 @@ for (const digit of ["1", "3"]) test("screening rings the owner in parallel and 
   });
   await model.provider.dispatchModelEvent(caller, model.session, { type: "session.output_audio.delta", delta: Buffer.alloc(160).toString("base64") });
   await model.provider.dispatchModelEvent(caller, model.session, {
-    type: "session.output_transcript.delta", delta: "Alex, this is Cathy calling about an appointment. I'll let you two talk.",
+    type: "session.output_transcript.delta", delta: `Alex, this is Cathy calling about an appointment.${spoken} I'll let you two talk.`,
   });
   const mark = await marked.promise;
   assert.equal(socket.readyState, socket.OPEN);
@@ -199,11 +201,13 @@ for (const digit of ["1", "3"]) test("screening rings the owner in parallel and 
   assert.equal(appProvider.isBusy(), true, "the original call remains active after the AI departs");
   assert.equal(appProvider.getOutcome(caller).ready, false);
   assert.equal(appProvider.notetaker.read(caller, "grok"), null);
+  assert.deepEqual(transcriptions, [], "nothing is transcribed while the assistant is on the call");
   await event("participant-leave", "agent", agent);
-  assert.equal(appProvider.notetaker.read(caller, "grok")?.can_start, true);
+  assert.equal(appProvider.notetaker.read(caller, "grok")?.can_start, spoken !== NOTICE);
   assert.equal(appProvider.notetaker.read(caller, "other"), null);
 
-  if (digit === "1") assert.deepEqual(notices, []);
+  if (spoken === NOTICE) await new Promise(setImmediate);
+  if (digit === "1" || spoken === NOTICE) assert.deepEqual(notices, [], "Twilio does not repeat the assistant");
   else {
     const notice = new URL(notices[0].announceUrl).pathname;
     assert.equal((await post(notice, {}, false)).statusCode, 403);
@@ -226,7 +230,7 @@ for (const digit of ["1", "3"]) test("screening rings the owner in parallel and 
   assert.match(record.transcript.map(({ text }) => text).join(" "), /Cathy.*appointment/i);
   assert.match(record.transcript.at(-1)?.text, /I'll let you two talk/);
   assert.equal(appProvider.isBusy(), false);
-  if (digit === "1") return;
+  if (spoken !== NOTICE) return;
 
   // A saved rule rings the owner directly, with no assistant on the call.
   const direct = "CA" + "8".repeat(32), room = "CF" + "9".repeat(32), saver = "+12025550119";

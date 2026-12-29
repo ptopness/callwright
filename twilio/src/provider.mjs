@@ -1434,7 +1434,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     isBusy, hasLiveCall, notetaker,
 
     // README method 4. job = Callwright place_call job; dialTo must already be allow-listed.
-    async placeCall({ job, lang = "en", speak = null, dialTo, fromNumber, ifTheyCallBack = [], placedBy = null, hybrid = false }) {
+    async placeCall({ job, lang = "en", speak = null, dialTo, fromNumber, ifTheyCallBack = [], placedBy = null, hybrid = false, withTranscript = false }) {
       if (isBusy()) throw new Error("A call is already in progress (this provider handles one call at a time).");
       const from = resolveCallerId(config.twilio, fromNumber);
       job = withDefaultCallback(job, from);
@@ -1480,7 +1480,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       } finally { dialing = false; }
       resetCallState();
       active = {
-        callSid, direction: "outbound", hybrid, anonymous: job.principal?.anonymous,
+        callSid, direction: "outbound", hybrid, transcriptRequested: Boolean(hybrid && withTranscript), anonymous: job.principal?.anonymous,
         inputAudio: { inboundFrames: 0, appendAttempts: 0, socketNotOpen: 0, transcriptDeltas: 0 },
         // Non-PII job context, kept so a callback from this number can be recognised and finished.
         job: {

@@ -438,10 +438,16 @@ just before you are joined. A caller with a saved callback rule, who rings you
 directly, also hears it just before joining. They hear ringing for a moment longer
 than with key 1 while Callwright moves both phones into a conference. If Twilio
 refuses that move, you are connected as with key 1, without a transcript. On a
-screened incoming call both of you hear it once the
-assistant has left, so the assistant's introduction is not included. If Twilio
-does not confirm that the notice played, nothing is transcribed and the call
-continues.
+screened incoming call the assistant says it to both of you at the end of its
+introduction, and transcription starts once the assistant has left. If it was cut
+off or did not say the whole sentence, Twilio says it instead. In that case, if
+Twilio does not confirm that the notice played, nothing is transcribed and the
+call continues.
+
+To ask for a transcript when you set up an outgoing call, use `with_transcript: true`
+with `connect_on_human: true`. The preview shows it, and the prompt on your phone
+reminds you: "Press three to accept with the transcript you asked for, one to
+accept without it, or two to decline." Key 1 still means no transcript.
 
 The transcript is the same as one from **Start Notes**: no audio recording, and
 Stop & Discard works. Ask your assistant for the call's result afterwards.

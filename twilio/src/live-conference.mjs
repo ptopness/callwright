@@ -10,6 +10,8 @@ const CALL_SID = /^CA[0-9a-f]{32}$/i;
 const CONF_SID = /^CF[0-9a-f]{32}$/i;
 const APP_SID = /^AP[0-9a-f]{32}$/i;
 const TERMINAL_QUIET_MS = 700;
+// The whole notice, then the goodbye. A notice that was cut short does not match.
+const NOTICE_THEN_GOODBYE = /\bthis call is being transcribed\b.*\b(?:i['’]ll|i will) let you two talk[.!]?\s*$/i;
 
 export function liveConferenceSettings(appSid, routeKey) {
   return APP_SID.test(appSid || "") && /^[0-9a-f]{32}$/i.test(routeKey || "") ? { appSid, routeKey } : null;
@@ -133,7 +135,8 @@ export function createLiveConference({
     ownerJoined(room, at);
     room.departureTimeout = setTimeout(() => detach(room, false), 35_000).unref();
     if (room.socket?.readyState === room.socket?.OPEN && room.streamSid) {
-      instruct(room.parent, "Call control: the owner has joined and both people can hear you. Introduce the caller to the owner once, in one short sentence, using facts the caller actually shared. Include one useful, non-sensitive detail if they gave one. Keep sensitive details private, and respect anything the caller asked to keep private. A hello or greeting is not a request to repeat the introduction. Answer a brief direct follow-up if asked; otherwise finish the introduction and hand the conversation over in the same turn. Say exactly: I'll let you two talk. Then stay silent.");
+      instruct(room.parent, "Call control: the owner has joined and both people can hear you. Introduce the caller to the owner once, in one short sentence, using facts the caller actually shared. Include one useful, non-sensitive detail if they gave one. Keep sensitive details private, and respect anything the caller asked to keep private. A hello or greeting is not a request to repeat the introduction. Answer a brief direct follow-up if asked; otherwise finish the introduction and hand the conversation over in the same turn. Say exactly: " +
+        (attempt.warm.transcribe ? TRANSCRIPTION_NOTICE + " " : "") + "I'll let you two talk. Then stay silent.");
     }
   }
 
@@ -141,14 +144,18 @@ export function createLiveConference({
     if (room.finished || room.agentDetached) return;
     room.agentDetached = true;
     clearTimeout(room.departureTimeout);
-    note("agent_departed", room, { goodbye_played: played });
+    // The mark comes back only after everything the assistant said has played.
+    room.noticeSpoken = Boolean(played && room.attempt?.warm.transcribe &&
+      NOTICE_THEN_GOODBYE.test(room.finalSpeech.replace(/\s+/g, " ")));
+    note("agent_departed", room, { goodbye_played: played, notice_spoken: room.noticeSpoken });
     onAgentDeparture?.(room);
     // Only the agent's app leg gets Hangup. Its conference participant has
     // endConferenceOnExit=false, so the two phones stay connected.
     room.socket?.close();
   }
 
-  // Tell both people first. Transcription starts when Twilio reports the notice ended.
+  // The assistant left without telling them. Twilio does, and transcription starts
+  // when it reports that the notice ended.
   async function announceTranscription(room) {
     room.noticeUrl = base + "/notice/" + room.id;
     try {
@@ -268,7 +275,8 @@ export function createLiveConference({
         // The conference participant and the TwiML app's stream are different legs.
         room.agentLeft = true;
         onConnected?.(room, room.attempt.warm.targetSid);
-        if (room.attempt.warm.transcribe) void announceTranscription(room);
+        if (room.noticeSpoken) onTranscriptionNotice?.(room);
+        else if (room.attempt.warm.transcribe) void announceTranscription(room);
       } else if (body.StatusCallbackEvent === "announcement-end" && room.noticeUrl && !room.noticePlayed) {
         room.noticePlayed = true;
         onTranscriptionNotice?.(room);
