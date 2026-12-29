@@ -259,6 +259,55 @@ test("a muted reply finishes before the voicemail message starts", async t => {
   assert.equal(h.menu.speechAllowed, true);
 });
 
+test("words that arrive during the second person check are read before the voice starts", async t => {
+  for (const [third, digits, speaks] of [[press("2", 3, "new"), ["1", "2"], false], [person, ["1"], true]]) {
+    let release;
+    const slow = new Promise(resolve => { release = resolve; });
+    const h = setup(t, [press("1", 1), person, slow, third]);
+    h.hear("For records press 1.");
+    await h.run(1000);
+    h.menu.playback(1, Date.now());
+    h.hear(" Hello, records.");
+    await h.run(1500);
+    assert.equal(h.inputs.length, 3);
+    h.hear(" For copies, press 2.");
+    release(person);
+    await drain();
+    assert.equal(h.menu.speechAllowed, false);
+    assert.equal(h.events.at(-1).reason, "stop_unconfirmed");
+    await h.run(1000);
+    assert.deepEqual(h.digits, digits);
+    assert.equal(h.menu.speechAllowed, speaks);
+    t.mock.timers.reset();
+  }
+});
+
+test("a muted reply finishes before a person is spoken to, within three seconds", async t => {
+  for (const runsOn of [false, true]) {
+    const h = setup(t, [press("1", 1), person]);
+    h.hear("For records press 1.");
+    await h.run(1000);
+    h.menu.playback(1, Date.now());
+    h.hear(" Records, hello?");
+    await h.run(500);
+    h.menu.agentAudio(true);
+    const started = Date.now();
+    while (!h.menu.speechAllowed && Date.now() - started < 6000) {
+      await h.run(500);
+      if (runsOn && !h.menu.speechAllowed) h.menu.agentAudio(true);
+    }
+    assert.equal(h.ended, null);
+    assert.equal(h.menu.speechAllowed, true);
+    assert.match(h.said.at(-1), /live person/);
+    if (runsOn) {
+      assert.match(h.said[0], /Stop speaking immediately/);
+      const waited = Date.now() - started;
+      assert.ok(waited >= 3000 && waited <= 4000, String(waited));
+    }
+    t.mock.timers.reset();
+  }
+});
+
 test("a recording signal from before a key does not count for a later voicemail", async t => {
   const h = setup(t, [press("1", 1), voicemail]);
   h.hear("For records press 1.");

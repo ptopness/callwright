@@ -601,7 +601,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (!active?.callSid || active.ended || active.ending) return;
     active.ending = true;
     note(reason, { callSid: active.callSid, ...data });
-    voiceChannel.endCall(active.callSid).catch(() => {});
+    const call = active;
+    const failed = () => note("hangup.request_failed", { callSid: call.callSid }, call);
+    voiceChannel.endCall(call.callSid).then(ended => { if (ended === false) failed(); }, failed);
   }
 
   function inboundWithoutMedia(call) {

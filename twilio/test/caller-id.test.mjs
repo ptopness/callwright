@@ -396,6 +396,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const sent = [];
       voice.calls.set(call_id, { twilioWs: ws, modelWs: { readyState: 1, send: data => sent.push(JSON.parse(data)) } });
       await voice.dispatchModelEvent(call_id, { metadata: { streamSid: "MZhold" } }, { type: "session.started" });
+      endCall.mock.mockImplementationOnce(async () => false);
       const frame = JSON.stringify({ event: "media", media: { track: "inbound", payload: Buffer.alloc(160, 52).toString("base64") } });
       for (let elapsed = 0; elapsed < 70000; elapsed += 20) {
         ws.emit("message", frame);
@@ -406,7 +407,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.ok(!events.some(e => e.evt === "outbound.hello_nudged"));
       assert.equal(events.filter(e => e.evt === "outbound.sustained_audio").length, 1);
       assert.ok(!sent.some(e => e.content?.includes("Hello?")));
-      assert.equal(events.find(e => e.evt.startsWith("hangup."))?.evt, "hangup.max_duration");
+      // A refused automatic hang-up is recorded too.
+      assert.deepEqual(events.map(e => e.evt).filter(e => e.startsWith("hangup.")), ["hangup.max_duration", "hangup.request_failed"]);
     } finally { endCall.mock.resetCalls(); await provider.fastify.close(); }
   });
 

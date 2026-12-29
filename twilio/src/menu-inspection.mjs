@@ -48,6 +48,8 @@ const VOICEMAIL_QUIET_MS = 3000;
 const VOICEMAIL_SOUND_QUIET_MS = 6000;
 // How long a confirmed voicemail may wait for the carrier to say it is recording.
 const VOICEMAIL_SIGNAL_MS = 8000;
+// The longest a person waits for a muted reply to stop.
+const PERSON_DRAIN_MS = 3000;
 
 // Only public, single-digit routes. Use the same allowlist at event
 // creation and when reading persisted calls. Never copy model text into logs.
@@ -240,6 +242,21 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     return decide(input);
   }
 
+  // A muted reply may still be playing out. Stop it first, so the person never
+  // hears its tail, but don't leave them in silence if it runs on.
+  let personSince;
+  function answerPerson() {
+    const now = Date.now();
+    if (personSince === undefined) {
+      personSince = now;
+      if (now - lastMutedSpeech < SPEECH_GAP_MS) transport.provider.modelSend(call.callSid, {
+        type: "session.commentary.append", delegation_id: null,
+        content: "Stop speaking immediately. Your reply was muted. Wait silently for the next instruction.",
+      });
+    }
+    if (now - lastMutedSpeech >= SPEECH_GAP_MS || now - personSince >= PERSON_DRAIN_MS) speakToPerson();
+  }
+
   function speakToPerson() {
     humanAt = Date.now();
     draining = false;
@@ -283,7 +300,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         ...(inquiry && {
           mode, recordedAnswers,
           hangups: { complete: endReason("complete"), stopped: endReason("stopped"), timeout: endReason("timeout") },
-          onAnswered: speakToPerson,
+          onAnswered: answerPerson,
         }),
         ask, keypad, onDecision, clock, overlapReads,
         timeout: SILENT_NAVIGATION_TIMEOUT_MS, requestLimit, actionLimit: SILENT_ACTION_LIMIT,
@@ -967,6 +984,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     tick(now, lastAgentAudioAt = 0) {
       keypad.checkTransport();
       if (v2 && !humanAt) {
+        if (personSince !== undefined) {
+          if (isActive()) answerPerson();
+          return null;
+        }
         return v2.tick(now, transport) ?? (inquiry && !humanAt && isActive() ? answerVoicemail(now) : null);
       }
       if (ended) return ended;

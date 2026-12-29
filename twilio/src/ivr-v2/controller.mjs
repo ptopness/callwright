@@ -303,6 +303,13 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
         log.result = "voicemail_confirmed";
         return null;
       }
+      // Words that arrived during this check may be a menu going on, so read them
+      // too. A third person check settles it, or a talkative person waits forever.
+      if (pickup && suspect && log.through < segments.length && !suspect.matched) {
+        Object.assign(suspect, {through:log.through, failures:0, matched:true});
+        log.result = "stop_unconfirmed";
+        return null;
+      }
       log.result="stop";
       end(d.scene, true);
       return null;
