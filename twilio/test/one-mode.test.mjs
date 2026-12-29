@@ -445,7 +445,7 @@ test("a choice that only might fit waits for the rest of the menu", async t => {
   assert.deepEqual(h.digits, ["9"]);
 });
 
-test("that choice is still pressed soon after a menu that plays once, or when it starts over", async t => {
+test("that choice is still pressed soon after a menu that plays once", async t => {
   for (const noise of [false, true]) {
     const h = setup(t, [possible("5", 2)]);
     clinic.forEach(text => h.hear(text));
@@ -458,44 +458,37 @@ test("that choice is still pressed soon after a menu that plays once, or when it
     assert.ok(Date.now() - from <= (noise ? 5000 : 2000), `took ${Date.now() - from} ms`);
     t.mock.timers.reset();
   }
-  let release;
-  const slow = new Promise(resolve => { release = resolve; });
-  const h = setup(t, [slow]);
-  clinic.forEach(text => h.hear(text));
-  await h.run(500);
-  h.hear(" To schedule an appointment, please press 3. For");
-  release(possible("5", 2));
-  await drain();
-  assert.deepEqual(h.digits, ["5"]);
 });
 
-test("a menu that loops without a pause is recognized in any language", async t => {
+test("a menu that loops without a pause is settled by a long repeat, in any language", async t => {
   const loop = [" Pour un rendez-vous, appuyez sur 3.", " Pour une question, appuyez sur 5.", " Pour la facturation, appuyez sur 6."];
   const h = setup(t, [possible("5", 2)]);
   // New words come faster than each check, so there is never any quiet.
-  for (let i = 0; i < 12 && !h.digits.length; i++) {
+  for (let i = 0; i < 20 && !h.digits.length; i++) {
     h.hear(loop[i % 3]);
     await h.run(500);
     h.menu.audio(Date.now());
-    if (i < 3) assert.deepEqual(h.digits, []);
+    if (i < 6) assert.deepEqual(h.digits, []);
   }
   assert.deepEqual(h.digits, ["5"]);
 });
 
 test("a new option that begins like an earlier one is not the menu starting over", async t => {
-  const start = "For questions about prescriptions, press 4.";
-  const cases = [[start, possible("4", 1)], ["For questions about prescriptions, press any other key.", press("2", 1)]];
-  for (const [text, choice] of cases) {
+  const start = "If you would like to speak with someone about prescriptions, press ";
+  const cases = [["4.", possible("4", 1)], ["any other key.", press("2", 1)]];
+  // Words the check has not read wait too, even if the menu starts over after them.
+  for (const [[key, choice], added] of cases.flatMap(c => ["", " medical records, press 9. " + start].map(more => [c, more]))) {
+    const text = start + key;
     let release;
     const slow = new Promise(resolve => { release = resolve; });
-    const h = setup(t, [slow, { ...press("9", 3), match: "clear" }]);
+    const h = setup(t, [slow, { ...press("9", added ? 2 : 3), match: "clear" }]);
     h.hear(text);
     await h.run(500);
-    h.hear(" For questions about");
+    h.hear(" If you would like to speak with someone about" + added);
     release(choice);
     await drain();
     assert.deepEqual(h.digits, []);
-    h.hear(" medical records, press 9.");
+    if (!added) h.hear(" medical records, press 9.");
     await h.run(3000);
     assert.deepEqual(h.digits, ["9"]);
     t.mock.timers.reset();
@@ -553,8 +546,8 @@ test("an unannounced digit waits until no later option can claim it", async t =>
     at += 1800;
   }
   assert.deepEqual(state.resolve(state.request(at, { quiet: true }).id, implied, at + 1000), { id: 1, key: "2" });
-  // A menu that starts over adds no option, and an announced digit never waits.
-  for (const [text, read, newer] of [[start, implied, " For reservations press 1. For the front desk press"], [start, press("1", 1), " For billing press 2."],
+  // An announced digit never waits.
+  for (const [text, read, newer] of [[start, press("1", 1), " For billing press 2."],
     ["For parts press two.", press("2", 1), " For sales press 4."]]) {
     let done;
     const pending = new Promise(resolve => { done = resolve; });

@@ -38,19 +38,20 @@ const words = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 // "Any other key" is only safe once no later option can claim the chosen digit.
 // A digit the menu never told callers to press was chosen that way. It has to
-// wait for a pause, or for the menu to start over. An announced
+// wait for a pause, or a long repeat of the menu. An announced
 // key in wording that announcedKeys() doesn't recognize just waits too.
 function impliedTooSoon(key, menu, newer, quiet) {
   if (announcedKeys(menu).includes(key)) return false;
   return menuGoesOn(menu, newer, quiet);
 }
 
-// The menu started over once its latest words, in any language, were all heard
-// earlier in it. A few words can just be a new option with a familiar beginning.
-const REPLAY_WORDS = 8;
+// Words the check has not read may hold a better option, so they always wait for
+// another check. That check says itself when the menu started over. If it keeps
+// hesitating, a repeat too long to be a familiar beginning settles it.
+const REPLAY_WORDS = 20;
 function menuGoesOn(menu, newer, quiet) {
   if (quiet && !words(newer).length) return false;
-  const heard = words(menu + newer);
+  const heard = words(menu);
   const latest = heard.slice(-REPLAY_WORDS);
   return latest.length < REPLAY_WORDS || !` ${heard.slice(0, -1).join(" ")} `.includes(` ${latest.join(" ")} `);
 }
