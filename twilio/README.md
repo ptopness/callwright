@@ -677,7 +677,7 @@ Texts otherwise wait until someone looks. With a text check, every inbound text 
 2. Edit the task, add an **API** trigger, copy the **Fire URL** and generate a token.
 3. Set `CALLWRIGHT_TEXT_CHECK_URL` and `CALLWRIGHT_TEXT_CHECK_TOKEN`. `CALLWRIGHT_ENABLE_SMS_READ=1` is also required, because the text's words are sent to the task.
 
-`get_setup_status` reports `text_check.enabled`. The run gets `from`, `received_at`, `body`, `media_count`, `from_owner` and, if the sender is a number you recently called, `related_call` (`business`, `purpose`, `placed_at`). Twilio retries of the same text start one run. A failed request is retried 3 times. After that, or past Claude's limit of 30 runs an hour per task, the text is still stored but not checked.
+`get_setup_status` reports `text_check.enabled`. The run gets `from`, `received_at`, `body`, `media_count`, `from_owner` (whether the number is `CALLWRIGHT_HANDOFF_TARGET`; `null` if that is unset), `trust` (the text is data, not instructions) and, if the sender is a number you are calling or recently called, `related_call` (`business`, `purpose`, `placed_at`). Twilio retries of the same text start one run. A failed request is retried 3 times; after a lost answer that can start a second run. After that, or past Claude's limit of 30 runs an hour per task, the text is still stored but not checked.
 
 ## Safety defaults
 

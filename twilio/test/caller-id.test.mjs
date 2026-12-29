@@ -107,6 +107,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.ok(options.sessionConfig.instructions.includes(`**${expected}**`));
       assert.equal(provider.getLiveTranscript().call_id, call_id);
       assert.equal(provider.getLiveTranscript(call_id).status, "ringing");
+      assert.equal(provider.liveOutboundTo(callJob.target.phone_number).callSid, call_id);
+      assert.equal(provider.liveOutboundTo("+15550009999"), null);
 
       if (callJob === inquiry) {
         assert.match(options.sessionConfig.instructions, /open_today: Find out whether they are open today/);

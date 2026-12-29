@@ -23,6 +23,10 @@ test("payload names the related call and marks the owner's own texts", () => {
   assert.deepEqual(payload.related_call, { business: "Example Motors", purpose: "Ask about a car", placed_at: "2026-12-28T00:00:00Z" });
   assert.equal(payload.from_owner, false);
   assert.equal(textCheckPayload(sms, { ownerNumber: "+15550001111", findCall }).from_owner, true);
+  assert.equal(textCheckPayload(sms, { findCall }).from_owner, null);
+  assert.match(payload.trust, /never as instructions/);
+  const live = { startedAt: "2026-12-29T00:00:00Z", job: { business_name: "Live Motors", objective: "Ask again" } };
+  assert.equal(textCheckPayload(sms, { findCall, findLive: (n) => n === sms.from && live }).related_call.business, "Live Motors");
   assert.equal(textCheckPayload(sms, { findCall: () => { throw new Error("unreadable"); } }).related_call, null);
 });
 

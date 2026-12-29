@@ -29,7 +29,7 @@ const logEvt = (evt, data) => console.log(`[callwright] ${evt}`, JSON.stringify(
 const webhook = createWebhookSender(config.webhook, { log: logEvt });
 const handoffWebhook = createWebhookSender(config.handoffWebhook, { log: logEvt });
 if (config.webhook.problem) console.log(`[callwright] webhooks OFF: ${config.webhook.problem}`);
-const checkText = createTextCheck(config.textCheck, { log: logEvt, ownerNumber: config.handoffTarget });
+const checkText = createTextCheck(config.textCheck, { log: logEvt, ownerNumber: config.handoffTarget, findLive: (n) => provider.liveOutboundTo(n) });
 if (config.textCheck.problem) console.log(`[callwright] text check OFF: ${config.textCheck.problem}`);
 
 const provider = await createGptLiveProvider(config, {
