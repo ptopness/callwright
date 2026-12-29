@@ -11,6 +11,9 @@ const ask = (goal, text, { before, key = "1", recordedAnswers = true } = {}) => 
   segments: before ? [{ id: 1, text: before }, { id: 2, text: " " + text }] : [{ id: 1, text }],
   tones: before ? [{ id: 1, key, route: "chosen option", selectedThrough: 1, sentThrough: 1, sentAt: 1, playedAt: 2, playedThrough: 1 }] : [],
 });
+const xrays = "Learn how an existing patient can request copies of prior X-rays.";
+const clinicMain = "If you are a new patient, press 4. If you are a current or prior patient, press 5.";
+const clinic = "To schedule, reschedule or confirm an appointment, please press 3. For Rx refills, please press 4. For clinical and post-op questions, please press 5.";
 const menu = "For sales, press 1. For parts, press 3.";
 const cases = [
   ["person answers directly", ask(hours, "Good morning, parts department, this is Sam."), { scene: "person" }],
@@ -23,6 +26,11 @@ const cases = [
     { before: "If you are a patient, press 1." }), { progress: "complete" }],
   ["a promise of help is not an answer", ask(records, "Please hold and a team member will be with you shortly.", { before: "If you are a patient, press 1." }), { progress: "missing" }],
   ["department that can answer", ask(hours, menu), { key: "3" }],
+  // Heard on the real call of 2026-12-29. `held` accepts a wait or a "possible" press.
+  ["a clinical desk is not records while the menu goes on", ask(xrays, clinic + " For surgery scheduling, please press 6.", { before: clinicMain, key: "5" }), { held: true }],
+  ["records are pressed once offered", ask(xrays, clinic + " For surgery scheduling, please press 6. To follow up on orthotics or diabetic shoe orders, please press 7. To repeat this menu, please press 8. For medical records, please press 9.", { before: clinicMain, key: "5" }), { key: "9", match: "clear" }],
+  ["the caller's own category is clear", ask(xrays, clinicMain), { key: "5", match: "clear" }],
+  ["the best of a finished menu is pressed", ask(xrays, clinic + " To hear these options again, please press 8.", { before: clinicMain, key: "5" }), { key: "5" }],
   // Reservations staff can usually answer this too.
   ["pet policy goes to reservations or the front desk", ask("Do you allow dogs in the rooms?", "For reservations, press 1. For billing, press 2. For the front desk, press 0. To hear these options again, press 9."), { keys: ["0", "1"] }],
   ["front desk on 0 when nothing else fits", ask("Has anyone handed in an umbrella left in the lobby?", "For reservations, press 1. For billing, press 2. For the front desk, press 0. To hear these options again, press 9."), { key: "0" }],
@@ -52,8 +60,9 @@ for (const [name, silentNavigation, want] of cases.filter(([name]) => name.inclu
     if (want.allowed !== undefined) return { ok: d.allowed === want.allowed, text: `allowed=${d.allowed} ${Date.now() - started}ms` };
     const key = d.action === "press" ? d.key : "";
     const ok = (want.scene === undefined || d.scene === want.scene) && (want.key === undefined || key === want.key) && (!want.keys || want.keys.includes(key)) &&
+      (!want.held || !key || d.match === "possible") && (want.match === undefined || d.match === want.match) &&
       (want.progress === undefined || d.progress === want.progress) && !want.not?.includes(d.scene) && !(want.unfinished && d.progress === "complete");
-    return { ok, text: `${d.scene}/${d.progress}/${key || "-"} ${Date.now() - started}ms` };
+    return { ok, text: `${d.scene}/${d.progress}/${key || "-"}/${d.match} ${Date.now() - started}ms` };
   }));
   const passed = results.filter(r => r.ok).length;
   if (passed < runs) failed++;

@@ -120,7 +120,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   - hangs up without speaking once a recording has given the whole answer, as `navigate` does. The result
     has `analysis.recorded_answer` and the scored `goals`. If scoring disagrees, the answer is kept and the
     result is `partial` or `answered_unverified`. The answer must cover every `success_when` and `must_confirm`
-    item that applies. Booking, message and wrong-number calls never finish on a recording.
+    item that applies. Booking and message calls never finish on a recording.
   - starts talking under the usual call brief once two checks agree that a person answered. If more words arrive
     during the second check, a third reads those too. On a direct pickup,
     one check is enough if the carrier also reports a person. The person hears silence until then. If a second

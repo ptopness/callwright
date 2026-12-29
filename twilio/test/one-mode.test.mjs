@@ -421,6 +421,64 @@ test("someone who keeps talking on a direct pickup is answered after three check
   assert.equal(h.ended, null);
 });
 
+// Heard on a real call on 2026-12-29: 5 was pressed before "medical records" came up.
+const clinic = [" To schedule an appointment, please press 3. For Rx refills, please press 4.",
+  " For clinical and post-op questions, please press 5.", " For surgery scheduling, please press 6."];
+const possible = (key, offer) => ({ ...press(key, offer), match: "possible" });
+
+test("a choice that only might fit waits for the rest of the menu", async t => {
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  const h = setup(t, [possible("5", 2), slow, { ...press("9", 4), match: "clear" }]);
+  h.hear(clinic[0]);
+  h.hear(clinic[1]);
+  await h.run(500);
+  // The first check answered at once, before any pause.
+  assert.equal(h.events.at(-1).reason, "better_choice_possible");
+  h.hear(clinic[2]);
+  await h.run(1000);
+  h.hear(" For medical records, please press 9.");
+  release(possible("5", 2));
+  await drain();
+  assert.deepEqual(h.digits, []);
+  await h.run(3000);
+  assert.deepEqual(h.digits, ["9"]);
+});
+
+test("that choice is still pressed soon after a menu that plays once, or when it starts over", async t => {
+  for (const noise of [false, true]) {
+    const h = setup(t, [possible("5", 2)]);
+    clinic.forEach(text => h.hear(text));
+    const from = Date.now();
+    while (!h.digits.length && Date.now() - from < 9000) {
+      await h.run(500);
+      if (noise) h.menu.audio(Date.now());
+    }
+    assert.deepEqual(h.digits, ["5"]);
+    assert.ok(Date.now() - from <= (noise ? 5000 : 2000), `took ${Date.now() - from} ms`);
+    t.mock.timers.reset();
+  }
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  const h = setup(t, [slow]);
+  clinic.forEach(text => h.hear(text));
+  await h.run(500);
+  h.hear(" To schedule an appointment, please");
+  release(possible("5", 2));
+  await drain();
+  assert.deepEqual(h.digits, ["5"]);
+});
+
+test("a clear choice is pressed while the menu is still playing", async t => {
+  const h = setup(t, [{ ...press("5", 2), match: "clear" }]);
+  clinic.forEach(text => h.hear(text));
+  await h.run(500);
+  assert.deepEqual(h.digits, ["5"]);
+  const schema = pickup => interpretationRequest({ phase: "live", goal: "Hours?", segments: [{ id: 1, text: "Hi" }], tones: [], pickup }).schema.properties.match;
+  assert.deepEqual(schema(true).enum, ["clear", "possible", "none"]);
+  assert.equal(schema(false), undefined);
+});
+
 test("an unannounced digit waits until no later option can claim it", async t => {
   const start = "For reservations press 1. For the front desk press any other key.";
   const implied = { ...press("2", 1), route: "front desk" };
@@ -527,7 +585,8 @@ test("only calls that a recording can satisfy may finish on one, and the preview
       [false, "haircut", { preferred }],
       [false, "haircut", { preferred, goal_type: "booking" }],
       [false, "general_inquiry", { goal_type: "message" }],
-      [false, "general_inquiry", {}, { phone_menu_exit: "wrong_number" }],
+      [true, "general_inquiry", {}, { phone_menu_exit: "wrong_number" }],
+      [false, "haircut", { preferred }, { phone_menu_exit: "wrong_number" }],
     ]) {
       const job = { ...base, call_type, request: { ...request, ...more }, scenario_details: { phone_menu_mode: "inquiry", ...details } };
       assert.equal(canFinishOnRecording(job, planCallGoals(job)), allowed);

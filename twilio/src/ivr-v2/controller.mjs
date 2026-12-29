@@ -42,6 +42,11 @@ const words = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 // key in wording that announcedKeys() doesn't recognize just waits too.
 function impliedTooSoon(key, menu, newer, quiet) {
   if (announcedKeys(menu).includes(key)) return false;
+  return menuGoesOn(menu, newer, quiet);
+}
+
+// Newer words that only repeat the menu mean it was heard in full.
+function menuGoesOn(menu, newer, quiet) {
   const heard = words(menu);
   const added = words(newer);
   if (!added.length) return !quiet;
@@ -91,6 +96,10 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     audio(at);
     segments.push(Object.freeze({id:segments.length+1,at,text}));
   }
+
+  // Steady noise after a menu ends never gets a transcript, so it can only hold
+  // back a choice for so long.
+  const menuSound = () => Math.min(lastActivity, (segments.at(-1)?.at ?? 0) + 2500);
 
   const confirmed = () => decisions.at(-1)?.phase === "confirm" && Boolean(candidate);
 
@@ -144,9 +153,10 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
       if (pickup && suspect.scene === "person" ? at-lastActivity < 700
         : !quiet || (at-Math.max(lastActivity,lastSound) < 1700 && at-suspect.at < 5000)) return null;
     } else if (segments.length === lastRead) {
-      const implied = last?.result === "implied_too_soon";
+      const held = last?.result === "better_choice_possible";
+      const implied = held || last?.result === "implied_too_soon";
       // Sound can hold back an unannounced digit more than once, so look again each time.
-      if (!quiet || at-lastActivity < (implied ? 700 : 1700) || (!implied && (retried === lastRead ||
+      if (!quiet || at-(held ? menuSound() : lastActivity) < (implied ? 700 : 1700) || (!implied && (retried === lastRead ||
           last?.result !== "wait" || last.scene !== "menu" || last.progress !== "missing"))) return null;
       retried = lastRead;
     }
@@ -377,8 +387,15 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
       log.result = fresh ? "ineligible" : "no_new_offer";
       return null;
     }
-    if (pickup && impliedTooSoon(d.key, q.segments.slice(prior?.sentThrough ?? 0).map(s => s.text).join(""),
-        segments.slice(q.segments.length).map(s => s.text).join(""), at-lastActivity >= 700)) {
+    const menu = q.segments.slice(prior?.sentThrough ?? 0).map(s => s.text).join("");
+    const newer = segments.slice(q.segments.length).map(s => s.text).join("");
+    // The model says a later choice could fit better, so let the menu finish.
+    if (pickup && d.match === "possible" && menuGoesOn(menu, newer, at-menuSound() >= 1200)) {
+      failures.push("better_choice_possible");
+      log.result = "better_choice_possible";
+      return null;
+    }
+    if (pickup && impliedTooSoon(d.key, menu, newer, at-lastActivity >= 700)) {
       failures.push("implied_too_soon");
       log.result = "implied_too_soon";
       return null;
