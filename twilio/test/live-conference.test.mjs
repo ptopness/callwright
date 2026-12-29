@@ -226,4 +226,27 @@ for (const digit of ["1", "3"]) test("screening rings the owner in parallel and 
   assert.match(record.transcript.map(({ text }) => text).join(" "), /Cathy.*appointment/i);
   assert.match(record.transcript.at(-1)?.text, /I'll let you two talk/);
   assert.equal(appProvider.isBusy(), false);
+  if (digit === "1") return;
+
+  // A saved rule rings the owner directly, with no assistant on the call.
+  const direct = "CA" + "8".repeat(32), room = "CF" + "9".repeat(32), saver = "+12025550119";
+  assert.equal(appProvider.handoff.arm({ caller: saver, destination: ownerNumber, label: "Kia" }).status, "armed");
+  const ring = await post("/twiml", { CallSid: direct, To: calledNumber, From: saver });
+  const step = (name) => ring.body.match(/url="([^"]+)\/screen"/)[1] + "/" + name;
+  assert.match((await post(step("screen"), { CallSid: owner })).body, /three to accept with a transcript/);
+  assert.match((await post(step("accept"), { CallSid: owner, Digits: "3" })).body, /<Pause/);
+  const caller3 = await post(step("done"), { CallSid: direct, DialCallStatus: "completed", DialBridged: "false" });
+  assert.match(updates.at(-1).twiml, /<Conference/);
+  assert.match(caller3.body, /<Say>This call is being transcribed\.<\/Say><Dial/);
+  transcriptions.length = 0;
+  for (const CallSid of [owner, direct]) {
+    assert.deepEqual(transcriptions, []);
+    await post(step("room"), { StatusCallbackEvent: "participant-join", ConferenceSid: room, CallSid });
+  }
+  await new Promise(setImmediate);
+  assert.deepEqual(transcriptions, [owner]);
+  assert.equal(appProvider.notetaker.read(direct, "grok").transcription, "active");
+  assert.match((await post(step("room-done"), { CallSid: direct })).body, /<Hangup/);
+  assert.equal(appProvider.notetaker.busy(), false);
+  assert.equal(appProvider.getOutcome(direct).record.handoff.outcome, "bridged");
 });

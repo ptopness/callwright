@@ -1206,6 +1206,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     onAccepted(call, ownerSid) {
       notetaker?.attach({ callSid: call.callId, ownerSid, direction: "inbound", party: "Caller" });
     },
+    client: () => voiceChannel.getTwilioClientInternal(), publicDomain: config.twilio.publicDomain,
+    canTranscribe: () => canTranscribe({ direction: "inbound" }),
+    onTranscribe(call, ownerSid) {
+      notetaker?.attach({ callSid: call.callId, ownerSid, direction: "inbound", party: "Caller" });
+      transcribeForOwner(call.callId);
+    },
     onDisconnected: id => notetaker?.detach(id),
     onResult(result, attempt) {
       const call = active;
