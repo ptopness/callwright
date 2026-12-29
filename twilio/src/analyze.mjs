@@ -96,10 +96,14 @@ const CONNECT_ANALYSIS_SCHEMA = {
   ...GOAL_ANALYSIS_SCHEMA,
   properties: { ...GOAL_ANALYSIS_SCHEMA.properties, goals: { ...GOAL_ANALYSIS_SCHEMA.properties.goals, items: {
     ...goalItem,
-    required: [...goalItem.required, "requires_user_on_call"],
+    required: [...goalItem.required, "requires_user_on_call", "rest_of_goal"],
     properties: { ...goalItem.properties, requires_user_on_call: {
       type: "boolean",
       description: "True if the goal is to connect the user, or put them through to someone. False for a question the agent could answer alone and for limits on the agent's conduct.",
+    }, rest_of_goal: {
+      type: "string",
+      enum: ["none", "met", "missed", "unverified"],
+      description: "Set aside whether the user joined, which the telephony log settles. Assess everything else the goal requires, such as reaching a live person or a named department. Use none if nothing else is required.",
     } },
   } } },
 };
@@ -240,12 +244,24 @@ export function transcriptToText(transcript) {
 
 const SUCCESS_STATUSES = ["booked", "completed"];
 const NOT_JOINED = "The user was not connected to the call.";
+const JOINED = "The user joined the call.";
+
+// The transcript shows who answered, never whether the user joined them. The
+// telephony log settles that, so the model only judges the rest of the goal.
+function applyJoin(goal, ownerJoined) {
+  if (ownerJoined === undefined || !goal.requires_user_on_call) return goal;
+  if (!ownerJoined) return { ...goal, status: "missed", value: null, reason: NOT_JOINED };
+  const rest = goal.rest_of_goal;
+  if (!rest) return goal;
+  if (rest === "none" || rest === "met") {
+    return { ...goal, status: "met", reason: goal.status === "met" && goal.reason ? goal.reason : JOINED };
+  }
+  const reason = goal.reason || "";
+  return { ...goal, status: rest, reason: /\bjoined\b/i.test(reason) ? reason : `${JOINED} ${reason}`.trim() };
+}
 
 function scoredCall(plan, parsed, transport) {
-  // The transcript shows who answered, never whether the user joined them.
-  const assessments = (parsed?.goals || []).map((goal) =>
-    transport.ownerJoined === false && goal.requires_user_on_call
-      ? { ...goal, status: "missed", value: null, reason: NOT_JOINED } : goal);
+  const assessments = (parsed?.goals || []).map((goal) => applyJoin(goal, transport.ownerJoined));
   const goals = scoreGoals(plan, assessments);
   let outcome = goalOutcome(plan, goals, {
     ...transport,
@@ -253,6 +269,10 @@ function scoredCall(plan, parsed, transport) {
     followUp: parsed?.follow_up,
   });
   if (transport.ownerJoined === false && outcome.successful) outcome = { status: "partial", successful: false, reason: NOT_JOINED };
+  // Connecting the user is what the call was placed for, so it did not simply fail.
+  if (transport.ownerJoined && transport.finalStatus !== "failed" && outcome.status === "failed") {
+    outcome = { status: "partial", successful: false, reason: "The user was connected, but the rest of the goal could not be confirmed." };
+  }
   const bookingConfirmed = plan.type === "booking" && goals[0]?.status === "met";
   const custom_analysis_data = {
     status: outcome.status,
@@ -336,7 +356,9 @@ export async function analyzeCall({
           content:
             `Business: ${vars.business_name}\nObjective: ${vars.objective}\n${context}\n` +
             (keypadTones === undefined ? "" : `Telephony log: ${keypadTones} keypad tone(s) queued. A spoken digit is speech. Report a keypress only when the log shows a queued tone, and report acceptance only if the phone system responds to it.\n`) +
-            (ownerJoined === undefined ? "" : `Telephony log: this call was placed to put the user on the line with a person. The user ${ownerJoined ? "accepted and joined the call" : "never joined the call"}. A goal to connect the user is met only if the user joined.\n`) +
+            (ownerJoined === undefined ? "" : `Telephony log: this call was placed to put the user on the line with a person. The user ${ownerJoined ? "accepted and joined the call" : "never joined the call"}. A goal to connect the user is met only if the user joined.\n` +
+              (ownerJoined ? "This log is conclusive. The transcript stops around the time the user joined and never shows them joining, so do not treat that as missing evidence, and say in the summary that they joined. " +
+                "If the goal names a department or role and someone else answered or did not say where they work, that part is unverified, not missed, because they may have transferred the user afterwards. Give reasons only for the part that is not established.\n" : "")) +
             `Transcript:\n${text}`,
         },
       ],
