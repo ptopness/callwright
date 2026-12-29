@@ -304,6 +304,31 @@ test("speech still being transcribed holds the voicemail message, but a beep doe
   assert.equal(hum.messages[0] - from, 5000);
 });
 
+test("a voicemail greeting that gives the answer late finishes the call instead of leaving a message", async t => {
+  const answered = { ...answer, scene: "voicemail" };
+  // The answer can come on the second check, or after voicemail was confirmed.
+  for (const before of [1, 2]) {
+    const h = setup(t, [...Array(before).fill(voicemail), answered]);
+    h.hear("You have reached the records office.");
+    await h.run(before === 1 ? 1000 : 4000);
+    assert.equal(h.inputs.length, before);
+    h.hear(" We are open nine to five. Leave a message.");
+    await h.run(1000);
+    h.menu.markRecordingReady("machine_end_beep");
+    assert.equal(await h.run(8000), "hangup.phone_menu_inquiry_complete");
+    assert.deepEqual(h.messages, []);
+    t.mock.timers.reset();
+  }
+  // An answer the next check takes back still leaves a message.
+  const h = setup(t, [voicemail, answered, voicemail]);
+  h.hear("You have reached the records office.");
+  await h.run(1000);
+  h.hear(" Leave a message.");
+  h.menu.markRecordingReady("machine_end_beep");
+  assert.equal(await h.run(6000), null);
+  assert.equal(h.messages.length, 1);
+});
+
 test("a muted reply finishes before the voicemail message starts", async t => {
   const h = setup(t, [voicemail]);
   h.hear("Leave a message after the tone.");

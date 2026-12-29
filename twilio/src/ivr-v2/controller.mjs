@@ -325,6 +325,13 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
         return null;
       }
       if (pickup && suspect && d.scene === "voicemail") {
+        // The greeting may have just given the answer. Check that before anyone
+        // is allowed to leave a message.
+        if (candidate) {
+          suspect = {scene:d.scene, at, through:log.through, failures:0, reads:1};
+          log.result = "stop_unconfirmed";
+          return null;
+        }
         Object.assign(suspect, {through:log.through, failures:0, matched:true});
         log.result = "voicemail_confirmed";
         return null;
