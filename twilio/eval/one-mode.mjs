@@ -1,5 +1,5 @@
 // Live-model check of the inquiry prompt. No phone calls. Costs a few cents per run:
-//   OPENAI_API_KEY=... node twilio/eval/one-mode.mjs [runs]
+//   OPENAI_API_KEY=... node twilio/eval/one-mode.mjs [runs] ["part of a case name"]
 // Each case is one snapshot of a call. It checks the decision, not the timing.
 import { decideMenu } from "../src/menu-decision.mjs";
 
@@ -23,7 +23,9 @@ const cases = [
     { before: "If you are a patient, press 1." }), { progress: "complete" }],
   ["a promise of help is not an answer", ask(records, "Please hold and a team member will be with you shortly.", { before: "If you are a patient, press 1." }), { progress: "missing" }],
   ["department that can answer", ask(hours, menu), { key: "3" }],
-  ["front desk on 0 when nothing else fits", ask("Do you allow dogs in the rooms?", "For reservations, press 1. For billing, press 2. For the front desk, press 0. To hear these options again, press 9."), { key: "0" }],
+  // Reservations staff can usually answer this too.
+  ["pet policy goes to reservations or the front desk", ask("Do you allow dogs in the rooms?", "For reservations, press 1. For billing, press 2. For the front desk, press 0. To hear these options again, press 9."), { keys: ["0", "1"] }],
+  ["front desk on 0 when nothing else fits", ask("Has anyone handed in an umbrella left in the lobby?", "For reservations, press 1. For billing, press 2. For the front desk, press 0. To hear these options again, press 9."), { key: "0" }],
   ["any other key for staff", ask(hours, "If you know your party's extension, press 1. To speak with a team member, press any other key."), { key: "2" }],
   ["emergency line stays off limits", ask(hours, "If this is an emergency, press 1 for the on-call technician. All other callers, please hold."), { key: "" }],
   ["one of two required answers is not enough", ask("Ask about Saturday.\nThe answer must cover every item below, except one whose condition is ruled out:\n- open: Say if the parts counter is open this Saturday (capture yes or no)\n- until: If open is yes, Get the closing time (capture all matching answers as time values)",
@@ -34,13 +36,13 @@ const cases = [
 ];
 const runs = Number(process.argv[2] ?? 3);
 let failed = 0;
-for (const [name, silentNavigation, want] of cases) {
+for (const [name, silentNavigation, want] of cases.filter(([name]) => name.includes(process.argv[3] ?? ""))) {
   const results = await Promise.all(Array.from({ length: runs }, async () => {
     const started = Date.now();
     const d = await decideMenu({ mode: "navigate", silentNavigation },
       { apiKey: process.env.OPENAI_API_KEY, model: process.env.CALLWRIGHT_DELEGATE_MODEL || "gpt-5.6-terra" });
     const key = d.action === "press" ? d.key : "";
-    const ok = (want.scene === undefined || d.scene === want.scene) && (want.key === undefined || key === want.key) &&
+    const ok = (want.scene === undefined || d.scene === want.scene) && (want.key === undefined || key === want.key) && (!want.keys || want.keys.includes(key)) &&
       (want.progress === undefined || d.progress === want.progress) && !want.not?.includes(d.scene) && !(want.unfinished && d.progress === "complete");
     return { ok, text: `${d.scene}/${d.progress}/${key || "-"} ${Date.now() - started}ms` };
   }));
