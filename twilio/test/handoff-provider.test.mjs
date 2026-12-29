@@ -133,7 +133,7 @@ test("an accepted warm handoff that loses the target resumes the original messag
   assert.equal(connected.phase, "answered");
   assert.equal(provider.handoff.connect(request).status, "duplicate");
   assert.equal(dials.length, 1);
-  assert.match(dials[0].twiml, /<Say>Callwright is connecting an incoming caller\. Press one to accept/);
+  assert.match(dials[0].twiml, /<Say>Callwright is connecting an incoming caller\.<\/Say><Say>Press one to accept/);
   assert.equal(dials[0].to, target);
   assert.equal(updates.length, 0, "the caller stays on the realtime stream while Phil's phone rings");
   assert.ok(prompts.some((text) => text.includes("Connecting you to Alex now.")));
@@ -248,7 +248,7 @@ test("screen-first mode rings only after the active inbound caller gives their n
   assert.doesNotMatch(messages[0].body, /Can I speak/);
   assert.equal(dials.length, 1);
   assert.equal(dials[0].to, target);
-  assert.match(dials[0].twiml, /<Say>The caller says their name is Cathy, from Harbor Repairs\. Reason for the call: an appointment\. Press one to accept/);
+  assert.match(dials[0].twiml, /<Say>The caller says their name is Cathy, from Harbor Repairs\. Reason for the call: an appointment\.<\/Say><Say>Press one to accept/);
   assert.ok(modelEvents.some((event) => event.content?.includes("Connecting you to Alex now.")));
   const status = new URL(dials[0].statusCallback);
   await post(status.pathname + status.search, { CallSid: ownerSid, CallStatus: "completed" });
@@ -309,7 +309,7 @@ test("a saved rule keeps the caller on the realtime stream, briefs the owner and
   await channel.provider.dispatchModelEvent(callSid, session, { type: "session.started" });
   assert.equal(dials.length, 1);
   assert.equal(dials[0].to, target);
-  assert.match(dials[0].twiml, /<Say>Callwright is connecting Kia service\. Press one to accept/);
+  assert.match(dials[0].twiml, /<Say>Callwright is connecting Kia service\.<\/Say><Say>Press one to accept/);
   assert.ok(prompts.some((text) => text.includes("Connecting you to Alex now.")));
   const digit = new URL(dials[0].twiml.match(/action="([^"]+)"/)[1]);
   const key = digit.pathname + digit.search;

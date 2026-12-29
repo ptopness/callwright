@@ -456,6 +456,20 @@ in `before_handoff`. An outgoing call's transcript can be read by the assistant
 that placed it. An incoming call's can be read by every client in
 `CALLWRIGHT_NOTES_CLIENTS`. Key 3 is not offered on incoming calls if that list is empty.
 
+### The voice you hear at pickup
+
+The fixed lines around a pickup are spoken in the assistant's voice
+(`CALLWRIGHT_VOICE`), not Twilio's: the prompt when your phone rings, "Connecting
+you now", the transcription notice, the line telling the other person you are on,
+and the message for a caller who rings during another call. Callwright records each
+line with OpenAI (`CALLWRIGHT_SPEECH_MODEL`, default `gpt-audio-1.5`), at startup or
+while the phone rings, and keeps it in memory only. It uses a recording only if OpenAI's transcript of
+it matches the script word for word. If a recording is not ready in time, Twilio's
+voice says the line, so nothing waits. Transcription still starts only after the
+notice: if Twilio could not fetch the recorded notice, it says the notice itself on a
+screened incoming call, and on other calls you are connected without a transcript.
+Set `CALLWRIGHT_HANDOFF_VOICE=twilio` to keep Twilio's voice for all of these.
+
 ### Your private numbers
 
 In these transcripts, private numbers that you say are replaced with
@@ -620,7 +634,9 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_RESULTS_DIR` | `<CALLWRIGHT_DATA_DIR>/results`, else `./results` | where call and text records go (`/data/results` on Fly) |
 | `CALLWRIGHT_LIVE_MODEL` | `gpt-live-1` | GPT-Live model |
 | `CALLWRIGHT_DELEGATE_MODEL`, `CALLWRIGHT_ANALYSIS_MODEL` | `gpt-5.6-terra` | delegated reasoning; post-call analysis |
-| `CALLWRIGHT_VOICE` | `marin` | GPT-Live voice |
+| `CALLWRIGHT_VOICE` | `marin` | GPT-Live voice, also used for the fixed pickup lines |
+| `CALLWRIGHT_SPEECH_MODEL` | `gpt-audio-1.5` | OpenAI model that records the fixed pickup lines |
+| `CALLWRIGHT_HANDOFF_VOICE` | `assistant` | `twilio` keeps Twilio's voice for those lines |
 | (`place_call` `speak: "de"`) | — | Experimental: the agent holds the call in German (prompt stays English; fixed German AI disclosure "Ich bin ein KI-Assistent"; German goodbyes and disclosure are detected) |
 | `CALLWRIGHT_LOCAL_ACCENT` | off | `1` asks for a light British English accent on +44 calls (prompt only; GPT-Live has no locale voices). Experimental |
 | `CALLWRIGHT_DISCLOSURE` | `short`, `on_request` on `callwright-gptlive` | `short` discloses AI up front, `original` uses the original prompt wording, and `on_request` says “Hi, I'm calling on behalf of [full name].” before the question. Anonymous or unnamed calls open with “Hi,” followed by the question. Both disclose AI if asked. Set `principal.anonymous: true` to omit the configured name. Other languages and dedicated silent menu modes retain their existing behavior. For an eligible call, `scenario_details.opening_disclosure: "on_request"` opts in per call. |

@@ -22,8 +22,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createCallbackHandoff, createHandoffRuleStore, registerHandoffRoutes } from "./handoff-callback.mjs";
 import { createHandoffController } from "./handoff-controller.mjs";
 import { createHandoffSms, introducedAs, ownerAlert } from "./handoff-sms.mjs";
-import { handoffIdleAnchor, hybridHoldLine } from "./handoff.mjs";
+import { callerBridgeLine, fallbackEndTwiml, ownerConnectingLine, handoffIdleAnchor, hybridHoldLine } from "./handoff.mjs";
 import { createWarmHandoff } from "./warm-handoff.mjs";
+import { createVoiceClips, twilioVoice } from "./voice-clips.mjs";
+import { pressKeyLine, TRANSCRIPTION_NOTICE } from "./handoff-brief.mjs";
 import { createLiveConference, liveConferenceSettings } from "./live-conference.mjs";
 import { createNotetaker } from "./notetaker.mjs";
 
@@ -1050,11 +1052,17 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   const canTranscribe = (call) => Boolean(call && notetaker &&
     (call.direction === "inbound" ? config.notesClients?.length : call.placedBy));
   const transcribeForOwner = (callSid) => void notetaker?.startForOwner(callSid).catch(() => log("[callwright] owner transcript failed"));
+  const voice = config.handoffVoice === "assistant" && isCanonicalE164(config.handoffTarget) ? createVoiceClips({
+    apiKey: config.openaiKey, model: config.models.speech, voice: config.models.voice, domain: config.twilio.publicDomain,
+    log: (evt, data) => log(`[callwright] ${evt}`, JSON.stringify(data)),
+  }) : twilioVoice;
+  voice.attach(server.fastify);
+  const busyLine = `Sorry, ${config.principalName ? `${config.principalName}'s assistant is` : "This line is"} on another call right now. Please call back in a few minutes.`;
   let threeWayTrial;
   const liveSettings = liveConferenceSettings(config.handoffLiveAppSid, config.handoffLiveRouteKey);
   if (liveSettings && isCanonicalE164(config.handoffTarget) && !config.twilio.callerIdOptions.includes(config.handoffTarget)) {
     liveConference = createLiveConference({
-      settings: liveSettings, domain: config.twilio.publicDomain, authToken: config.twilio.authToken, principalName: config.principalName, log,
+      settings: liveSettings, domain: config.twilio.publicDomain, authToken: config.twilio.authToken, principalName: config.principalName, log, voice,
       client: () => voiceChannel.getTwilioClientInternal(),
       connectMedia: (socket) => voiceChannel.handleWebSocketConnection(socket),
       instruct(callId, content) {
@@ -1116,6 +1124,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     log: (evt, data) => log(`[callwright] ${evt}`, JSON.stringify(data)),
   });
   const warm = createWarmHandoff({
+    voice,
     onOwnerDial: onOwnerDial && ((attempt) => {
       const call = activeInbound(attempt);
       if (call) onOwnerDial(ownerAlert({ to: attempt.destination, source: attempt.source, call, screening: attempt.screening }));
@@ -1136,6 +1145,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   }
   const phone = () => voiceChannel.getTwilioClientInternal();
   realtime = createHandoffController({
+    voice,
     enabled: handoffOn,
     screenFirst,
     principalName: config.principalName,
@@ -1213,6 +1223,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     handle(attempt, step, body) { return warm.handle(attempt, step, body); },
   };
   handoff = createCallbackHandoff({
+    voice,
     target: config.handoffTarget, served: config.twilio.callerIdOptions, principalName: config.principalName,
     rules: createHandoffRuleStore(path.join(RESULTS_DIR, "callback-handoff", "rules.json")),
     warm: voiceHandoff, screenFirst, onOwnerDial,
@@ -1277,7 +1288,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     saveCall(record);
     if (onCallFinished) onCallFinished(record);
   }
-  const verifyHandoff = handoff.enabled ? registerHandoffRoutes(server.fastify, handoff, config.twilio) : null;
+  const verifyHandoff = handoff.enabled ? registerHandoffRoutes(server.fastify, handoff, config.twilio, voice) : null;
   const bridgedRequests = new WeakSet();
 
   // Inbound: capture CallSid + caller ID from Twilio's /twiml webhook. onResponse
@@ -1352,7 +1363,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         const call = liveConference ? handoff.begin(callInfo) : handoff.track(callInfo);
         if (call) {
           bridgedRequests.add(req);
-          return reply.type("text/xml").send(handoff.voiceResponse(call));
+          return reply.type("text/xml").send(voice.render(handoff.voiceResponse(call)));
         }
         if (liveConference && !agentBusy() && /^CA[0-9a-f]{32}$/i.test(callId || "") &&
             req.body?.From !== config.handoffTarget && !config.twilio.callerIdOptions.includes(req.body?.From) &&
@@ -1388,10 +1399,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (!agentBusy()) return;
     bridgedRequests.add(req);   // dialing may be over before onResponse runs
     note("inbound.busy", { callSid: req.body?.CallSid || null });
-    const name = config.principalName ? `${config.principalName}'s assistant is` : "This line is";
-    return reply.code(200).type("text/xml").send(
-      `<?xml version="1.0" encoding="UTF-8"?><Response><Say>Sorry, ${name} on another call right now. Please call back in a few minutes.</Say><Hangup/></Response>`,
-    );
+    return reply.code(200).type("text/xml").send(voice.render(fallbackEndTwiml(busyLine)));
   });
 
   function captureInbound(req) {
@@ -1428,6 +1436,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     fastify: server.fastify,
     start: async () => {
       await realtime.attach(server.fastify);
+      // The lines that are the same on every call. The rest are recorded while the phone rings.
+      voice.prepare(TRANSCRIPTION_NOTICE, busyLine, pressKeyLine(false), pressKeyLine(true), pressKeyLine(true, true),
+        [false, true].flatMap((transcribe) => [ownerConnectingLine(transcribe), callerBridgeLine(config.principalName, transcribe)]));
       return server.start();
     },
     realtimeHandoff: realtime,

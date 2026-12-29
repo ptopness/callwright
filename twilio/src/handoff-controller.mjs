@@ -4,10 +4,11 @@
 import twilio from "twilio";
 import { randomUUID } from "node:crypto";
 import {
-  CALLER_HOLD_PATH, callerHoldTwiml, containsSay, fallbackSayTwiml,
+  CALLER_HOLD_PATH, callerBridgeLine, callerHoldTwiml, containsSay, ownerConnectingLine, fallbackSayTwiml,
   handoffLineSpoken, handoffSnapshot, initialHandoffState, reduceHandoff, suppressInboundIdle,
 } from "./handoff.mjs";
-import { ownerBrief, ownerScreenTwiml } from "./handoff-brief.mjs";
+import { ownerBrief, ownerScreenTwiml, pressKeyLine } from "./handoff-brief.mjs";
+import { twilioVoice } from "./voice-clips.mjs";
 import { ownerAlert } from "./handoff-sms.mjs";
 
 export const OWNER_STATUS_PATH = "/handoff/owner-status";
@@ -52,6 +53,7 @@ export function createHandoffController({
   onChange = null,
   screenFirst = false,
   timing = {},
+  voice = twilioVoice,
 } = {}) {
   const phone = telephony || (enabled && accountSid ? defaultTelephony({ accountSid, apiKey, apiSecret }) : null);
   const holdUrl = publicDomain ? `https://${publicDomain}${CALLER_HOLD_PATH}` : "";
@@ -62,7 +64,8 @@ export function createHandoffController({
     if (!room || room.connected || state?.phase !== "bridged" || !ownerSid ||
         !room.legs.has(ownerSid) || !room.legs.has(state.callSid)) return;
     room.connected = true;
-    onConnected?.(callRef, ownerSid, { transcribe });
+    // If Twilio could not get the recorded notice, the other person did not hear it.
+    onConnected?.(callRef, ownerSid, { transcribe: transcribe && voice.fetched(callerBridgeXml) });
   }
   let callRef = null;
   let resumedAtMs = 0;
@@ -70,6 +73,7 @@ export function createHandoffController({
   let acceptedTwiml = "";
   let transcribeOffered = false;
   let transcribe = false;
+  let callerBridgeXml = "";
   let pendingCallerBridge = null;
   const idempotency = new Map();
   const cancelLateLegs = new Set();
@@ -131,9 +135,11 @@ export function createHandoffController({
       if (cmd.bridge) call.handoffBridging = true;
       else if (cmd.fallback) call.handoffKeepAlive = true;
     }
+    const xml = voice.render(cmd.twiml);
+    if (callerUpdate && cmd.bridge) callerBridgeXml = xml;
     return afterLeg(sid, async () => {
       try {
-        await phone.update(sid, cmd.twiml, callerUpdate ? { statusCallback: callerStatusUrl(), statusCallbackMethod: "POST" } : undefined);
+        await phone.update(sid, xml, callerUpdate ? { statusCallback: callerStatusUrl(), statusCallbackMethod: "POST" } : undefined);
         return true;
       } catch (err) {
         log("handoff.update_failed", { attemptId: state?.attemptId || null });
@@ -270,15 +276,19 @@ export function createHandoffController({
     acceptedTwiml = "";
     transcribe = false;
     transcribeOffered = Boolean(canTranscribe(callRef));
+    const brief = ownerBrief({
+      source: state.source, screening, evidence: state.rule?.evidence,
+      label: callRef?.hybrid ? callRef.job?.business_name : state.rule?.label,
+    });
+    const requested = Boolean(callRef?.transcriptRequested);
+    voice.prepare(brief, pressKeyLine(transcribeOffered, requested), [false, ...(transcribeOffered ? [true] : [])]
+      .flatMap((withTranscript) => [ownerConnectingLine(withTranscript), callerBridgeLine(state.principalName, withTranscript)]));
     ownerTwiml = ownerScreenTwiml({
-      brief: ownerBrief({
-        source: state.source, screening, evidence: state.rule?.evidence,
-        label: callRef?.hybrid ? callRef.job?.business_name : state.rule?.label,
-      }),
+      brief,
       action: `https://${publicDomain}/handoff/owner-digit?attempt=${encodeURIComponent(attemptId)}`,
       timeout: 10,
       transcribe: transcribeOffered,
-      requested: Boolean(callRef?.transcriptRequested),
+      requested,
     });
     const from = typeof fromNumber === "function" ? fromNumber() : fromNumber;
     if (!phone || !ownerNumber || !from) {
@@ -289,7 +299,8 @@ export function createHandoffController({
       const sid = await phone.dial({
         to: ownerNumber,
         from,
-        twiml: ownerTwiml,
+        // The recording may be ready only once they answer, so Twilio asks for the prompt then.
+        ...(voice.enabled ? { url: `https://${publicDomain}/handoff/owner-prompt?attempt=${encodeURIComponent(attemptId)}` } : { twiml: ownerTwiml }),
         timeout: 40,
         statusCallback: ownerStatusUrl(attemptId),
         statusCallbackMethod: "POST",
@@ -526,6 +537,16 @@ export function createHandoffController({
       };
       fastify.post(CALLER_HOLD_PATH, hold);
       fastify.get(CALLER_HOLD_PATH, hold);
+      fastify.post("/handoff/owner-prompt", async (req, reply) => {
+        const attemptId = String(req.query?.attempt || "");
+        const url = `https://${publicDomain}/handoff/owner-prompt?attempt=${encodeURIComponent(attemptId)}`;
+        const signature = req.headers["x-twilio-signature"];
+        if (typeof signature !== "string" || !twilio.validateRequest(authToken, signature, url, req.body || {})) {
+          return reply.code(403).type("text/plain").send("Forbidden");
+        }
+        const waiting = attemptId && attemptId === state?.attemptId && inProgress();
+        return reply.type("text/xml").send(waiting ? voice.render(ownerTwiml) : "<Response><Hangup/></Response>");
+      });
       fastify.post("/handoff/owner-digit", async (req, reply) => {
         const params = req.body && typeof req.body === "object" ? req.body : {};
         const attemptId = String(req.query?.attempt || "");
@@ -534,7 +555,7 @@ export function createHandoffController({
         const valid = typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params);
         if (!valid || !attemptId || attemptId !== state?.attemptId) return reply.code(403).type("text/plain").send("Forbidden");
         if (params.CallSid && ownerSid && params.CallSid !== ownerSid) return reply.code(403).type("text/plain").send("Forbidden");
-        return reply.type("text/xml").send(this.onOwnerKey(String(params.Digits || ""), params.CallSid));
+        return reply.type("text/xml").send(voice.render(this.onOwnerKey(String(params.Digits || ""), params.CallSid)));
       });
       fastify.post("/handoff/conference", async (req, reply) => {
         const params = req.body && typeof req.body === "object" ? req.body : {};

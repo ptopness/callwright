@@ -4,6 +4,7 @@ import websocket from "@fastify/websocket";
 import twilio from "twilio";
 import { isSpeech } from "./audio.mjs";
 import { TRANSCRIPTION_NOTICE } from "./handoff-brief.mjs";
+import { twilioVoice } from "./voice-clips.mjs";
 import { HANDOFF_WAIT_MS, handoffWaitLine } from "./handoff.mjs";
 
 const CALL_SID = /^CA[0-9a-f]{32}$/i;
@@ -50,7 +51,7 @@ function mediaAsCaller(socket, room, onClose, onMark) {
 }
 
 export function createLiveConference({
-  settings, domain, authToken, principalName, client, connectMedia, instruct, ownerJoined, ended, onFallback, onAgentDeparture, onConnected, onTranscriptionNotice, log,
+  settings, domain, authToken, principalName, client, connectMedia, instruct, ownerJoined, ended, onFallback, onAgentDeparture, onConnected, onTranscriptionNotice, log, voice = twilioVoice,
 }) {
   let current;
   const path = "/handoff/live";
@@ -129,6 +130,7 @@ export function createLiveConference({
     if (!attempt || attempt.outcome || !attempt.warm.accepted ||
         attempt.warm.targetSid !== params.CallSid || room.ownerJoinedAt) return;
     room.ownerJoinedAt = at;
+    if (attempt.warm.transcribe) voice.prepare(TRANSCRIPTION_NOTICE);
     note("owner_joined", room);
     room.finalSpeech = "";
     room.lastSpeech = Date.now();
@@ -257,7 +259,8 @@ export function createLiveConference({
       if (req.params.step === "notice" && room.noticeUrl && !room.finished) {
         const xml = new twilio.twiml.VoiceResponse();
         xml.say(TRANSCRIPTION_NOTICE);
-        return reply.type("text/xml").send(xml.toString());
+        room.notice = room.noticeRetried ? xml.toString() : voice.render(xml.toString());
+        return reply.type("text/xml").send(room.notice);
       }
       if (req.params.step !== "events") return reply.code(404).send();
       const timestamp = Date.parse(body.Timestamp) || Date.now();
@@ -278,6 +281,14 @@ export function createLiveConference({
         if (room.noticeSpoken) onTranscriptionNotice?.(room);
         else if (room.attempt.warm.transcribe) void announceTranscription(room);
       } else if (body.StatusCallbackEvent === "announcement-end" && room.noticeUrl && !room.noticePlayed) {
+        if (!room.notice || !voice.fetched(room.notice)) {   // Twilio never got it, so nobody heard it
+          note("transcription_notice_unheard", room, { retrying: !room.noticeRetried });
+          if (!room.noticeRetried) {
+            room.noticeRetried = true;
+            void announceTranscription(room);
+          }
+          return reply.code(204).send();
+        }
         room.noticePlayed = true;
         onTranscriptionNotice?.(room);
       } else if (body.StatusCallbackEvent === "announcement-fail" && room.noticeUrl) {

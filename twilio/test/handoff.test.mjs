@@ -86,7 +86,7 @@ test("the owner hears who is waiting and both keys as soon as they answer", () =
   assert.equal(ownerBrief({ label: "Kia service", evidence: "Matched your voicemail." }), "Callwright is connecting Kia service. Matched your voicemail.");
   assert.equal(ownerBrief(), "Callwright is connecting an incoming caller.");
   const twiml = ownerScreenTwiml({ brief: ownerBrief({ source: "hybrid", label: "A & B" }), action: "https://voice.example.test/key?a=1", timeout: 10 });
-  assert.match(twiml, /<Response><Gather [^>]*timeout="10"[^>]*><Say>Callwright reached a person at A &amp; B\. Press one to accept, or two to decline\.<\/Say><\/Gather><Hangup\/><\/Response>$/);
+  assert.match(twiml, /<Response><Gather [^>]*timeout="10"[^>]*><Say>Callwright reached a person at A &amp; B\.<\/Say><Say>Press one to accept, or two to decline\.<\/Say><\/Gather><Hangup\/><\/Response>$/);
   const room = conferenceTwiml("handoff-attempt-1");
   assert.equal(containsSay(room), false);
   assert.match(room, /waitUrl=""/);
@@ -249,9 +249,9 @@ test("one accepted bridge consumes the whole callback rule", () => {
 
 test("the controller briefs the owner in the dial itself and bridges on press 1", async () => {
   const cases = [
-    [{ direction: "outbound", hybrid: true, job: { business_name: "Grand Hotel" } }, { source: "hybrid" }, /reached a person at Grand Hotel\. Press one to accept/],
-    [{ direction: "inbound" }, { source: "screened_caller", screening: { name: "John", reason: "EV9 recall" } }, /name is John\. Reason for the call: EV9 recall\. Press one/],
-    [{ direction: "inbound", handoffRule: { label: "Kia", evidence: "Recall" } }, { source: "callback_rule", ruleId: "rule-1" }, /connecting Kia\. Recall\. Press one/],
+    [{ direction: "outbound", hybrid: true, job: { business_name: "Grand Hotel" } }, { source: "hybrid" }, /reached a person at Grand Hotel\.<\/Say><Say>Press one to accept/],
+    [{ direction: "inbound" }, { source: "screened_caller", screening: { name: "John", reason: "EV9 recall" } }, /name is John\. Reason for the call: EV9 recall\.<\/Say><Say>Press one/],
+    [{ direction: "inbound", handoffRule: { label: "Kia", evidence: "Recall" } }, { source: "callback_rule", ruleId: "rule-1" }, /connecting Kia\. Recall\.<\/Say><Say>Press one/],
   ];
   for (const [details, options, brief] of cases) {
     const updates = [], dials = [], joins = [];

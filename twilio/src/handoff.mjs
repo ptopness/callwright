@@ -191,18 +191,26 @@ function freeze(state, now) {
   };
 }
 
+export function ownerConnectingLine(transcribe) {
+  return transcribe ? "Connecting you now, with a transcript." : "Connecting you now.";
+}
+
+export function callerBridgeLine(name, transcribe) {
+  const who = name || "The person you asked for";
+  return `Thanks for holding. ${who[0].toUpperCase()}${who.slice(1)} is on the line now.` +
+    (transcribe ? " " + TRANSCRIPTION_NOTICE : "");   // heard before they join, so before any transcription
+}
+
 // The owner's key press returns their TwiML. The caller moves only once the
 // conference confirms the owner joined.
 function bridge(state, now, transcribe) {
   const name = conferenceName(state.attemptId);
   const statusCallback = conferenceStatusUrl(state);
-  const who = state.principalName || "The person you asked for";
-  const line = `Thanks for holding. ${who[0].toUpperCase()}${who.slice(1)} is on the line now.` +
-    (transcribe ? " " + TRANSCRIPTION_NOTICE : "");   // heard before they join, so before any transcription
+  const line = callerBridgeLine(state.principalName, transcribe);
   return {
     state: { ...state, phase: "bridging", bridgeStartedAt: now },
     commands: [
-      { type: "owner_twiml", twiml: fallbackSayTwiml(transcribe ? "Connecting you now, with a transcript." : "Connecting you now.", { conferenceName: name, statusCallback }), bridge: true },
+      { type: "owner_twiml", twiml: fallbackSayTwiml(ownerConnectingLine(transcribe), { conferenceName: name, statusCallback }), bridge: true },
       { type: "caller_twiml", twiml: fallbackSayTwiml(line, { conferenceName: name, statusCallback }), bridge: true, fallback: true, line },
     ],
   };
