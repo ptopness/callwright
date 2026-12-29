@@ -466,8 +466,8 @@ which numbers match each other. The request asks OpenAI not to store it.
 
 Until the model has decided, every number you say is hidden, and only then do the
 others appear. The whole call is judged after it ends, usually within about ten
-seconds. While someone has the live card open, new numbers are also judged during
-the call. If the check fails three times, all your numbers stay hidden and
+seconds. While someone reads the transcript during the call, for example on the
+live card, numbers are judged then too. If that last check fails three times, all your numbers are hidden, also ones the live card showed, and
 `number_check` is `failed`. Undecided numbers are never written to disk.
 
 The model can be wrong, and a misheard number can get through. Letters outside a

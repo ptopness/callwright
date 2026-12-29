@@ -60,6 +60,16 @@ them: Right, {55203318} is closed.`,
 me: The {fifth} of March, {nineteen sixty one}
 them: {3/5/61}, thank you. We open on the fifth of January.
 me: Great. I moved in on June 3rd, 2019.`,
+  "one digit per line": `them: Go ahead and read me the PIN, slowly.
+me: Okay, one second.
+me: {One}.
+them: Yep.
+me: {Oh}.
+them: Mhmm.
+me: {Four}
+them: And?
+me: {One}
+them: Thanks. That one works. First, let me check the second account.`,
   "room echo": `them: What's your policy number?
 echo: {H 5520 3318}
 me: {H 5520 3318}

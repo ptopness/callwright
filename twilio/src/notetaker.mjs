@@ -5,7 +5,6 @@ import { mayReadNote, privateNote, pendingNote, saveCall } from "./store.mjs";
 import { isCanonicalE164 } from "./sms-allowlist.mjs";
 
 const LIMIT = 600;
-const LIVE_LINES = 60;
 const terminal = new Set(["completed", "failed", "busy", "no-answer", "canceled"]);
 const hangup = "<Response><Hangup/></Response>";
 
@@ -51,9 +50,9 @@ function ordered(session, live) {
 
 // Everything saved or shown comes from here, so a number that is not cleared
 // exists only in memory during the call.
-function lines(session, live) {
+function lines(session, live, decisions = session.decisions) {
   const all = ordered(session, live);
-  const { texts } = readNumbers(all, session.decisions);
+  const { texts } = readNumbers(all, decisions);
   return all.map(({ speaker }, i) => ({ speaker, text: texts[i] }));
 }
 
@@ -79,7 +78,7 @@ export function createNotetaker({ app, config, getClient, busy, judge = judgeNum
   function session(record) {
     return {
       record, token: record.route, bound: Promise.withResolvers(),
-      ownerLabel: config.principalName || "Owner", finals: new Map(), partial: new Map(), latest: new Map(), decisions: new Map(), asked: new Set(),
+      ownerLabel: config.principalName || "Owner", finals: new Map(), partial: new Map(), latest: new Map(), decisions: new Map(),
     };
   }
 
@@ -122,34 +121,38 @@ export function createNotetaker({ app, config, getClient, busy, judge = judgeNum
     else end(current);
   }
 
-  // While someone watches, let the model clear numbers as the call goes on.
-  // Nobody watching means nothing is sent until the call ends.
+  // While someone reads the transcript, let the model clear numbers as the call
+  // goes on. Later words can change what a number is, so each check judges all of
+  // them again. The full conversation is sent, so checks get rarer as it grows.
   function checkLive(s) {
     if (s !== current || s.checking || s.record.discarded || Date.now() < (s.nextCheck || 0)) return;
-    const recent = ordered(s, false).slice(-LIVE_LINES);
-    if (!readNumbers(recent, s.decisions).undecided.some(n => !s.asked.has(n.key))) return;
-    for (const n of readNumbers(recent).undecided) s.asked.add(n.key);
+    const all = ordered(s, false);
+    if (all.length === s.checkedLines || !readNumbers(all).undecided.length) return;
     s.checking = true;
-    judge(recent, { live: true, model: config.models?.analysis }).then(decided => {
+    judge(all, { live: true, model: config.models?.analysis }).then(decided => {
       if (s.finishing) return;
-      for (const [key, keep] of decided) if (!s.decisions.has(key)) s.decisions.set(key, keep);
-    }, () => { s.asked.clear(); }).finally(() => { s.checking = false; s.nextCheck = Date.now() + 5000; });
+      s.decisions = decided;
+      s.checkedLines = all.length;
+    }, () => { /* Numbers stay as they were. The next read tries again. */ }).finally(() => {
+      s.checking = false;
+      s.nextCheck = Date.now() + Math.max(5000, all.length * 100);
+    });
   }
 
-  // The whole call is judged once more at the end, with everything in view.
+  // The whole call is judged once more at the end. What the live view cleared
+  // does not count, because the end of the call can change what a number was.
   async function checkAll(s) {
     const all = ordered(s, false);
     for (let attempt = 0; !s.record.discarded; attempt++) {
       try {
-        const decided = await judge(all, { model: config.models?.analysis });
-        // A number the model skipped goes back to hidden.
-        s.decisions = decided;
+        s.decisions = await judge(all, { model: config.models?.analysis });
         return "done";
       } catch {
         if (attempt >= retryMs.length) break;
         await new Promise(resolve => setTimeout(resolve, retryMs[attempt]).unref());
       }
     }
+    s.decisions = new Map();
     return "failed";
   }
 
@@ -179,9 +182,9 @@ export function createNotetaker({ app, config, getClient, busy, judge = judgeNum
     }).catch(() => console.log("[callwright] notes could not be saved"));
   }
 
-  // A restart before the check ends leaves this copy, with undecided numbers hidden.
+  // A restart before the final check ends leaves this copy, with every number hidden.
   function saveSafe(s) {
-    const transcript = lines(s, false);
+    const transcript = lines(s, false, new Map());
     saveCall({ ...s.record, finalStatus: "ended", transcription: "stopped", transcript,
       ...(readNumbers(ordered(s, false)).undecided.length && { numberCheck: "failed" }) });
   }
@@ -377,10 +380,11 @@ export function createNotetaker({ app, config, getClient, busy, judge = judgeNum
         throw err;
       } finally { s.bound.resolve(); }
     },
-    read(id, client) {
+    // `watching` means that someone gets the transcript, not only the status.
+    read(id, client, { watching = false } = {}) {
       const s = lookup(id, client);
       if (s) {
-        checkLive(s);
+        if (watching) checkLive(s);
         return snapshot(s.record, lines(s, true));
       }
       const r = id && privateNote(id, client);

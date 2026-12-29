@@ -67,7 +67,7 @@ async function fixture(t, create, options = {}) {
       app = fresh;
       return build(fresh);
     },
-    read: () => notes.read(id, "grok"), stop: () => notes.stop(id, "grok"),
+    read: () => notes.read(id, "grok"), watch: () => notes.read(id, "grok", { watching: true }), stop: () => notes.stop(id, "grok"),
     fail: flag => { failStop = flag; }, counts: () => [starts, stops] };
 }
 
@@ -337,12 +337,14 @@ test("owner numbers stay hidden until the model clears them, live and in the sav
   await f.speech(1, "outbound", "Member number and ZIP?");
   await f.speech(2, "inbound", "It's 447", false);
   assert.deepEqual(said(f), ["Member number and ZIP?", `It's ${H}`]);
+  f.watch();
   assert.deepEqual(asked, [], "partial speech is not judged");
   await f.speech(3, "inbound", "It's 4471902");
   await f.speech(4, "inbound", "90210");
   await f.speech(5, "outbound", "My direct line is 555-010-8842.");
   assert.deepEqual(said(f), ["Member number and ZIP?", `It's ${H}`, H, "My direct line is 555-010-8842."]);
-  await until(() => said(f)[2] === "90210");
+  assert.deepEqual(asked, [], "a status read sends nothing");
+  await until(() => f.watch().transcript[2].text === "90210");
   assert.deepEqual(asked, [true]);
   const wanted = ["Member number and ZIP?", `It's ${H}`, "90210", "My direct line is 555-010-8842."];
   await f.hangup();
@@ -359,13 +361,19 @@ test("owner numbers stay hidden until the model clears them, live and in the sav
   assert.doesNotMatch(saved(f.id), /4471902/);
 });
 
-test("a failing number check is retried, then the numbers stay hidden", async t => {
+test("a failing number check is retried, then hides even what the live view had cleared", async t => {
   let calls = 0;
-  const f = await fixture(t, null, { retryMs: [1, 1], judge: async () => { calls++; throw Error("offline"); } });
+  const f = await fixture(t, null, { retryMs: [1, 1], judge: async (entries, { live }) => {
+    if (live) return keeping("90210")(entries);
+    calls++;
+    throw Error("offline");
+  } });
   await f.answer(); await f.connect();
   await f.speech(1, "inbound", "Two of us, 90210");
+  await until(() => f.watch().transcript[0].text === "Two of us, 90210");
   await f.speech(2, "outbound", "Case 7712");
   await f.hangup();
+  assert.doesNotMatch(saved(f.id), /90210/);
   await f.request("speech", { TranscriptionEvent: "transcription-stopped", TranscriptionSid: "GT" + "f".repeat(32) });
   await until(() => f.read().status === "ended");
   assert.equal(calls, 3);

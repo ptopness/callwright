@@ -209,7 +209,7 @@ function noteResult(snapshot) {
 }
 
 function transcriptResult(provider, callId, client) {
-  const note = provider.notetaker?.read(callId, client);
+  const note = provider.notetaker?.read(callId, client, { watching: true });
   if (note) {
     if (!note.attached) return noteResult(note);
     const previous = agentTranscript(provider, note.call_id).structuredContent;
@@ -646,7 +646,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       inputSchema: { call_id: z.string() },
     },
     async ({ call_id }) => {
-      const note = notes?.read(call_id, client);
+      const note = notes?.read(call_id, client, { watching: true });
       if (note) {
         const { transcript, ...state } = note;
         const ready = note.status === "ended";

@@ -14,12 +14,15 @@ test("numbers are found as digits, words and letters with digits", () => {
   assert.deepEqual(values("four four seven one nine oh two"), ["4471902"]);
   assert.deepEqual(values("forty two, double five"), ["4255"]);
   assert.deepEqual(values("D 7 0 9 or 7XK2P94"), ["D709", "7XK2P94"]);
-  assert.deepEqual(values("I'm the one. Well, oh, just a second"), []);
+  // These words can be numbers, so the model decides. "Oh, hi" is not a zero, but a line with only "oh" can be.
+  assert.deepEqual(values("I'm the one, just this second"), ["1", "2"]);
+  assert.deepEqual([values("Oh, hi"), values("Oh."), values("oh oh")], [[], ["0"], ["00"]]);
 });
 
 test("no digit of a call reaches the model's text", () => {
   const { masked } = readNumbers(call("them: Your number?", "me: It's D7093321, nineteen eighty seven, $31,450", "them: 5:30 on the 5th, ٣٤"));
   assert.doesNotMatch(masked.replace(/N\d/g, "N"), /\p{Nd}|nineteen|eighty|seven/u);
+  assert.match(readNumbers(call("me: 7xk2p94é on the 5th at 10am")).masked, /\[N1: #AA#A##A\] on the \[N2: ##?th\] at \[N3: ##am\]/);
   assert.match(masked, /^Other: Your number\?\nUser: It's \[N1: A#######, .*\$.*\nOther: \[/s);
 });
 
@@ -30,6 +33,9 @@ test("until the model decides, every owner number is hidden, even an ordinary on
 
 test("undecided repeats of the owner's number are hidden, however they are split", () => {
   assert.deepEqual(readNumbers(call("me: 447 1", "them: okay", "me: 902", "them: 4471 902 or 4471903")).texts, [H, "okay", H, `${H} or ${H}`]);
+  for (const [mine, theirs] of [["24", "24"], ["4471902", "447902"], ["4471902", "44719902"], ["\u0667\u0663\u0661", "\u0667\u0663\u0661"], ["1\u200a", "one"]])
+    assert.deepEqual(readNumbers(call("me: " + mine.trim(), "them: " + theirs)).texts, [H, H], theirs);
+  assert.deepEqual(readNumbers(call("me: 4471902", "them: 555-010-8842, in 5 days")).texts, [H, "555-010-8842, in 5 days"]);
   // The other side said it first, so it is theirs.
   assert.deepEqual(readNumbers(call("them: Case 77120934", "me: 77120934")).texts, ["Case 77120934", H]);
   // The phones picked up each other's sound.
