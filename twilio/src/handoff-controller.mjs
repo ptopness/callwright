@@ -48,6 +48,7 @@ export function createHandoffController({
   onCallerCompleted = null,
   onOwnerDial,
   onConnected = null,
+  canTranscribe = () => false,
   onChange = null,
   screenFirst = false,
   timing = {},
@@ -61,12 +62,14 @@ export function createHandoffController({
     if (!room || room.connected || state?.phase !== "bridged" || !ownerSid ||
         !room.legs.has(ownerSid) || !room.legs.has(state.callSid)) return;
     room.connected = true;
-    onConnected?.(callRef, ownerSid);
+    onConnected?.(callRef, ownerSid, { transcribe });
   }
   let callRef = null;
   let resumedAtMs = 0;
   let ownerTwiml = "";
   let acceptedTwiml = "";
+  let transcribeOffered = false;
+  let transcribe = false;
   let pendingCallerBridge = null;
   const idempotency = new Map();
   const cancelLateLegs = new Set();
@@ -265,6 +268,8 @@ export function createHandoffController({
       source: state.source === "screened_caller" && !screening ? "agent" : state.source,
     });
     acceptedTwiml = "";
+    transcribe = false;
+    transcribeOffered = Boolean(canTranscribe(callRef));
     ownerTwiml = ownerScreenTwiml({
       brief: ownerBrief({
         source: state.source, screening, evidence: state.rule?.evidence,
@@ -272,6 +277,7 @@ export function createHandoffController({
       }),
       action: `https://${publicDomain}/handoff/owner-digit?attempt=${encodeURIComponent(attemptId)}`,
       timeout: 10,
+      transcribe: transcribeOffered,
     });
     const from = typeof fromNumber === "function" ? fromNumber() : fromNumber;
     if (!phone || !ownerNumber || !from) {
@@ -392,6 +398,9 @@ export function createHandoffController({
     // The TwiML for the owner's leg after a key press on the private brief.
     onOwnerKey(digit, callSid) {
       const hangup = "<Response><Hangup/></Response>";
+      // 3 is 1 plus a transcript. Where it was not offered it is a stray key.
+      const withTranscript = digit === "3" && transcribeOffered;
+      if (withTranscript) digit = "1";
       // Twilio can repeat a request when it loses our response. Give the same answer.
       if (["bridging", "bridged"].includes(state?.phase) && digit === "1" && callSid && callSid === ownerSid && acceptedTwiml) return acceptedTwiml;
       if (!state || (state.phase !== "ringing" && state.phase !== "screening")) return hangup;
@@ -399,13 +408,14 @@ export function createHandoffController({
       // The call is being hung up. Ask again, in case Twilio refuses.
       if (digit === "1" && callRef?.refuseOwner) digit = "";
       const attemptId = state.attemptId;
-      log("handoff.owner_key", { attemptId, accepted: digit === "1", declined: digit === "2" });
+      log("handoff.owner_key", { attemptId, accepted: digit === "1", declined: digit === "2", transcribe: digit === "1" && withTranscript });
       if (digit === "2") {
         apply(step({ type: "owner_key", digit, now: Date.now() }).commands);
         return hangup;
       }
-      const { commands } = step({ type: "owner_key", digit, now: Date.now() });
+      const { commands } = step({ type: "owner_key", digit, transcribe: withTranscript, now: Date.now() });
       if (digit !== "1") return ownerTwiml;
+      transcribe = withTranscript;
       pendingCallerBridge = {
         attemptId, ownerLeg: ownerSid, caller: callRef,
         callerCmd: commands.find((cmd) => cmd.type === "caller_twiml"),

@@ -50,7 +50,8 @@ test("screened wait updates follow quiet audio and stop when the ring resolves",
   assert.equal(messages.length, 4, "no further updates after a timeout");
 });
 
-test("screening rings the owner in parallel and the original AI session leaves both phones connected", { timeout: 8000 }, async (t) => {
+for (const digit of ["1", "3"]) test("screening rings the owner in parallel and the original AI session leaves both phones connected, key " + digit, { timeout: 8000 }, async (t) => {
+  if (digit === "3") await new Promise((resolve) => setTimeout(resolve, 1500));   // the shared text rate limit
   const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-live-conference-"));
   process.env.CALLWRIGHT_RESULTS_DIR = dir;
   process.env.OPENAI_API_KEY = "test-openai-placeholder";
@@ -72,6 +73,7 @@ test("screening rings the owner in parallel and the original AI session leaves b
   const participants = [];
   const updates = [];
   const modelEvents = [];
+  const notices = [], transcriptions = [];
   const started = Promise.withResolvers();
   const saved = Promise.withResolvers();
 
@@ -82,12 +84,15 @@ test("screening rings the owner in parallel and the original AI session leaves b
   }));
   t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({
     messages: { async create(options) { messages.push(options); throw Error("SMS unavailable"); } },
-    calls: Object.assign((sid) => ({ async update(options) { updates.push({ sid, ...options }); } }), {
+    calls: Object.assign((sid) => ({
+      async update(options) { updates.push({ sid, ...options }); },
+      transcriptions: { async create() { transcriptions.push(sid); return { sid: "GTtest" }; } },
+    }), {
       async create(options) { dials.push(options); return { sid: owner }; },
     }),
     conferences(sid) {
       assert.equal(sid, conference);
-      return { participants: { async create(options) { participants.push(options); } } };
+      return { async update(options) { notices.push(options); }, participants: { async create(options) { participants.push(options); } } };
     },
   }));
   t.mock.method(GPTLiveProvider.prototype, "connectModel", async function (id) {
@@ -162,11 +167,11 @@ test("screening rings the owner in parallel and the original AI session leaves b
   assert.equal(updates.length, 0, "screening must keep the caller's live audio in place");
   assert.equal(socket.readyState, socket.OPEN);
   const screen = new URL(dials[0].url).pathname;
-  assert.match((await post(screen, { CallSid: owner })).body, /name is Cathy.*an appointment/);
+  assert.match((await post(screen, { CallSid: owner })).body, /name is Cathy.*an appointment.*three to accept with a transcript/);
   await event("participant-join", "owner", owner);
   const introCount = () => modelEvents.filter(({ content }) => content?.includes("the owner has joined")).length;
   assert.equal(introCount(), 0, "joining must be confirmed after the owner presses 1");
-  const accept = await post(screen.replace(/screen$/, "accept"), { CallSid: owner, Digits: "1" });
+  const accept = await post(screen.replace(/screen$/, "accept"), { CallSid: owner, Digits: digit });
   assert.match(accept.body, /participantLabel="owner"/);
   const joinedAt = new Date();
   await event("participant-join", "owner", owner, joinedAt);
@@ -197,6 +202,20 @@ test("screening rings the owner in parallel and the original AI session leaves b
   await event("participant-leave", "agent", agent);
   assert.equal(appProvider.notetaker.read(caller, "grok")?.can_start, true);
   assert.equal(appProvider.notetaker.read(caller, "other"), null);
+
+  if (digit === "1") assert.deepEqual(notices, []);
+  else {
+    const notice = new URL(notices[0].announceUrl).pathname;
+    assert.equal((await post(notice, {}, false)).statusCode, 403);
+    assert.match((await post(notice, { ConferenceSid: conference })).body, /<Say>This call is being transcribed\.<\/Say>/);
+    assert.deepEqual(transcriptions, [], "nothing is transcribed until the notice has played");
+    await event("announcement-end");
+    await event("announcement-end");
+    await new Promise(setImmediate);
+    assert.equal(appProvider.notetaker.read(caller, "grok").transcription, "active");
+    assert.equal(notices.length, 1);
+  }
+  assert.deepEqual(transcriptions, digit === "3" ? [owner] : []);
 
   await event("conference-end", null, null, new Date(joinedAt.getTime() + 8000));
   const record = await saved.promise;

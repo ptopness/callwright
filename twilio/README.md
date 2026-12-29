@@ -375,7 +375,8 @@ connect you. Use `place_call` with `connect_on_human: true`, automatic routing
 and the usual read-back and confirmation. The phone menu classifier must
 identify a live person and ground the latest greeting before the owner rings.
 When you answer, Twilio says who was reached right away. Press 1 to accept, or
-press 2 or hang up to decline. One owner attempt, no redial.
+press 2 or hang up to decline. Press 3 to accept with a transcript (see
+[Joining with a transcript](#joining-with-a-transcript)). One owner attempt, no redial.
 With handoff text alerts on, a text naming the business arrives while your phone rings.
 A goal to connect you counts as met only if you joined the call.
 The preview includes the named hold request. It uses the public outbound name
@@ -404,6 +405,25 @@ list of client labels eligible to start inbound notes. Empty disables inbound
 notes. Outbound notes are limited to the placing connection. The same
 completion and discard tools work after starting. No personal phone calls
 outside Callwright are accessible.
+
+### Joining with a transcript
+
+When Callwright rings you to join a call, 1 connects you as usual and 3 connects
+you with a transcript of your conversation. The other person hears "This call is
+being transcribed" before transcription starts. On an outgoing call they hear it
+just before you are joined. On an incoming call both of you hear it once the
+assistant has left, so the assistant's introduction is not included. If Twilio
+does not confirm that the notice played, nothing is transcribed and the call
+continues.
+
+The transcript is the same as one from **Start Notes**: no audio recording, and
+Stop & Discard works. Ask your assistant for the call's result afterwards.
+`get_call_outcome` returns the transcript, with the assistant's part of the call
+in `before_handoff`. An outgoing call's transcript can be read by the assistant
+that placed it. An incoming call's can be read by every client in
+`CALLWRIGHT_NOTES_CLIENTS`. Key 3 is not offered if that list is empty, or when a
+caller with a saved callback rule rings you directly, because Callwright cannot
+speak to the caller there. Use **Start Notes** on those calls.
 
 ### Direct calls with prior consent
 

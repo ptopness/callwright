@@ -297,3 +297,27 @@ test("independent track origins and event timestamps share one timeline", async 
   assert.deepEqual(f.read().transcript.map(x => x.text), ["question", "clarification", "answer"]);
   await f.hangup();
 });
+
+test("a transcript the owner chose starts once and only eligible assistants can read or discard it", async t => {
+  const f = await fixture(t);
+  await f.hangup();
+  const root = "CA" + "e".repeat(32);
+  await f.notes.startForOwner(root);
+  assert.deepEqual(f.counts(), [0, 0], "nothing starts before the two people are connected");
+  f.notes.attach({ callSid: root, ownerSid: f.id, party: "Caller", direction: "inbound" });
+  await Promise.all([f.notes.startForOwner(root), f.notes.startForOwner(root)]);
+  assert.deepEqual(f.counts(), [1, 0]);
+  await f.speech(1, "outbound", "Friday works.");
+  assert.equal(f.notes.read(root, "other"), null);
+  assert.equal(f.notes.read(root, undefined), null);
+  assert.equal(f.notes.read(root, "grok").transcription, "active");
+  f.notes.detach(root);
+  await f.request("speech", { TranscriptionEvent: "transcription-stopped", TranscriptionSid: "GT" + "f".repeat(32) });
+  assert.deepEqual(f.notes.read(root, "grok").transcript, [{ speaker: "Caller", text: "Friday works." }]);
+  assert.equal(f.notes.read(root, "other"), null);
+  // Every listed client can read it, not only the first.
+  const { mayReadNote } = await import("../src/store.mjs");
+  assert.deepEqual(["a", "b", "c", undefined].map(x => mayReadNote({ placedBy: "a", readers: ["a", "b"] }, x)), [true, true, false, false]);
+  await assert.rejects(f.notes.stop(root, "other"));
+  assert.equal((await f.notes.stop(root, "grok")).discarded, true);
+});

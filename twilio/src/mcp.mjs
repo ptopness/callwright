@@ -430,7 +430,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           .describe("Optional. Extra things to capture if this business calls back (e.g. 'confirmation number'). Callbacks are recognised automatically and already capture whatever the call left open; only add items beyond that."),
         lang: z.literal("en").optional().describe("Only 'en' is supported by this provider."),
         speak: z.enum(["de"]).optional().describe("Experimental: hold the call in this language (German). The prompt stays English; the agent is told to speak German throughout, with a fixed German AI disclosure."),
-        connect_on_human: z.boolean().optional().describe("Hybrid outbound only on explicit request. Navigate automatically, then ring the owner once for a live person. Open watch_call for optional Start Notes after connection."),
+        connect_on_human: z.boolean().optional().describe("Hybrid outbound only on explicit request. Navigate automatically, then ring the owner once for a live person. The owner can press 3 instead of 1 to join with a transcript, which get_call_outcome then returns. Open watch_call for optional Start Notes after connection."),
         from_number: z.string().optional().describe("Override the outbound caller ID with a served number in E.164. Defaults to the server's configured caller ID."),
         test_to: z.string().optional().describe("Route the actual dial to this number (e.g. the user's own phone) while keeping the business in the read-back."),
         notify: z.object({
@@ -482,7 +482,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
             sameNumber(dialTo, notes.owner)) return errText("Hybrid needs an owner and a different destination with automatic routing.");
         const second = checkDial(notes.owner, { history: [...history, { to: dialTo, startedAt: new Date().toISOString() }] });
         if (!second.ok) dialError = second.reason;
-        readbackLines.push("Hybrid: ring " + notes.owner + " once for a live person. Press 1 to accept or 2 to decline. No voicemail. Optional Start Notes only after everyone agrees.");
+        readbackLines.push("Hybrid: ring " + notes.owner + " once for a live person. Press 1 to accept, 2 to decline, or 3 to accept with a transcript (the other person is told). No voicemail. Optional Start Notes only after everyone agrees.");
         const opening = hybridHoldLine(job.principal, config, outboundDisclosureMode(job, { lang, speak }));
         if (opening) readbackLines.push(`At human handoff: "${opening}"`);
         readbackLines.push("If already speaking to the person, skip the introduction and ask them to hold.");
@@ -637,7 +637,9 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       if (note) {
         const { transcript, ...state } = note;
         const ready = note.status === "ended";
-        return text({ ...state, ready, ...(ready ? { transcript } : { live_transcript: transcript }), trust: UNTRUSTED_NOTE });
+        // The assistant's part of a handed-over call keeps its own result and goals.
+        const before = ready && note.attached ? provider.getOutcome(call_id) : null;
+        return text({ ...state, ready, ...(before?.ready && { before_handoff: toOutcome(before.record, { smsReadEnabled: config.smsReadEnabled }) }), ...(ready ? { transcript } : { live_transcript: transcript }), trust: UNTRUSTED_NOTE });
       }
       const o = provider.getOutcome(call_id);
       if (!o.ready) {

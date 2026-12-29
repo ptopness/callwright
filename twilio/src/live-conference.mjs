@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import websocket from "@fastify/websocket";
 import twilio from "twilio";
 import { isSpeech } from "./audio.mjs";
+import { TRANSCRIPTION_NOTICE } from "./handoff-brief.mjs";
 import { HANDOFF_WAIT_MS, handoffWaitLine } from "./handoff.mjs";
 
 const CALL_SID = /^CA[0-9a-f]{32}$/i;
@@ -47,7 +48,7 @@ function mediaAsCaller(socket, room, onClose, onMark) {
 }
 
 export function createLiveConference({
-  settings, domain, authToken, principalName, client, connectMedia, instruct, ownerJoined, ended, onFallback, onAgentDeparture, onConnected, log,
+  settings, domain, authToken, principalName, client, connectMedia, instruct, ownerJoined, ended, onFallback, onAgentDeparture, onConnected, onTranscriptionNotice, log,
 }) {
   let current;
   const path = "/handoff/live";
@@ -65,7 +66,7 @@ export function createLiveConference({
     xml.dial(role === "caller" ? { action: base + "/done/" + room.id } : {}).conference({
       beep: "false", waitUrl: "", participantLabel: role, endConferenceOnExit: true,
       startConferenceOnEnter: true, maxParticipants: 3, statusCallback: base + "/events/" + room.id,
-      statusCallbackMethod: "POST", statusCallbackEvent: ["join", "leave", "end"],
+      statusCallbackMethod: "POST", statusCallbackEvent: ["join", "leave", "end", "announcement"],
     }, room.name);
     xml.hangup();
     return xml.toString();
@@ -145,6 +146,17 @@ export function createLiveConference({
     // Only the agent's app leg gets Hangup. Its conference participant has
     // endConferenceOnExit=false, so the two phones stay connected.
     room.socket?.close();
+  }
+
+  // Tell both people first. Transcription starts when Twilio reports the notice ended.
+  async function announceTranscription(room) {
+    room.noticeUrl = base + "/notice/" + room.id;
+    try {
+      await client().conferences(room.sid).update({ announceUrl: room.noticeUrl, announceMethod: "POST" });
+    } catch (error) {
+      // The two people stay connected, without a transcript.
+      note("transcription_notice_failed", room, { status: error.status, code: error.code });
+    }
   }
 
   function mark(room, name) {
@@ -235,6 +247,11 @@ export function createLiveConference({
         finish(room, Date.now());
         return reply.type("text/xml").send("<Response><Hangup/></Response>");
       }
+      if (req.params.step === "notice" && room.noticeUrl && !room.finished) {
+        const xml = new twilio.twiml.VoiceResponse();
+        xml.say(TRANSCRIPTION_NOTICE);
+        return reply.type("text/xml").send(xml.toString());
+      }
       if (req.params.step !== "events") return reply.code(404).send();
       const timestamp = Date.parse(body.Timestamp) || Date.now();
       if (room.finished || room.fallingBack || !CONF_SID.test(body.ConferenceSid || "") ||
@@ -251,6 +268,12 @@ export function createLiveConference({
         // The conference participant and the TwiML app's stream are different legs.
         room.agentLeft = true;
         onConnected?.(room, room.attempt.warm.targetSid);
+        if (room.attempt.warm.transcribe) void announceTranscription(room);
+      } else if (body.StatusCallbackEvent === "announcement-end" && room.noticeUrl && !room.noticePlayed) {
+        room.noticePlayed = true;
+        onTranscriptionNotice?.(room);
+      } else if (body.StatusCallbackEvent === "announcement-fail" && room.noticeUrl) {
+        note("transcription_notice_failed", room, { reason: body.ReasonAnnouncementFailed });
       } else if (body.StatusCallbackEvent === "conference-end" && room.sid) {
         finish(room, timestamp);
       }

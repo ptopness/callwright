@@ -1033,6 +1033,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     notetaker?.attach({ callSid: call.callSid, ownerSid, party: call.job?.business_name || "Caller",
       direction: call.direction, client: call.placedBy });
   }
+  // Offer key 3 only when someone could read the transcript afterwards.
+  const canTranscribe = (call) => Boolean(call && notetaker &&
+    (call.direction === "inbound" ? config.notesClients?.length : call.placedBy));
+  const transcribeForOwner = (callSid) => void notetaker?.startForOwner(callSid).catch(() => log("[callwright] owner transcript failed"));
   let threeWayTrial;
   const liveSettings = liveConferenceSettings(config.handoffLiveAppSid, config.handoffLiveRouteKey);
   if (liveSettings && isCanonicalE164(config.handoffTarget) && !config.twilio.callerIdOptions.includes(config.handoffTarget)) {
@@ -1048,6 +1052,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       onConnected(room, sid) {
         if (active?.liveRoom === room) attachNotes(active, sid);
       },
+      onTranscriptionNotice: (room) => transcribeForOwner(room.parent),
       ownerJoined(room, at) {
         const call = active;
         if (call?.liveRoom !== room) return;
@@ -1107,6 +1112,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     principalName: config.principalName,
     liveConferenceFor: (callId) => active?.callSid === callId ? active.liveRoom : null,
     liveOwnerTwiml: (room) => liveConference.ownerTwiml(room),
+    canTranscribe: (attempt) => canTranscribe(activeInbound(attempt)),
     canRing: (attempt) => Boolean(activeInbound(attempt)?.liveRoom?.ready),
     settle: (attempt, outcome, details) => handoff.settleWarm(attempt, outcome, details),
   });
@@ -1123,9 +1129,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     ownerNumber: config.handoffTarget,
     onOwnerDial,
     fromNumber: () => (active?.hybrid ? active.from : active?.called) || config.twilio?.callFrom || config.twilio?.phoneNumber || "",
-    onConnected: (call, ownerSid) => {
+    canTranscribe,
+    onConnected: (call, ownerSid, { transcribe } = {}) => {
       if (call) call.ownerJoined = true;   // both people are in the conference
       attachNotes(call, ownerSid);
+      if (call && transcribe) transcribeForOwner(call.callSid);
     },
     publicDomain: config.twilio?.publicDomain || "",
     authToken: config.twilio?.authToken || "",

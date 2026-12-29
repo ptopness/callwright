@@ -3,6 +3,9 @@
 import twilio from "twilio";
 
 const PRESS_KEY = "Press one to accept, or two to decline.";
+// Offered only where the other person can be told before transcription starts.
+const PRESS_KEY_TRANSCRIBE = "Press one to accept, two to decline, or three to accept with a transcript.";
+export const TRANSCRIPTION_NOTICE = "This call is being transcribed.";
 const clean = (value) => String(value || "").replace(/\s+/g, " ").trim();
 const sentence = (value) => /[.!?]$/.test(value) ? value : value + ".";
 
@@ -14,10 +17,10 @@ export function ownerBrief({ source, label, evidence, screening } = {}) {
   return sentence(`Callwright is connecting ${name || "an incoming caller"}`) + (note ? " " + sentence(note) : "");
 }
 
-export function ownerScreenTwiml({ brief, action, timeout = 4 }) {
+export function ownerScreenTwiml({ brief, action, timeout = 4, transcribe = false }) {
   const xml = new twilio.twiml.VoiceResponse();
   // By default # ends the gather without a digit, and the call would hang up.
-  xml.gather({ input: "dtmf", numDigits: 1, finishOnKey: "", timeout, action }).say(brief + " " + PRESS_KEY);
+  xml.gather({ input: "dtmf", numDigits: 1, finishOnKey: "", timeout, action }).say(brief + " " + (transcribe ? PRESS_KEY_TRANSCRIBE : PRESS_KEY));
   xml.hangup();
   return xml.toString();
 }

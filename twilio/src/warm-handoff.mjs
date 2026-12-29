@@ -7,7 +7,7 @@ const TERMINAL = new Set(["completed", "busy", "failed", "no-answer", "canceled"
 
 export function createWarmHandoff({
   client, domain, principalName, canRing, transfer, introduction, settle, resume,
-  liveConferenceFor = () => null, liveOwnerTwiml, onOwnerDial,
+  liveConferenceFor = () => null, liveOwnerTwiml, onOwnerDial, canTranscribe = () => false,
 }) {
   const name = principalName?.trim() || "the person you asked for";
   const path = (attempt, step) => "/handoff/" + attempt.token + "/warm-" + step;
@@ -53,6 +53,7 @@ export function createWarmHandoff({
     if (liveRoom?.ready && !liveRoom.fallingBack && !liveRoom.finished) {
       warm.liveRoom = liveRoom;
       liveRoom.attempt = attempt;
+      warm.transcribeOffered = Boolean(canTranscribe(attempt));
     }
     warm.timer = setTimeout(() => {
       if (!attempt.outcome && !warm.transferring) {
@@ -241,15 +242,18 @@ export function createWarmHandoff({
     if (!["screen", "accept"].includes(step) || !isTarget(warm, leg)) return null;
     if (attempt.outcome) return hangup();
     warm.answered = true;
-    // Any key other than 1 or 2 repeats the prompt.
-    if (step === "screen" || (digits !== "1" && digits !== "2" && !warm.declined)) {
+    // 3 is 1 plus a transcript. Any key that was not offered repeats the prompt.
+    const accepting = digits === "1" || (digits === "3" && warm.transcribeOffered);
+    if (step === "screen" || (!accepting && digits !== "2" && !warm.declined)) {
       if (warm.accepted) return ownerRoom(attempt);
       return ownerScreenTwiml({
         brief: ownerBrief({ source: attempt.source, label: attempt.label, screening: attempt.screening }),
         action: path(attempt, "accept"),
+        transcribe: warm.transcribeOffered,
       });
     }
-    if (digits === "1" && !warm.declined) {
+    if (accepting && !warm.declined) {
+      if (!warm.accepted) warm.transcribe = digits === "3";
       warm.accepted = true;
       return ownerRoom(attempt);
     }

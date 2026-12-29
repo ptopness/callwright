@@ -688,3 +688,15 @@ test("a long hold returns the first and last menu decisions and counts the rest"
   assert.equal(result.menu_decisions[100].request, 4901);
   assert.equal(result.menu_decisions_omitted, 4800);
 });
+
+test("a finished handoff transcript keeps the assistant's own result beside it", async () => {
+  let note = { call_id: "CAx", status: "connected", attached: true, transcript: [{ speaker: "Hotel", text: "Friday." }] };
+  const { client, provider } = await connect({ notes: { read: () => note } });
+  provider.getOutcome = () => ({ ready: true, record: { callSid: "CAx", direction: "outbound", finalStatus: "completed", transcript: [], handoff: { outcome: "bridged" } } });
+  const outcome = async () => parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAx" } }));
+  assert.equal((await outcome()).before_handoff, undefined);
+  note = { ...note, status: "ended" };
+  const done = await outcome();
+  assert.equal(done.transcript[0].text, "Friday.");
+  assert.equal(done.before_handoff.handoff.outcome, "bridged");
+});

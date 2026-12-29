@@ -64,10 +64,12 @@ export function dialHistory() {
       ...(r.ownerAttempt ? [r.ownerAttempt] : [])]);
 }
 
+export const mayReadNote = (r, client) => Boolean(client) && (r.placedBy === client || Boolean(r.readers?.includes(client)));
+
 export function privateNote(id, client) {
   try {
     const r = JSON.parse(readFileSync(path.join(BRIDGE_NOTES, encodeURIComponent(id) + ".json"), "utf8"));
-    if (r.callSid === id && r.placedBy === client) return r;
+    if (r.callSid === id && mayReadNote(r, client)) return r;
   } catch { /* Direct calls live in the ordinary results directory. */ }
   const r = getCall(id, client);
   return r?.notetaker ? r : null;
