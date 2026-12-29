@@ -14,7 +14,7 @@ const config = { principalName: "Phil", handoffTarget: owner, twilio: {
   authToken: "test-token", publicDomain: "test.invalid", callerIdOptions: [from],
 } };
 let n = 0;
-async function fixture(t, create) {
+async function fixture(t, create, options = {}) {
   const parent = "CA" + String(++n).padStart(32, "0"), child = "CA" + "d".repeat(32);
   const tid = "GT" + "f".repeat(32);
   let app = Fastify();
@@ -37,7 +37,7 @@ async function fixture(t, create) {
     assert.equal(id, parent);
     return { transcriptions, async fetch() { legChecks.push(id); return { status: "in-progress" }; } };
   }, { async create(args) { dial = args; return { sid: parent }; } });
-  const build = app => createNotetaker({ app, config: { ...config, notesClients: ["grok"] }, getClient: () => ({ calls }), busy: () => false });
+  const build = app => createNotetaker({ app, config: { ...config, notesClients: ["grok"] }, getClient: () => ({ calls }), busy: () => false, ...options });
   const notes = build(app);
   const start = () => notes.start({ to, from, party: "Cathy", client: "grok" });
   const { call_id: id } = await start();
@@ -67,7 +67,7 @@ async function fixture(t, create) {
       app = fresh;
       return build(fresh);
     },
-    read: () => notes.read(id, "grok"), stop: () => notes.stop(id, "grok"),
+    read: () => notes.read(id, "grok"), watch: () => notes.read(id, "grok", { watching: true }), stop: () => notes.stop(id, "grok"),
     fail: flag => { failStop = flag; }, counts: () => [starts, stops] };
 }
 
@@ -322,22 +322,75 @@ test("a transcript the owner chose starts once and only eligible assistants can 
   assert.equal((await f.notes.stop(root, "grok")).discarded, true);
 });
 
-test("the owner's sensitive numbers are hidden live and never reach the saved notes", async t => {
-  const f = await fixture(t);
+const H = "[number hidden]";
+const until = async (check) => { for (let i = 0; i < 200 && !check(); i++) await new Promise(r => setTimeout(r, 5)); assert.ok(check()); };
+const saved = (id) => readdirSync(process.env.CALLWRIGHT_RESULTS_DIR, { recursive: true }).filter(n => n.includes(id))
+  .map(n => readFileSync(path.join(process.env.CALLWRIGHT_RESULTS_DIR, n), "utf8")).join("");
+const said = (f) => f.read().transcript.map(x => x.text);
+// Stands in for the model: keep the numbers whose line holds one of these.
+const keeping = (...ok) => async (entries) => new Map(entries.flatMap(e => [0, 1].map(i => [e.key + ":" + i, ok.some(x => e.text.includes(x))])));
+
+test("owner numbers stay hidden until the model clears them, live and in the saved notes", async t => {
+  const asked = [], final = Promise.withResolvers();
+  const f = await fixture(t, null, { judge: async (entries, options) => { asked.push(options.live); if (!options.live) await final.promise; return keeping("90210", "8842")(entries); } });
   await f.answer(); await f.connect();
-  await f.speech(1, "outbound", "What is your member number?");
+  await f.speech(1, "outbound", "Member number and ZIP?");
   await f.speech(2, "inbound", "It's 447", false);
-  assert.equal(f.read().transcript[1].text, "It's [number hidden]");
+  assert.deepEqual(said(f), ["Member number and ZIP?", `It's ${H}`]);
+  f.watch();
+  assert.deepEqual(asked, [], "partial speech is not judged");
   await f.speech(3, "inbound", "It's 4471902");
-  await f.speech(4, "outbound", "Thanks. My direct line is 555-010-8842.");
-  const wanted = ["What is your member number?", "It's [number hidden]", "Thanks. My direct line is 555-010-8842."];
-  assert.deepEqual(f.read().transcript.map(x => x.text), wanted);
+  await f.speech(4, "inbound", "90210");
+  await f.speech(5, "outbound", "My direct line is 555-010-8842.");
+  assert.deepEqual(said(f), ["Member number and ZIP?", `It's ${H}`, H, "My direct line is 555-010-8842."]);
+  assert.deepEqual(asked, [], "a status read sends nothing");
+  await until(() => f.watch().transcript[2].text === "90210");
+  assert.deepEqual(asked, [true]);
+  const wanted = ["Member number and ZIP?", `It's ${H}`, "90210", "My direct line is 555-010-8842."];
   await f.hangup();
-  const saved = () => readdirSync(process.env.CALLWRIGHT_RESULTS_DIR, { recursive: true }).filter(n => n.includes(f.id))
-    .map(n => readFileSync(path.join(process.env.CALLWRIGHT_RESULTS_DIR, n), "utf8")).join("");
-  assert.match(saved(), /555-010-8842/);
-  assert.doesNotMatch(saved(), /4471902|It's 447/);
   await f.request("speech", { TranscriptionEvent: "transcription-stopped", TranscriptionSid: "GT" + "f".repeat(32) });
-  assert.doesNotMatch(saved(), /4471902/);
-  assert.deepEqual(f.read().transcript.map(x => x.text), wanted);
+  assert.ok(f.notes.saving());
+  assert.equal(f.read().status, "wrapping_up");
+  assert.doesNotMatch(saved(f.id), /4471902/);
+  final.resolve();
+  await until(() => f.read().status === "ended");
+  assert.deepEqual(asked, [true, undefined]);
+  assert.deepEqual(said(f), wanted);
+  assert.equal(f.read().number_check, "done");
+  assert.equal(f.notes.saving(), false);
+  assert.doesNotMatch(saved(f.id), /4471902/);
+});
+
+test("a failing number check is retried, then hides even what the live view had cleared", async t => {
+  let calls = 0;
+  const f = await fixture(t, null, { retryMs: [1, 1], judge: async (entries, { live }) => {
+    if (live) return keeping("90210")(entries);
+    calls++;
+    throw Error("offline");
+  } });
+  await f.answer(); await f.connect();
+  await f.speech(1, "inbound", "Two of us, 90210");
+  await until(() => f.watch().transcript[0].text === "Two of us, 90210");
+  await f.speech(2, "outbound", "Case 7712");
+  await f.hangup();
+  assert.doesNotMatch(saved(f.id), /90210/);
+  await f.request("speech", { TranscriptionEvent: "transcription-stopped", TranscriptionSid: "GT" + "f".repeat(32) });
+  await until(() => f.read().status === "ended");
+  assert.equal(calls, 3);
+  assert.equal(f.read().number_check, "failed");
+  assert.deepEqual(said(f), [`${H} of us, ${H}`, "Case 7712"]);
+});
+
+test("discard during the final number check leaves no notes", async t => {
+  const gate = Promise.withResolvers();
+  const f = await fixture(t, null, { judge: async (entries) => { await gate.promise; return keeping("90210")(entries); } });
+  await f.answer(); await f.connect();
+  await f.speech(1, "inbound", "90210");
+  await f.hangup();
+  await f.request("speech", { TranscriptionEvent: "transcription-stopped", TranscriptionSid: "GT" + "f".repeat(32) });
+  assert.equal((await f.stop()).discarded, true);
+  gate.resolve();
+  await until(() => !f.notes.saving());
+  assert.deepEqual(f.read().transcript, []);
+  assert.doesNotMatch(saved(f.id), /90210/);
 });

@@ -452,20 +452,28 @@ that placed it. An incoming call's can be read by every client in
 
 ### Your private numbers
 
-In these transcripts, sensitive numbers that you say are replaced with
-`[number hidden]` before the notes are shown or saved. This covers codes, PINs,
-license, account, member, card and Social Security numbers, birth dates and any
-other number of four or more digits that nothing marks as harmless. If the other
-person repeats one of them back, that is hidden too.
+In these transcripts, private numbers that you say are replaced with
+`[number hidden]`. An OpenAI model (`CALLWRIGHT_ANALYSIS_MODEL`) decides which
+they are from the meaning of the conversation: anything someone could use to
+pass as you, get into an account or take money, such as a code, a PIN, or a card,
+account or license number. It also hides them when the other person repeats them.
+Prices, dates, phone numbers, addresses and order numbers stay, and so do numbers
+that the other person gave first.
 
-Prices, dates, times, phone numbers, ZIP codes, street addresses, and order or
-confirmation numbers you say stay when the words around them make that clear.
-Everything else the other person says stays, such as a direct line or a case number.
+The model gets the words of the conversation with every digit replaced by a
+placeholder, such as `[N3: ###-####]`. Number words count as digits. It also gets
+which numbers match each other. The request asks OpenAI not to store it.
 
-The rules read text and go by which phone the voice came from, so they can miss a
-misheard number, or one heard only on the other person's phone. Use key 1 when
-nothing should be written down. The assistant's own part of the call, and notes
-saved before this was added, are not changed.
+Until the model has decided, every number you say is hidden, and only then do the
+others appear. The whole call is judged after it ends, usually within about ten
+seconds. While someone reads the transcript during the call, for example on the
+live card, numbers are judged then too. If that last check fails three times, all your numbers are hidden, also ones the live card showed, and
+`number_check` is `failed`. Undecided numbers are never written to disk.
+
+The model can be wrong, and a misheard number can get through. Letters outside a
+number, such as a prefix read out before it, stay. Use key 1 when nothing should be
+written down. The assistant's own part of the call, and notes saved earlier, are
+not changed. `twilio/eval/number-privacy.mjs` tries made-up calls on the real model.
 
 ### Direct calls with prior consent
 
@@ -491,7 +499,8 @@ Both numbers must pass the same outbound policy as other calls. The owner leg
 has a ten-minute limit including connection time. When the destination answers,
 including an IVR or voicemail, Callwright starts Twilio real-time English
 transcription on both tracks. No audio recording, GPT-Live conversation or
-post-call model analysis is started. Phone labels identify connections, so
+post-call scoring is started. A model checks which of
+[your private numbers](#your-private-numbers) to hide. Phone labels identify connections, so
 use separate rooms or headphones. Use the live card to confirm transcription
 started. The opening words can be missed during setup.
 

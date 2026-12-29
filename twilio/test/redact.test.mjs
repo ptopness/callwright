@@ -1,109 +1,80 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { redactOwnerNumbers } from "../src/redact.mjs";
+import { HIDDEN as H, judgeNumbers, numbersIn, readNumbers } from "../src/redact.mjs";
 
-const H = "[number hidden]";
 // "me: ..." is the owner, "them: ..." the other person. All numbers are made up.
-const run = (lines, options) => redactOwnerNumbers(lines.map((line, i) => {
+const call = (...lines) => lines.map((line, i) => {
   const [, who, text] = /^(me|them): (.*)$/.exec(line);
-  return { mine: who === "me", at: i * 3000, text };
-}), options);
-const last = (...lines) => run(lines).at(-1);
-
-test("numbers the owner reads out are hidden in every spoken form", () => {
-  const cases = [
-    ["them: What's your member number?", "me: It's 4471902.", `It's ${H}.`],
-    ["them: What's your member number?", "me: four four seven one nine oh two", H],
-    ["them: What's your member number?", "me: Sure, 44 71 902", `Sure, ${H}`],
-    ["them: Read me the code we texted you.", "me: 604 118", H],
-    ["them: Read me the code we sent to your phone.", "me: It is 6 0 4 1 1 8. Thanks.", `It is ${H}. Thanks.`],
-    ["them: And your driver's license?", "me: D7093321", H],
-    ["them: And your driver's license?", "me: D as in David 7 0 9 3 3 2 1", H],
-    ["them: Your social?", "me: 900-12-3456", H],
-    ["them: The last four of your social?", "me: Uh, 1987.", `Uh, ${H}.`],
-    ["them: Security code on the back?", "me: 731", H],
-    ["them: How would you like to pay?", "me: 4000 1234 5678 9010", H],
-    ["them: Go ahead.", "me: double four seven one nine zero", H],
-    ["them: Your date of birth?", "me: March 5th, 1961", H],
-    ["them: Your date of birth?", "me: march fifth nineteen sixty one", H],
-    ["them: Your date of birth?", "me: 03/05/1961", H],
-    ["them: Your date of birth?", "me: The fifth of March, 1961", `The ${H}`],
-    ["them: Card number?", "me: 4000-1234-5678-9010, expires 04/29, CVV 731", `${H}, expires ${H}, CVV ${H}`],
-    ["them: Account?", "me: It's 4 4 7 1, 9 0 2 and then 88", `It's ${H}`],
-    ["them: Go ahead.", "me: one hundred 4471902", H],
-    ["them: Can I help?", "me: 4471902 is my member number", `${H} is my member number`],
-  ];
-  for (const [ask, say, want] of cases) assert.equal(last(ask, say), want, say);
+  return { key: i, mine: who === "me", at: i * 3000, text };
 });
 
-test("useful things the owner says stay", () => {
-  const cases = [
-    ["them: What's a good phone number?", "me: 555-010-4477"],
-    ["them: Hello?", "me: You can call me at (555) 010-4477."],
-    ["them: ZIP code?", "me: 90210"],
-    ["them: How much do you want to borrow?", "me: About 25000"],
-    ["them: What price did they quote?", "me: $31,450 plus 6.25%"],
-    ["them: Go on.", "me: It has 12,500 miles and it's a 2019 Honda"],
-    ["them: When?", "me: March 5th at 10:30, or 3/12"],
-    ["them: When?", "me: Around ten thirty"],
-    ["them: Where?", "me: 1200 Main Street, 90210"],
-    ["them: Where?", "me: Springfield, IL 62701"],
-    ["them: How can I help?", "me: My order number is 88120045"],
-    ["them: How many?", "me: Two adults and three kids, for 2 nights"],
-    ["them: Go on.", "me: Oh, one of them called twice in twenty twenty six"],
-    ["them: Go on.", "me: I'd pay twenty five thousand for it"],
-  ];
-  for (const [ask, say] of cases) assert.equal(last(ask, say), say.slice(4), say);
+test("numbers are found as digits, words and letters with digits", () => {
+  const values = (text) => numbersIn(text).map(n => n.value);
+  assert.deepEqual(values("It's 447 19, 02"), ["4471902"]);
+  assert.deepEqual(values("four four seven one nine oh two"), ["4471902"]);
+  assert.deepEqual(values("forty two, double five"), ["4255"]);
+  assert.deepEqual(values("D 7 0 9 or 7XK2P94"), ["D709", "7XK2P94"]);
+  // These words can be numbers, so the model decides. "Oh, hi" is not a zero, but a line with only "oh" can be.
+  assert.deepEqual(values("I'm the one, just this second"), ["1", "2"]);
+  assert.deepEqual(values("one hundred twenty three, or one hundred and six. Two thousand nineteen. Six hundred and counting"), ["123", "106", "2019", "600"]);
+  assert.deepEqual(values("one thousand two hundred thirty four. Twenty five hundred. Two million three thousand and five. 25 thousand. One two hundred"),
+    ["1234", "2500", "2003005", "25000", "1200"]);
+  assert.deepEqual([values("O O"), values("o o seven"), values("nineteen eighty seven")], [["00"], ["007"], ["1987"]]);
+  assert.deepEqual([values("double oh"), values("triple oh seven"), values("a B")], [["00"], ["0007"], []]);
+  assert.deepEqual([values("Oh, hi"), values("Oh."), values("oh oh")], [[], ["0"], ["00"]]);
 });
 
-test("a number read in pieces is hidden even when no piece is long", () => {
-  assert.deepEqual(run(["them: Go ahead with that number.", "me: 447", "them: Okay.", "me: 190", "them: 190", "me: and 2"]),
-    ["Go ahead with that number.", H, "Okay.", H, H, `and ${H}`]);
+test("no digit of a call reaches the model's text", () => {
+  const { masked } = readNumbers(call("them: Your number?", "me: It's D7093321, nineteen eighty seven, $31,450", "them: 5:30 on the 5th, ٣٤"));
+  assert.doesNotMatch(masked.replace(/N\d/g, "N"), /\p{Nd}|nineteen|eighty|seven/u);
+  assert.match(readNumbers(call("me: 7xk2p94é on the 5th at 10am")).masked, /\[N1: #AA#A##A\] on the \[N2: ##?th\] at \[N3: ##am\]/);
+  assert.match(masked, /^Other: Your number\?\nUser: It's \[N1: A#######, .*\$.*\nOther: \[/s);
 });
 
-test("the other side's numbers stay, except the owner's repeated back", () => {
-  assert.deepEqual(run([
-    "them: Your member number?", "me: 4471902",
-    "them: Okay, 4471902. And the license?", "me: D7093321",
-    "them: D7093327, got it. The one ending in 3321.",
-    "them: My direct line is 555 010",
-    "them: 8842. Your confirmation number is 77120934.",
-  ]), [
-    "Your member number?", H, `Okay, ${H}. And the license?`, H,
-    `${H}, got it. The one ending in ${H}.`,
-    "My direct line is 555 010", "8842. Your confirmation number is 77120934.",
-  ]);
-  assert.equal(last("them: Your date of birth?", "me: March 5th, 1961", "them: 3/5/1961, thanks"), `${H}, thanks`);
+test("until the model decides, every owner number is hidden, even an ordinary one", () => {
+  assert.deepEqual(readNumbers(call("them: How many?", "me: About 25000", "them: Your case is 7712")).texts,
+    ["How many?", `About ${H}`, "Your case is 7712"]);
 });
 
-test("an amount from the other side stays when it shares digits with a hidden number", () => {
-  const amounts = "Your balance is $4,471 for 1902 miles";
-  assert.equal(last("them: Your member number?", "me: 4471902", "them: " + amounts), amounts);
+test("undecided repeats of the owner's number are hidden, however they are split", () => {
+  assert.deepEqual(readNumbers(call("me: 447 1", "them: okay", "me: 902", "them: 4471 902 or 4471903")).texts, [H, "okay", H, `${H} or ${H}`]);
+  for (const [mine, theirs] of [["24", "24"], ["4471902", "447902"], ["4471902", "44719902"], ["\u0667\u0663\u0661", "\u0667\u0663\u0661"], ["\u0667\u0663\u0661", "731"], ["one hundred and six", "106"], ["1", "one"]])
+    assert.deepEqual(readNumbers(call("me: " + mine.trim(), "them: " + theirs)).texts, [H, H], theirs);
+  assert.deepEqual(readNumbers(call("me: 4471902", "them: 555-010-8842, in 5 days")).texts, [H, "555-010-8842, in 5 days"]);
+  // The other side said it first, so it is theirs.
+  assert.deepEqual(readNumbers(call("them: Case 77120934", "me: 77120934")).texts, ["Case 77120934", H]);
+  // An echo that was cleared before the owner's own line arrived is hidden again.
+  assert.deepEqual(readNumbers(call("me: 4471902", "them: 4471902"), new Map([["1:0", true]])).texts, [H, H]);
+  // The phones picked up each other's sound.
+  assert.deepEqual(readNumbers([{ key: 1, mine: false, at: 0, text: "4471902" }, { key: 2, mine: true, at: 200, text: "4471902" }]).texts, [H, H]);
 });
 
-test("a number the other side gave stays when the owner reads it back", () => {
-  assert.equal(last("them: Your case is 77120934.", "me: Okay, 77120934."), "Okay, 77120934.");
-  assert.equal(last("them: Your case is 77120934.", "me: So 77120935?"), "So 77120935?");
-  assert.equal(last("them: Your case is 77120934.", "me: 77120934", "them: 77120934, right."), "77120934, right.");
+test("decisions apply per number and the model is told what matches", () => {
+  const entries = call("me: 4471902 and 90210", "them: 4471902");
+  const { texts, masked, undecided } = readNumbers(entries, new Map([["0:0", false], ["0:1", true]]));
+  assert.deepEqual(texts, [`${H} and 90210`, H]);
+  assert.deepEqual(undecided.map(n => n.key), ["1:0"]);
+  assert.match(masked, /\[N1: #######, matches N3\] and \[N2: #####\]\nOther: \[N3: #######, matches N1\]/);
 });
 
-test("room echo under the other label does not expose the owner's number", () => {
-  const texts = redactOwnerNumbers([
-    { mine: false, at: 0, text: "Your member number?" },
-    { mine: false, at: 2900, text: "4471902" },
-    { mine: true, at: 3000, text: "4471902" },
-  ]);
-  assert.deepEqual(texts, ["Your member number?", H, H]);
-});
-
-test("an earlier price question does not expose a later code", () => {
-  assert.equal(last("them: How much did you pay?", "me: A lot", "them: One moment while I send that.", "me: Got it", "me: It says 604118"), `It says ${H}`);
-});
-
-test("live text hides a number that is still being read out", () => {
-  const live = { live: true };
-  assert.deepEqual(run(["them: Go ahead.", "me: It's 44"], live), ["Go ahead.", `It's ${H}`]);
-  assert.deepEqual(run(["them: Go ahead.", "me: 447", "them: 447"], live), ["Go ahead.", H, H]);
-  assert.deepEqual(run(["them: Go ahead.", "me: A table for 4", "me: please"], live), ["Go ahead.", "A table for 4", "please"]);
-  assert.deepEqual(run(["them: How many?", "me: 4"], live), ["How many?", "4"]);
+test("the request carries no digits, and an incomplete answer is refused", async () => {
+  let sent;
+  const reply = (numbers) => async (url, { body }) => {
+    sent = JSON.parse(body);
+    return { ok: true, json: async () => ({ output_text: JSON.stringify({ numbers }) }) };
+  };
+  const entries = call("them: Member number?", "me: 4471902, ZIP 90210", "me: 731");
+  const decided = await judgeNumbers(entries, { apiKey: "test", fetchImpl: reply([
+    { id: "N1", credential: false, source: "User" }, { id: "N1", credential: true, source: "User" },
+    { id: "N2", credential: true, source: "Other" }, { id: "N9", credential: false, source: "User" },
+    { id: "N3", credential: true, source: "User" },
+  ]) });
+  assert.deepEqual([...decided], [["1:0", false], ["1:1", true], ["2:0", false]]);
+  assert.deepEqual(readNumbers(entries, decided).texts, ["Member number?", `${H}, ZIP 90210`, H]);
+  assert.equal(sent.store, false);
+  assert.doesNotMatch(JSON.stringify(sent), /4471902|90210|731/);
+  await assert.rejects(judgeNumbers(entries, { apiKey: "test", fetchImpl: reply([{ id: "N1", credential: false, source: "User" }]) }), /left numbers out/);
+  await assert.rejects(judgeNumbers(entries, { apiKey: "test", fetchImpl: async () => ({ ok: false, status: 500 }) }), /HTTP 500/);
+  await assert.rejects(judgeNumbers(entries, { apiKey: "", fetchImpl: reply([]) }), /No API key/);
+  assert.equal((await judgeNumbers(call("me: Hello"), { apiKey: "" })).size, 0);
 });
