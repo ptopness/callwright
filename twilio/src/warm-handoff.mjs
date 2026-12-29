@@ -1,5 +1,6 @@
 import twilio from "twilio";
-import { ownerBrief, ownerScreenTwiml } from "./handoff-brief.mjs";
+import { ownerBrief, ownerScreenTwiml, pressKeyLine } from "./handoff-brief.mjs";
+import { twilioVoice } from "./voice-clips.mjs";
 
 const SID = /^CA[0-9a-f]{32}$/i;
 const CONFERENCE_SID = /^CF[0-9a-f]{32}$/i;
@@ -7,11 +8,12 @@ const TERMINAL = new Set(["completed", "busy", "failed", "no-answer", "canceled"
 
 export function createWarmHandoff({
   client, domain, principalName, canRing, transfer, introduction, settle, resume,
-  liveConferenceFor = () => null, liveOwnerTwiml, onOwnerDial, canTranscribe = () => false,
+  liveConferenceFor = () => null, liveOwnerTwiml, onOwnerDial, canTranscribe = () => false, voice = twilioVoice,
 }) {
   const name = principalName?.trim() || "the person you asked for";
   const path = (attempt, step) => "/handoff/" + attempt.token + "/warm-" + step;
   const url = (attempt, step) => "https://" + domain + path(attempt, step);
+  const briefFor = (attempt) => ownerBrief({ source: attempt.source, label: attempt.label, screening: attempt.screening });
   const hangup = () => {
     const xml = new twilio.twiml.VoiceResponse();
     xml.hangup();
@@ -55,6 +57,7 @@ export function createWarmHandoff({
       liveRoom.attempt = attempt;
       warm.transcribeOffered = Boolean(canTranscribe(attempt));
     }
+    voice.prepare(briefFor(attempt), pressKeyLine(warm.transcribeOffered));
     warm.timer = setTimeout(() => {
       if (!attempt.outcome && !warm.transferring) {
         settle(attempt, "target_unconfirmed");
@@ -127,6 +130,7 @@ export function createWarmHandoff({
     const summary = await warm.intro;
     if (attempt.outcome) return;
     warm.announcement = "I have " + name + " on the line." + (summary ? " " + summary : "");
+    voice.prepare(warm.announcement);
     try {
       await client().conferences(conferenceSid).update({ announceUrl: url(attempt, "intro"), announceMethod: "POST" });
     } catch {
@@ -247,7 +251,7 @@ export function createWarmHandoff({
     if (step === "screen" || (!accepting && digits !== "2" && !warm.declined)) {
       if (warm.accepted) return ownerRoom(attempt);
       return ownerScreenTwiml({
-        brief: ownerBrief({ source: attempt.source, label: attempt.label, screening: attempt.screening }),
+        brief: briefFor(attempt),
         action: path(attempt, "accept"),
         transcribe: warm.transcribeOffered,
       });

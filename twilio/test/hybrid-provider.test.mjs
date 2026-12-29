@@ -94,7 +94,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   assert.doesNotMatch(messages.join(" "), /Connecting you to/);
   assert.doesNotMatch(config.sessionConfig.instructions, /ask them to stay on while you connect/);
   // The owner's text needs no general allowlist entry, and arrives while the phone rings.
-  assert.match(dials[0].twiml, /<Say>Callwright reached a person at Hotel\. Press one to accept, two to decline, or three to accept with a transcript\./);
+  assert.match(dials[0].twiml, /<Say>Callwright reached a person at Hotel\.<\/Say><Say>Press one to accept, two to decline, or three to accept with a transcript\./);
   provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "initiated", To: owner }, provider.realtimeHandoff.snapshot().attempt_id);
   await wait(20);
   assert.deepEqual(texts.map(({ to, from }) => [to, from]), [[owner, from]]);

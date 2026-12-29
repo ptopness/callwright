@@ -86,7 +86,7 @@ test("the owner hears who is waiting and both keys as soon as they answer", () =
   assert.equal(ownerBrief({ label: "Kia service", evidence: "Matched your voicemail." }), "Callwright is connecting Kia service. Matched your voicemail.");
   assert.equal(ownerBrief(), "Callwright is connecting an incoming caller.");
   const twiml = ownerScreenTwiml({ brief: ownerBrief({ source: "hybrid", label: "A & B" }), action: "https://voice.example.test/key?a=1", timeout: 10 });
-  assert.match(twiml, /<Response><Gather [^>]*timeout="10"[^>]*><Say>Callwright reached a person at A &amp; B\. Press one to accept, or two to decline\.<\/Say><\/Gather><Hangup\/><\/Response>$/);
+  assert.match(twiml, /<Response><Gather [^>]*timeout="10"[^>]*><Say>Callwright reached a person at A &amp; B\.<\/Say><Say>Press one to accept, or two to decline\.<\/Say><\/Gather><Hangup\/><\/Response>$/);
   const room = conferenceTwiml("handoff-attempt-1");
   assert.equal(containsSay(room), false);
   assert.match(room, /waitUrl=""/);
@@ -249,9 +249,9 @@ test("one accepted bridge consumes the whole callback rule", () => {
 
 test("the controller briefs the owner in the dial itself and bridges on press 1", async () => {
   const cases = [
-    [{ direction: "outbound", hybrid: true, job: { business_name: "Grand Hotel" } }, { source: "hybrid" }, /reached a person at Grand Hotel\. Press one to accept/],
-    [{ direction: "inbound" }, { source: "screened_caller", screening: { name: "John", reason: "EV9 recall" } }, /name is John\. Reason for the call: EV9 recall\. Press one/],
-    [{ direction: "inbound", handoffRule: { label: "Kia", evidence: "Recall" } }, { source: "callback_rule", ruleId: "rule-1" }, /connecting Kia\. Recall\. Press one/],
+    [{ direction: "outbound", hybrid: true, job: { business_name: "Grand Hotel" } }, { source: "hybrid" }, /reached a person at Grand Hotel\.<\/Say><Say>Press one to accept/],
+    [{ direction: "inbound" }, { source: "screened_caller", screening: { name: "John", reason: "EV9 recall" } }, /name is John\. Reason for the call: EV9 recall\.<\/Say><Say>Press one/],
+    [{ direction: "inbound", handoffRule: { label: "Kia", evidence: "Recall" } }, { source: "callback_rule", ruleId: "rule-1" }, /connecting Kia\. Recall\.<\/Say><Say>Press one/],
   ];
   for (const [details, options, brief] of cases) {
     const updates = [], dials = [], joins = [];
@@ -750,7 +750,7 @@ test("inbound prompt asks the realtime voice to connect, and stays a message-tak
 });
 
 test("press 3 bridges like press 1, tells the other person first and asks for a transcript", async () => {
-  for (const [offered, digit, transcribe] of [[true, "3", true], [true, "1", false], [false, "3", false]]) {
+  for (const [offered, digit, transcribe, transcriptRequested] of [[true, "3", true], [true, "1", false], [true, "3", true, true], [true, "1", false, true], [false, "3", false]]) {
     const updates = [], dials = [], joins = [];
     const controller = createHandoffController({
       enabled: true, principalName: "Phil", ownerNumber: "+15550001111", fromNumber: "+15550009999",
@@ -762,9 +762,10 @@ test("press 3 bridges like press 1, tells the other person first and asks for a 
         async hangup() {},
       },
     });
-    const attempt = controller.begin({ callSid: "CAcaller", direction: "outbound", hybrid: true }, { source: "hybrid" }).attempt_id;
+    const attempt = controller.begin({ callSid: "CAcaller", direction: "outbound", hybrid: true, transcriptRequested }, { source: "hybrid" }).attempt_id;
     await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(/three to accept with a transcript/.test(dials[0].twiml), offered);
+    assert.equal(/or three to accept with a transcript/.test(dials[0].twiml), offered && !transcriptRequested);
+    assert.equal(/Press three to accept with the transcript you asked for, one to accept without it, or two to decline\./.test(dials[0].twiml), Boolean(transcriptRequested));
     const accepted = controller.onOwnerKey(digit, "CAowner");
     if (!offered) {
       assert.equal(accepted, dials[0].twiml, "a key that was not offered repeats the prompt");

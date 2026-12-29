@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import twilio from "twilio";
-import { ownerBrief, ownerScreenTwiml, TRANSCRIPTION_NOTICE } from "./handoff-brief.mjs";
+import { ownerBrief, ownerScreenTwiml, pressKeyLine, TRANSCRIPTION_NOTICE } from "./handoff-brief.mjs";
+import { ownerConnectingLine } from "./handoff.mjs";
+import { twilioVoice } from "./voice-clips.mjs";
 import { ownerAlert } from "./handoff-sms.mjs";
 import { isCanonicalE164 } from "./sms-allowlist.mjs";
 
@@ -32,7 +34,7 @@ export function createCallbackHandoff({
   target, served = [], principalName, rules, redirect, warm, screenFirst = false,
   onResult, onFinished, onCallerEnded, onAccepted, onDisconnected, onOwnerDial, now = Date.now,
   // Key 3 on a direct ring needs REST access to move both phones into a conference.
-  client, publicDomain, canTranscribe = () => false, onTranscribe, moveDelayMs = 500,
+  client, publicDomain, canTranscribe = () => false, onTranscribe, moveDelayMs = 500, voice = twilioVoice,
 }) {
   const enabled = isCanonicalE164(target) && !served.includes(target);
   const name = principalName?.trim();
@@ -232,7 +234,11 @@ export function createCallbackHandoff({
     }).catch(() => ({ ...describe(attempt), status: "redirect_unconfirmed" }));
   }
 
+  const briefFor = (attempt) => ownerBrief({ source: attempt.source, label: attempt.label, evidence: attempt.rule?.evidence });
+  const offerTranscript = (attempt) => attempt.transcribeOffered ??= Boolean(client && canTranscribe());
+
   function voiceResponse(attempt) {
+    voice.prepare(briefFor(attempt), pressKeyLine(offerTranscript(attempt)), ownerConnectingLine(true), TRANSCRIPTION_NOTICE);
     const response = new twilio.twiml.VoiceResponse();
     const base = "/handoff/" + attempt.token;
     if (attempt.phase === "answered") {
@@ -248,9 +254,9 @@ export function createCallbackHandoff({
     const attempt = tokens.get(token);
     if (attempt?.call.phase === "dialing" && !attempt.outcome && !attempt.accepted) {
       return ownerScreenTwiml({
-        brief: ownerBrief({ source: attempt.source, label: attempt.label, evidence: attempt.rule?.evidence }),
+        brief: briefFor(attempt),
         action: "/handoff/" + token + "/accept",
-        transcribe: attempt.transcribeOffered ??= Boolean(client && canTranscribe()),
+        transcribe: offerTranscript(attempt),
       });
     }
     const response = new twilio.twiml.VoiceResponse();
@@ -294,10 +300,10 @@ export function createCallbackHandoff({
     t.moved = new Promise((resolve) => setTimeout(resolve, moveDelayMs)).then(async () => {
       if (attempt.outcome || t.ownerEnded) return;
       const xml = new twilio.twiml.VoiceResponse();
-      xml.say("Connecting you now, with a transcript.");
+      xml.say(ownerConnectingLine(true));
       conference(xml.dial(), attempt, "owner");
       try {
-        await client().calls(ownerSid).update({ twiml: xml.toString() });
+        await client().calls(ownerSid).update({ twiml: voice.render(xml.toString()) });
       } catch (error) {
         const refused = error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status);
         if (!refused) return;   // It may have landed. The callbacks or the timer will tell.
@@ -328,7 +334,7 @@ export function createCallbackHandoff({
     const xml = new twilio.twiml.VoiceResponse();
     xml.say(TRANSCRIPTION_NOTICE);
     conference(xml.dial({ action: "/handoff/" + attempt.token + "/room-done" }), attempt, "caller");
-    return xml.toString();
+    return t.notice = voice.render(xml.toString());
   }
 
   function missOwner(attempt) {
@@ -388,7 +394,9 @@ export function createCallbackHandoff({
       if (t.joined.size < 2 || t.startedAt) return;
       clearTimeout(t.timer);
       t.startedAt = at;
-      onTranscribe?.(attempt.call, t.ownerSid);
+      // If Twilio could not get the recorded notice, the caller did not hear it.
+      if (voice.fetched(t.notice)) onTranscribe?.(attempt.call, t.ownerSid);
+      else onAccepted?.(attempt.call, t.ownerSid);
     } else if (body.StatusCallbackEvent === "conference-end" && t.room === body.ConferenceSid) {
       if (t.startedAt) return finishTranscribed(attempt, at);
       t.ownerEnded = true;
@@ -551,7 +559,7 @@ export function createCallbackHandoff({
   };
 }
 
-export function registerHandoffRoutes(fastify, handoff, { authToken, publicDomain }) {
+export function registerHandoffRoutes(fastify, handoff, { authToken, publicDomain }, voice = twilioVoice) {
   const authenticated = (req) => {
     const sig = req.headers["x-twilio-signature"];
     return typeof sig === "string" && twilio.validateRequest(authToken, sig, "https://" + publicDomain + req.url, req.body ?? {});
@@ -564,7 +572,7 @@ export function registerHandoffRoutes(fastify, handoff, { authToken, publicDomai
       const xml = handoff.warmRoute(token, step.slice(5), body);
       if (xml === undefined) return reply.code(204).send();
       if (xml === null) return reply.code(404).send("Unknown handoff");
-      return reply.type("text/xml").send(xml);
+      return reply.type("text/xml").send(voice.render(xml));
     }
     const { CallSid, ParentCallSid, CallStatus, DialCallStatus, DialBridged, DialCallDuration, Digits } = body;
     if (step === "leg-status") {
@@ -586,7 +594,7 @@ export function registerHandoffRoutes(fastify, handoff, { authToken, publicDomai
           : step === "room-done" ? handoff.roomDone(token, CallSid)
           : step === "done" ? await handoff.done(token, CallSid, DialCallStatus, DialBridged === "true", Number.parseInt(DialCallDuration, 10)) : null;
     if (!xml) return reply.code(404).send("Unknown handoff");
-    return reply.type("text/xml").send(xml);
+    return reply.type("text/xml").send(voice.render(xml));
   });
   return authenticated;
 }

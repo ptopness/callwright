@@ -444,6 +444,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         lang: z.literal("en").optional().describe("Only 'en' is supported by this provider."),
         speak: z.enum(["de"]).optional().describe("Experimental: hold the call in this language (German). The prompt stays English; the agent is told to speak German throughout, with a fixed German AI disclosure."),
         connect_on_human: z.boolean().optional().describe("Hybrid outbound only on explicit request. Navigate automatically, then ring the owner once for a live person. The owner can press 3 instead of 1 to join with a transcript, which get_call_outcome then returns. Open watch_call for optional Start Notes after connection."),
+        with_transcript: z.boolean().optional().describe("Only with connect_on_human. Set true when the user asks for a transcript, notes or a record of the conversation they will join. When their phone rings, the prompt reminds them that they asked. They still choose: 3 joins with a transcript, 1 joins without one."),
         from_number: z.string().optional().describe("Override the outbound caller ID with a served number in E.164. Defaults to the server's configured caller ID."),
         test_to: z.string().optional().describe("Route the actual dial to this number (e.g. the user's own phone) while keeping the business in the read-back."),
         notify: z.object({
@@ -454,7 +455,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       },
     },
     async (args) => {
-      const { lang = "en", speak = null, test_to = null, confirm = false, if_they_call_back = [], from_number, connect_on_human: hybrid = false, ...job } = args;
+      const { lang = "en", speak = null, test_to = null, confirm = false, if_they_call_back = [], from_number, connect_on_human: hybrid = false, with_transcript: withTranscript = false, ...job } = args;
+      if (withTranscript && !hybrid) return errText("with_transcript works only with connect_on_human. A call that Callwright handles alone always has a transcript in get_call_outcome.");
       let from;
       try { from = resolveCallerId(config.twilio, from_number); } catch (e) { return errText(e.message); }
       // The job schema requires `principal`; like the main server's config backfill,
@@ -496,6 +498,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         const second = checkDial(notes.owner, { history: [...history, { to: dialTo, startedAt: new Date().toISOString() }] });
         if (!second.ok) dialError = second.reason;
         readbackLines.push("Hybrid: ring " + notes.owner + " once for a live person. Press 1 to accept, 2 to decline, or 3 to accept with a transcript (the other person is told). No voicemail. Optional Start Notes only after everyone agrees.");
+        if (withTranscript) readbackLines.push("Transcript: requested. When your phone rings, you'll be reminded to press 3 for it. Pressing 1 joins without one.");
         const opening = hybridHoldLine(job.principal, config, outboundDisclosureMode(job, { lang, speak }));
         if (opening) readbackLines.push(`At human handoff: "${opening}"`);
         readbackLines.push("If already speaking to the person, skip the introduction and ask them to hold.");
@@ -517,7 +520,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       }
       if (dialError) return errText(dialError);
       try {
-        const { call_id } = await provider.placeCall({ job, lang, speak, dialTo, fromNumber: from_number, ifTheyCallBack: if_they_call_back, placedBy: client, hybrid });
+        const { call_id } = await provider.placeCall({ job, lang, speak, dialTo, fromNumber: from_number, ifTheyCallBack: if_they_call_back, placedBy: client, hybrid, withTranscript });
         return text({ placed: true, call_id, from, read_back: readbackLines.join("\n"), notify_warning: notifyPlan.warning, next: "If the user wants to follow the call, open watch_call with this call_id. Use get_call_outcome after the call ends for the full result." });
       } catch (e) {
         return errText(String(e.message || e));

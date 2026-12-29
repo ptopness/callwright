@@ -287,6 +287,18 @@ test("key 3 on a direct ring tells the caller first, then transcribes once both 
   assert.deepEqual(controller.list().rules, [], "the one-time rule is used up");
 });
 
+test("key 3 on a direct ring connects without a transcript when the caller could not hear the notice", async () => {
+  for (const heard of [true, false]) {
+    const voice = { prepare() {}, render: (xml) => xml.replace(/<Say>.*?<\/Say>/g, "<Play>clip</Play>"), fetched: () => heard };
+    const { controller, events, token, join } = transcribing({ voice });
+    controller.screen(token);
+    controller.accept(token, "3", callId(2));
+    assert.match(await controller.done(token, callId(1), "completed", false), /<Play>clip<\/Play><Dial/);
+    join(2); join(1);
+    assert.deepEqual(events, [heard ? ["transcribe", callId(1), callId(2)] : "accepted"]);
+  }
+});
+
 test("key 1 on a direct ring never moves either phone", async () => {
   const { controller, finished, updates, events, token } = transcribing();
   controller.screen(token);

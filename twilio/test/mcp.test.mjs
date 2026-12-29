@@ -175,6 +175,13 @@ test("hybrid readback and confirmation are explicit, Start Notes needs prior con
   assert.equal(provider.placed.length, 0);
   assert.equal(parse(await place(true)).placed, true);
   assert.equal(provider.placed[0].hybrid, true);
+  assert.equal(provider.placed[0].withTranscript, false);
+  assert.doesNotMatch(parse(await place(false)).read_back, /Transcript: requested/);
+  const asked = (extra) => client.callTool({ name: "place_call", arguments: { ...args, with_transcript: true, ...extra } });
+  assert.match(parse(await asked()).read_back, /Transcript: requested.*press 3.*Pressing 1 joins without one/);
+  assert.ok((await asked({ connect_on_human: false })).isError);
+  assert.equal(parse(await asked({ confirm: true })).placed, true);
+  assert.equal(provider.placed[1].withTranscript, true);
   const start = consent => client.callTool({ name: "start_notes", arguments: { call_id: "CAx", all_parties_consented: consent } });
   assert.ok((await start(false)).isError);
   assert.equal(parse(await start(true)).transcription, "active");
