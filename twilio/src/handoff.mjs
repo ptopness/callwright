@@ -1,3 +1,5 @@
+import { TRANSCRIPTION_NOTICE } from "./handoff-brief.mjs";
+
 // Warm handoff: the pure state machine behind the owner's ring.
 //
 // The caller stays with the GPT-Live voice while the owner's phone rings and
@@ -191,15 +193,16 @@ function freeze(state, now) {
 
 // The owner's key press returns their TwiML. The caller moves only once the
 // conference confirms the owner joined.
-function bridge(state, now) {
+function bridge(state, now, transcribe) {
   const name = conferenceName(state.attemptId);
   const statusCallback = conferenceStatusUrl(state);
   const who = state.principalName || "The person you asked for";
-  const line = `Thanks for holding. ${who[0].toUpperCase()}${who.slice(1)} is on the line now.`;
+  const line = `Thanks for holding. ${who[0].toUpperCase()}${who.slice(1)} is on the line now.` +
+    (transcribe ? " " + TRANSCRIPTION_NOTICE : "");   // heard before they join, so before any transcription
   return {
     state: { ...state, phase: "bridging", bridgeStartedAt: now },
     commands: [
-      { type: "owner_twiml", twiml: fallbackSayTwiml("Connecting you now.", { conferenceName: name, statusCallback }), bridge: true },
+      { type: "owner_twiml", twiml: fallbackSayTwiml(transcribe ? "Connecting you now, with a transcript." : "Connecting you now.", { conferenceName: name, statusCallback }), bridge: true },
       { type: "caller_twiml", twiml: fallbackSayTwiml(line, { conferenceName: name, statusCallback }), bridge: true, fallback: true, line },
     ],
   };
@@ -343,7 +346,7 @@ export function reduceHandoff(state, event) {
   if (event.type === "owner_key") {
     // A quick key press can arrive before the "answered" callback does.
     if (state.phase !== "ringing" && state.phase !== "screening") return { state, commands: [] };
-    if (event.digit === "1") return bridge(state, now);
+    if (event.digit === "1") return bridge(state, now, event.transcribe);
     if (event.digit === "2") return resume(state, now, "declined", "is unavailable");
     // Any other key replays the prompt, so its deadline starts over.
     return { state: state.phase === "screening" ? { ...state, screeningStartedAt: now } : state, commands: [] };

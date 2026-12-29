@@ -698,3 +698,15 @@ test("place_call promises a recorded finish only on the engine that has one", as
     assert.equal(/finish on a recorded answer/.test(tool.inputSchema.properties.scenario_details.description), silentIvrV2);
   }
 });
+
+test("a finished handoff transcript keeps the assistant's own result beside it", async () => {
+  let note = { call_id: "CAx", status: "connected", attached: true, transcript: [{ speaker: "Hotel", text: "Friday." }] };
+  const { client, provider } = await connect({ notes: { read: () => note } });
+  provider.getOutcome = () => ({ ready: true, record: { callSid: "CAx", direction: "outbound", finalStatus: "completed", transcript: [], handoff: { outcome: "bridged" } } });
+  const outcome = async () => parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAx" } }));
+  assert.equal((await outcome()).before_handoff, undefined);
+  note = { ...note, status: "ended" };
+  const done = await outcome();
+  assert.equal(done.transcript[0].text, "Friday.");
+  assert.equal(done.before_handoff.handoff.outcome, "bridged");
+});

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import twilio from "twilio";
-import { privateNote, pendingNote, saveCall } from "./store.mjs";
+import { mayReadNote, privateNote, pendingNote, saveCall } from "./store.mjs";
 import { isCanonicalE164 } from "./sms-allowlist.mjs";
 
 const LIMIT = 600;
@@ -247,7 +247,7 @@ export function createNotetaker({ app, config, getClient, busy }) {
     const s = !id || id === current?.record.callSid ? current :
       [...closing.values()].find(item => item.record.callSid === id);
     if (!s || !client) return null;
-    return (s.record.placedBy ? s.record.placedBy === client : s.eligible?.includes(client)) ? s : null;
+    return (s.record.placedBy ? mayReadNote(s.record, client) : s.eligible?.includes(client)) ? s : null;
   }
 
   return {
@@ -273,6 +273,15 @@ export function createNotetaker({ app, config, getClient, busy }) {
       s.bound.resolve();
     },
     detach,
+    // The owner chose a transcript by pressing 3. No assistant asked for it, so
+    // every assistant that could have started these notes may read them.
+    async startForOwner(id) {
+      const s = current;
+      if (!s?.record.attached || s.record.callSid !== id || s.started || s.record.discarded) return;
+      s.record.placedBy = s.eligible[0];
+      s.record.readers = s.eligible;
+      await startStream(s);
+    },
     async activate(id, client) {
       const s = id && lookup(id, client);
       if (!s || s !== current || !s.record.attached || s.record.discarded) throw Error("No eligible handoff");

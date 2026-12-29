@@ -398,7 +398,8 @@ connect you. Use `place_call` with `connect_on_human: true`, automatic routing
 and the usual read-back and confirmation. The phone menu classifier must
 identify a live person and ground the latest greeting before the owner rings.
 When you answer, Twilio says who was reached right away. Press 1 to accept, or
-press 2 or hang up to decline. One owner attempt, no redial.
+press 2 or hang up to decline. Press 3 to accept with a transcript (see
+[Joining with a transcript](#joining-with-a-transcript)). One owner attempt, no redial.
 With handoff text alerts on, a text naming the business arrives while your phone rings.
 A goal to connect you counts as met only if you joined the call.
 The preview includes the named hold request. It uses the public outbound name
@@ -427,6 +428,27 @@ list of client labels eligible to start inbound notes. Empty disables inbound
 notes. Outbound notes are limited to the placing connection. The same
 completion and discard tools work after starting. No personal phone calls
 outside Callwright are accessible.
+
+### Joining with a transcript
+
+When Callwright rings you to join a call, 1 connects you as usual and 3 connects
+you with a transcript of your conversation. The other person hears "This call is
+being transcribed" before transcription starts. On an outgoing call they hear it
+just before you are joined. A caller with a saved callback rule, who rings you
+directly, also hears it just before joining. They hear ringing for a moment longer
+than with key 1 while Callwright moves both phones into a conference. If Twilio
+refuses that move, you are connected as with key 1, without a transcript. On a
+screened incoming call both of you hear it once the
+assistant has left, so the assistant's introduction is not included. If Twilio
+does not confirm that the notice played, nothing is transcribed and the call
+continues.
+
+The transcript is the same as one from **Start Notes**: no audio recording, and
+Stop & Discard works. Ask your assistant for the call's result afterwards.
+`get_call_outcome` returns the transcript, with the assistant's part of the call
+in `before_handoff`. An outgoing call's transcript can be read by the assistant
+that placed it. An incoming call's can be read by every client in
+`CALLWRIGHT_NOTES_CLIENTS`. Key 3 is not offered on incoming calls if that list is empty.
 
 ### Direct calls with prior consent
 
@@ -780,7 +802,7 @@ These opt-in texts can contain personal information and may appear on a lock scr
 
 Set `CALLWRIGHT_HANDOFF_TARGET` to the owner's mobile in E.164, separate from Callwright's served numbers. An agent can assemble a group of exact caller numbers and pass them in `caller_numbers` to `arm_callback_handoff`. Use label and evidence for the private announcement, such as "Kia service. Matched from your December 3 voicemail." The original singular `caller_number` field still works.
 
-Callwright checks the saved rules before answering. With a match, it rings the owner immediately and requires key 1 before bridging. Key 2 explicitly declines. A miss leaves the rule armed. Acceptance consumes the entire one-time rule, including all alternate numbers. Rules expire after 24 hours by default. `list_callback_handoffs` returns active rules, and `cancel_callback_handoff` removes a rule by ID.
+Callwright checks the saved rules before answering. With a match, it rings the owner immediately and requires key 1 (or 3, for a transcript) before bridging. Key 2 explicitly declines. A miss leaves the rule armed. Acceptance consumes the entire one-time rule, including all alternate numbers. Rules expire after 24 hours by default. `list_callback_handoffs` returns active rules, and `cancel_callback_handoff` removes a rule by ID.
 
 For unmatched calls, Callwright answers and starts taking a message. Set `CALLWRIGHT_HANDOFF_WEBHOOK_URL` to receive signed `call.inbound.message_taking` events after the caller starts speaking. The event includes `call_id`, from, to and phase. Use `get_live_transcript` or `watch_call` with that call ID to determine whether the caller matches the owner's instructions. Webhooks use `CALLWRIGHT_WEBHOOK_SECRET` and the existing t=…,v1=… signature format.
 
