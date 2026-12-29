@@ -463,10 +463,30 @@ test("that choice is still pressed soon after a menu that plays once, or when it
   const h = setup(t, [slow]);
   clinic.forEach(text => h.hear(text));
   await h.run(500);
-  h.hear(" To schedule an appointment, please");
+  h.hear(" To schedule an appointment, please press 3.");
   release(possible("5", 2));
   await drain();
   assert.deepEqual(h.digits, ["5"]);
+});
+
+test("a new option that begins like an earlier one is not the menu starting over", async t => {
+  const start = "For questions about prescriptions, press 4.";
+  const cases = [[start, possible("4", 1)], ["For questions about prescriptions, press any other key.", press("2", 1)]];
+  for (const [text, choice] of cases) {
+    let release;
+    const slow = new Promise(resolve => { release = resolve; });
+    const h = setup(t, [slow, { ...press("9", 3), match: "clear" }]);
+    h.hear(text);
+    await h.run(500);
+    h.hear(" For questions about");
+    release(choice);
+    await drain();
+    assert.deepEqual(h.digits, []);
+    h.hear(" medical records, press 9.");
+    await h.run(3000);
+    assert.deepEqual(h.digits, ["9"]);
+    t.mock.timers.reset();
+  }
 });
 
 test("a clear choice is pressed while the menu is still playing", async t => {

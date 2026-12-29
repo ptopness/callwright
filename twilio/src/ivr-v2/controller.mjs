@@ -45,12 +45,13 @@ function impliedTooSoon(key, menu, newer, quiet) {
   return menuGoesOn(menu, newer, quiet);
 }
 
-// Newer words that only repeat the menu mean it was heard in full.
+// Newer words that repeat a whole option, with its key, mean the menu started
+// over. Fewer words can just be a new option with a familiar beginning.
 function menuGoesOn(menu, newer, quiet) {
   const heard = words(menu);
   const added = words(newer);
   if (!added.length) return !quiet;
-  return added.length < 3 || !` ${heard.join(" ")} `.includes(` ${added.join(" ")} `);
+  return !announcedKeys(newer).length || !` ${heard.join(" ")} `.includes(` ${added.join(" ")} `);
 }
 
 // Shared by the silent call adapter and offline replays. Only a matching
