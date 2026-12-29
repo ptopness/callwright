@@ -450,6 +450,23 @@ in `before_handoff`. An outgoing call's transcript can be read by the assistant
 that placed it. An incoming call's can be read by every client in
 `CALLWRIGHT_NOTES_CLIENTS`. Key 3 is not offered on incoming calls if that list is empty.
 
+### Your private numbers
+
+In these transcripts, sensitive numbers that you say are replaced with
+`[number hidden]` before the notes are shown or saved. This covers codes, PINs,
+license, account, member, card and Social Security numbers, birth dates and any
+other number of four or more digits that nothing marks as harmless. If the other
+person repeats one of them back, that is hidden too.
+
+Prices, dates, times, phone numbers, ZIP codes, street addresses, and order or
+confirmation numbers you say stay when the words around them make that clear.
+Everything else the other person says stays, such as a direct line or a case number.
+
+The rules read text and go by which phone the voice came from, so they can miss a
+misheard number, or one heard only on the other person's phone. Use key 1 when
+nothing should be written down. The assistant's own part of the call, and notes
+saved before this was added, are not changed.
+
 ### Direct calls with prior consent
 
 Tell Grok “Connect me with the repair shop and take notes.” Give the number and

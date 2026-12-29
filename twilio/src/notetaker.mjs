@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import twilio from "twilio";
+import { redactOwnerNumbers } from "./redact.mjs";
 import { mayReadNote, privateNote, pendingNote, saveCall } from "./store.mjs";
 import { isCanonicalE164 } from "./sms-allowlist.mjs";
 
@@ -30,7 +31,7 @@ function receive(session, event) {
   const final = String(event.Final) === "true";
   if (!final && seq <= previous) return;
   const line = {
-    seq, at: Number.isFinite(at) ? at : Date.now(),
+    seq, at: Number.isFinite(at) ? at : Date.now(), mine: track === "inbound_track",
     speaker: track === "inbound_track" ? session.ownerLabel : session.record.party,
     text: data.transcript.trim(),
   };
@@ -42,10 +43,19 @@ function receive(session, event) {
   if (final && line.text) session.finals.set(seq, line);
 }
 
+// Everything saved or shown comes from here, so the owner's sensitive numbers
+// exist only in memory during the call.
 function lines(session, live) {
-  return [...session.finals.values(), ...(live ? session.partial.values() : [])]
-    .sort((a, b) => a.at - b.at || a.seq - b.seq)
-    .map(({ speaker, text }) => ({ speaker, text }));
+  const all = [...session.finals.values(), ...(live ? session.partial.values() : [])]
+    .sort((a, b) => a.at - b.at || a.seq - b.seq);
+  let texts;
+  try {
+    texts = redactOwnerNumbers(all, { live });
+  } catch {
+    // Losing the owner's words is better than saving them unchecked, or losing the notes.
+    texts = all.map(line => line.mine ? "[hidden: could not check for private numbers]" : line.text);
+  }
+  return all.map(({ speaker }, i) => ({ speaker, text: texts[i] }));
 }
 
 function snapshot(r, transcript = r.transcript) {
