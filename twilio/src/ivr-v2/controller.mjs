@@ -32,6 +32,21 @@ function recordedSentence(quote, {segments, tones}, evidence) {
   return text.slice(start,end).replace(/\s+/g," ").trim();
 }
 
+const NUMBER_WORDS = ["zero","one","two","three","four","five","six","seven","eight","nine"];
+const words = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+// "Any other key" is only safe once no later option can claim the chosen digit.
+// A digit the menu never named was chosen that way. It has to wait for a pause,
+// or for newer words that only repeat this menu. A number in words this list
+// lacks just waits too.
+function impliedTooSoon(key, menu, newer, quiet) {
+  const heard = words(menu);
+  if (heard.includes(key) || heard.includes(NUMBER_WORDS[key])) return false;
+  const added = words(newer);
+  if (!added.length) return !quiet;
+  return added.length < 3 || !` ${heard.join(" ")} `.includes(` ${added.join(" ")} `);
+}
+
 // Shared by the silent call adapter and offline replays. Only a matching
 // playback mark confirms a key intent and unlocks the next decision.
 // `overlapMs` lets a slow read after a keypress be joined by one with newer
@@ -128,8 +143,9 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
       if (pickup && suspect.scene === "person" ? at-lastActivity < 700
         : !quiet || (at-Math.max(lastActivity,lastSound) < 1700 && at-suspect.at < 5000)) return null;
     } else if (segments.length === lastRead) {
-      if (!quiet || at-lastActivity < 1700 || retried === lastRead || last?.result !== "wait" ||
-          last.scene !== "menu" || last.progress !== "missing") return null;
+      const implied = last?.result === "implied_too_soon";
+      if (!quiet || at-lastActivity < (implied ? 700 : 1700) || retried === lastRead || !(implied ||
+          (last?.result === "wait" && last.scene === "menu" && last.progress === "missing"))) return null;
       retried = lastRead;
     }
     lastRead = segments.length;
@@ -282,7 +298,15 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     // confirm an opening pickup or voicemail only when both audio and transcript go quiet.
     if (!tones.length && !candidate && (d.scene === "person" || (confirmStop && d.scene === "voicemail"))) {
       const matched = suspect?.scene === d.scene;
-      if (confirmStop) suspect = {scene:d.scene, at, through:log.through, failures:0, matched, agreed:pickup ? matched : Boolean(suspect)};
+      const reads = matched ? suspect.reads + 1 : 1;
+      if (confirmStop) suspect = {scene:d.scene, at, through:log.through, failures:0, reads, matched, agreed:pickup ? matched : Boolean(suspect)};
+      // Someone who keeps asking "Hello?" never leaves the quiet that request()
+      // waits for. A third person check in a row settles it.
+      if (pickup && d.scene === "person" && reads > 2) {
+        log.result = "stop";
+        end("person", true);
+        return null;
+      }
       log.result="opening_" + d.scene;
       return null;
     }
@@ -342,6 +366,12 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     if (tones.length >= actionLimit) failures.push("action_limit");
     if (failures.length) {
       log.result = fresh ? "ineligible" : "no_new_offer";
+      return null;
+    }
+    if (pickup && impliedTooSoon(d.key, q.segments.slice(prior?.sentThrough ?? 0).map(s => s.text).join(""),
+        segments.slice(q.segments.length).map(s => s.text).join(""), at-lastActivity >= 700)) {
+      failures.push("implied_too_soon");
+      log.result = "implied_too_soon";
       return null;
     }
     const t = {id:tones.length+1, key:d.key,route:d.route,selectedThrough:q.segments.length,

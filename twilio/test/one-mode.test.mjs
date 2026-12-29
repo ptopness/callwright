@@ -308,6 +308,59 @@ test("a muted reply finishes before a person is spoken to, within three seconds"
   }
 });
 
+test("someone who keeps talking on a direct pickup is answered after three checks", async t => {
+  const h = setup(t, [person]);
+  for (let i = 0; i < 10 && !h.menu.speechAllowed; i++) {
+    h.hear(" Can you hear me?");
+    await h.run(1000);
+  }
+  assert.equal(h.menu.speechAllowed, true);
+  assert.equal(h.inputs.length, 3);
+  assert.equal(h.ended, null);
+});
+
+test("an unannounced digit waits until no later option can claim it", async t => {
+  const start = "For reservations press 1. For the front desk press any other key.";
+  const implied = { ...press("2", 1), route: "front desk" };
+  // A newer option arrives during the check and takes the digit.
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  const h = setup(t, [slow, { ...implied, key: "3", offer: 2 }]);
+  h.hear(start);
+  await h.run(1000);
+  h.hear(" For billing press 2.");
+  release(implied);
+  await drain();
+  assert.deepEqual(h.digits, []);
+  await h.run(3000);
+  assert.deepEqual(h.digits, ["3"]);
+  t.mock.timers.reset();
+  // Sound without words yet also waits, then the same words are read again.
+  const sound = setup(t, [implied]);
+  sound.hear(start);
+  await sound.run(500);
+  sound.menu.audio(Date.now() + 500);
+  await sound.run(500);
+  assert.deepEqual(sound.digits, []);
+  await sound.run(2000);
+  assert.deepEqual(sound.digits, ["2"]);
+  t.mock.timers.reset();
+  // A menu that starts over adds no option, and an announced digit never waits.
+  for (const [text, read, newer] of [[start, implied, " For reservations press 1."], [start, press("1", 1), " For billing press 2."],
+    ["For parts press two.", press("2", 1), " For sales press 4."]]) {
+    let done;
+    const pending = new Promise(resolve => { done = resolve; });
+    const again = setup(t, [pending, wait]);
+    again.hear(text);
+    await again.run(1000);
+    again.hear(newer);
+    done(read);
+    await drain();
+    assert.deepEqual(again.digits, [read.key]);
+    t.mock.timers.reset();
+  }
+});
+
 test("a recording signal from before a key does not count for a later voicemail", async t => {
   const h = setup(t, [press("1", 1), voicemail]);
   h.hear("For records press 1.");
