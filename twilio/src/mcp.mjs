@@ -286,6 +286,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           same_number_cooldown_min: p.cooldownMin,
         },
         sms_read_enabled: config.smsReadEnabled,
+        text_check: { enabled: Boolean(config.textCheck?.enabled), problem: config.textCheck?.problem },
         call_in_progress: provider.isBusy(),
         note: p.mode === "allowlist" && !p.allowed.length ? "Outbound calls are disabled: CALLWRIGHT_ALLOWED_NUMBERS is empty." : undefined,
       });

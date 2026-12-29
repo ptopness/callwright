@@ -9,6 +9,7 @@ import { SMS_REPLY_WINDOW_HOURS_DEFAULT, normalizeE164, parseSmsAllowlist, parse
 import { callerIdConfig } from "./caller-id.mjs";
 import { parseMcpTokens } from "./tokens.mjs";
 import { parseWebhookConfig } from "./webhook.mjs";
+import { parseTextCheckConfig } from "./text-check.mjs";
 
 dotenv.config({ path: [path.resolve(".env"), path.join(REPO_ROOT, ".env")], quiet: true });
 // Our .env uses Callwright's names; Agent Connect reads its own.
@@ -93,6 +94,8 @@ export const config = {
   smsCountries: parseSmsCountries(env.CALLWRIGHT_SMS_COUNTRIES),
   // Push inbound texts and finished calls to CALLWRIGHT_WEBHOOK_URL (signed with CALLWRIGHT_WEBHOOK_SECRET). Off when unset.
   webhook: parseWebhookConfig(env),
+  // Start a Claude scheduled task per inbound text; it decides whether to notify the owner.
+  textCheck: parseTextCheckConfig(env),
   // Owner mobile for a warm handoff. The live app's secret is
   // CALLWRIGHT_HANDOFF_TARGET. CALLWRIGHT_HANDOFF_NUMBER and
   // CALLWRIGHT_OWNER_NUMBER are aliases. Empty disables the feature.

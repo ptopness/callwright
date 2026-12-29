@@ -1560,6 +1560,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return call.hangingUp;
     },
 
+    // The outbound call in progress to this number. It has no saved record until it ends.
+    liveOutboundTo(number) {
+      return active?.direction === "outbound" && !active.testCall && sameNumber(active.dialTo, number) ? active : null;
+    },
+
     getLiveTranscript(callId = active?.callSid) {
       if (!callId) return { status: "no_active_call" };
       const live = liveCall(callId);

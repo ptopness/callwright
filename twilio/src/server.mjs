@@ -14,6 +14,7 @@ import { registerSmsRoute } from "./sms.mjs";
 import { registerMcpRoute, toOutcome } from "./mcp.mjs";
 import { notifyCallFinished } from "./outbound-sms.mjs";
 import { createWebhookSender, callEvent, smsEvent } from "./webhook.mjs";
+import { createTextCheck } from "./text-check.mjs";
 import { assertDialAllowed } from "./guard.mjs";
 import { SMS_DIR, dialHistory } from "./store.mjs";
 import { registerLiveCallRoute } from "./live-call.mjs";
@@ -28,6 +29,8 @@ const logEvt = (evt, data) => console.log(`[callwright] ${evt}`, JSON.stringify(
 const webhook = createWebhookSender(config.webhook, { log: logEvt });
 const handoffWebhook = createWebhookSender(config.handoffWebhook, { log: logEvt });
 if (config.webhook.problem) console.log(`[callwright] webhooks OFF: ${config.webhook.problem}`);
+const checkText = createTextCheck(config.textCheck, { log: logEvt, ownerNumber: config.handoffTarget, findLive: (n) => provider.liveOutboundTo(n) });
+if (config.textCheck.problem) console.log(`[callwright] text check OFF: ${config.textCheck.problem}`);
 
 const provider = await createGptLiveProvider(config, {
   onInboundMessage: handoffWebhook.enabled ? (event) => handoffWebhook.emit("call.inbound.message_taking", event) : null,
@@ -54,7 +57,10 @@ const smsUrl = registerSmsRoute(provider.fastify, {
   dir: SMS_DIR,
   callbackWindowDays: config.callbackWindowDays,
   log: logEvt,
-  onStored: (s) => void webhook.emit("sms.received", smsEvent(s, { includeBody: config.smsReadEnabled })),
+  onStored: (s) => {
+    void webhook.emit("sms.received", smsEvent(s, { includeBody: config.smsReadEnabled }));
+    void checkText?.(s);
+  },
 });
 registerMcpRoute(provider.fastify, { provider, config });
 // Liveness for Fly's health check. The git SHA is the only extra field.
