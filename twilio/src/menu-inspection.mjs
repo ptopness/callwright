@@ -958,7 +958,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         transport = { provider, streamSid, socket: provider.getWebSocket(call.callSid) };
         keypad.checkTransport();
         if (humanAt || voicemail) return;
-        latestText = now;
+        // A separator on its own says nothing about the speech being waited for.
+        if (delta.trim()) latestText = now;
         return v2.transcript(delta, now);
       }
       if (auto) incomingChars += delta.length;

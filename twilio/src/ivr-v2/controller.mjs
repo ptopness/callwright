@@ -320,7 +320,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     }
     if (!(pickup && q.phase === "confirm" && candidate) && (d.scene === "person" || d.scene === "voicemail")) {
       if (confirmStop && (pickup || !candidate) && (!suspect || (pickup && suspect.scene !== d.scene))) {
-        suspect = {scene:d.scene, at, through:log.through, failures:0};
+        suspect = {scene:d.scene, at, through:log.through, failures:0, reads:1};
         log.result = "stop_unconfirmed";
         return null;
       }
@@ -332,7 +332,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
       // Words that arrived during this check may be a menu going on, so read them
       // too. A third person check settles it, or a talkative person waits forever.
       if (pickup && suspect && log.through < segments.length && !suspect.matched) {
-        Object.assign(suspect, {through:log.through, failures:0, matched:true});
+        Object.assign(suspect, {through:log.through, failures:0, reads:suspect.reads+1, matched:true});
         log.result = "stop_unconfirmed";
         return null;
       }

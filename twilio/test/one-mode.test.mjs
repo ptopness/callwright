@@ -270,6 +270,7 @@ test("speech still being transcribed holds the voicemail message, but a beep doe
   h.hear("Leave a message after the tone.");
   await h.run(4000);
   h.menu.audio(Date.now());
+  h.menu.transcript(Date.now(), { getWebSocket: () => null }, "stream", " ");
   h.menu.markRecordingReady("machine_end_silence");
   await h.run(1000);
   assert.deepEqual(h.messages, []);
@@ -341,6 +342,21 @@ test("words that arrive during the second person check are read before the voice
     assert.equal(h.menu.speechAllowed, speaks);
     t.mock.timers.reset();
   }
+});
+
+test("someone who keeps talking is answered even after a first answer is retracted", () => {
+  const state = navigation("Hours?", { confirmStop: true, pickup: true });
+  const reads = [{ ...person, progress: "complete", answer: "Nine to five.", evidence: 1 }, person, person];
+  let at = 0;
+  for (const read of reads) {
+    assert.equal(state.ended, undefined);
+    // They never leave the pause that would settle it sooner.
+    state.hear(" Hello?", at += 500);
+    const q = state.request(at + 700, { quiet: true });
+    state.hear(" Anyone there?", at += 800);
+    state.resolve(q.id, read, at += 100);
+  }
+  assert.deepEqual([state.ended, state.answered], ["person", true]);
 });
 
 test("a muted reply finishes before a person is spoken to, within three seconds", async t => {
