@@ -10,6 +10,7 @@ const UNITS = { zero: "0", one: "1", two: "2", three: "3", four: "4", five: "5",
   seventeen: "17", eighteen: "18", nineteen: "19" };
 const TENS = { twenty: "20", thirty: "30", forty: "40", fifty: "50", sixty: "60", seventy: "70", eighty: "80", ninety: "90" };
 // Words that can be a number or something else. The model clears the ones that aren't.
+const SCALES = { hundred: 100, thousand: 1000, million: 1000000 };
 const ORDINALS = { hundred: "00", thousand: "000", million: "000000", double: "", triple: "",
   first: "1", second: "2", third: "3", fourth: "4", fifth: "5", sixth: "6", seventh: "7", eighth: "8", ninth: "9",
   tenth: "10", eleventh: "11", twelfth: "12", thirteenth: "13", fourteenth: "14", fifteenth: "15", sixteenth: "16",
@@ -38,7 +39,11 @@ export function numbersIn(text) {
   const runs = [];
   let run = null, end = 0;
   for (const m of text.matchAll(/[\p{L}\p{N}]+(?:['\u2019]\p{L}+)?/gu)) {
-    const part = token(m[0]);
+    let part = token(m[0]);
+    if (!part && /^and$/i.test(m[0]) && Object.hasOwn(SCALES, run?.parts.at(-1).word || "")) {
+      const next = /^\s+([a-z]+)/i.exec(text.slice(m.index + m[0].length));
+      if (next && token(next[1])?.word) part = { word: "and", value: "", mask: "and" };
+    }
     const gap = text.slice(end, m.index);
     // A new sentence can start a new number. If it doesn't, the model sees two pieces.
     if (!part || !/^[\s\p{P}\p{S}]*$/u.test(gap) || /[.?!]\s/.test(gap)) run = null;
@@ -51,23 +56,40 @@ export function numbersIn(text) {
   }
   const whole = /^[^\p{L}]*oh?[^\p{L}]*$/iu.test(text);
   return runs.filter(({ parts }) => whole || parts.some(p => /\p{Nd}/u.test(p.value) && p.alone !== false) ||
-    parts.filter(p => p.alone === false).length > 1).map(({ start, end, parts }) => ({
+    parts.some(p => p.alone === false) && parts.length > 1 && parts.some(p => p.word && p.word !== "o")).map(({ start, end, parts }) => ({
     start, end, value: spoken(parts), mask: parts.map(p => p.gap + p.mask).join(""),
     plain: parts.every(p => ["one", "first", "second"].includes(p.word)),
   }));
 }
 
-// "forty two, double five" is 4255.
+// "forty two, double five" is 4255. "One hundred and six" is 106.
 function spoken(parts) {
-  let value = "", repeat = 1, tens = false;
-  for (const { word, value: v } of parts) {
+  const chunks = [];
+  let repeat = 1, room = 0;   // room: what may still be added to the last chunk
+  for (const { word, value } of parts) {
+    if (word === "and") continue;
     if (word === "double" || word === "triple") { repeat = word === "double" ? 2 : 3; continue; }
-    if (tens && word && v.length === 1 && v !== "0") value = value.slice(0, -1) + v;
-    else value += v.repeat(repeat);
-    tens = Object.hasOwn(TENS, word || "");
+    const last = chunks.length - 1, scale = SCALES[word];
+    if (scale && /^\d{1,6}$/.test(chunks[last] ?? "1")) {
+      chunks[Math.max(last, 0)] = String(Number(chunks[last] ?? "1") * scale);
+      room = scale;
+    } else if (word && repeat === 1 && room > Number(value) && Number(value)) {
+      chunks[last] = String(Number(chunks[last]) + Number(value));
+      room = Object.hasOwn(TENS, word) ? 10 : 0;
+    } else {
+      chunks.push(value.repeat(repeat));
+      room = Object.hasOwn(TENS, word || "") ? 10 : 0;
+    }
     repeat = 1;
   }
-  return value;
+  return chunks.join("");
+}
+
+// 0 to 9 for a digit of any script. Each script's digits are in order.
+function digit(d) {
+  let n = 0;
+  while (n < 9 && /\p{Nd}/u.test(String.fromCodePoint(d.codePointAt(0) - n - 1))) n++;
+  return d >= "0" && d <= "9" ? d : String(n);
 }
 
 // The model can't see digits, so tell it which numbers share them. Pieces are
@@ -75,7 +97,7 @@ function spoken(parts) {
 // One wrong, missing or extra digit in six, or two in nine, still counts, as a
 // likely mishearing. One or two digits must be the whole of the other number.
 function matches(numbers) {
-  const digits = new Map(numbers.map(n => [n, n.value.match(/\p{Nd}/gu) || []]));
+  const digits = new Map(numbers.map(n => [n, (n.value.match(/\p{Nd}/gu) || []).map(digit)]));
   const link = (a, b) => { a.same.add(b); b.same.add(a); };
   for (const mine of [true, false]) {
     const map = [];
@@ -119,18 +141,21 @@ export function readNumbers(entries, decisions = new Map()) {
   matches(numbers);
   const hidden = (n) => {
     const keep = n.key === null ? undefined : decisions.get(n.key);
-    if (keep !== undefined) return !keep;
+    // A match that arrived after the decision can change it.
+    const late = !n.mine && [...n.same].some(o => o.at <= n.at + 1000 && (o.key === null || !decisions.has(o.key)));
+    if (keep === false || (keep && !late)) return !keep;
     // Undecided. Phones can pick up each other's sound, so within a second it is one voice.
     return n.mine || [...n.same].some(o => o.at <= n.at + 1000 && (o.key === null || decisions.get(o.key) !== true));
   };
+  // "That one" must not look like a digit of a PIN read back, unless it is an echo.
+  const related = (n) => [...n.same].filter(o => !n.plain || Math.abs(o.at - n.at) <= 1000);
   return {
     undecided: numbers.filter(n => n.key !== null && !decisions.has(n.key)),
     texts: entries.map(({ text }, line) => numbers.filter(n => n.line === line && hidden(n)).reverse()
       .reduce((out, { start, end }) => out.slice(0, start) + HIDDEN + out.slice(end), text)),
     masked: entries.map(({ mine, text }, line) => (mine ? "User: " : "Other: ") + numbers.filter(n => n.line === line).reverse()
       .reduce((out, n) => out.slice(0, n.start) + `[${n.id}: ${n.mask}` +
-        // "That one" would otherwise look like a digit of a PIN read back.
-        (n.plain ? " or a plain word" : n.same.size ? `, matches ${[...n.same].map(o => o.id + (Math.abs(o.at - n.at) <= 1000 ? " (same moment)" : "")).join(" ")}` : "") + "]" + out.slice(n.end), text)).join("\n"),
+        (n.plain ? " or a plain word" : "") + (related(n).length ? `, matches ${related(n).map(o => o.id + (Math.abs(o.at - n.at) <= 1000 ? " (same moment)" : "")).join(" ")}` : "") + "]" + out.slice(n.end), text)).join("\n"),
   };
 }
 
@@ -163,7 +188,7 @@ const SCHEMA = {
   } } },
 };
 
-// Returns a Map of number key to keep, for the numbers that the model answered.
+// Returns a Map of number key to keep. Throws unless every number has an answer.
 export async function judgeNumbers(entries, { live = false, model, apiKey = process.env.OPENAI_API_KEY, fetchImpl = fetch, timeoutMs } = {}) {
   const { undecided, masked } = readNumbers(entries);
   if (!undecided.length) return new Map();
@@ -190,5 +215,6 @@ export async function judgeNumbers(entries, { live = false, model, apiKey = proc
     // Two answers for one number: the private one wins.
     if (key && typeof credential === "boolean") decided.set(key, keep && decided.get(key) !== false);
   }
+  if (decided.size < undecided.length) throw Error("The number check left numbers out");
   return decided;
 }

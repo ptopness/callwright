@@ -16,6 +16,8 @@ test("numbers are found as digits, words and letters with digits", () => {
   assert.deepEqual(values("D 7 0 9 or 7XK2P94"), ["D709", "7XK2P94"]);
   // These words can be numbers, so the model decides. "Oh, hi" is not a zero, but a line with only "oh" can be.
   assert.deepEqual(values("I'm the one, just this second"), ["1", "2"]);
+  assert.deepEqual(values("one hundred twenty three, or one hundred and six. Two thousand nineteen. Six hundred and counting"), ["123", "106", "2019", "600"]);
+  assert.deepEqual([values("double oh"), values("triple oh seven"), values("a B")], [["00"], ["0007"], []]);
   assert.deepEqual([values("Oh, hi"), values("Oh."), values("oh oh")], [[], ["0"], ["00"]]);
 });
 
@@ -33,11 +35,13 @@ test("until the model decides, every owner number is hidden, even an ordinary on
 
 test("undecided repeats of the owner's number are hidden, however they are split", () => {
   assert.deepEqual(readNumbers(call("me: 447 1", "them: okay", "me: 902", "them: 4471 902 or 4471903")).texts, [H, "okay", H, `${H} or ${H}`]);
-  for (const [mine, theirs] of [["24", "24"], ["4471902", "447902"], ["4471902", "44719902"], ["\u0667\u0663\u0661", "\u0667\u0663\u0661"], ["1\u200a", "one"]])
+  for (const [mine, theirs] of [["24", "24"], ["4471902", "447902"], ["4471902", "44719902"], ["\u0667\u0663\u0661", "\u0667\u0663\u0661"], ["\u0667\u0663\u0661", "731"], ["one hundred and six", "106"], ["1", "one"]])
     assert.deepEqual(readNumbers(call("me: " + mine.trim(), "them: " + theirs)).texts, [H, H], theirs);
   assert.deepEqual(readNumbers(call("me: 4471902", "them: 555-010-8842, in 5 days")).texts, [H, "555-010-8842, in 5 days"]);
   // The other side said it first, so it is theirs.
   assert.deepEqual(readNumbers(call("them: Case 77120934", "me: 77120934")).texts, ["Case 77120934", H]);
+  // An echo that was cleared before the owner's own line arrived is hidden again.
+  assert.deepEqual(readNumbers(call("me: 4471902", "them: 4471902"), new Map([["1:0", true]])).texts, [H, H]);
   // The phones picked up each other's sound.
   assert.deepEqual(readNumbers([{ key: 1, mine: false, at: 0, text: "4471902" }, { key: 2, mine: true, at: 200, text: "4471902" }]).texts, [H, H]);
 });
@@ -50,7 +54,7 @@ test("decisions apply per number and the model is told what matches", () => {
   assert.match(masked, /\[N1: #######, matches N3\] and \[N2: #####\]\nOther: \[N3: #######, matches N1\]/);
 });
 
-test("the request carries no digits, and unanswered or unknown numbers stay undecided", async () => {
+test("the request carries no digits, and an incomplete answer is refused", async () => {
   let sent;
   const reply = (numbers) => async (url, { body }) => {
     sent = JSON.parse(body);
@@ -60,11 +64,13 @@ test("the request carries no digits, and unanswered or unknown numbers stay unde
   const decided = await judgeNumbers(entries, { apiKey: "test", fetchImpl: reply([
     { id: "N1", credential: false, source: "User" }, { id: "N1", credential: true, source: "User" },
     { id: "N2", credential: true, source: "Other" }, { id: "N9", credential: false, source: "User" },
+    { id: "N3", credential: true, source: "User" },
   ]) });
-  assert.deepEqual([...decided], [["1:0", false], ["1:1", true]]);
+  assert.deepEqual([...decided], [["1:0", false], ["1:1", true], ["2:0", false]]);
   assert.deepEqual(readNumbers(entries, decided).texts, ["Member number?", `${H}, ZIP 90210`, H]);
   assert.equal(sent.store, false);
   assert.doesNotMatch(JSON.stringify(sent), /4471902|90210|731/);
+  await assert.rejects(judgeNumbers(entries, { apiKey: "test", fetchImpl: reply([{ id: "N1", credential: false, source: "User" }]) }), /left numbers out/);
   await assert.rejects(judgeNumbers(entries, { apiKey: "test", fetchImpl: async () => ({ ok: false, status: 500 }) }), /HTTP 500/);
   await assert.rejects(judgeNumbers(entries, { apiKey: "", fetchImpl: reply([]) }), /No API key/);
   assert.equal((await judgeNumbers(call("me: Hello"), { apiKey: "" })).size, 0);
