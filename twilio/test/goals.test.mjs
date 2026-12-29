@@ -450,6 +450,60 @@ test("a goal to connect the user needs the user to have joined", async () => {
   assert.equal("requires_user_on_call" in ordinary.request.text.format.schema.properties.goals.items.properties, false);
 });
 
+test("the call log settles whether the user joined, and the model judges the rest of the goal", async () => {
+  const brief = buildBrief({ ...inquiry, request: { ...inquiry.request, goal_type: "general",
+    success_when: [{ key: "connect", criterion: "A person in the loans department is on the line and I am connected." }] } });
+  const score = async (goal, extra = {}) => {
+    let request;
+    const result = await analyzeCall({
+      ...brief, ownerJoined: true, finalStatus: "completed", apiKey: "test-placeholder",
+      transcript: [turn("Sample Bank, this is Vivian.")], ...extra,
+      fetchImpl: async (_url, options) => {
+        request = JSON.parse(options.body);
+        return { ok: true, json: async () => ({ output_text: JSON.stringify({
+          goals: [{ ...answer("connect", null), requires_user_on_call: true, ...goal }],
+        }) }) };
+      },
+    });
+    return { result, goal: result.goals[0], request };
+  };
+  const doubt = { status: "missed", reason: "The transcript does not show the user being brought on." };
+  // Nothing else is open, so doubt about joining cannot fail the goal.
+  for (const rest_of_goal of ["none", "met"]) {
+    const { result, goal } = await score({ ...doubt, rest_of_goal });
+    assert.equal(goal.status, "met");
+    assert.equal(goal.reason, "The user joined the call.");
+    assert.equal(result.outcome.status, "completed");
+  }
+  // A general representative answered. Do not claim the department, or call it a failure.
+  const front = await score({ status: "missed", rest_of_goal: "unverified", reason: "Vivian did not name a department." });
+  assert.equal(front.goal.status, "unverified");
+  assert.equal(front.goal.reason, "The user joined the call. Vivian did not name a department.");
+  assert.equal(front.result.outcome.status, "partial");
+  assert.equal(front.result.call_successful, false);
+  assert.match(front.request.input[1].content, /This log is conclusive/);
+  assert.ok(front.request.text.format.schema.properties.goals.items.required.includes("rest_of_goal"));
+  // An explanation that denies the join gives way to the log.
+  const denied = await score({ status: "missed", rest_of_goal: "unverified", reason: "The user never joined; the department was not confirmed." });
+  assert.equal(denied.goal.reason, "The user joined the call. The rest of the goal was not confirmed.");
+  // A yes/no goal about joining is answered by the log, so dependent goals still apply.
+  const yesNo = buildBrief({ ...inquiry, request: { ...inquiry.request, goal_type: "general", success_when: [
+    { key: "connect", criterion: "Whether I was connected.", capture: "boolean" },
+    { key: "name", criterion: "Who answered.", capture: "text", when: { goal: "connect", equals: true } }] } });
+  for (const value of [null, false]) {
+    const { result } = await score({ ...doubt, value, rest_of_goal: "none" }, yesNo);
+    assert.deepEqual([result.goals[0].status, result.goals[0].value], ["met", true]);
+    assert.equal(result.goals[1].status, "unverified");
+  }
+  // A "met" status cannot hide an unconfirmed department.
+  assert.equal((await score({ status: "met", rest_of_goal: "unverified" })).goal.status, "unverified");
+  // Meeting the rest of the goal never makes up for a user who did not join.
+  const absent = await score({ status: "met", rest_of_goal: "met" }, { ownerJoined: false });
+  assert.equal(absent.goal.status, "missed");
+  assert.equal(absent.result.outcome.status, "failed");
+  assert.doesNotMatch(absent.request.input[1].content, /This log is conclusive/);
+});
+
 test("an older job is not a success without the user, whichever field claims it", async () => {
   for (const [status, call_successful] of [["completed", false], ["booked", false], ["completed", true]]) {
     const result = await analyzeCall({
