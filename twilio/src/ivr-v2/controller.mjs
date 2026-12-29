@@ -41,7 +41,9 @@ function recordedSentence(quote, {segments, tones}, evidence) {
 // asks for a second look before a person or voicemail ends the call, which those
 // tapes also predate. `reread` reserves one more read for a final one that finds
 // no answer. `pickup` means a person ends the silence rather than the call, so
-// the second look comes sooner and key 0 is allowed.
+// the second look comes sooner and key 0 is allowed. Only two matching reads, or
+// one that the carrier backs, count as `answered`. A voicemail then stays open, so
+// that new words can still show a person or a menu taking over.
 export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Infinity, confirmStop=false, reread=false, pickup=false}={}) {
   const digits = pickup ? "0123456789" : "123456789";
   const reserved = reread ? 2 : 1;
@@ -49,7 +51,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
   const discarded = [];
   let retained;
   const pending = new Map();
-  let issued = 0, issuedAt = 0, lastRead = 0, retried = 0, ended, candidate, finalIssued = false, rereadIssued = false;
+  let issued = 0, issuedAt = 0, lastRead = 0, retried = 0, ended, answered = false, candidate, finalIssued = false, rereadIssued = false;
   // A live read that failed, by the words it covered, and the read retrying one.
   let failed = 0, retry;
   // One read heard a person or voicemail and no answer is in hand. A recorded
@@ -76,11 +78,16 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
 
   const confirmed = () => decisions.at(-1)?.phase === "confirm" && Boolean(candidate);
 
+  // Two reads agreed on voicemail: "current" while it covers every word heard.
+  const voicemail = () => !pickup || ended || suspect?.scene !== "voicemail" || !suspect.matched ? undefined
+    : suspect.through === segments.length && !pending.size ? "current" : "checking";
+
   // `human` is the carrier's own verdict that a person answered the phone.
   function request(at,{quiet=false,human=false}={}) {
     // A recorded welcome can resume before the next transcript arrives.
     // Speech only extends this opening check, never a key or a complete answer.
     const last = decisions.at(-1);
+    if (voicemail() === "current") return null;
     // No second look is left, and a person may be waiting.
     if (!ended && suspect && !pending.size && issued >= requestLimit-reserved) {
       end(suspect.scene);
@@ -94,7 +101,7 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
       const greeted = pickup && suspect?.scene === "person";
       if (at < (greeted ? lastActivity + (human ? 700 : 1700) : Math.max(last.resolvedAt + 500, lastActivity + 1700, soft))) return null;
       if (suspect && !suspect.agreed && !(greeted && human)) return snapshot(at,"live");
-      end(suspect?.scene ?? "person");
+      end(suspect?.scene ?? "person", !suspect || (greeted && (human || suspect.matched)));
       return null;
     }
     if (ended || issued >= requestLimit-reserved || !segments.length ||
@@ -274,7 +281,8 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     // Repeated reads can describe the same recorded welcome. Let request()
     // confirm an opening pickup or voicemail only when both audio and transcript go quiet.
     if (!tones.length && !candidate && (d.scene === "person" || (confirmStop && d.scene === "voicemail"))) {
-      if (confirmStop) suspect = {scene:d.scene, at, failures:0, agreed:Boolean(suspect)};
+      const matched = suspect?.scene === d.scene;
+      if (confirmStop) suspect = {scene:d.scene, at, through:log.through, failures:0, matched, agreed:pickup ? matched : Boolean(suspect)};
       log.result="opening_" + d.scene;
       return null;
     }
@@ -285,13 +293,18 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
       return null;
     }
     if (!(pickup && q.phase === "confirm" && candidate) && (d.scene === "person" || d.scene === "voicemail")) {
-      if (confirmStop && (pickup || !candidate) && !suspect) {
-        suspect = {scene:d.scene, at, failures:0};
+      if (confirmStop && (pickup || !candidate) && (!suspect || (pickup && suspect.scene !== d.scene))) {
+        suspect = {scene:d.scene, at, through:log.through, failures:0};
         log.result = "stop_unconfirmed";
         return null;
       }
+      if (pickup && suspect && d.scene === "voicemail") {
+        Object.assign(suspect, {through:log.through, failures:0, matched:true});
+        log.result = "voicemail_confirmed";
+        return null;
+      }
       log.result="stop";
-      end(d.scene);
+      end(d.scene, true);
       return null;
     }
     suspect = undefined;
@@ -344,9 +357,12 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
     return ended === "goal";
   }
 
-  function end(reason) {
+  // `sure` separates an agreed person from a stop that failed reads or a spent
+  // budget forced. Only the first may start the voice.
+  function end(reason, sure = false) {
     if (ended) return;
     ended=reason;
+    answered=sure;
     pending.clear();
   }
   function currentAnswer() {
@@ -362,6 +378,8 @@ export function navigation(goal, {requestLimit=120, actionLimit=8, overlapMs=Inf
   return {audio,sound,hear,request,finalRequest,rereadRequest,mark,resolve,commitGoal,end,outcome,
     awaiting:id=>pending.has(id),
     get ended(){return ended;},
+    get answered(){return answered;},
+    get voicemail(){return voicemail();},
     get decisionFailures(){return decisions.at(-1)?.failures?.slice();},
     get holdsAnswer(){return Boolean(candidate);},
     get lastRequest(){return decisions.at(-1)?.id;},

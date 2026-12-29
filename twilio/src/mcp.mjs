@@ -120,6 +120,16 @@ function heardTo(transcript, chars) {
   return words.slice(-8).join(" ").slice(-80);
 }
 
+// A refused hang-up did not end the call, so it drops the attempt before it.
+function endReason(events) {
+  let reason;
+  for (const { evt } of events) {
+    if (evt === "hangup.request_failed") reason = undefined;
+    else if (evt?.startsWith("hangup.") && evt !== "hangup.armed") reason = evt.slice(7);
+  }
+  return reason;
+}
+
 export function toOutcome(r, { smsReadEnabled = false } = {}) {
   const analysis = inspectionAwareAnalysis(r);
   const events = r.events ?? [];
@@ -173,14 +183,14 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
       .map(({ tone, digit }) => ({ tone, digit, playback_ms: playback.get(tone) ?? null })),
     menu_budget: Number.isInteger(used) ? { used, limit: menuLimit, exhausted: used >= menuLimit } : undefined,
     // Why Callwright hung up. Absent when the other side ended the call.
-    end_reason: events.findLast(e => e.evt?.startsWith("hangup.") && !["hangup.armed", "hangup.request_failed"].includes(e.evt))?.evt.slice(7),
+    end_reason: endReason(events),
     menu_loop_ended: events.some(e => e.evt === "hangup.phone_menu_loop") || undefined,
     // What the stop rules would have done. None of them can end a call.
     menu_stop_rules: stopRules.length ? stopRules : undefined,
     menu_decisions_omitted: decisions.length - endsOnly(decisions).length || undefined,
     menu_decisions: endsOnly(decisions)
       .map(({ request, mode, source, action, reason, scene, staleCause, elapsedMs, atMs, heardChars, proposal }) => ({
-        ...(["stop", "stop_unconfirmed"].includes(reason) && ["person", "voicemail"].includes(scene) && { scene }),
+        ...(["stop", "stop_unconfirmed", "voicemail_confirmed"].includes(reason) && ["person", "voicemail"].includes(scene) && { scene }),
         ...(reason === "stale" && ["audio_turn","menu_level","call_state","transport","quiet_update","fragment",
           "ineligible_selection","transcript_update"].includes(staleCause) && { staleCause }),
         ...(Number.isInteger(atMs) && { atMs }),
@@ -389,7 +399,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       description:
         "Place a call on the user's behalf via GPT-Live + Twilio. DRY-RUN by default: returns a read-back and does NOT dial. Review it with the user, then call again with confirm:true. " +
         "State what should be achieved in request.success_when, with named typed captures for values the user wants back. Set request.goal_type to booking when authorized to book. Ordinary calls automatically route through relevant recorded menus. Set scenario_details.phone_menu_mode to off to disable routing. For an approved one-key menu inspection, set scenario_details.phone_menu_mode to inspect and describe the caller goal in request.summary. Limits: one call at a time, English (German via the experimental speak option), no automatic retry. " +
-        "For a business phone line that may answer with a recording, a person or both, scenario_details.phone_menu_mode inquiry handles either: it listens silently, presses keys, finishes if a recording gives the whole answer and starts talking if a person answers. If the user does not want to talk to anyone, set it to navigate instead, which hangs up on a person. For navigate put the information goal alone in request.summary and repeat it in opening_ask. For both, preserve explicit restrictions in constraints. Do not add boilerplate or guess a route. " +
+        (config.silentIvrV2 ? "For a business phone line that may answer with a recording, a person or both, scenario_details.phone_menu_mode inquiry handles either: it listens silently, presses keys, finishes if a recording gives the whole answer and starts talking if a person answers. If the user does not want to talk to anyone, set it to navigate instead, which hangs up on a person. For navigate put the information goal alone in request.summary and repeat it in opening_ask. For both, preserve explicit restrictions in constraints. Do not add boilerplate or guess a route. "
+          : "For silent recorded information, set scenario_details.phone_menu_mode to navigate. Put the information goal alone in request.summary and repeat it in opening_ask. Preserve explicit restrictions in constraints. Do not add boilerplate or guess a route. ") +
         "The server's dial policy decides which numbers are allowed (see get_setup_status); always show the dry-run read-back to the user and get their explicit yes before confirm:true. Fire-and-forget: read the result later with get_call_outcome. " +
         "Optional notify.sms texts the user when the call finishes, and only when outbound SMS is enabled.",
       inputSchema: {
@@ -421,7 +432,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           acceptable_windows: z.array(z.object({ date: z.string(), earliest: z.string(), latest: z.string() })).optional(),
         }),
         scenario_details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional()
-          .describe("Default phone_menu_mode auto listens for recorded keypad choices in the background and routes toward the call goal, one digit per menu. Set off to disable navigation. Set inquiry to listen first, finish on a recorded answer and talk only once a person answers, or supply phone_menu_option for an approved destination. Set phone_keypad_prompt to an approved exact 'press any key' prompt together with one phone_keypad_digit. For an approved one-key menu inspection, set phone_menu_mode to inspect instead and describe the goal in request.summary. For a silent exact inspection, also set phone_menu_key to one approved digit string and phone_menu_prompt to the complete final option including that digit. This sends at most one tone and never speaks. For multiple steps through a recorded menu, use phone_menu_mode navigate. Include phone_menu_sequence only for an approved value, and set phone_menu_sequence_type to phone_number when the approved value is a phone number. For an expressly requested test that should say only Sorry, wrong number to a live person and hang up, set phone_menu_exit to wrong_number on a conversational menu call. In English conversational calls, opening_disclosure on_request introduces the full principal name when supplied and discloses AI if asked. Set principal.anonymous to true to omit the name and go straight to the question."),
+          .describe("Default phone_menu_mode auto listens for recorded keypad choices in the background and routes toward the call goal, one digit per menu. Set off to disable navigation. " + (config.silentIvrV2 ? "Set inquiry to listen first, finish on a recorded answer and talk only once a person answers, or supply phone_menu_option for an approved destination." : "For menu-first listening, set inquiry or supply phone_menu_option for an approved destination.") + " Set phone_keypad_prompt to an approved exact 'press any key' prompt together with one phone_keypad_digit. For an approved one-key menu inspection, set phone_menu_mode to inspect instead and describe the goal in request.summary. For a silent exact inspection, also set phone_menu_key to one approved digit string and phone_menu_prompt to the complete final option including that digit. This sends at most one tone and never speaks. For multiple steps through a recorded menu, use phone_menu_mode navigate. Include phone_menu_sequence only for an approved value, and set phone_menu_sequence_type to phone_number when the approved value is a phone number. For an expressly requested test that should say only Sorry, wrong number to a live person and hang up, set phone_menu_exit to wrong_number on a conversational menu call. In English conversational calls, opening_disclosure on_request introduces the full principal name when supplied and discloses AI if asked. Set principal.anonymous to true to omit the name and go straight to the question."),
         preferences: z.array(z.string()).optional(),
         constraints: z.array(z.string()).optional()
           .describe("Keep explicit user restrictions verbatim. For silent navigation omit this field unless the user supplies restrictions or required facts."),

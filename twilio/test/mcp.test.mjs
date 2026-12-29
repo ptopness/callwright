@@ -35,11 +35,11 @@ function fakeProvider() {
   };
 }
 
-async function connect({ smsReadEnabled = false, callFrom, outboundName, notes } = {}) {
+async function connect({ smsReadEnabled = false, callFrom, outboundName, notes, silentIvrV2 } = {}) {
   const provider = fakeProvider();
   if (notes) provider.notetaker = notes;
   const twilio = callerIdConfig({ ...numberEnv, TWILIO_CALL_FROM: callFrom });
-  const server = buildMcpServer({ provider, config: { principalName: "Alex", outboundName, timezone: "America/New_York", smsReadEnabled, twilio } });
+  const server = buildMcpServer({ provider, config: { principalName: "Alex", outboundName, timezone: "America/New_York", smsReadEnabled, silentIvrV2, twilio } });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -687,4 +687,14 @@ test("a long hold returns the first and last menu decisions and counts the rest"
   assert.equal(result.menu_decisions[99].request, 100);
   assert.equal(result.menu_decisions[100].request, 4901);
   assert.equal(result.menu_decisions_omitted, 4800);
+});
+
+test("place_call promises a recorded finish only on the engine that has one", async () => {
+  for (const silentIvrV2 of [true, false]) {
+    const { client } = await connect({ silentIvrV2 });
+    const tool = (await client.listTools()).tools.find(({ name }) => name === "place_call");
+    assert.equal(/finishes if a recording gives/.test(tool.description), silentIvrV2);
+    assert.equal(/For silent recorded information, set/.test(tool.description), !silentIvrV2);
+    assert.equal(/finish on a recorded answer/.test(tool.inputSchema.properties.scenario_details.description), silentIvrV2);
+  }
 });

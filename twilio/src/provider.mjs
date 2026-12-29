@@ -457,7 +457,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         if (closingVoicemail && closing.voicemailAt !== closingVoicemail) return;
         if (active?.callSid === sid && (active.liveRoom?.ownerJoinedAt ||
             (active.hybrid && (realtime.holding() || active.handoff?.outcome === "bridged")))) return;
+        const ending = active === closing && !closing.ended && !closing.ending;
+        if (ending) note("hangup.end_call", { callSid: sid }, closing);
         const disconnected = await voiceChannel.endCall(sid).catch(() => false);
+        if (disconnected === false && ending) note("hangup.request_failed", { callSid: sid }, closing);
         if (disconnected === false && active === closing && closing.inquiryClosed) {
           closing.inquiryClosed = false;
           note("inquiry.disconnect_failed");
@@ -1497,9 +1500,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           silentIvrV2: config.silentIvrV2 === true,
           recordStopRules: config.recordStopRules === true,
           stateful: true, information, mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
-          ...menuObjectives(job),
-          // Only a person can take a booking or a message.
-          recordedAnswers: !["booking", "message"].includes(brief.plan.type),
+          ...menuObjectives(job, mode === "inquiry" && brief.recordedAnswers ? brief.plan : undefined),
+          recordedAnswers: brief.recordedAnswers,
           hangUpOnVoicemail: !hybrid && brief.hangUpOnVoicemail,
           onDraft: provider => { if (!hybrid) requestVoicemail(call, provider); },
           onVoicemail: hybrid ? () => endActive("handoff.voicemail") :

@@ -1,5 +1,6 @@
 import { createKeypadSender } from "./keypad-action.mjs";
 import { createSilentNavigation } from "./ivr-v2/adapter.mjs";
+import { describeGoal } from "./goals.mjs";
 import { MENU_INPUT_MODES } from "./menu-decision.mjs";
 import { quotesKey, menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
@@ -96,10 +97,16 @@ function evidenceSpan(text, fragment, end) {
   return [start, start + fragment.length];
 }
 
-export function menuObjectives({request, constraints}) {
+// `plan`: a recording may finish this conversational call, so it has to cover
+// every goal the call is scored on. Post-call scoring cannot ask what was missed.
+export function menuObjectives({request, constraints, must_confirm}, plan) {
   const questions = [request.summary, request.opening_ask].filter(Boolean);
   const limits = (constraints ?? []).filter(Boolean);
-  const goal = [...new Set(questions)].join("\n");
+  const required = !plan ? [] : plan.legacy ? must_confirm ?? []
+    : plan.goals.filter(g => !g.constraint && (g.when || !questions.includes(g.criterion))).map(describeGoal);
+  const goal = [...new Set(questions),
+    ...(required.length ? ["The answer must cover every item below, except one whose condition is ruled out:", ...required.map(item => "- " + item)] : []),
+  ].join("\n");
   return {
     objective: [...questions, ...limits].join("\n"),
     silentObjective: limits.length ? {goal, caller_constraints: limits} : goal,
@@ -235,6 +242,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
 
   function speakToPerson() {
     humanAt = Date.now();
+    draining = false;
     transport.provider.modelSend(call.callSid, {
       type: "session.commentary.append", delegation_id: null,
       content: wrongNumber ? "A person answered. Say exactly: Sorry, wrong number. Then call end_call." : inquiry
@@ -245,12 +253,22 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   }
 
   // Two checks agreed on voicemail. Leave a message only once the carrier has
-  // said it is recording, as on every other call.
+  // said it is recording, as on every other call. Later words are checked first,
+  // so a person or a new menu that takes over cancels it.
   let voicemailSince;
-  function answerVoicemail() {
-    if (!onVoicemail || voicemail || humanAt || !isActive() || !(hangUpOnVoicemail || recordingReady)) return;
-    voicemail = true;
-    onVoicemail(transport.provider);
+  function answerVoicemail(now) {
+    if (!v2.voicemail) voicemailSince = undefined;
+    else voicemailSince ??= now;
+    const current = v2.voicemail === "current";
+    voicemailVersion = current ? transcriptVersion : undefined;
+    if (!current) {
+      draining = false;
+      return null;
+    }
+    if (!onVoicemail) return endReason("voicemail");
+    if (hangUpOnVoicemail) recordingReady = true;
+    speakToVoicemail();
+    return !voicemail && !draining && now - voicemailSince >= VOICEMAIL_SIGNAL_MS ? endReason("voicemail") : null;
   }
 
   const goal = silentObjective ?? objective;
@@ -265,11 +283,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         ...(inquiry && {
           mode, recordedAnswers,
           hangups: { complete: endReason("complete"), stopped: endReason("stopped"), timeout: endReason("timeout") },
-          onAnswered(scene) {
-            if (scene === "person") return speakToPerson();
-            voicemailSince = Date.now();
-            answerVoicemail();
-          },
+          onAnswered: speakToPerson,
         }),
         ask, keypad, onDecision, clock, overlapReads,
         timeout: SILENT_NAVIGATION_TIMEOUT_MS, requestLimit, actionLimit: SILENT_ACTION_LIMIT,
@@ -796,7 +810,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       heldReply = undefined;
       recordingReady = true;
       if (v2) {
-        if (voicemailSince !== undefined) answerVoicemail();
+        answerVoicemail(Date.now());
         return;
       }
       if (answeredBy === "machine_end_beep") beepVersion = transcriptVersion;
@@ -953,8 +967,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     tick(now, lastAgentAudioAt = 0) {
       keypad.checkTransport();
       if (v2 && !humanAt) {
-        if (voicemailSince === undefined || !isActive()) return v2.tick(now, transport);
-        return !onVoicemail || now - voicemailSince >= VOICEMAIL_SIGNAL_MS ? endReason("voicemail") : null;
+        return v2.tick(now, transport) ?? (inquiry && !humanAt && isActive() ? answerVoicemail(now) : null);
       }
       if (ended) return ended;
       if (resumeHuman && now - lastMutedSpeech >= SPEECH_GAP_MS && isActive()) resumeLiveReply();

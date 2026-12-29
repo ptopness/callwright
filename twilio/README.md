@@ -119,16 +119,20 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   **One mode for recordings and people.** With V2 on, `inquiry` listens silently and presses keys. It then:
   - hangs up without speaking once a recording has given the whole answer, as `navigate` does. The result
     has `analysis.recorded_answer` and the scored `goals`. If scoring disagrees, the answer is kept and the
-    result is `partial` or `answered_unverified`. Booking and message calls never finish on a recording.
+    result is `partial` or `answered_unverified`. The answer must cover every `success_when` and `must_confirm`
+    item that applies. Booking, message and wrong-number calls never finish on a recording.
   - starts talking under the usual call brief once two checks agree that a person answered. On a direct pickup,
-    one check is enough if the carrier also reports a person. The person hears silence until then.
+    one check is enough if the carrier also reports a person. The person hears silence until then. If a second
+    check never succeeds, it hangs up without speaking.
   - leaves a voicemail only once two checks agree and the carrier has signaled recording since the last key.
+    It keeps listening while it waits, so a person or a new menu can still take over.
     Without that signal it hangs up after 8 seconds. With `on_voicemail: hang_up` it ends at once.
 
   Until something answers it follows the V2 limits below, including 300 seconds. After that the ordinary
   10-minute cap applies. Unlike `navigate`, it may choose a staffed department, key 0, "any other key" or,
   as a last resort, an operator. It does not talk to voice assistants that take only speech. Use `auto` for those.
   `get_call_outcome` lists each key in `navigation_digits` and why Callwright hung up in `end_reason`.
+  A hang-up that failed is not listed there.
 
   V2 uses the configured delegate model, the existing DTMF sender and matching playback
   marks. Each call has 300 seconds, 12 keys and 180 model requests, with a warning at 144.

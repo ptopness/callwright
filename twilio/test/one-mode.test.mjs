@@ -2,8 +2,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as drain } from "node:timers/promises";
-import { createMenuInspection, recordedInquiryAnalysis } from "../src/menu-inspection.mjs";
+import { createMenuInspection, menuObjectives, recordedInquiryAnalysis } from "../src/menu-inspection.mjs";
 import { interpretationRequest } from "../src/ivr-v2/interpretation.mjs";
+import { navigation } from "../src/ivr-v2/controller.mjs";
+import { planCallGoals } from "../src/goals.mjs";
+import { canFinishOnRecording, readback } from "../src/brief.mjs";
 import { toOutcome } from "../src/mcp.mjs";
 
 const wait = { scene: "menu", transition: "unclear", action: "wait", key: "", route: "", offer: 0,
@@ -25,7 +28,12 @@ function setup(t, reads, extra = {}) {
     call, mode: "inquiry", stateful: true, silentIvrV2: true, objective: "When is the office open?",
     isActive: () => state.active, onDecision: (evt, d) => events.push({ evt, ...d }), onTone() {},
     onVoicemail: () => { messages.push(Date.now()); state.active = false; },
-    decide: async input => { inputs.push(input); return reads[Math.min(inputs.length, reads.length) - 1]; }, ...extra,
+    decide: async input => {
+      inputs.push(input);
+      const read = reads[Math.min(inputs.length, reads.length) - 1];
+      if (read === "fail") throw Error("unavailable");
+      return read;
+    }, ...extra,
   });
   const h = {
     menu, events, inputs, digits, said, messages, state, call, ended: null,
@@ -170,6 +178,87 @@ test("voicemail without that signal ends silently, and hang_up ends at once", as
   assert.equal(declined.messages.length, 1);
 });
 
+test("voicemail and then a person needs a second person check before the voice starts", async t => {
+  for (const opening of [true, false]) {
+    const h = setup(t, [...(opening ? [] : [press("1", 1)]), voicemail, person, person]);
+    h.hear("For records press 1.");
+    await h.run(1000);
+    if (!opening) {
+      h.menu.playback(1, Date.now());
+      h.hear(" Records.");
+      await h.run(500);
+    }
+    h.hear(" Hello?");
+    await h.run(500);
+    assert.equal(h.menu.speechAllowed, false);
+    assert.deepEqual(h.said, []);
+    assert.equal(await h.run(4000), null);
+    assert.equal(h.menu.speechAllowed, true);
+    assert.equal(h.inputs.length, opening ? 3 : 4);
+    t.mock.timers.reset();
+  }
+});
+
+test("one person check that is never confirmed ends the call without speaking", async t => {
+  for (const reads of [[person, "fail"], [press("1", 1), person, "fail"]]) {
+    const h = setup(t, reads);
+    h.hear("For records press 1.");
+    await h.run(1000);
+    if (reads.length === 3) { h.menu.playback(1, Date.now()); h.hear(" Records?"); }
+    assert.equal(await h.run(8000), "hangup.phone_menu_inquiry_stopped");
+    assert.deepEqual(h.said, []);
+    assert.equal(h.menu.answered, false);
+    t.mock.timers.reset();
+  }
+  // The same when the request budget runs out before a second look.
+  const state = navigation("Hours?", { requestLimit: 2, confirmStop: true, pickup: true });
+  state.hear("Hello?", 1);
+  state.resolve(state.request(600).id, person, 700);
+  assert.equal(state.request(9000), null);
+  assert.deepEqual([state.ended, state.answered], ["person", false]);
+});
+
+test("a person or a new menu can still take over while a voicemail waits to record", async t => {
+  const h = setup(t, [voicemail, voicemail, person]);
+  h.hear("Leave a message after the tone.");
+  await h.run(5000);
+  assert.equal(h.events.at(-1).reason, "opening_voicemail");
+  const checks = h.inputs.length;
+  assert.equal(checks, 2, "nothing is read again without new words");
+  h.hear(" Hello, this is Sam.");
+  // A late signal cannot release a message until the new words are read.
+  h.menu.markRecordingReady("machine_end_silence");
+  assert.deepEqual(h.messages, []);
+  assert.equal(await h.run(10000), null);
+  assert.deepEqual(h.messages, []);
+  assert.match(h.said.at(-1), /live person/);
+  assert.equal(h.menu.speechAllowed, true);
+  t.mock.timers.reset();
+  const next = setup(t, [voicemail, voicemail, press("2", 2), wait]);
+  next.hear("Leave a message after the tone.");
+  await next.run(4000);
+  next.hear(" Or press 2 for parts.");
+  assert.equal(await next.run(12000), null);
+  assert.deepEqual(next.digits, ["2"]);
+});
+
+test("a muted reply finishes before the voicemail message starts", async t => {
+  const h = setup(t, [voicemail]);
+  h.hear("Leave a message after the tone.");
+  await h.run(4000);
+  h.menu.agentAudio(true);
+  h.menu.markRecordingReady("machine_end_beep");
+  assert.deepEqual(h.messages, []);
+  assert.equal(h.menu.speechAllowed, false);
+  assert.match(h.said.at(-1), /Stop speaking immediately/);
+  await h.run(500);
+  assert.deepEqual(h.messages, []);
+  await h.run(500);
+  assert.equal(h.messages.length, 1);
+  assert.equal(h.said.length, 1);
+  assert.equal(h.menu.speechAllowed, true);
+});
+
 test("a recording signal from before a key does not count for a later voicemail", async t => {
   const h = setup(t, [press("1", 1), voicemail]);
   h.hear("For records press 1.");
@@ -199,6 +288,55 @@ test("a booking or message call never finishes on a recording", async t => {
   h.state.active = false;
   assert.equal((await h.menu.finishNavigation()).answer, undefined);
   assert.ok(h.inputs.every(i => !["final", "reread"].includes(i.silentNavigation.phase)));
+  // The model is told to keep going, instead of waiting on what it heard.
+  const system = interpretationRequest(h.inputs[0].silentNavigation).input[0].content;
+  assert.match(system, /No recording can finish this call/);
+  assert.match(system, /Progress: always missing/);
+  assert.doesNotMatch(system, /If complete, wait|Prefer an option whose recording/);
+});
+
+test("only calls that a recording can satisfy may finish on one, and the preview says so", () => {
+  const request = { summary: "Ask the hours.", opening_ask: "When are you open?" };
+  const preferred = { date: "2030-01-02", time: "10:00" };
+  const base = { target: { business_name: "Parts", phone_number: "+15555550199" }, principal: { name: "Dana Example" } };
+  const before = process.env.CALLWRIGHT_SILENT_IVR_V2;
+  process.env.CALLWRIGHT_SILENT_IVR_V2 = "1";
+  try {
+    for (const [allowed, call_type, more, details] of [
+      [true, "general_inquiry", {}],
+      [true, "general_inquiry", { preferred }],
+      [false, "haircut", { preferred }],
+      [false, "haircut", { preferred, goal_type: "booking" }],
+      [false, "general_inquiry", { goal_type: "message" }],
+      [false, "general_inquiry", {}, { phone_menu_exit: "wrong_number" }],
+    ]) {
+      const job = { ...base, call_type, request: { ...request, ...more }, scenario_details: { phone_menu_mode: "inquiry", ...details } };
+      assert.equal(canFinishOnRecording(job, planCallGoals(job)), allowed);
+      assert.equal(/finish if a recording/.test(readback(job).join("\n")), allowed);
+    }
+  } finally {
+    if (before === undefined) delete process.env.CALLWRIGHT_SILENT_IVR_V2;
+    else process.env.CALLWRIGHT_SILENT_IVR_V2 = before;
+  }
+});
+
+test("an inquiry has to cover every scored goal, while navigate keeps its objective", () => {
+  const job = { constraints: ["No payments."], must_confirm: ["The address."], request: {
+    summary: "Ask about Saturday.", opening_ask: "Are you open Saturday?", success_when: [
+      { key: "open", criterion: "Say if it is open.", capture: "boolean" },
+      { key: "until", criterion: "Get the closing time.", capture: "time", when: { goal: "open", equals: true } }] } };
+  const plain = menuObjectives(job);
+  assert.equal(plain.silentObjective.goal, "Ask about Saturday.\nAre you open Saturday?");
+  const full = menuObjectives(job, planCallGoals(job));
+  assert.equal(full.objective, plain.objective);
+  assert.deepEqual(full.silentObjective.caller_constraints, ["No payments."]);
+  assert.match(full.silentObjective.goal, /open: Say if it is open.*\n- until: If open is yes, Get the closing time.*\n- must_confirm_1: The address\.$/s);
+  assert.doesNotMatch(full.silentObjective.goal, /payments/);
+  // Nothing to add when the summary is the only goal.
+  const simple = { request: { summary: "Hours?", opening_ask: "Hours?" } };
+  assert.deepEqual(menuObjectives(simple, planCallGoals(simple)), menuObjectives(simple));
+  const legacy = { request: { summary: "Hours?", preferred: {} }, must_confirm: ["Holiday hours."] };
+  assert.match(menuObjectives(legacy, planCallGoals(legacy)).silentObjective, /- Holiday hours\.$/);
 });
 
 test("key 0 can reach a front desk in an inquiry but never in a silent call", async t => {
@@ -262,5 +400,9 @@ test("the outcome shows every inquiry key and why Callwright hung up", () => {
   ], analysis: { outcome: { source: "menu_inspection" } } });
   assert.deepEqual(result.navigation_digits.map(d => d.digit), ["5", "0"]);
   assert.equal(result.end_reason, "phone_menu_inquiry_timeout");
-  assert.equal(toOutcome({ callSid: "CAy", direction: "outbound", events: [] }).end_reason, undefined);
+  const reason = (...names) => toOutcome({ callSid: "CAy", direction: "outbound", events: names.map(evt => ({ evt })) }).end_reason;
+  assert.equal(reason(), undefined);
+  assert.equal(reason("tool.end_call", "hangup.end_call", "hangup.armed"), "end_call");
+  assert.equal(reason("hangup.requested", "hangup.request_failed"), undefined);
+  assert.equal(reason("hangup.requested", "hangup.request_failed", "hangup.goodbye_silence"), "goodbye_silence");
 });

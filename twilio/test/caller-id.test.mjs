@@ -381,6 +381,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.equal(endCall.mock.callCount(), 2);
       endCall.mock.resetCalls();
       await finishCall({ callSid: call_id });
+      assert.deepEqual(provider.getOutcome(call_id).record.events.map(e => e.evt).filter(e => /^hangup\.(end|request)/.test(e)),
+        ["hangup.end_call", "hangup.request_failed", "hangup.end_call"]);
     } finally { await provider.fastify.close(); }
   });
 

@@ -5,8 +5,9 @@ const OVERLAP_MS = 2000;
 
 // Silent listening for a recorded answer. The inspection wrapper owns muting,
 // transport identity, request accounting and provider lifecycle.
-// With `onAnswered`, a confirmed person or voicemail is handed over instead of
-// ending the call. `recordedAnswers: false` means no recording can finish it.
+// With `onAnswered`, a confirmed person is handed over instead of ending the
+// call, and `voicemail` reports a confirmed voicemail while listening goes on.
+// `recordedAnswers: false` means no recording can finish it.
 export function createSilentNavigation({
   call, objective, isActive, ask, keypad, onDecision, timeout, requestLimit, actionLimit, clock = Date.now, readEnding, overlapReads = true,
   onAnswered, recordedAnswers = true, mode = "navigate", hangups = {
@@ -37,13 +38,13 @@ export function createSilentNavigation({
   let whitespace = "";
   let handedOver = false;
 
-  // A person or voicemail ended the menu. Returns the hang-up reason, if any.
+  // The menu is over. Returns the hang-up reason, unless a person was confirmed.
   function stopped() {
-    if (!pickup || !["person", "voicemail"].includes(state.ended)) return hangups.stopped;
+    if (!pickup || state.ended !== "person" || !state.answered) return hangups.stopped;
     if (!handedOver) {
       handedOver = true;
       live.abort();
-      onAnswered(state.ended);
+      onAnswered();
     }
     return null;
   }
@@ -76,7 +77,7 @@ export function createSilentNavigation({
     onDecision("phone_menu.decision_requested", meta);
     let d;
     try {
-      d = await ask({ mode: "navigate", silentNavigation: pickup ? { ...q, pickup } : q, signal: final ? undefined : AbortSignal.any([live.signal, read.signal]) });
+      d = await ask({ mode: "navigate", silentNavigation: pickup ? { ...q, pickup, recordedAnswers } : q, signal: final ? undefined : AbortSignal.any([live.signal, read.signal]) });
     } catch {
       if (!final && live.signal.aborted && !read.signal.aborted) return;
       if (final || state.awaiting(q.id)) onDecision("phone_menu.decision_failed", meta);
@@ -125,7 +126,7 @@ export function createSilentNavigation({
     const proposal = typeof d?.key === "string" && (pickup ? /^[0-9]$/ : /^[1-9]$/).test(d.key) && d.action === "press"
       ? { digit: d.key } : undefined;
     onDecision("phone_menu.decision_result", {
-      ...meta, reason, elapsedMs, ...(reason === "stop" && { scene: state.ended }), ...(reason === "stop_unconfirmed" && { scene: d.scene }),
+      ...meta, reason, elapsedMs, ...(reason === "stop" && { scene: state.ended }), ...(["stop_unconfirmed", "voicemail_confirmed"].includes(reason) && { scene: d.scene }),
       action: proposal ? "press" : d?.progress === "complete" || reason === "reread_answered" || ["none","corrected"].includes(d?.change) ? "found" : "wait",
       ...(proposal && { proposal }),
     });
@@ -212,5 +213,6 @@ export function createSilentNavigation({
   return {
     audio: state.audio, frame(at, audible) { if (audible) state.sound(at); observe(r => r.frame(at, audible)); }, playback: state.mark, transcript, tick,
     finish: () => finished ??= reconcile(),
+    get voicemail() { return state.voicemail; },
   };
 }

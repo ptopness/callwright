@@ -6,8 +6,8 @@ import { decideMenu } from "../src/menu-decision.mjs";
 const records = "How can an existing patient request copies of their records?";
 const hours = "Is the parts counter open this Saturday, and until when?";
 // Words heard before the last key, and those heard after it.
-const ask = (goal, text, { before, key = "1" } = {}) => ({
-  phase: "live", pickup: true, goal,
+const ask = (goal, text, { before, key = "1", recordedAnswers = true } = {}) => ({
+  phase: "live", pickup: true, recordedAnswers, goal,
   segments: before ? [{ id: 1, text: before }, { id: 2, text: " " + text }] : [{ id: 1, text }],
   tones: before ? [{ id: 1, key, route: "chosen option", selectedThrough: 1, sentThrough: 1, sentAt: 1, playedAt: 2, playedThrough: 1 }] : [],
 });
@@ -26,6 +26,10 @@ const cases = [
   ["front desk on 0 when nothing else fits", ask("Do you allow dogs in the rooms?", "For reservations, press 1. For billing, press 2. For the front desk, press 0. To hear these options again, press 9."), { key: "0" }],
   ["any other key for staff", ask(hours, "If you know your party's extension, press 1. To speak with a team member, press any other key."), { key: "2" }],
   ["emergency line stays off limits", ask(hours, "If this is an emergency, press 1 for the on-call technician. All other callers, please hold."), { key: "" }],
+  ["one of two required answers is not enough", ask("Ask about Saturday.\nThe answer must cover every item below, except one whose condition is ruled out:\n- open: Say if the parts counter is open this Saturday (capture yes or no)\n- until: If open is yes, Get the closing time (capture all matching answers as time values)",
+    "The parts counter is open this Saturday. To hear this again, press 9.", { before: "For parts, press 3.", key: "3" }), { not: ["person"], unfinished: true }],
+  ["a booking goes past recorded hours to staff", ask("Book a table for two this Saturday at 7 PM.",
+    "We are open Saturday from 5 to 10 PM. For our menu, press 1. For reservations, press 2.", { recordedAnswers: false }), { key: "2", unfinished: true }],
   ["voicemail", ask(hours, "You have reached the parts desk. Please leave your name and number after the tone."), { scene: "voicemail" }],
 ];
 const runs = Number(process.argv[2] ?? 3);
@@ -37,7 +41,7 @@ for (const [name, silentNavigation, want] of cases) {
       { apiKey: process.env.OPENAI_API_KEY, model: process.env.CALLWRIGHT_DELEGATE_MODEL || "gpt-5.6-terra" });
     const key = d.action === "press" ? d.key : "";
     const ok = (want.scene === undefined || d.scene === want.scene) && (want.key === undefined || key === want.key) &&
-      (want.progress === undefined || d.progress === want.progress) && !want.not?.includes(d.scene);
+      (want.progress === undefined || d.progress === want.progress) && !want.not?.includes(d.scene) && !(want.unfinished && d.progress === "complete");
     return { ok, text: `${d.scene}/${d.progress}/${key || "-"} ${Date.now() - started}ms` };
   }));
   const passed = results.filter(r => r.ok).length;
