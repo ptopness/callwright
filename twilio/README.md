@@ -131,7 +131,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
 
   Until something answers it follows the V2 limits below, including 300 seconds. After that the ordinary
   10-minute cap applies. Unlike `navigate`, it may choose a staffed department, key 0, "any other key" or,
-  as a last resort, an operator. A digit the menu never named is sent only after a pause, or while the menu repeats itself. It does not talk to voice assistants that take only speech. Use `auto` for those.
+  as a last resort, an operator. A digit the menu never told callers to press is sent only after a pause, or while the menu repeats itself. It does not talk to voice assistants that take only speech. Use `auto` for those.
   `get_call_outcome` lists each key in `navigation_digits` and why Callwright hung up in `end_reason`.
   A hang-up that failed is not listed there.
 

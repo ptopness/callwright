@@ -1,3 +1,5 @@
+import { announcedKeys } from "../phone-menu.mjs";
+
 const MAX_OVERLAP = 3;
 
 // Find a quote in the transcript and return the whole recorded sentence around
@@ -32,16 +34,15 @@ function recordedSentence(quote, {segments, tones}, evidence) {
   return text.slice(start,end).replace(/\s+/g," ").trim();
 }
 
-const NUMBER_WORDS = ["zero","one","two","three","four","five","six","seven","eight","nine"];
 const words = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 // "Any other key" is only safe once no later option can claim the chosen digit.
-// A digit the menu never named was chosen that way. It has to wait for a pause,
-// or for newer words that only repeat this menu. A number in words this list
-// lacks just waits too.
+// A digit the menu never told callers to press was chosen that way. It has to
+// wait for a pause, or for newer words that only repeat this menu. An announced
+// key in wording that announcedKeys() doesn't recognize just waits too.
 function impliedTooSoon(key, menu, newer, quiet) {
+  if (announcedKeys(menu).includes(key)) return false;
   const heard = words(menu);
-  if (heard.includes(key) || heard.includes(NUMBER_WORDS[key])) return false;
   const added = words(newer);
   if (!added.length) return !quiet;
   return added.length < 3 || !` ${heard.join(" ")} `.includes(` ${added.join(" ")} `);

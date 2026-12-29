@@ -322,19 +322,22 @@ test("someone who keeps talking on a direct pickup is answered after three check
 test("an unannounced digit waits until no later option can claim it", async t => {
   const start = "For reservations press 1. For the front desk press any other key.";
   const implied = { ...press("2", 1), route: "front desk" };
-  // A newer option arrives during the check and takes the digit.
-  let release;
-  const slow = new Promise(resolve => { release = resolve; });
-  const h = setup(t, [slow, { ...implied, key: "3", offer: 2 }]);
-  h.hear(start);
-  await h.run(1000);
-  h.hear(" For billing press 2.");
-  release(implied);
-  await drain();
-  assert.deepEqual(h.digits, []);
-  await h.run(3000);
-  assert.deepEqual(h.digits, ["3"]);
-  t.mock.timers.reset();
+  // A newer option arrives during the check and takes the digit. A number that is
+  // not a key, such as a floor, does not count as announcing it.
+  for (const intro of ["", "We are on floor two, suite 2. "]) {
+    let release;
+    const slow = new Promise(resolve => { release = resolve; });
+    const h = setup(t, [slow, { ...implied, key: "3", offer: 2 }]);
+    h.hear(intro + start);
+    await h.run(1000);
+    h.hear(" For billing press 2.");
+    release(implied);
+    await drain();
+    assert.deepEqual(h.digits, []);
+    await h.run(3000);
+    assert.deepEqual(h.digits, ["3"]);
+    t.mock.timers.reset();
+  }
   // Sound without words yet also waits, then the same words are read again.
   const sound = setup(t, [implied]);
   sound.hear(start);
