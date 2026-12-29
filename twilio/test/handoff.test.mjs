@@ -748,3 +748,38 @@ test("inbound prompt asks the realtime voice to connect, and stays a message-tak
   assert.match(off, /Follow any per-call handoff instructions/);
   assert.doesNotMatch(off, /Connecting you to Phil now/);
 });
+
+test("press 3 bridges like press 1, tells the other person first and asks for a transcript", async () => {
+  for (const [offered, digit, transcribe] of [[true, "3", true], [true, "1", false], [false, "3", false]]) {
+    const updates = [], dials = [], joins = [];
+    const controller = createHandoffController({
+      enabled: true, principalName: "Phil", ownerNumber: "+15550001111", fromNumber: "+15550009999",
+      publicDomain: "voice.example.test", timing, canTranscribe: () => offered,
+      onConnected: (_call, _sid, options) => joins.push(options),
+      telephony: {
+        async dial(params) { dials.push(params); return "CAowner"; },
+        async update(sid, twiml) { updates.push(twiml); },
+        async hangup() {},
+      },
+    });
+    const attempt = controller.begin({ callSid: "CAcaller", direction: "outbound", hybrid: true }, { source: "hybrid" }).attempt_id;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(/three to accept with a transcript/.test(dials[0].twiml), offered);
+    const accepted = controller.onOwnerKey(digit, "CAowner");
+    if (!offered) {
+      assert.equal(accepted, dials[0].twiml, "a key that was not offered repeats the prompt");
+      continue;
+    }
+    assert.match(accepted, /<Conference/);
+    assert.equal(/with a transcript/.test(accepted), transcribe);
+    assert.equal(controller.onOwnerKey(digit, "CAowner"), accepted);
+    const join = (CallSid) => controller.onOwnerConferenceJoin({ StatusCallbackEvent: "participant-join", CallSid, ConferenceSid: "CF1" }, attempt);
+    join("CAowner");
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(/This call is being transcribed\.<\/Say><Dial>/.test(updates[0]), transcribe);
+    assert.deepEqual(joins, []);
+    join("CAcaller");
+    assert.deepEqual(joins, [{ transcribe }]);
+  }
+});
