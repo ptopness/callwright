@@ -398,7 +398,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description:
         "Place a call on the user's behalf via GPT-Live + Twilio. DRY-RUN by default: returns a read-back and does NOT dial. Review it with the user, then call again with confirm:true. " +
-        "State what should be achieved in request.success_when, with named typed captures for values the user wants back. Set request.goal_type to booking when authorized to book. Ordinary calls automatically route through relevant recorded menus. Set scenario_details.phone_menu_mode to off to disable routing. For an approved one-key menu inspection, set scenario_details.phone_menu_mode to inspect and describe the caller goal in request.summary. Limits: one call at a time, English (German via the experimental speak option), no automatic retry. " +
+        "State what should be achieved in request.success_when, with named typed captures for values the user wants back. Set request.goal_type to booking when authorized to book. Ordinary calls automatically route through relevant recorded menus. Set scenario_details.phone_menu_mode to off to disable routing. For an approved one-key menu inspection, set scenario_details.phone_menu_mode to inspect and describe the caller goal in request.summary. Limits: one call at a time, English by default (German, Italian, French or Spanish via the experimental speak option), no automatic retry. " +
         (config.silentIvrV2 ? "For a business phone line that may answer with a recording, a person or both, scenario_details.phone_menu_mode inquiry handles either: it listens silently, presses keys, finishes if a recording gives the whole answer and starts talking if a person answers. If the user does not want to talk to anyone, set it to navigate instead, which hangs up on a person. For navigate put the information goal alone in request.summary and repeat it in opening_ask. For both, preserve explicit restrictions in constraints. Do not add boilerplate or guess a route. "
           : "For silent recorded information, set scenario_details.phone_menu_mode to navigate. Put the information goal alone in request.summary and repeat it in opening_ask. Preserve explicit restrictions in constraints. Do not add boilerplate or guess a route. ") +
         "The server's dial policy decides which numbers are allowed (see get_setup_status); always show the dry-run read-back to the user and get their explicit yes before confirm:true. Fire-and-forget: read the result later with get_call_outcome. " +
@@ -409,7 +409,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           business_name: z.string(),
           phone_number: z.string().describe("E.164, e.g. +15555550199."),
           timezone: z.string().optional()
-            .describe("Business's IANA time zone, e.g. 'Europe/London'. Tells the agent their local time. Inferred for +44, +353, +64; set it for US and other numbers."),
+            .describe("Business's IANA time zone, e.g. 'Europe/London'. Tells the agent their local time. Inferred for the UK, Ireland, New Zealand, Italy, France, Spain, Germany, Austria and Switzerland; set it for US and other numbers."),
         }),
         principal: z.object({
           name: z.string().optional(),
