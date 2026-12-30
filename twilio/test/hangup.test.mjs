@@ -77,3 +77,22 @@ test("an 'excellent day' is a goodbye in Spanish and French", () => {
   assert.ok(isGoodbye("Perfecto, muchas gracias. Que tenga un excelente día."));
   assert.ok(isGoodbye("Merci beaucoup, excellente journée !"));
 });
+
+test("French, Spanish and Italian: courtesies end the call, refusals and corrections don't", () => {
+  for (const bye of ["Merci beaucoup, bon après-midi !", "Merci, bonne fin d'après-midi.", "Muchas gracias, buenas noches.", "Gracias. Muy buenas tardes."]) assert.ok(isGoodbye(bye), bye);
+  for (const open of ["Buenas noches", "Bonjour", "Gracias, buenas tardes. ¿Tienen mesa?"]) assert.ok(!isGoodbye(open), open);
+  for (const reply of [
+    "Merci à vous, au revoir", "No es nada, adiós", "Non merci, au revoir", "Non, c'est tout, merci", "C'est moi qui vous remercie, au revoir",
+    "Merci, c'est moi.", "Non, bonne soirée madame", "No, gracias", "No worries, bye", "Non c'è di che, buona serata", "Nein, danke",
+    "Non c'è problema, arrivederci", "Bon après-midi", "No hay de qué, buenas noches",
+  ]) assert.ok(!isSubstantive(reply), reply);
+  for (const reply of [
+    "Non, demain", "No, mañana", "Nein, morgen", "Non, domani", "C'est moi, Marie", "Non autorizzo", "Non rientra", "Non va bene",
+    "No está bien", "C'est pas bon", "Non, 21",
+  ]) assert.ok(isSubstantive(reply), reply);
+  for (const [bye, refusal] of [["Grazie, arrivederci.", "Non autorizzo"], ["Merci, au revoir.", "Non, demain"], ["Gracias, adiós.", "No, mañana"]]) {
+    const w = createHangupWatcher({ silenceMs: 5000 });
+    w.onAgentAudio(0); w.onAgentText(bye, 0); w.onUserText(refusal, 1000);
+    assert.equal(w.shouldHangUp(30000), false, refusal);
+  }
+});

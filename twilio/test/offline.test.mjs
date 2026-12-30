@@ -573,6 +573,9 @@ test("French and Spanish calls: language note, disclosure and closings", async (
   }
   const { businessTimezone } = await import("../src/brief.mjs");
   assert.equal(businessTimezone({ phone_number: "+34928123456" }), "Atlantic/Canary");
+  assert.equal(businessTimezone({ phone_number: "+34881234567" }), "Europe/Madrid");
+  // Mobile and freephone numbers could be in the Canaries.
+  for (const n of ["+34612345678", "+34712345678", "+34900123456", "+34800123456"]) assert.equal(businessTimezone({ phone_number: n }), null, n);
 });
 
 test("speakReminder: German calls translate mid-call instructions", async () => {

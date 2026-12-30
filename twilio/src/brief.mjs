@@ -182,7 +182,8 @@ const COUNTRY_ZONES = {
   "+39": "Europe/Rome",
   // The Canary Islands first: they are an hour behind the rest of Spain.
   "+34822": "Atlantic/Canary", "+34828": "Atlantic/Canary", "+34922": "Atlantic/Canary", "+34928": "Atlantic/Canary",
-  "+34": "Europe/Madrid",
+  // Then mainland landlines. Mobile and freephone numbers don't say which side they're on, so no guess.
+  ...Object.fromEntries(["8", "9"].flatMap((p) => [1, 2, 3, 4, 5, 6, 7, 8].map((d) => [`+34${p}${d}`, "Europe/Madrid"]))),
 };
 
 // ---- spoken language (experiment, maintainer 2026-11-30) ----
