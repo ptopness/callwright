@@ -738,7 +738,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       callerSpokeAt: active.callerSpokeAt, now,
     })) {
       active.disclosureNudged = true;
-      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: DISCLOSURE_NUDGE });
+      liveProvider.modelSend(active.callSid, { type: "session.commentary.append", delegation_id: null, content: DISCLOSURE_NUDGE + speakReminder(active.speak) });
       note("disclosure.nudged");
     }
   }, 500).unref();

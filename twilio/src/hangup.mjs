@@ -6,7 +6,7 @@
 // does not cancel it; a substantive reply (new words beyond pleasantries) does.
 // Never fires on silence alone, so holds are safe.
 
-const GOODBYE = /\b(good ?bye|bye(-bye)?|have a (great|good|nice|wonderful|lovely) (day|evening|night|weekend|one)|take care(?! of\b(?! yoursel(?:f|ves)\b)))\b|auf wiederh[öo]ren|auf wiedersehen|tsch[üu]ss?\b|sch[öo]nen (tag|abend|feierabend|wochenende)/i;
+const GOODBYE = /\b(good ?bye|bye(-bye)?|have a (great|good|nice|wonderful|lovely) (day|evening|night|weekend|one)|take care(?! of\b(?! yoursel(?:f|ves)\b)))\b|auf wiederh[öo]ren|auf wiedersehen|tsch[üu]ss?\b|sch[öo]nen (tag|abend|feierabend|wochenende)|\b(arrivederci|arrivederla|buona (giornata|serata|notte)|buon (fine settimana|weekend|proseguimento))\b/i;
 
 // Words that make up pleasantries/acks; anything else counts as substance.
 const ACK_WORDS = new Set([
@@ -18,6 +18,10 @@ const ACK_WORDS = new Set([
   "ja", "jo", "danke", "dankeschön", "schön", "bitte", "gerne", "gern", "tschüss", "tschüs", "auf",
   "wiederhören", "wiedersehen", "ihnen", "auch", "gleichfalls", "ebenfalls", "einen", "schönen", "tag",
   "abend", "alles", "gute", "klar", "genau", "super", "prima",
+  // Italian pleasantries. "Buonasera" and "salve" also open a call, so they aren't goodbyes above.
+  "sì", "si", "grazie", "mille", "prego", "certo", "perfetto", "va", "bene", "d'accordo", "di", "nulla", "niente",
+  "buona", "buon", "giornata", "serata", "buongiorno", "buonasera", "altrettanto", "anche", "lei", "voi", "ciao",
+  "salve", "arrivederci", "arrivederla",
 ]);
 
 // The goodbye has to close the utterance. A question or a longer explanation
@@ -32,8 +36,12 @@ export function isGoodbye(text) {
   return !rest.includes("?") && rest.split(/\s+/).filter(Boolean).length <= MAX_WORDS_AFTER_GOODBYE;
 }
 
+// Whole Italian closings whose words ("settimana", "ringrazio") mean something on their own.
+const CLOSING_IT = /\bla ringrazio\b|\bbuon[ao]? (giornata|serata|notte|fine settimana|weekend|lavoro|proseguimento)\b|\bnon c'è (di che|problema)(?!\p{L})/gu;
+
 export function isSubstantive(text) {
-  const words = String(text || "").toLowerCase().replace(/[^\p{L}0-9'\s-]/gu, " ").split(/[\s-]+/).filter(Boolean);
+  const words = String(text || "").toLowerCase().replace(/’/g, "'").replace(CLOSING_IT, " ").replace(/[^\p{L}0-9'\s-]/gu, " ").split(/[\s-]+/).filter(Boolean);
+  if (words.includes("non")) return true;   // "No, non va bene" is a correction, not an ack
   return words.filter((w) => !ACK_WORDS.has(w)).length >= 2;
 }
 
@@ -44,8 +52,18 @@ export function createHangupWatcher({ silenceMs = 5000 } = {}) {
   let lastActivity = null;  // last agent audio or callee transcript
   let fired = false;
 
+  // Judge the reply only once the callee pauses or the agent answers. Transcripts arrive in
+  // pieces, and "Non" alone looks like a correction until "c'è di che, buona serata" follows.
+  function resumeIfSubstantive() {
+    if (goodbyeAt === null || !isSubstantive(userSinceGoodbye)) return;
+    goodbyeAt = null;      // the conversation continues
+    userSinceGoodbye = "";
+    agentRun = "";
+  }
+
   return {
     onAgentText(delta, t) {
+      resumeIfSubstantive();
       agentRun += delta;
       if (!isGoodbye(agentRun)) goodbyeAt = null;   // "take care" became "take care of that"
       else if (goodbyeAt === null) {
@@ -60,11 +78,6 @@ export function createHangupWatcher({ silenceMs = 5000 } = {}) {
       lastActivity = t;
       if (goodbyeAt !== null) {
         userSinceGoodbye += delta;
-        if (isSubstantive(userSinceGoodbye)) {
-          goodbyeAt = null;      // the conversation continues
-          userSinceGoodbye = "";
-          agentRun = "";
-        }
       } else {
         agentRun = "";
       }
@@ -72,13 +85,15 @@ export function createHangupWatcher({ silenceMs = 5000 } = {}) {
     shouldHangUp(t) {
       if (fired || goodbyeAt === null || lastActivity === null) return false;
       if (t - lastActivity >= silenceMs) {
+        resumeIfSubstantive();
+        if (goodbyeAt === null) return false;
         fired = true;
         return true;
       }
       return false;
     },
     state() {
-      return { goodbyeAt, lastActivity, fired };
+      return { goodbyeAt: isSubstantive(userSinceGoodbye) ? null : goodbyeAt, lastActivity, fired };
     },
   };
 }

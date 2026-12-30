@@ -303,6 +303,21 @@ test("dial policy 'confirm': country limit, premium block, rate cap, cooldown", 
   assert.match(checkDial("+13105550123", { env, now, history: busy }).reason, /Hourly cap/);
 });
 
+test("extra dial countries add to the base list; Italian special-rate numbers stay blocked", () => {
+  const env = { CALLWRIGHT_DIAL_POLICY: "confirm", CALLWRIGHT_DIAL_COUNTRIES: "+1,+44", CALLWRIGHT_DIAL_COUNTRIES_EXTRA: "39" };
+  for (const ok of ["+12125550123", "+442071234567", "+390612345678", "+393331234567", "+39800123456"]) {
+    assert.equal(checkDial(ok, { env }).ok, true, ok);
+  }
+  for (const special of ["+39899123456", "+39199123456", "+39848123456", "+39612345678"]) {
+    assert.match(checkDial(special, { env }).reason, /keep the 0 after \+39/, special);
+  }
+  assert.match(checkDial("+4930123456", { env }).reason, /\+1, \+44, \+39/);
+  for (const bad of ["+39,+", "+39,+de", "+39,++"]) {
+    assert.match(checkDial("+4930123456", { env: { ...env, CALLWRIGHT_DIAL_COUNTRIES_EXTRA: bad } }).reason, /\(\+1, \+44, \+39\)/, bad);
+  }
+  assert.match(checkDial("+390612345678", { env: { ...env, CALLWRIGHT_DIAL_COUNTRIES_EXTRA: "" } }).reason, /outside the allowed countries/);
+});
+
 test("callback context names the business and open items; the greeting stays neutral", () => {
   const match = { callId: "CA1", businessName: "Harbor Hotel", whenText: "Sunday, November 29", objective: "Ask about a room for Dec 6", mustConfirm: "the rate", openItems: ["Rate was not given"], shortTopic: "ask about a room for Dec 6" };
   const ctx = callbackContextInstruction(match, "Alex");
@@ -474,6 +489,49 @@ test("German calls: language note, disclosure and goodbye detection", async () =
   assert.ok(isGoodbye("Einen schönen Tag noch!"));
   assert.ok(!isSubstantive("Ja, danke, Ihnen auch, tschüss"));
   assert.ok(isSubstantive("Moment, wie ist Ihre Rückrufnummer?"));
+});
+
+test("Italian calls: language note, disclosure, goodbye detection and reminder", async () => {
+  const { languageNote, speakReminder } = await import("../src/brief.mjs");
+  const { hasDisclosed } = await import("../src/disclosure.mjs");
+  const { isGoodbye, isSubstantive } = await import("../src/hangup.mjs");
+  const it = { ...job, target: { ...job.target, phone_number: "+390612345678" } };
+  const { instructions } = buildBrief(it, { speak: "it" });
+  assert.match(instructions, /## Language: speak Italian for the whole call/);
+  assert.match(instructions, /Salve! Sono un assistente di intelligenza artificiale/);
+  assert.match(instructions, /formal "Lei"/);
+  assert.match(instructions, /Never say that you will check, follow up or call back/);
+  assert.match(languageNote("de"), /formal "Sie"/);
+  assert.match(instructions, /Europe\/Rome/);
+  assert.match(readback(it, { speak: "it" }).join("\n"), /Language:\s+Italian/);
+  assert.match(speakReminder("it"), /in Italian/);
+  assert.ok(hasDisclosed("Salve! Sono un assistente di intelligenza artificiale e chiamo per una domanda"));
+  assert.ok(!hasDisclosed("Salve! Chiamo per sapere se avete disponibilità"));
+  for (const bye of ["Grazie mille, arrivederci!", "La ringrazio, buona giornata.", "Buona serata!"]) assert.ok(isGoodbye(bye), bye);
+  for (const open of ["Buonasera, chiamo per una domanda", "Salve, buongiorno"]) assert.ok(!isGoodbye(open), open);
+  assert.ok(!isSubstantive("Sì, grazie a Lei, buona giornata, arrivederci"));
+  assert.ok(isSubstantive("Aspetti, qual è il Suo numero di telefono?"));
+  assert.ok(hasDisclosed("Buongiorno, sono l'assistente virtuale di Alex"));
+  assert.ok(hasDisclosed("Sta parlando con un assistente virtuale"));
+  for (const topic of ["Chiamo per il corso di intelligenza artificiale", "Vorrei parlare con un assistente ai clienti", "Non sono un assistente virtuale", "Sto parlando con un assistente virtuale?"]) {
+    assert.ok(!hasDisclosed(topic), topic);
+  }
+  const { createHangupWatcher } = await import("../src/hangup.mjs");
+  const hangsUpAfter = (reply) => {
+    const w = createHangupWatcher({ silenceMs: 3000 });
+    w.onAgentText("Grazie mille, arrivederci!", 1000);
+    w.onAgentAudio(1500);
+    for (const piece of [reply].flat()) w.onUserText(piece, 2000);
+    return w.shouldHangUp(6000);
+  };
+  for (const bye of ["La ringrazio, buona giornata.", "Buon fine settimana!", "D’accordo, grazie, arrivederci", "Non c'è di che, buona serata", ["Non", " c'è di che, buona serata"], ["La ring", "razio", ", buon fine", " settimana"]]) assert.equal(hangsUpAfter(bye), true, bye);
+  for (const more of ["No, non va bene", ["No, non", " va bene"], "La settimana prossima siamo chiusi"]) assert.equal(hangsUpAfter(more), false, more);
+  const details = (scenario_details) => ({ ...it, scenario_details });
+  for (const flow of [{ phone_menu_mode: "inspect" }, { phone_menu_mode: "inquiry", phone_menu_exit: "wrong_number" }]) {
+    assert.throws(() => buildBrief(details(flow), { speak: "it" }), /isn't available on a call in Italian/);
+    assert.throws(() => readback(details(flow), { speak: "it" }), /isn't available on a call in Italian/);
+  }
+  assert.ok(buildBrief(details({ phone_menu_mode: "inquiry" }), { speak: "it" }));
 });
 
 test("speakReminder: German calls translate mid-call instructions", async () => {

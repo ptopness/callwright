@@ -179,6 +179,7 @@ export function platformNoteVars(vars) {
 const COUNTRY_ZONES = {
   "+44": "Europe/London", "+353": "Europe/Dublin", "+64": "Pacific/Auckland",
   "+49": "Europe/Berlin", "+43": "Europe/Vienna", "+41": "Europe/Zurich", "+33": "Europe/Paris",
+  "+39": "Europe/Rome",
 };
 
 // ---- spoken language (experiment, maintainer 2026-11-30) ----
@@ -187,11 +188,32 @@ const COUNTRY_ZONES = {
 export const CALL_LANGUAGES = {
   de: {
     name: "German",
+    formal: "Sie",
     disclosureGreeting: "Hallo! Ich bin ein KI-Assistent",
     disclosure: "Ich bin ein KI-Assistent",
     dates: "Say dates and times the German way: \"Sonntag, den 6. Dezember\", \"um 14 Uhr\", \"halb elf\".",
   },
+  it: {
+    name: "Italian",
+    formal: "Lei",
+    disclosureGreeting: "Salve! Sono un assistente di intelligenza artificiale",
+    disclosure: "Sono un assistente di intelligenza artificiale",
+    dates: "Say dates and times the Italian way: \"sabato 6 giugno\", \"il primo maggio\", \"alle 14 e 30\", \"alle due e mezza\".",
+    // These flows say fixed English lines, so they are refused rather than started in English.
+    refuseEnglishLines: true,
+  },
 };
+
+// Throws when a call in this language would have to say one of Callwright's fixed English lines.
+export function assertLanguageSupported(job, speak, { hybrid = false } = {}) {
+  const L = CALL_LANGUAGES[speak];
+  if (!L?.refuseEnglishLines) return;
+  const details = job.scenario_details ?? {};
+  const flow = hybrid ? "connect_on_human"
+    : details.phone_menu_exit === "wrong_number" ? "phone_menu_exit wrong_number"
+      : details.phone_menu_mode === "inspect" && !inspectionPin(job) ? "phone_menu_mode inspect" : null;
+  if (flow) throw new Error(`${flow} isn't available on a call in ${L.name}: what it says to the person is in English.`);
+}
 
 export function languageNote(speak) {
   const L = CALL_LANGUAGES[speak];
@@ -200,12 +222,15 @@ export function languageNote(speak) {
     "",
     `## Language: speak ${L.name} for the whole call`,
     `These instructions are in English, but the call is in ${L.name}. Say EVERYTHING in natural, polite`,
-    `${L.name} (use the formal "Sie"), from your first word to your goodbye. Translate your question, follow-ups`,
+    `${L.name} (use the formal "${L.formal}"), from your first word to your goodbye. Translate your question, follow-ups`,
     `and read-backs; never switch to English unless they ask for it.`,
     `- Start with "${L.disclosureGreeting}" and end the sentence with the opening ask, translated into ${L.name}.`,
     `- The AI disclosure in ${L.name} is "${L.disclosure}". Say it exactly once, up front.`,
     `- ${L.dates}`,
     `- Names, numbers and amounts: say them in ${L.name}.`,
+    // On a made-up Italian call, asked for a number it didn't have, the agent promised a callback.
+    `- If they ask for a phone number, name or other detail you weren't given, say politely that you can't give one.`,
+    `  Never say that you will check, follow up or call back. This overrides any earlier instruction to offer that.`,
   ].join("\n");
 }
 
@@ -293,6 +318,7 @@ export function outboundDisclosureMode(job, { lang, speak, mode = process.env.CA
 export function readback(job, { lang = "en", testTo = null, mode, speak = null } = {}) {
   return withRepoCwd(() => {
     job = withoutAnonymousName(job);
+    assertLanguageSupported(job, speak);
     const disclosureMode = outboundDisclosureMode(job, { lang, speak, mode });
     const plan = callGoalPlan(job, lang);
     const composed = core.composeCall(JSON.parse(JSON.stringify(job)), { lang, scheduling: plan.scheduling });
@@ -476,6 +502,7 @@ function callTemplate(lang, plan, disclosureMode, vars, menuMode, hangUpOnVoicem
 export function buildBrief(job, { lang = "en", now = new Date(), speak = null } = {}) {
   return withRepoCwd(() => {
     job = withoutAnonymousName(job);
+    assertLanguageSupported(job, speak);
     const validation = validate(job, { lang });
     if (validation && validation.ok === false) {
       const err = new Error(`Invalid job: ${JSON.stringify(validation.errors)}`);
