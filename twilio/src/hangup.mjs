@@ -48,16 +48,16 @@ const CLOSINGS = new RegExp("(?<!\\p{L})(" + [
   // Italian
   "la ringrazio", "buon[ao]? (giornata|serata|notte|fine settimana|weekend|lavoro|proseguimento)", "non c'è (di che|problema)", "(è|e) tutto",
   // French
-  "je vous (en prie|remercie)", "(bon(ne)?|excellente) (journée|soirée|nuit|fin (de (journée|semaine)|d'après-midi)|après-midi|week-?end|continuation)", "au revoir", "à bientôt",
-  "(il n'y a )?pas de (souci|problème|quoi)", "de rien", "(à )?vous (aussi|de même)", "(merci |c'est moi )?à vous", "c'est (noté|bon|parfait|gentil|tout)",
+  "je vous (en prie|remercie)", "(je )?vous souhaite( une| un)?( très)?", "avec plaisir", "(bon(ne)?|excellente) (journée|soirée|nuit|fin (de (journée|semaine)|d'après-midi)|après-midi|week-?end|continuation)", "au revoir", "à bientôt",
+  "(il n'y a )?pas de (soucis?|problèmes?|quoi)", "de rien", "(à )?vous (aussi|de même)", "(merci |c'est moi )?à vous", "c'est (noté|bon|parfait|gentil|tout)",
   "c'est moi( qui vous remercie|(?=[\\s.!]*$))",
   // Spanish
   "(que )?(tenga|pase) (un |una )?(muy )?(buen|buena|feliz|excelente) (día|tarde|noche|fin de semana)", "(muy )?buen[ao]?s? (días?|tardes?|noches?|fin de semana)",
-  "hasta (luego|pronto)", "no hay (de qué|problema)", "no es nada", "no se preocupe", "eso es todo", "(con )?(mucho )?gusto", "de (acuerdo|nada)", "a (usted|ustedes)", "un saludo",
+  "hasta (luego|pronto)", "no hay (de qué|problema)", "no (es|pasa) nada", "no se preocupe", "eso es todo", "(con )?(mucho )?gusto", "de (acuerdo|nada)", "a (usted|ustedes)", "un saludo",
 ].join("|") + ")(?!\\p{L})", "gu");
 
 // A correction made of words that otherwise only acknowledge: "non va bene", "no está bien", "c'est pas bon", "nicht gut".
-const CORRECTION = /(?<!\p{L})(non (?!(merci|rien|madame|monsieur|c'est)(?!\p{L}))\p{L}|no (está|es|va|puede|puedo|tengo|hay)(?!\p{L})|pas(?!\p{L})|nicht(?!\p{L}))/u;
+const CORRECTION = /(?<!\p{L})(non (?!(merci|rien|madame|monsieur|c'est)(?!\p{L}))\p{L}|no (me|le|les|nos|te|se|lo|la)(?!\p{L})|no (está|es|va|puede|puedo|tengo|hay)(?!\p{L})|pas(?!\p{L})|nicht(?!\p{L}))/u;
 
 // "Non, demain", "No, mañana", "Nein, morgen": one new word is enough after a "no". The bare
 // English and Spanish "no" needs punctuation, so "no worries" stays a pleasantry.

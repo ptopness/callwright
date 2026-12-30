@@ -85,12 +85,13 @@ test("French, Spanish and Italian: courtesies end the call, refusals and correct
     "Merci à vous, au revoir", "No es nada, adiós", "Non merci, au revoir", "Non, c'est tout, merci", "C'est moi qui vous remercie, au revoir",
     "Merci, c'est moi.", "Non, bonne soirée madame", "No, gracias", "No worries, bye", "Non c'è di che, buona serata", "Nein, danke",
     "Non c'è problema, arrivederci", "Bon après-midi", "No hay de qué, buenas noches",
+    "Je vous souhaite une bonne journée", "Pas de soucis, au revoir", "Avec plaisir, bonne soirée", "No pasa nada, adiós", "No se preocupe, hasta luego",
   ]) assert.ok(!isSubstantive(reply), reply);
   for (const reply of [
     "Non, demain", "No, mañana", "Nein, morgen", "Non, domani", "C'est moi, Marie", "Non autorizzo", "Non rientra", "Non va bene",
-    "No está bien", "C'est pas bon", "Non, 21",
+    "No está bien", "C'est pas bon", "Non, 21", "No me va bien", "No nos va", "Non, je ne vous souhaite pas ça",
   ]) assert.ok(isSubstantive(reply), reply);
-  for (const [bye, refusal] of [["Grazie, arrivederci.", "Non autorizzo"], ["Merci, au revoir.", "Non, demain"], ["Gracias, adiós.", "No, mañana"]]) {
+  for (const [bye, refusal] of [["Grazie, arrivederci.", "Non autorizzo"], ["Merci, au revoir.", "Non, demain"], ["Gracias, adiós.", "No, mañana"], ["Gracias, adiós.", "No me va bien"]]) {
     const w = createHangupWatcher({ silenceMs: 5000 });
     w.onAgentAudio(0); w.onAgentText(bye, 0); w.onUserText(refusal, 1000);
     assert.equal(w.shouldHangUp(30000), false, refusal);

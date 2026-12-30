@@ -313,10 +313,10 @@ test("extra dial countries add to the base list; Italian special-rate numbers st
   }
   assert.match(checkDial("+4930123456", { env }).reason, /\+1, \+44, \+39/);
   const more = { ...env, CALLWRIGHT_DIAL_COUNTRIES_EXTRA: "+39,+33,+34,+49" };
-  for (const ok of ["+33142345678", "+33612345678", "+33800123456", "+34912345678", "+34612345678", "+34900123456", "+34881234567", "+4930123456", "+4915112345678", "+49800123456", "+49906123456"]) {
+  for (const ok of ["+33142345678", "+33612345678", "+33800123456", "+34912345678", "+34612345678", "+34900123456", "+34881234567", "+34511234567", "+491631234567", "+4930123456", "+4915112345678", "+49800123456", "+49906123456"]) {
     assert.equal(checkDial(ok, { env: more }).ok, true, ok);
   }
-  for (const special of ["+33899123456", "+33825123456", "+33142", "+330142345678", "+34803123456", "+34902123456", "+34704123456", "+499001234567", "+491805123456", "+49137123456", "+4970012345678", "+49030123456"]) {
+  for (const special of ["+33899123456", "+33825123456", "+33142", "+330142345678", "+34803123456", "+34902123456", "+34704123456", "+499001234567", "+491805123456", "+49137123456", "+491641234567", "+491681234567", "+491691234567", "+4970012345678", "+49030123456"]) {
     assert.equal(checkDial(special, { env: more }).ok, false, special);
   }
   for (const bad of ["+39,+", "+39,+de", "+39,++"]) {
@@ -546,14 +546,14 @@ test("French and Spanish calls: language note, disclosure and closings", async (
   const { isGoodbye, isSubstantive } = await import("../src/hangup.mjs");
   const cases = {
     fr: { phone: "+33142345678", zone: /Europe\/Paris/, formal: /formal "vous"/, name: /Language:\s+French/,
-      disclosed: ["Bonjour ! Je suis un assistant IA, avez-vous une chambre ?", "Oui, je suis une intelligence artificielle.", "Vous parlez à un assistant virtuel."],
+      disclosed: ["Bonjour ! Je suis un assistant IA, avez-vous une chambre ?", "Oui, je suis une intelligence artificielle.", "Vous parlez à un assistant virtuel.", "Je suis une IA."],
       not: ["Bonjour, je vous appelle pour un cours d'intelligence artificielle", "Je ne suis pas un assistant virtuel", "Je suis un assistant iatrogène"],
       bye: ["Merci beaucoup, au revoir !", "Je vous souhaite une bonne journée.", "Merci, bonne soirée"], open: ["Bonjour, une question", "Bonsoir madame"],
       ack: ["Je vous en prie, bonne journée, au revoir", "D’accord, merci à vous aussi", "Non merci, au revoir", "Pas de souci, bon week-end"],
       more: ["Non, ça ne va pas", "C'est pas bon", "Attendez, il reste une chambre", "La semaine prochaine on est fermés"] },
     es: { phone: "+34912345678", zone: /Europe\/Madrid/, formal: /formal "usted"/, name: /Language:\s+Spanish/,
-      disclosed: ["¡Hola! Soy un asistente de inteligencia artificial, ¿tienen mesa?", "Está hablando con un asistente virtual.", "No soy una persona, soy un asistente de IA."],
-      not: ["Llamo por el curso de inteligencia artificial", "No soy un asistente virtual", "¿Estoy hablando con un asistente virtual?"],
+      disclosed: ["¡Hola! Soy un asistente de inteligencia artificial, ¿tienen mesa?", "Está hablando con un asistente virtual.", "No soy una persona, soy un asistente de IA.", "Soy una IA.", "Soy un asistente IA."],
+      not: ["Llamo por el curso de inteligencia artificial", "No soy un asistente virtual", "No soy una IA", "¿Estoy hablando con un asistente virtual?"],
       bye: ["Muchas gracias, adiós.", "Gracias, hasta luego", "Que tenga un buen día."], open: ["Buenas tardes, una pregunta", "Buenos días"],
       ack: ["De nada, hasta luego", "Gracias a usted, buenas tardes", "Vale, muy bien, adiós", "No hay de qué, que tenga un buen día"],
       more: ["No, no está bien", "Espere, por la tarde sí hay", "No, mejor por la noche a las nueve"] },

@@ -20,10 +20,10 @@ const ORDINARY_NUMBERS = {
   "+39": { country: "Italian", ok: /^(0|3|5|80)/, hint: "If it's a landline, keep the 0 after +39 (e.g. +39 06...)." },
   // Landlines 1-5, mobiles 6 and 7, VoIP 9, freephone and ordinary-rate 80. Not 81, 82 or 89.
   "+33": { country: "French", ok: /^([1-7]|9|80)/, hint: "Leave out the 0 after +33 (e.g. +33 1...)." },
-  // Mobiles 6 and 71-79, landlines 8 and 9, freephone 800 and 900. Not 70x, 80x or 90x.
-  "+34": { country: "Spanish", ok: /^(6|7[1-9]|8[1-9]|9[1-9]|[89]00)/, hint: "" },
-  // Landlines 2-9, mobiles 15-17, VoIP 32, freephone 800. Not 900, 700, 137 or 180.
-  "+49": { country: "German", ok: /^(1[5-7]|(?!700|900)[2-9])/, hint: "Leave out the 0 after +49 (e.g. +49 30...)." },
+  // Mobiles 6 and 71-79, landlines 8 and 9, VoIP 51, freephone 800 and 900. Not 70x, 80x or 90x.
+  "+34": { country: "Spanish", ok: /^(6|7[1-9]|51|8[1-9]|9[1-9]|[89]00)/, hint: "" },
+  // Landlines 2-9, mobiles 15-17, VoIP 32, freephone 800. Not 900, 700, 137, 180 or paging (164, 168, 169).
+  "+49": { country: "German", ok: /^(1(?!6[489])[5-7]|(?!700|900)[2-9])/, hint: "Leave out the 0 after +49 (e.g. +49 30...)." },
 };
 
 const list = (s) => String(s || "").split(",").map((x) => x.trim()).filter(Boolean);

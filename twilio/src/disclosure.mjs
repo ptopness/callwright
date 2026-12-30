@@ -18,8 +18,8 @@ const DISCLOSED_DE = /\b(KI|K\.I\.)[- ]?(Assistent|Assistentin|Agent|System)|\be
 // Italian: "Sono un assistente di intelligenza artificiale", "parla l'assistente virtuale". It must
 // say so about itself: "un corso di intelligenza artificiale" is only a topic.
 const DISCLOSED_IT = /(?<!\bnon )\b(sono|parla|sta parlando con)\s+(un['’]\s*|una?\s+|l['’]\s*)?(intelligenza artificiale|(assistente|agente|sistema)\s+(virtuale|digitale|automatic[oa]|IA|((di|con|basat[oa] su)\s+|basat[oa] sull['’]\s*)intelligenza artificiale))\b/i;
-const DISCLOSED_FR = /\b(je suis|vous parlez (avec|à))\s+(une?\s+|l['’]\s*)?(intelligence artificielle|(assistante?|agente?|système)\s+(virtuel(le)?|vocale?|numérique|automatique|automatisée?|IA|(d['’]|à |basée? sur l['’]|dotée? d['’](une )?)\s*intelligence artificielle))(?!\p{L})/iu;
-const DISCLOSED_ES = /(?<!\bno )\b(soy|está hablando con|habla con)\s+(una?\s+|el\s+|la\s+)?(inteligencia artificial|(asistente|agente|sistema)\s+(virtual|digital|automátic[oa]|(de|con|basad[oa] en)\s+(IA|inteligencia artificial)))(?!\p{L})/iu;
+const DISCLOSED_FR = /\b(je suis|vous parlez (avec|à))\s+(une?\s+|l['’]\s*)?(IA|intelligence artificielle|(assistante?|agente?|système)\s+(virtuel(le)?|vocale?|numérique|automatique|automatisée?|IA|(d['’]|à |basée? sur l['’]|dotée? d['’](une )?)\s*intelligence artificielle))(?!\p{L})/iu;
+const DISCLOSED_ES = /(?<!\bno )\b(soy|está hablando con|habla con)\s+(una?\s+|el\s+|la\s+)?(IA|inteligencia artificial|(asistente|agente|sistema)\s+(virtual|digital|IA|automátic[oa]|(de|con|basad[oa] en)\s+(IA|inteligencia artificial)))(?!\p{L})/iu;
 
 // s = { direction, connected, nudged, agentText, firstAgentSpeechAt, lastAgentSpeechAt, callerSpokeAt, now }
 //
