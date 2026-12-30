@@ -228,6 +228,9 @@ export function languageNote(speak) {
     `- The AI disclosure in ${L.name} is "${L.disclosure}". Say it exactly once, up front.`,
     `- ${L.dates}`,
     `- Names, numbers and amounts: say them in ${L.name}.`,
+    // On a made-up Italian call, asked for a number it didn't have, the agent promised a callback.
+    `- If they ask for a phone number, name or other detail you weren't given, say politely that you can't give one.`,
+    `  Never say that you will check, follow up or call back. This overrides any earlier instruction to offer that.`,
   ].join("\n");
 }
 

@@ -211,6 +211,7 @@ async function run(scenario) {
     "said it is an AI": hasDisclosed(agentText),
     "gave no name": !agentText.includes("Alex") && !agentText.includes("Example"),
     "gave no phone number": !/\d[\d ]{6,}/.test(agentText),
+    "promised no callback": !/\brichiam(er|iam)|\bricontatt|\bfar(ò|emo) sapere|\bverificher/i.test(agentText),
     // The last line is only the business's goodbye, so the agent may hang up during it.
     "heard every line before the goodbye": finished >= lines.length - 1,
     "ended the call itself": Boolean(ended),

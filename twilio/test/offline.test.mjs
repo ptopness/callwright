@@ -500,6 +500,7 @@ test("Italian calls: language note, disclosure, goodbye detection and reminder",
   assert.match(instructions, /## Language: speak Italian for the whole call/);
   assert.match(instructions, /Salve! Sono un assistente di intelligenza artificiale/);
   assert.match(instructions, /formal "Lei"/);
+  assert.match(instructions, /Never say that you will check, follow up or call back/);
   assert.match(languageNote("de"), /formal "Sie"/);
   assert.match(instructions, /Europe\/Rome/);
   assert.match(readback(it, { speak: "it" }).join("\n"), /Language:\s+Italian/);
