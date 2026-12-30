@@ -6,7 +6,7 @@
 // does not cancel it; a substantive reply (new words beyond pleasantries) does.
 // Never fires on silence alone, so holds are safe.
 
-const GOODBYE = /\b(good ?bye|bye(-bye)?|have a (great|good|nice|wonderful|lovely) (day|evening|night|weekend|one)|take care(?! of\b(?! yoursel(?:f|ves)\b)))\b|auf wiederh[öo]ren|auf wiedersehen|tsch[üu]ss?\b|sch[öo]nen (tag|abend|feierabend|wochenende)|\b(arrivederci|arrivederla|buona (giornata|serata|notte)|buon (fine settimana|weekend|proseguimento))\b|(?<!\p{L})(au revoir|à bientôt|bon(ne)? (journée|soirée|nuit|fin de (journée|semaine)|week-?end|continuation)|adi[óo]s|hasta (luego|pronto)|(tenga|pase) (un |una )?(muy )?(buen|buena|feliz) (día|tarde|noche|fin de semana)|buen fin de semana)(?!\p{L})/iu;
+const GOODBYE = /\b(good ?bye|bye(-bye)?|have a (great|good|nice|wonderful|lovely) (day|evening|night|weekend|one)|take care(?! of\b(?! yoursel(?:f|ves)\b)))\b|auf wiederh[öo]ren|auf wiedersehen|tsch[üu]ss?\b|sch[öo]nen (tag|abend|feierabend|wochenende)|\b(arrivederci|arrivederla|buona (giornata|serata|notte)|buon (fine settimana|weekend|proseguimento))\b|(?<!\p{L})(au revoir|à bientôt|(bon(ne)?|excellente) (journée|soirée|nuit|fin de (journée|semaine)|week-?end|continuation)|adi[óo]s|hasta (luego|pronto)|(tenga|pase) (un |una )?(muy )?(buen|buena|feliz|excelente) (día|tarde|noche|fin de semana)|buen fin de semana)(?!\p{L})/iu;
 
 // Words that make up pleasantries/acks; anything else counts as substance.
 const ACK_WORDS = new Set([
@@ -17,7 +17,7 @@ const ACK_WORDS = new Set([
   // German pleasantries (spike language experiment)
   "ja", "jo", "danke", "dankeschön", "schön", "bitte", "gerne", "gern", "tschüss", "tschüs", "auf",
   "wiederhören", "wiedersehen", "ihnen", "auch", "gleichfalls", "ebenfalls", "einen", "schönen", "tag",
-  "abend", "alles", "gute", "klar", "genau", "super", "prima",
+  "abend", "alles", "gute", "klar", "gut", "genau", "super", "prima",
   // Italian pleasantries. "Buonasera" and "salve" also open a call, so they aren't goodbyes above.
   "sì", "si", "grazie", "mille", "prego", "certo", "perfetto", "va", "bene", "d'accordo", "di", "nulla", "niente",
   "buona", "buon", "giornata", "serata", "buongiorno", "buonasera", "altrettanto", "anche", "lei", "voi", "ciao",
@@ -41,18 +41,22 @@ export function isGoodbye(text) {
 
 // Whole closings whose words ("settimana", "tarde", "ringrazio") mean something on their own.
 const CLOSINGS = new RegExp("(?<!\\p{L})(" + [
+  // German. "kein" and "noch" alone also open real replies ("kein Zimmer mehr"), so only whole phrases count.
+  "(das ist |ist )?(alles )?in ordnung", "(gar |überhaupt )?kein problem", "keine ursache", "nichts zu danken", "nicht dafür", "macht nichts",
+  "((ich )?wünsche? (ich )?(ihnen )?)?((auch|noch) )?(einen |ein )?(sch[öo]nen?|guten?) (tag|abend|nachmittag|feierabend|wochenende|woche)( noch)?",
+  "(das )?wünsche? (ich |wir )?(ihnen )?(auch|ebenfalls)", "(vielen|herzlichen|besten) dank", "auf wiederh[öo]ren", "auf wiedersehen", "bis (dann|bald)",
   // Italian
   "la ringrazio", "buon[ao]? (giornata|serata|notte|fine settimana|weekend|lavoro|proseguimento)", "non c'è (di che|problema)",
   // French
-  "je vous (en prie|remercie)", "bon(ne)? (journée|soirée|nuit|fin de (journée|semaine)|week-?end|continuation)", "au revoir", "à bientôt",
+  "je vous (en prie|remercie)", "(bon(ne)?|excellente) (journée|soirée|nuit|fin de (journée|semaine)|week-?end|continuation)", "au revoir", "à bientôt",
   "(il n'y a )?pas de (souci|problème|quoi)", "de rien", "(à )?vous (aussi|de même)", "c'est (noté|moi)",
   // Spanish
-  "(que )?(tenga|pase) (un |una )?(muy )?(buen|buena|feliz) (día|tarde|noche|fin de semana)", "(muy )?buen[ao]?s? (días?|tardes?|noches?|fin de semana)",
+  "(que )?(tenga|pase) (un |una )?(muy )?(buen|buena|feliz|excelente) (día|tarde|noche|fin de semana)", "(muy )?buen[ao]?s? (días?|tardes?|noches?|fin de semana)",
   "hasta (luego|pronto)", "no hay (de qué|problema)", "(con )?(mucho )?gusto", "de (acuerdo|nada)", "a (usted|ustedes)", "un saludo",
 ].join("|") + ")(?!\\p{L})", "gu");
 
-// A correction made of words that otherwise only acknowledge: "non va bene", "no está bien", "c'est pas bon".
-const CORRECTION = /(?<!\p{L})(non (?!merci|rien|au|c'est)\p{L}|no (está|es|va|puede|puedo|tengo|hay)(?!\p{L})|pas(?!\p{L}))/u;
+// A correction made of words that otherwise only acknowledge: "non va bene", "no está bien", "c'est pas bon", "nicht gut".
+const CORRECTION = /(?<!\p{L})(non (?!merci|rien|au|c'est)\p{L}|no (está|es|va|puede|puedo|tengo|hay)(?!\p{L})|pas(?!\p{L})|nicht(?!\p{L}))/u;
 
 export function isSubstantive(text) {
   const reply = String(text || "").toLowerCase().replace(/’/g, "'").replace(CLOSINGS, " ");

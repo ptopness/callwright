@@ -53,3 +53,27 @@ test("take care of something is not a goodbye, even when it arrives in pieces", 
   w.onAgentText(" of that. One moment.", 200);
   assert.equal(w.shouldHangUp(20000), false);
 });
+
+// From the made-up German calls of 2026-12-30: the hotel's reply kept the line open until the time limit.
+test("German sign-offs end the call; German corrections keep it open", () => {
+  for (const reply of [
+    "Alles klar. Kein Problem. Auf Wiederhören. Schönen Tag noch", "In Ordnung. Danke Ihnen, auf Wiederhören",
+    "Gerne, schönen Abend noch", "Vielen Dank, das wünsche ich Ihnen auch", "Keine Ursache, bis dann!",
+    "Ist gut. Ihnen auch einen schönen Tag noch, tschüss",
+  ]) assert.ok(!isSubstantive(reply), reply);
+  for (const reply of [
+    "Moment, da ist noch was", "Kein Zimmer mehr frei", "Nein, das geht nicht", "Nicht gut", "Das ist nicht in Ordnung",
+    "Soll ich Ihnen das reservieren?", "Schönen Tag noch. Ach, wir haben doch geschlossen", "Noch eine Frage",
+  ]) assert.ok(isSubstantive(reply), reply);
+  const w = createHangupWatcher({ silenceMs: 5000 });
+  w.onAgentAudio(0); w.onAgentText("Vielen Dank für Ihre Hilfe. Auf Wiederhören.", 0);
+  w.onUserText("Alles klar. Kein Problem. ", 1000);
+  w.onUserText("Auf Wiederhören. Schönen Tag noch", 2500);
+  assert.equal(w.shouldHangUp(7000), false);
+  assert.equal(w.shouldHangUp(7500), true);
+});
+
+test("an 'excellent day' is a goodbye in Spanish and French", () => {
+  assert.ok(isGoodbye("Perfecto, muchas gracias. Que tenga un excelente día."));
+  assert.ok(isGoodbye("Merci beaucoup, excellente journée !"));
+});
