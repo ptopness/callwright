@@ -172,7 +172,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   `successful: false`. `analysis.callback_note` holds what the notice said about calling back, if anything.
 - **Silent navigation replays.** See the [controlled replay tests](eval/ivr-v2/README.md) for results and limitations.
 - **One call at a time.**
-- **Spoken conversations** are supported in English, with experimental German and Italian. Menu recognition has separate multilingual transcript replays. Japanese is untested; the Retell server handles it.
+- **Spoken conversations** are supported in English, with experimental German, Italian, French and Spanish. Menu recognition has separate multilingual transcript replays. Japanese is untested; the Retell server handles it.
 - **Outbound texts are off** until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1` and either `TWILIO_SMS_FROM` or a Messaging Service SID is set. Recipients are on the allowlist (the env list or `add_sms_allowlist`) or inside the reply window. `CALLWRIGHT_SMS_POLICY=confirm` can text other numbers in `CALLWRIGHT_SMS_COUNTRIES` after a dry run. The carrier still has to approve the campaign before a real send succeeds.
 - **No automatic retry** on no-answer.
 - Call endings are enforced by the server, not the model:
@@ -641,7 +641,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_VOICE` | `marin` | GPT-Live voice, also used for the fixed pickup lines |
 | `CALLWRIGHT_SPEECH_MODEL` | `gpt-audio-1.5` | OpenAI model that records the fixed pickup lines |
 | `CALLWRIGHT_HANDOFF_VOICE` | `assistant` | `twilio` keeps Twilio's voice for those lines |
-| (`place_call` `speak: "de"` or `"it"`) | — | Experimental: the agent holds the call in German or Italian. The prompt stays English, the AI disclosure is fixed ("Ich bin ein KI-Assistent", "Sono un assistente di intelligenza artificiale"), and goodbyes and the disclosure are detected in that language. Italian is refused with `connect_on_human`, the wrong-number exit and `inspect`, which say fixed English lines |
+| (`place_call` `speak`: `"de"`, `"it"`, `"fr"` or `"es"`) | — | Experimental: the agent holds the call in German, Italian, French or Spanish. The prompt stays English, the AI disclosure is fixed ("Ich bin ein KI-Assistent", "Sono un assistente di intelligenza artificiale", "Je suis un assistant IA", "Soy un asistente de inteligencia artificial"), and goodbyes and the disclosure are detected in that language. All but German are refused with `connect_on_human`, the wrong-number exit and `inspect`, which say fixed English lines |
 | `CALLWRIGHT_LOCAL_ACCENT` | off | `1` asks for a light British English accent on +44 calls (prompt only; GPT-Live has no locale voices). Experimental |
 | `CALLWRIGHT_DISCLOSURE` | `short`, `on_request` on `callwright-gptlive` | `short` discloses AI up front, `original` uses the original prompt wording, and `on_request` says “Hi, I'm calling on behalf of [full name].” before the question. Anonymous or unnamed calls open with “Hi,” followed by the question. Both disclose AI if asked. Set `principal.anonymous: true` to omit the configured name. Other languages and dedicated silent menu modes retain their existing behavior. For an eligible call, `scenario_details.opening_disclosure: "on_request"` opts in per call. |
 | `CALLWRIGHT_HANGUP_SILENCE_MS` | `3000` | quiet after a goodbye before hanging up |

@@ -7,11 +7,24 @@ import { normalizeE164, servedPhoneNumbers } from "./sms-allowlist.mjs";
 //                                          confirmed it via place_call (dry run, then confirm:true).
 //
 // Backstops in both modes: never our own number, no US premium-rate (900/976) or
-// Italian special-rate numbers, at most CALLWRIGHT_MAX_CALLS_PER_HOUR calls, and a cooldown before
+// Italian, French, Spanish and German special-rate numbers, at most CALLWRIGHT_MAX_CALLS_PER_HOUR calls, and a cooldown before
 // redialing the same number. CALLWRIGHT_DIAL_COUNTRIES_EXTRA adds to the country list. Numbers in
 // CALLWRIGHT_ALLOWED_NUMBERS (e.g. your own test phone) skip the country check and cooldown.
 // Twilio's Voice Geo Permissions still apply on top of this.
 const E164 = /^\+[1-9]\d{6,14}$/;
+
+// Countries where only ordinary numbers can be dialed. Everything else there is premium,
+// shared-cost or personal numbering.
+const ORDINARY_NUMBERS = {
+  // Landlines 0, mobiles 3, VoIP 5, freephone 80. Not 89x, 199, 178, 166 or 84x.
+  "+39": { country: "Italian", ok: /^(0|3|5|80)/, hint: "If it's a landline, keep the 0 after +39 (e.g. +39 06...)." },
+  // Landlines 1-5, mobiles 6 and 7, VoIP 9, freephone and ordinary-rate 80. Not 81, 82 or 89.
+  "+33": { country: "French", ok: /^([1-7]|9|80)/, hint: "Leave out the 0 after +33 (e.g. +33 1...)." },
+  // Mobiles 6 and 71-79, landlines 8 and 9, VoIP 51, freephone 800 and 900. Not 70x, 80x or 90x.
+  "+34": { country: "Spanish", ok: /^(6|7[1-9]|51|8[1-9]|9[1-9]|[89]00)/, hint: "" },
+  // Landlines 2-9, mobiles 15-17, VoIP 32, freephone 800. Not 900, 700, 137, 180 or paging (164, 168, 169).
+  "+49": { country: "German", ok: /^(1(?!6[489])[5-7]|(?!700|900)[2-9])/, hint: "Leave out the 0 after +49 (e.g. +49 30...)." },
+};
 
 const list = (s) => String(s || "").split(",").map((x) => x.trim()).filter(Boolean);
 
@@ -48,9 +61,8 @@ export function checkDial(to, { env = process.env, history = [], now = Date.now(
   if (!E164.test(String(to || ""))) return deny(`"${to}" is not an E.164 number (e.g. +15551234567).`);
   if (ownNumbers(env).includes(to)) return deny("That's this server's own number.");
   if (/^\+1(900|976)\d{7}$/.test(to)) return deny("US premium-rate numbers (900/976) are blocked.");
-  // Italian landlines start with 0, mobiles with 3, VoIP with 5, freephone with 80. The rest
-  // (89x, 199, 178, 166, 84x) are premium or shared-cost.
-  if (/^\+39(?!0|3|5|80)/.test(to)) return deny("That Italian number isn't a landline, mobile or freephone number. Special-rate numbers are blocked. If it's a landline, keep the 0 after +39 (e.g. +39 06...).");
+  const special = Object.entries(ORDINARY_NUMBERS).find(([code, { ok }]) => to.startsWith(code) && !ok.test(to.slice(code.length)));
+  if (special) return deny(`That ${special[1].country} number isn't a landline, mobile or freephone number. Special-rate numbers are blocked. ${special[1].hint}`.trim());
 
   const isAllowlisted = p.allowed.includes(to);
   if (p.mode === "allowlist") {
