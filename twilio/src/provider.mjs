@@ -28,6 +28,7 @@ import { createVoiceClips, twilioVoice } from "./voice-clips.mjs";
 import { pressKeyLine, TRANSCRIPTION_NOTICE } from "./handoff-brief.mjs";
 import { createLiveConference, liveConferenceSettings } from "./live-conference.mjs";
 import { createNotetaker } from "./notetaker.mjs";
+import { assertVoiceAccess } from "./voice-access.mjs";
 
 import { buildBrief, speakReminder, voicemailOptions } from "./brief.mjs";
 import { analyzeCall, analyzeInbound } from "./analyze.mjs";
@@ -92,7 +93,7 @@ const GREETING_MARK = "greeting";
 const CALLER_SPEECH_RMS = Number(process.env.CALLWRIGHT_CALLER_SPEECH_RMS || 500);
 
 // onCallFinished(record): runs once per call after its record is saved (e.g. the webhook push).
-export async function createGptLiveProvider(config, { log = console.log, onCallFinished = null, onInboundMessage = null, onHandoffResult = null } = {}) {
+export async function createGptLiveProvider(config, { log = console.log, onCallFinished = null, onInboundMessage = null, onHandoffResult = null, checkVoice = assertVoiceAccess } = {}) {
   // ---- per-call state (one live call at a time) ------------------------
   let active = null;
   let liveConference;
@@ -1488,6 +1489,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       let callSid;
       dialing = true;
       try {
+        try { await checkVoice({ apiKey: process.env.OPENAI_API_KEY }); }
+        catch (error) { note("outbound.voice_unavailable", { reason: error.message }, null); throw error; }
         ({ callSid } = await voiceChannel.initiateOutboundConversation(request));
       } finally { dialing = false; }
       resetCallState();

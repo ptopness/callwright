@@ -59,7 +59,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
     handoffSms: true, outboundSms: true, smsFrom: from, smsAllowlist: [],
     smsConsentFile: path.join(process.env.CALLWRIGHT_RESULTS_DIR, "consent.json"),
     twilio: { authToken: secret, publicDomain: domain, callerIdOptions: [from], callFrom: from },
-  }, { log() {} });
+  }, { log() {}, checkVoice: async () => {} });
   t.after(() => provider.fastify.close());
   const job = { call_type: "general_inquiry", target: { business_name: "Hotel", phone_number: hotel },
     scenario_details: { opening_disclosure: "on_request" },

@@ -609,7 +609,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `TWILIO_CALL_FROM` | `TWILIO_PHONE_NUMBER` | default outbound caller ID (E.164). Must be a served number. An invalid setting stops startup |
 | `TWILIO_EXTRA_NUMBERS` | none | comma-separated E.164 numbers (such as a toll-free line) answered on the same `/twiml` and `/sms` webhooks and eligible as outbound caller IDs |
 | `TWILIO_VOICE_PUBLIC_DOMAIN` | — | public host Twilio reaches, no scheme |
-| `OPENAI_API_KEY` | — | needs `gpt-live-1` access and credit |
+| `OPENAI_API_KEY` | — | needs `gpt-live-1` access and credit. Before dialing, Callwright opens a voice connection to OpenAI and closes it (free). If OpenAI refuses it, the call isn't placed and `place_call` says why |
 | `CALLWRIGHT_MCP_TOKENS` | none (local only) | `name:token,…`, one per assistant |
 | `CALLWRIGHT_DIAL_POLICY` | `allowlist` | `allowlist` or `confirm` |
 | `CALLWRIGHT_ALLOWED_NUMBERS` | none | numbers always allowed; the only ones under `allowlist` |
