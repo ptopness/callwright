@@ -35,7 +35,7 @@ export function dialPolicy(env = process.env) {
     mode,
     allowed: allowedNumbers(env),
     countries: [...new Set([...list(env.CALLWRIGHT_DIAL_COUNTRIES || "+1"), ...list(env.CALLWRIGHT_DIAL_COUNTRIES_EXTRA)]
-      .map((c) => (c.startsWith("+") ? c : `+${c}`)))],
+      .map((c) => (c.startsWith("+") ? c : `+${c}`)).filter((c) => /^\+[1-9]\d*$/.test(c)))],   // a bare "+" would match every number
     maxPerHour: Number(env.CALLWRIGHT_MAX_CALLS_PER_HOUR || 10),
     cooldownMin: Number(env.CALLWRIGHT_SAME_NUMBER_COOLDOWN_MIN || 10),
   };

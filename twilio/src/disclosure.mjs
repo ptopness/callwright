@@ -17,7 +17,7 @@ export function hasDisclosed(agentText) {
 const DISCLOSED_DE = /\b(KI|K\.I\.)[- ]?(Assistent|Assistentin|Agent|System)|\beine KI\b|k[üu]nstliche[rn]? Intelligenz/i;
 // Italian: "Sono un assistente di intelligenza artificiale", "parla l'assistente virtuale". It must
 // say so about itself: "un corso di intelligenza artificiale" is only a topic.
-const DISCLOSED_IT = /(?<!\bnon )\b(sono|parla|parlando con)\s+(un['’]\s*|una?\s+|l['’]\s*)?(intelligenza artificiale|(assistente|agente|sistema)\s+(virtuale|digitale|automatic[oa]|IA|((di|con|basat[oa] su)\s+|basat[oa] sull['’]\s*)intelligenza artificiale))\b/i;
+const DISCLOSED_IT = /(?<!\bnon )\b(sono|parla|sta parlando con)\s+(un['’]\s*|una?\s+|l['’]\s*)?(intelligenza artificiale|(assistente|agente|sistema)\s+(virtuale|digitale|automatic[oa]|IA|((di|con|basat[oa] su)\s+|basat[oa] sull['’]\s*)intelligenza artificiale))\b/i;
 
 // s = { direction, connected, nudged, agentText, firstAgentSpeechAt, lastAgentSpeechAt, callerSpokeAt, now }
 //

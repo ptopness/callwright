@@ -312,6 +312,9 @@ test("extra dial countries add to the base list; Italian special-rate numbers st
     assert.match(checkDial(special, { env }).reason, /keep the 0 after \+39/, special);
   }
   assert.match(checkDial("+4930123456", { env }).reason, /\+1, \+44, \+39/);
+  for (const bad of ["+39,+", "+39,+de", "+39,++"]) {
+    assert.match(checkDial("+4930123456", { env: { ...env, CALLWRIGHT_DIAL_COUNTRIES_EXTRA: bad } }).reason, /\(\+1, \+44, \+39\)/, bad);
+  }
   assert.match(checkDial("+390612345678", { env: { ...env, CALLWRIGHT_DIAL_COUNTRIES_EXTRA: "" } }).reason, /outside the allowed countries/);
 });
 
@@ -508,7 +511,8 @@ test("Italian calls: language note, disclosure, goodbye detection and reminder",
   assert.ok(!isSubstantive("Sì, grazie a Lei, buona giornata, arrivederci"));
   assert.ok(isSubstantive("Aspetti, qual è il Suo numero di telefono?"));
   assert.ok(hasDisclosed("Buongiorno, sono l'assistente virtuale di Alex"));
-  for (const topic of ["Chiamo per il corso di intelligenza artificiale", "Vorrei parlare con un assistente ai clienti", "Non sono un assistente virtuale"]) {
+  assert.ok(hasDisclosed("Sta parlando con un assistente virtuale"));
+  for (const topic of ["Chiamo per il corso di intelligenza artificiale", "Vorrei parlare con un assistente ai clienti", "Non sono un assistente virtuale", "Sto parlando con un assistente virtuale?"]) {
     assert.ok(!hasDisclosed(topic), topic);
   }
   const { createHangupWatcher } = await import("../src/hangup.mjs");
