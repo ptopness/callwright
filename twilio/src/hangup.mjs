@@ -6,7 +6,7 @@
 // does not cancel it; a substantive reply (new words beyond pleasantries) does.
 // Never fires on silence alone, so holds are safe.
 
-const GOODBYE = /\b(good ?bye|bye(-bye)?|have a (great|good|nice|wonderful|lovely) (day|evening|night|weekend|one)|take care(?! of\b(?! yoursel(?:f|ves)\b)))\b|auf wiederh[öo]ren|auf wiedersehen|tsch[üu]ss?\b|sch[öo]nen (tag|abend|feierabend|wochenende)/i;
+const GOODBYE = /\b(good ?bye|bye(-bye)?|have a (great|good|nice|wonderful|lovely) (day|evening|night|weekend|one)|take care(?! of\b(?! yoursel(?:f|ves)\b)))\b|auf wiederh[öo]ren|auf wiedersehen|tsch[üu]ss?\b|sch[öo]nen (tag|abend|feierabend|wochenende)|\b(arrivederci|arrivederla|buona (giornata|serata|notte)|buon (fine settimana|weekend|proseguimento))\b/i;
 
 // Words that make up pleasantries/acks; anything else counts as substance.
 const ACK_WORDS = new Set([
@@ -18,6 +18,10 @@ const ACK_WORDS = new Set([
   "ja", "jo", "danke", "dankeschön", "schön", "bitte", "gerne", "gern", "tschüss", "tschüs", "auf",
   "wiederhören", "wiedersehen", "ihnen", "auch", "gleichfalls", "ebenfalls", "einen", "schönen", "tag",
   "abend", "alles", "gute", "klar", "genau", "super", "prima",
+  // Italian pleasantries. "Buonasera" and "salve" also open a call, so they aren't goodbyes above.
+  "sì", "si", "grazie", "mille", "prego", "certo", "perfetto", "va", "bene", "d'accordo", "di", "nulla", "niente",
+  "buona", "buon", "giornata", "serata", "buongiorno", "buonasera", "altrettanto", "anche", "lei", "voi", "ciao",
+  "salve", "arrivederci", "arrivederla",
 ]);
 
 // The goodbye has to close the utterance. A question or a longer explanation

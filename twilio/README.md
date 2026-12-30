@@ -172,7 +172,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   `successful: false`. `analysis.callback_note` holds what the notice said about calling back, if anything.
 - **Silent navigation replays.** See the [controlled replay tests](eval/ivr-v2/README.md) for results and limitations.
 - **One call at a time.**
-- **Spoken conversations** are supported in English, with experimental German. Menu recognition has separate multilingual transcript replays. Japanese is untested; the Retell server handles it.
+- **Spoken conversations** are supported in English, with experimental German and Italian. Menu recognition has separate multilingual transcript replays. Japanese is untested; the Retell server handles it.
 - **Outbound texts are off** until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1` and either `TWILIO_SMS_FROM` or a Messaging Service SID is set. Recipients are on the allowlist (the env list or `add_sms_allowlist`) or inside the reply window. `CALLWRIGHT_SMS_POLICY=confirm` can text other numbers in `CALLWRIGHT_SMS_COUNTRIES` after a dry run. The carrier still has to approve the campaign before a real send succeeds.
 - **No automatic retry** on no-answer.
 - Call endings are enforced by the server, not the model:
@@ -455,7 +455,7 @@ in `before_handoff`. An outgoing call's transcript can be read by the assistant
 that placed it. An incoming call's can be read by every client in
 `CALLWRIGHT_NOTES_CLIENTS`. If that list is empty, incoming calls
 have no transcript: the prompt offers only 1 and 2, and 1 connects you without one.
-The same goes for a call placed in German, because transcription is English only, and
+The same goes for a call placed in German or Italian, because transcription is English only, and
 while another call is using the transcript, because there is one at a time. If another
 call takes it while your phone rings, 1 connects you without one and no notice plays.
 
@@ -614,6 +614,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_DIAL_POLICY` | `allowlist` | `allowlist` or `confirm` |
 | `CALLWRIGHT_ALLOWED_NUMBERS` | none | numbers always allowed; the only ones under `allowlist` |
 | `CALLWRIGHT_DIAL_COUNTRIES` | `+1` | calling codes allowed under `confirm`, comma-separated (e.g. `+1,+44`). Twilio's Voice Geo Permissions must allow the country too |
+| `CALLWRIGHT_DIAL_COUNTRIES_EXTRA` | — | calling codes added to `CALLWRIGHT_DIAL_COUNTRIES`, e.g. `+39`. Lets a deployment keep the base list in a secret and add countries in `fly.toml` |
 | `CALLWRIGHT_MAX_CALLS_PER_HOUR` | `10` | hourly cap |
 | `CALLWRIGHT_SAME_NUMBER_COOLDOWN_MIN` | `10` | minutes before redialing the same number |
 | `CALLWRIGHT_OUTBOUND_NAME` | `CALLWRIGHT_PRINCIPAL_NAME` | Full name for English `on_request` MCP calls when the principal object is omitted. An explicit principal takes precedence. |
@@ -640,7 +641,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_VOICE` | `marin` | GPT-Live voice, also used for the fixed pickup lines |
 | `CALLWRIGHT_SPEECH_MODEL` | `gpt-audio-1.5` | OpenAI model that records the fixed pickup lines |
 | `CALLWRIGHT_HANDOFF_VOICE` | `assistant` | `twilio` keeps Twilio's voice for those lines |
-| (`place_call` `speak: "de"`) | — | Experimental: the agent holds the call in German (prompt stays English; fixed German AI disclosure "Ich bin ein KI-Assistent"; German goodbyes and disclosure are detected) |
+| (`place_call` `speak: "de"` or `"it"`) | — | Experimental: the agent holds the call in German or Italian. The prompt stays English, the AI disclosure is fixed ("Ich bin ein KI-Assistent", "Sono un assistente di intelligenza artificiale"), and goodbyes and the disclosure are detected in that language |
 | `CALLWRIGHT_LOCAL_ACCENT` | off | `1` asks for a light British English accent on +44 calls (prompt only; GPT-Live has no locale voices). Experimental |
 | `CALLWRIGHT_DISCLOSURE` | `short`, `on_request` on `callwright-gptlive` | `short` discloses AI up front, `original` uses the original prompt wording, and `on_request` says “Hi, I'm calling on behalf of [full name].” before the question. Anonymous or unnamed calls open with “Hi,” followed by the question. Both disclose AI if asked. Set `principal.anonymous: true` to omit the configured name. Other languages and dedicated silent menu modes retain their existing behavior. For an eligible call, `scenario_details.opening_disclosure: "on_request"` opts in per call. |
 | `CALLWRIGHT_HANGUP_SILENCE_MS` | `3000` | quiet after a goodbye before hanging up |

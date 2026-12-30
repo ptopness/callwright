@@ -179,6 +179,7 @@ export function platformNoteVars(vars) {
 const COUNTRY_ZONES = {
   "+44": "Europe/London", "+353": "Europe/Dublin", "+64": "Pacific/Auckland",
   "+49": "Europe/Berlin", "+43": "Europe/Vienna", "+41": "Europe/Zurich", "+33": "Europe/Paris",
+  "+39": "Europe/Rome",
 };
 
 // ---- spoken language (experiment, maintainer 2026-11-30) ----
@@ -187,9 +188,17 @@ const COUNTRY_ZONES = {
 export const CALL_LANGUAGES = {
   de: {
     name: "German",
+    formal: "Sie",
     disclosureGreeting: "Hallo! Ich bin ein KI-Assistent",
     disclosure: "Ich bin ein KI-Assistent",
     dates: "Say dates and times the German way: \"Sonntag, den 6. Dezember\", \"um 14 Uhr\", \"halb elf\".",
+  },
+  it: {
+    name: "Italian",
+    formal: "Lei",
+    disclosureGreeting: "Salve! Sono un assistente di intelligenza artificiale",
+    disclosure: "Sono un assistente di intelligenza artificiale",
+    dates: "Say dates and times the Italian way: \"sabato 6 giugno\", \"il primo maggio\", \"alle 14 e 30\", \"alle due e mezza\".",
   },
 };
 
@@ -200,7 +209,7 @@ export function languageNote(speak) {
     "",
     `## Language: speak ${L.name} for the whole call`,
     `These instructions are in English, but the call is in ${L.name}. Say EVERYTHING in natural, polite`,
-    `${L.name} (use the formal "Sie"), from your first word to your goodbye. Translate your question, follow-ups`,
+    `${L.name} (use the formal "${L.formal}"), from your first word to your goodbye. Translate your question, follow-ups`,
     `and read-backs; never switch to English unless they ask for it.`,
     `- Start with "${L.disclosureGreeting}" and end the sentence with the opening ask, translated into ${L.name}.`,
     `- The AI disclosure in ${L.name} is "${L.disclosure}". Say it exactly once, up front.`,

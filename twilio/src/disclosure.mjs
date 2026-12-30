@@ -10,11 +10,13 @@ const DISCLOSED = /\b(i'?m|i am|this is)\s+(an?\s+)?(ai|a\.i\.|artificial intell
 
 export function hasDisclosed(agentText) {
   const t = String(agentText || "");
-  return DISCLOSED.test(t) || /\bAI assistant\b/i.test(t) || DISCLOSED_DE.test(t);
+  return DISCLOSED.test(t) || /\bAI assistant\b/i.test(t) || DISCLOSED_DE.test(t) || DISCLOSED_IT.test(t);
 }
 
 // German (spike language experiment): "Ich bin ein KI-Assistent", "hier spricht eine KI".
 const DISCLOSED_DE = /\b(KI|K\.I\.)[- ]?(Assistent|Assistentin|Agent|System)|\beine KI\b|k[üu]nstliche[rn]? Intelligenz/i;
+// Italian: "Sono un assistente di intelligenza artificiale", "un assistente virtuale".
+const DISCLOSED_IT = /\bintelligenza artificiale\b|\bassistente (virtuale|digitale|automatic[oa]|IA|AI)\b/i;
 
 // s = { direction, connected, nudged, agentText, firstAgentSpeechAt, lastAgentSpeechAt, callerSpokeAt, now }
 //
