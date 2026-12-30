@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { TACConfig, VoiceChannel } from "twilio-agent-connect";
+import { GPTLiveProvider, TACConfig, VoiceChannel } from "twilio-agent-connect";
 import { callerIdConfig } from "../src/caller-id.mjs";
 import { KEYPAD_TEST_NUMBER } from "../src/phone-menu.mjs";
 import { option, replayedMenu, retestMenu, retestVoicemail } from "./fixtures/fireline.mjs";
@@ -74,6 +74,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     calls: Object.assign((sid) => ({ update: (change) => updateCall(sid, change) }), { create: createCall }),
   }));
   const dial = t.mock.method(VoiceChannel.prototype, "initiateOutboundConversation");
+  t.mock.method(GPTLiveProvider.prototype, "openModelSocket", async () => ({ close() {} }));
   // Twilio must not hang up before the call's own time limit. Other modes keep their caps.
   const navigation = { ...job, request: { ...job.request, summary: objective, opening_ask: objective }, scenario_details: { phone_menu_mode: "navigate" } };
   for (const [silentIvrV2, callJob, timeLimit] of [

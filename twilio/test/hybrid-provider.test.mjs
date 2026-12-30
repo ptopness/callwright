@@ -45,6 +45,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   t.mock.method(GPTLiveProvider.prototype, "dispatchModelEvent", async () => {});
   t.mock.method(GPTLiveProvider.prototype, "modelSend", (_id, event) => messages.push(event.content));
   t.mock.method(GPTLiveProvider.prototype, "getWebSocket", () => null);
+  t.mock.method(GPTLiveProvider.prototype, "openModelSocket", async () => ({ close() {} }));
   t.mock.method(globalThis, "fetch", async (_url, { body }) => {
     request = JSON.parse(body);
     if (request.text.format.name === "call_analysis") return { ok: false, status: 503 };
