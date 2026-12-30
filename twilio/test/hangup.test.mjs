@@ -97,3 +97,15 @@ test("French, Spanish and Italian: courtesies end the call, refusals and correct
     assert.equal(w.shouldHangUp(30000), false, refusal);
   }
 });
+
+test("closings count only as whole clauses, and a 'no' keeps its courtesies in every language", () => {
+  for (const reply of [
+    "No, you're welcome", "No, that's all, bye", "No. No worries, bye", "Non, rien, merci", "Nein, nichts, danke", "No, nada, gracias",
+    "È tutto, grazie", "Das ist alles, danke", "Das ist in Ordnung, danke", "C'est bon, merci", "C'est tout merci au revoir", "Eso es todo, gracias",
+    "De acuerdo, gracias a usted, adiós", "In Ordnung. Danke Ihnen, auf Wiederhören", "No, no, gracias", "Non non, merci",
+  ]) assert.ok(!isSubstantive(reply), reply);
+  for (const reply of [
+    "No, you're wrong", "No, tomorrow", "No, no, mañana", "Non, non, demain", "No, no mañana", "Non è tutto", "Das ist alles falsch", "No estoy de acuerdo",
+    "Das ist nicht in Ordnung", "C'est bon pour demain", "No es todo",
+  ]) assert.ok(isSubstantive(reply), reply);
+});

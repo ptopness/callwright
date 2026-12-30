@@ -15,7 +15,7 @@ const ACK_WORDS = new Set([
   "all", "right", "perfect", "no", "problem", "mm", "mhm", "uh", "um", "see", "ya", "later",
   "same", "to", "and", "so", "much", "welcome", "evening", "night", "weekend", "lovely", "wonderful",
   // German pleasantries (spike language experiment)
-  "ja", "jo", "danke", "dankeschön", "schön", "bitte", "gerne", "gern", "tschüss", "tschüs", "auf",
+  "ja", "jo", "nein", "danke", "dankeschön", "schön", "bitte", "gerne", "gern", "tschüss", "tschüs", "auf",
   "wiederhören", "wiedersehen", "ihnen", "auch", "gleichfalls", "ebenfalls", "einen", "schönen", "tag",
   "abend", "alles", "gute", "klar", "gut", "genau", "super", "prima",
   // Italian pleasantries. "Buonasera" and "salve" also open a call, so they aren't goodbyes above.
@@ -39,29 +39,34 @@ export function isGoodbye(text) {
   return !rest.includes("?") && rest.split(/\s+/).filter(Boolean).length <= MAX_WORDS_AFTER_GOODBYE;
 }
 
+// "That's all", "agreed": closings only as a whole clause. "Non è tutto" and "das ist alles falsch" say more.
+const WHOLE_CLAUSE = "(?<!(?:non|no|nicht|pas) )(?:(?:das ist |ist )?(?:alles )?in ordnung|das (?:ist alles|war's|wars)|(?:è|e) tutto|c'est (?:noté|bon|parfait|gentil|tout)|eso es todo|de acuerdo)" +
+  "(?=\\s*(?:[,.!;]|$|(?:danke|vielen|dann|und|auf|tschüss|grazie|allora|arrivederci|merci|alors|et|au|bonne|gracias|muchas|pues|y|adiós|hasta|que)(?!\\p{L})))";
+
 // Whole closings whose words ("settimana", "tarde", "ringrazio") mean something on their own.
 const CLOSINGS = new RegExp("(?<!\\p{L})(" + [
   // German. "kein" and "noch" alone also open real replies ("kein Zimmer mehr"), so only whole phrases count.
-  "(das ist |ist )?(alles )?in ordnung", "(gar |überhaupt )?kein problem", "keine ursache", "nichts zu danken", "nicht dafür", "macht nichts", "das (ist alles|war's|wars)",
+  "(gar |überhaupt )?kein problem", "keine ursache", "nichts zu danken", "nicht dafür", "macht nichts",
   "((ich )?wünsche? (ich )?(ihnen )?)?((auch|noch) )?(einen |ein )?(sch[öo]nen?|guten?) (tag|abend|nachmittag|feierabend|wochenende|woche)( noch)?",
   "(das )?wünsche? (ich |wir )?(ihnen )?(auch|ebenfalls)", "(vielen|herzlichen|besten) dank", "auf wiederh[öo]ren", "auf wiedersehen", "bis (dann|bald)",
   // Italian
-  "la ringrazio", "buon[ao]? (giornata|serata|notte|fine settimana|weekend|lavoro|proseguimento)", "non c'è (di che|problema)", "(è|e) tutto",
+  "la ringrazio", "buon[ao]? (giornata|serata|notte|fine settimana|weekend|lavoro|proseguimento)", "non c'è (di che|problema)",
   // French
   "je vous (en prie|remercie)", "(je )?vous souhaite( une| un)?( très)?", "avec plaisir", "(bon(ne)?|excellente) (journée|soirée|nuit|fin (de (journée|semaine)|d'après-midi)|après-midi|week-?end|continuation)", "au revoir", "à bientôt",
-  "(il n'y a )?pas de (soucis?|problèmes?|quoi)", "de rien", "(à )?vous (aussi|de même)", "(merci |c'est moi )?à vous", "c'est (noté|bon|parfait|gentil|tout)",
+  "(il n'y a )?pas de (soucis?|problèmes?|quoi)", "de rien", "(à )?vous (aussi|de même)", "(merci |c'est moi )?à vous",
   "c'est moi( qui vous remercie|(?=[\\s.!]*$))",
   // Spanish
   "(que )?(tenga|pase) (un |una )?(muy )?(buen|buena|feliz|excelente) (día|tarde|noche|fin de semana)", "(muy )?buen[ao]?s? (días?|tardes?|noches?|fin de semana)",
-  "hasta (luego|pronto)", "no hay (de qué|problema)", "no (es|pasa) nada", "no se preocupe", "eso es todo", "(con )?(mucho )?gusto", "de (acuerdo|nada)", "a (usted|ustedes)", "un saludo",
+  "hasta (luego|pronto)", "no hay (de qué|problema)", "no (es|pasa) nada", "no se preocupe", "(con )?(mucho )?gusto", "de nada", "a (usted|ustedes)", "un saludo",
+  WHOLE_CLAUSE,
 ].join("|") + ")(?!\\p{L})", "gu");
 
 // A correction made of words that otherwise only acknowledge: "non va bene", "no está bien", "c'est pas bon", "nicht gut".
-const CORRECTION = /(?<!\p{L})(non (?!(merci|rien|madame|monsieur|c'est)(?!\p{L}))\p{L}|no (me|le|les|nos|te|se|lo|la)(?!\p{L})|no (está|es|va|puede|puedo|tengo|hay)(?!\p{L})|pas(?!\p{L})|nicht(?!\p{L}))/u;
+const CORRECTION = /(?<!\p{L})(non (?!(non|merci|rien|madame|monsieur|c'est)(?!\p{L}))\p{L}|no (me|le|les|nos|te|se|lo|la)(?!\p{L})|no (está|estoy|estamos|son|podemos|quiero|queremos|sé|sabemos|tenemos|es|va|puede|puedo|tengo|hay)(?!\p{L})|pas(?!\p{L})|nicht(?!\p{L}))/u;
 
-// "Non, demain", "No, mañana", "Nein, morgen": one new word is enough after a "no". The bare
-// English and Spanish "no" needs punctuation, so "no worries" stays a pleasantry.
-const NEGATED_VALUE = /(?<!\p{L})(?:(?:non|nein)[\s,.;:!-]+|no\s*[,.;:!-]\s*)([\p{L}0-9'-]+)/u;
+// "Non, demain", "No, no, mañana", "Nein, morgen": one new word is enough after a "no". The bare
+// English and Spanish "no" needs punctuation, and "No, that's all" or "Non, rien" adds nothing new.
+const NEGATED_VALUE = /(?<!\p{L})(?:(?:non|nein)[\s,.;:!-]+|no\s*[,.;:!-]\s*)(?:(?:non|nein|no)[\s,.;:!-]+)*(?!(?:non|nein|no|rien|merci|c'est|nada|nichts|you're|you|that's|it's|i'm|we're|worries)(?![\p{L}']))([\p{L}0-9'-]+)/u;
 
 export function isSubstantive(text) {
   const reply = String(text || "").toLowerCase().replace(/’/g, "'").replace(CLOSINGS, " · ");
