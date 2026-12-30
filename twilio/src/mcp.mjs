@@ -11,7 +11,7 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import { CALL_LANGUAGES, assertLanguageSupported, outboundDisclosureMode, readback, validate } from "./brief.mjs";
+import { CALL_LANGUAGES, assertLanguageSupported, callLanguage, outboundDisclosureMode, readback, validate } from "./brief.mjs";
 import { outboundAudioWarning } from "./amd.mjs";
 import { checkDial, dialPolicy } from "./guard.mjs";
 import { outboundMenuMode } from "./phone-menu.mjs";
@@ -398,7 +398,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description:
         "Place a call on the user's behalf via GPT-Live + Twilio. DRY-RUN by default: returns a read-back and does NOT dial. Review it with the user, then call again with confirm:true. " +
-        "State what should be achieved in request.success_when, with named typed captures for values the user wants back. Set request.goal_type to booking when authorized to book. Ordinary calls automatically route through relevant recorded menus. Set scenario_details.phone_menu_mode to off to disable routing. For an approved one-key menu inspection, set scenario_details.phone_menu_mode to inspect and describe the caller goal in request.summary. Limits: one call at a time, English by default (German, Italian, French or Spanish via the experimental speak option), no automatic retry. " +
+        "State what should be achieved in request.success_when, with named typed captures for values the user wants back. Set request.goal_type to booking when authorized to book. Ordinary calls automatically route through relevant recorded menus. Set scenario_details.phone_menu_mode to off to disable routing. For an approved one-key menu inspection, set scenario_details.phone_menu_mode to inspect and describe the caller goal in request.summary. Limits: one call at a time, German, Italian, French or Spanish for numbers in Germany, Italy, France or Spain and English elsewhere (the speak option overrides this), no automatic retry. " +
         (config.silentIvrV2 ? "For a business phone line that may answer with a recording, a person or both, scenario_details.phone_menu_mode inquiry handles either: it listens silently, presses keys, finishes if a recording gives the whole answer and starts talking if a person answers. If the user does not want to talk to anyone, set it to navigate instead, which hangs up on a person. For navigate put the information goal alone in request.summary and repeat it in opening_ask. For both, preserve explicit restrictions in constraints. Do not add boilerplate or guess a route. "
           : "For silent recorded information, set scenario_details.phone_menu_mode to navigate. Put the information goal alone in request.summary and repeat it in opening_ask. Preserve explicit restrictions in constraints. Do not add boilerplate or guess a route. ") +
         "The server's dial policy decides which numbers are allowed (see get_setup_status); always show the dry-run read-back to the user and get their explicit yes before confirm:true. Fire-and-forget: read the result later with get_call_outcome. " +
@@ -442,7 +442,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         if_they_call_back: z.array(z.string().max(200)).max(5).optional()
           .describe("Optional. Extra things to capture if this business calls back (e.g. 'confirmation number'). Callbacks are recognised automatically and already capture whatever the call left open; only add items beyond that."),
         lang: z.literal("en").optional().describe("Only 'en' is supported by this provider."),
-        speak: z.enum(Object.keys(CALL_LANGUAGES)).optional().describe("Experimental: hold the call in this language: 'de' (German), 'it' (Italian), 'fr' (French) or 'es' (Spanish). Write the request in English; the agent speaks the chosen language throughout and opens by saying it is an AI assistant in that language. Italian, French and Spanish can't be combined with connect_on_human, phone_menu_exit wrong_number or phone_menu_mode inspect."),
+        speak: z.enum(["en", ...Object.keys(CALL_LANGUAGES)]).optional().describe("Hold the call in this language: 'en' (English), 'de' (German), 'it' (Italian), 'fr' (French) or 'es' (Spanish). Omit it to use the country's language for +49, +39, +33 and +34 numbers and English elsewhere; the read-back names the choice, so point it out to the user. Set 'en' when the user wants English there. Other languages are experimental. Write the request in English; the agent speaks the chosen language throughout and opens by saying it is an AI assistant in that language. Italian, French and Spanish can't be combined with connect_on_human, phone_menu_exit wrong_number or phone_menu_mode inspect; when speak is omitted, those calls stay in English."),
         connect_on_human: z.boolean().optional().describe("Hybrid outbound only on explicit request. Navigate automatically, then ring the owner once for a live person. The owner presses 1 to join with a transcript, which get_call_outcome then returns, or 3 to join without one. Open watch_call for optional Start Notes after connection."),
         with_transcript: z.boolean().optional().describe("Only with connect_on_human, where a transcript of the conversation the owner joins is on by default (English calls only). Set false only when the user asks for no transcript on this call. Then pressing 1 connects them without one."),
         from_number: z.string().optional().describe("Override the outbound caller ID with a served number in E.164. Defaults to the server's configured caller ID."),
@@ -455,8 +455,9 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       },
     },
     async (args) => {
-      const { lang = "en", speak = null, test_to = null, confirm = false, if_they_call_back = [], from_number, connect_on_human: hybrid = false, with_transcript: withTranscript, ...job } = args;
+      const { lang = "en", speak: askedLanguage, test_to = null, confirm = false, if_they_call_back = [], from_number, connect_on_human: hybrid = false, with_transcript: withTranscript, ...job } = args;
       if (withTranscript !== undefined && !hybrid) return errText("with_transcript works only with connect_on_human. A call that Callwright handles alone always has a transcript in get_call_outcome.");
+      const { speak, note: languageChoice } = callLanguage(job, askedLanguage, { hybrid });
       let from;
       try { from = resolveCallerId(config.twilio, from_number); } catch (e) { return errText(e.message); }
       // The job schema requires `principal`; like the main server's config backfill,
@@ -487,6 +488,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       const dialTo = test_to || job.target.phone_number;
       let readbackLines;
       try { assertLanguageSupported(job, speak, { hybrid }); readbackLines = readback(job, { lang, testTo: test_to, speak }); } catch (e) { return errText(String(e.message || e)); }
+      if (languageChoice) readbackLines.push(languageChoice);
       if (from) readbackLines.push(`Caller ID: ${from}`);
       if (notifyPlan.warning) readbackLines.push(`Notify note: ${notifyPlan.warning}`);
       const history = dialHistory();

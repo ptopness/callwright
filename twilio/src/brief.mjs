@@ -225,13 +225,34 @@ export const CALL_LANGUAGES = {
 };
 
 // Throws when a call in this language would have to say one of Callwright's fixed English lines.
+// What on this call says fixed English lines to a person, if anything.
+function englishOnlyFlow(job, hybrid) {
+  const details = job.scenario_details ?? {};
+  return hybrid ? "connect_on_human"
+    : details.phone_menu_exit === "wrong_number" ? "phone_menu_exit wrong_number"
+      : details.phone_menu_mode === "inspect" && !inspectionPin(job) ? "phone_menu_mode inspect" : null;
+}
+
+const COUNTRY_LANGUAGES = { "+49": "de", "+39": "it", "+33": "fr", "+34": "es" };
+
+// The language a call is held in when place_call doesn't name one (Phil, 2026-12-30): the
+// country's own. A flow that only works in English keeps the call in English. The note goes in
+// the preview, so nobody is surprised by the choice.
+export function callLanguage(job, speak, { hybrid = false } = {}) {
+  if (speak) return { speak: speak === "en" ? null : speak, note: null };
+  const code = Object.keys(COUNTRY_LANGUAGES).find((c) => String(job.target?.phone_number || "").startsWith(c));
+  if (!code) return { speak: null, note: null };
+  const inferred = COUNTRY_LANGUAGES[code];
+  const { name } = CALL_LANGUAGES[inferred];
+  const flow = englishOnlyFlow(job, hybrid) || (job.scenario_details?.opening_disclosure === "on_request" ? "opening_disclosure on_request" : null);
+  if (flow) return { speak: null, note: `Language:    English, not ${name}, because ${flow} works only in English` };
+  return { speak: inferred, note: `Language chosen from the ${code} number: ${name}. English is available instead if you ask for it.` };
+}
+
 export function assertLanguageSupported(job, speak, { hybrid = false } = {}) {
   const L = CALL_LANGUAGES[speak];
   if (!L?.refuseEnglishLines) return;
-  const details = job.scenario_details ?? {};
-  const flow = hybrid ? "connect_on_human"
-    : details.phone_menu_exit === "wrong_number" ? "phone_menu_exit wrong_number"
-      : details.phone_menu_mode === "inspect" && !inspectionPin(job) ? "phone_menu_mode inspect" : null;
+  const flow = englishOnlyFlow(job, hybrid);
   if (flow) throw new Error(`${flow} isn't available on a call in ${L.name}: what it says to the person is in English.`);
 }
 
