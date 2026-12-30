@@ -199,8 +199,21 @@ export const CALL_LANGUAGES = {
     disclosureGreeting: "Salve! Sono un assistente di intelligenza artificiale",
     disclosure: "Sono un assistente di intelligenza artificiale",
     dates: "Say dates and times the Italian way: \"sabato 6 giugno\", \"il primo maggio\", \"alle 14 e 30\", \"alle due e mezza\".",
+    // These flows say fixed English lines, so they are refused rather than started in English.
+    refuseEnglishLines: true,
   },
 };
+
+// Throws when a call in this language would have to say one of Callwright's fixed English lines.
+export function assertLanguageSupported(job, speak, { hybrid = false } = {}) {
+  const L = CALL_LANGUAGES[speak];
+  if (!L?.refuseEnglishLines) return;
+  const details = job.scenario_details ?? {};
+  const flow = hybrid ? "connect_on_human"
+    : details.phone_menu_exit === "wrong_number" ? "phone_menu_exit wrong_number"
+      : details.phone_menu_mode === "inspect" && !inspectionPin(job) ? "phone_menu_mode inspect" : null;
+  if (flow) throw new Error(`${flow} isn't available on a call in ${L.name}: what it says to the person is in English.`);
+}
 
 export function languageNote(speak) {
   const L = CALL_LANGUAGES[speak];
@@ -302,6 +315,7 @@ export function outboundDisclosureMode(job, { lang, speak, mode = process.env.CA
 export function readback(job, { lang = "en", testTo = null, mode, speak = null } = {}) {
   return withRepoCwd(() => {
     job = withoutAnonymousName(job);
+    assertLanguageSupported(job, speak);
     const disclosureMode = outboundDisclosureMode(job, { lang, speak, mode });
     const plan = callGoalPlan(job, lang);
     const composed = core.composeCall(JSON.parse(JSON.stringify(job)), { lang, scheduling: plan.scheduling });
@@ -485,6 +499,7 @@ function callTemplate(lang, plan, disclosureMode, vars, menuMode, hangUpOnVoicem
 export function buildBrief(job, { lang = "en", now = new Date(), speak = null } = {}) {
   return withRepoCwd(() => {
     job = withoutAnonymousName(job);
+    assertLanguageSupported(job, speak);
     const validation = validate(job, { lang });
     if (validation && validation.ok === false) {
       const err = new Error(`Invalid job: ${JSON.stringify(validation.errors)}`);

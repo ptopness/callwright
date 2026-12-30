@@ -36,8 +36,12 @@ export function isGoodbye(text) {
   return !rest.includes("?") && rest.split(/\s+/).filter(Boolean).length <= MAX_WORDS_AFTER_GOODBYE;
 }
 
+// Whole Italian closings whose words ("settimana", "ringrazio") mean something on their own.
+const CLOSING_IT = /\bla ringrazio\b|\bbuon[ao]? (giornata|serata|notte|fine settimana|weekend|lavoro|proseguimento)\b|\bnon c'è (di che|problema)(?!\p{L})/gu;
+
 export function isSubstantive(text) {
-  const words = String(text || "").toLowerCase().replace(/[^\p{L}0-9'\s-]/gu, " ").split(/[\s-]+/).filter(Boolean);
+  const words = String(text || "").toLowerCase().replace(/’/g, "'").replace(CLOSING_IT, " ").replace(/[^\p{L}0-9'\s-]/gu, " ").split(/[\s-]+/).filter(Boolean);
+  if (words.includes("non")) return true;   // "No, non va bene" is a correction, not an ack
   return words.filter((w) => !ACK_WORDS.has(w)).length >= 2;
 }
 

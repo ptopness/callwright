@@ -11,7 +11,7 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import { CALL_LANGUAGES, outboundDisclosureMode, readback, validate } from "./brief.mjs";
+import { CALL_LANGUAGES, assertLanguageSupported, outboundDisclosureMode, readback, validate } from "./brief.mjs";
 import { outboundAudioWarning } from "./amd.mjs";
 import { checkDial, dialPolicy } from "./guard.mjs";
 import { outboundMenuMode } from "./phone-menu.mjs";
@@ -442,7 +442,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         if_they_call_back: z.array(z.string().max(200)).max(5).optional()
           .describe("Optional. Extra things to capture if this business calls back (e.g. 'confirmation number'). Callbacks are recognised automatically and already capture whatever the call left open; only add items beyond that."),
         lang: z.literal("en").optional().describe("Only 'en' is supported by this provider."),
-        speak: z.enum(Object.keys(CALL_LANGUAGES)).optional().describe("Experimental: hold the call in this language: 'de' (German) or 'it' (Italian). Write the request in English; the agent speaks the chosen language throughout and opens by saying it is an AI assistant in that language."),
+        speak: z.enum(Object.keys(CALL_LANGUAGES)).optional().describe("Experimental: hold the call in this language: 'de' (German) or 'it' (Italian). Write the request in English; the agent speaks the chosen language throughout and opens by saying it is an AI assistant in that language. Italian can't be combined with connect_on_human, phone_menu_exit wrong_number or phone_menu_mode inspect."),
         connect_on_human: z.boolean().optional().describe("Hybrid outbound only on explicit request. Navigate automatically, then ring the owner once for a live person. The owner presses 1 to join with a transcript, which get_call_outcome then returns, or 3 to join without one. Open watch_call for optional Start Notes after connection."),
         with_transcript: z.boolean().optional().describe("Only with connect_on_human, where a transcript of the conversation the owner joins is on by default (English calls only). Set false only when the user asks for no transcript on this call. Then pressing 1 connects them without one."),
         from_number: z.string().optional().describe("Override the outbound caller ID with a served number in E.164. Defaults to the server's configured caller ID."),
@@ -486,7 +486,7 @@ export function buildMcpServer({ provider, config, client = "local" }) {
       if (!v.ok) return errText({ validation_errors: v.errors });
       const dialTo = test_to || job.target.phone_number;
       let readbackLines;
-      try { readbackLines = readback(job, { lang, testTo: test_to, speak }); } catch (e) { return errText(String(e.message || e)); }
+      try { assertLanguageSupported(job, speak, { hybrid }); readbackLines = readback(job, { lang, testTo: test_to, speak }); } catch (e) { return errText(String(e.message || e)); }
       if (from) readbackLines.push(`Caller ID: ${from}`);
       if (notifyPlan.warning) readbackLines.push(`Notify note: ${notifyPlan.warning}`);
       const history = dialHistory();

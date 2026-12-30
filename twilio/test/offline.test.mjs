@@ -507,6 +507,26 @@ test("Italian calls: language note, disclosure, goodbye detection and reminder",
   for (const open of ["Buonasera, chiamo per una domanda", "Salve, buongiorno"]) assert.ok(!isGoodbye(open), open);
   assert.ok(!isSubstantive("Sì, grazie a Lei, buona giornata, arrivederci"));
   assert.ok(isSubstantive("Aspetti, qual è il Suo numero di telefono?"));
+  assert.ok(hasDisclosed("Buongiorno, sono l'assistente virtuale di Alex"));
+  for (const topic of ["Chiamo per il corso di intelligenza artificiale", "Vorrei parlare con un assistente ai clienti", "Non sono un assistente virtuale"]) {
+    assert.ok(!hasDisclosed(topic), topic);
+  }
+  const { createHangupWatcher } = await import("../src/hangup.mjs");
+  const hangsUpAfter = (reply) => {
+    const w = createHangupWatcher({ silenceMs: 3000 });
+    w.onAgentText("Grazie mille, arrivederci!", 1000);
+    w.onAgentAudio(1500);
+    w.onUserText(reply, 2000);
+    return w.shouldHangUp(6000);
+  };
+  for (const bye of ["La ringrazio, buona giornata.", "Buon fine settimana!", "D’accordo, grazie, arrivederci", "Non c'è di che, buona serata"]) assert.equal(hangsUpAfter(bye), true, bye);
+  for (const more of ["No, non va bene", "La settimana prossima siamo chiusi"]) assert.equal(hangsUpAfter(more), false, more);
+  const details = (scenario_details) => ({ ...it, scenario_details });
+  for (const flow of [{ phone_menu_mode: "inspect" }, { phone_menu_mode: "inquiry", phone_menu_exit: "wrong_number" }]) {
+    assert.throws(() => buildBrief(details(flow), { speak: "it" }), /isn't available on a call in Italian/);
+    assert.throws(() => readback(details(flow), { speak: "it" }), /isn't available on a call in Italian/);
+  }
+  assert.ok(buildBrief(details({ phone_menu_mode: "inquiry" }), { speak: "it" }));
 });
 
 test("speakReminder: German calls translate mid-call instructions", async () => {

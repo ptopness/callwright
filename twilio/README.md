@@ -455,7 +455,7 @@ in `before_handoff`. An outgoing call's transcript can be read by the assistant
 that placed it. An incoming call's can be read by every client in
 `CALLWRIGHT_NOTES_CLIENTS`. If that list is empty, incoming calls
 have no transcript: the prompt offers only 1 and 2, and 1 connects you without one.
-The same goes for a call placed in German or Italian, because transcription is English only, and
+The same goes for a call placed in German, because transcription is English only, and
 while another call is using the transcript, because there is one at a time. If another
 call takes it while your phone rings, 1 connects you without one and no notice plays.
 
@@ -641,7 +641,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_VOICE` | `marin` | GPT-Live voice, also used for the fixed pickup lines |
 | `CALLWRIGHT_SPEECH_MODEL` | `gpt-audio-1.5` | OpenAI model that records the fixed pickup lines |
 | `CALLWRIGHT_HANDOFF_VOICE` | `assistant` | `twilio` keeps Twilio's voice for those lines |
-| (`place_call` `speak: "de"` or `"it"`) | — | Experimental: the agent holds the call in German or Italian. The prompt stays English, the AI disclosure is fixed ("Ich bin ein KI-Assistent", "Sono un assistente di intelligenza artificiale"), and goodbyes and the disclosure are detected in that language |
+| (`place_call` `speak: "de"` or `"it"`) | — | Experimental: the agent holds the call in German or Italian. The prompt stays English, the AI disclosure is fixed ("Ich bin ein KI-Assistent", "Sono un assistente di intelligenza artificiale"), and goodbyes and the disclosure are detected in that language. Italian is refused with `connect_on_human`, the wrong-number exit and `inspect`, which say fixed English lines |
 | `CALLWRIGHT_LOCAL_ACCENT` | off | `1` asks for a light British English accent on +44 calls (prompt only; GPT-Live has no locale voices). Experimental |
 | `CALLWRIGHT_DISCLOSURE` | `short`, `on_request` on `callwright-gptlive` | `short` discloses AI up front, `original` uses the original prompt wording, and `on_request` says “Hi, I'm calling on behalf of [full name].” before the question. Anonymous or unnamed calls open with “Hi,” followed by the question. Both disclose AI if asked. Set `principal.anonymous: true` to omit the configured name. Other languages and dedicated silent menu modes retain their existing behavior. For an eligible call, `scenario_details.opening_disclosure: "on_request"` opts in per call. |
 | `CALLWRIGHT_HANGUP_SILENCE_MS` | `3000` | quiet after a goodbye before hanging up |
