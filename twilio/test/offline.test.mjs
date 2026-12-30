@@ -312,6 +312,13 @@ test("extra dial countries add to the base list; Italian special-rate numbers st
     assert.match(checkDial(special, { env }).reason, /keep the 0 after \+39/, special);
   }
   assert.match(checkDial("+4930123456", { env }).reason, /\+1, \+44, \+39/);
+  const more = { ...env, CALLWRIGHT_DIAL_COUNTRIES_EXTRA: "+39,+33,+34,+49" };
+  for (const ok of ["+33142345678", "+33612345678", "+33800123456", "+34912345678", "+34612345678", "+34900123456", "+34881234567", "+4930123456", "+4915112345678", "+49800123456", "+49906123456"]) {
+    assert.equal(checkDial(ok, { env: more }).ok, true, ok);
+  }
+  for (const special of ["+33899123456", "+33825123456", "+33142", "+330142345678", "+34803123456", "+34902123456", "+34704123456", "+499001234567", "+491805123456", "+49137123456", "+4970012345678", "+49030123456"]) {
+    assert.equal(checkDial(special, { env: more }).ok, false, special);
+  }
   for (const bad of ["+39,+", "+39,+de", "+39,++"]) {
     assert.match(checkDial("+4930123456", { env: { ...env, CALLWRIGHT_DIAL_COUNTRIES_EXTRA: bad } }).reason, /\(\+1, \+44, \+39\)/, bad);
   }
@@ -532,6 +539,40 @@ test("Italian calls: language note, disclosure, goodbye detection and reminder",
     assert.throws(() => readback(details(flow), { speak: "it" }), /isn't available on a call in Italian/);
   }
   assert.ok(buildBrief(details({ phone_menu_mode: "inquiry" }), { speak: "it" }));
+});
+
+test("French and Spanish calls: language note, disclosure and closings", async () => {
+  const { hasDisclosed } = await import("../src/disclosure.mjs");
+  const { isGoodbye, isSubstantive } = await import("../src/hangup.mjs");
+  const cases = {
+    fr: { phone: "+33142345678", zone: /Europe\/Paris/, formal: /formal "vous"/, name: /Language:\s+French/,
+      disclosed: ["Bonjour ! Je suis un assistant IA, avez-vous une chambre ?", "Oui, je suis une intelligence artificielle.", "Vous parlez à un assistant virtuel."],
+      not: ["Bonjour, je vous appelle pour un cours d'intelligence artificielle", "Je ne suis pas un assistant virtuel", "Je suis un assistant iatrogène"],
+      bye: ["Merci beaucoup, au revoir !", "Je vous souhaite une bonne journée.", "Merci, bonne soirée"], open: ["Bonjour, une question", "Bonsoir madame"],
+      ack: ["Je vous en prie, bonne journée, au revoir", "D’accord, merci à vous aussi", "Non merci, au revoir", "Pas de souci, bon week-end"],
+      more: ["Non, ça ne va pas", "C'est pas bon", "Attendez, il reste une chambre", "La semaine prochaine on est fermés"] },
+    es: { phone: "+34912345678", zone: /Europe\/Madrid/, formal: /formal "usted"/, name: /Language:\s+Spanish/,
+      disclosed: ["¡Hola! Soy un asistente de inteligencia artificial, ¿tienen mesa?", "Está hablando con un asistente virtual.", "No soy una persona, soy un asistente de IA."],
+      not: ["Llamo por el curso de inteligencia artificial", "No soy un asistente virtual", "¿Estoy hablando con un asistente virtual?"],
+      bye: ["Muchas gracias, adiós.", "Gracias, hasta luego", "Que tenga un buen día."], open: ["Buenas tardes, una pregunta", "Buenos días"],
+      ack: ["De nada, hasta luego", "Gracias a usted, buenas tardes", "Vale, muy bien, adiós", "No hay de qué, que tenga un buen día"],
+      more: ["No, no está bien", "Espere, por la tarde sí hay", "No, mejor por la noche a las nueve"] },
+  };
+  for (const [speak, c] of Object.entries(cases)) {
+    const call = { ...job, target: { ...job.target, phone_number: c.phone } };
+    const { instructions } = buildBrief(call, { speak });
+    for (const pattern of [c.zone, c.formal, /Never say that you will check, follow up or call back/]) assert.match(instructions, pattern);
+    assert.match(readback(call, { speak }).join("\n"), c.name);
+    assert.throws(() => buildBrief({ ...call, scenario_details: { phone_menu_mode: "inspect" } }, { speak }), /isn't available on a call in/);
+    for (const t of c.disclosed) assert.ok(hasDisclosed(t), t);
+    for (const t of c.not) assert.ok(!hasDisclosed(t), t);
+    for (const t of c.bye) assert.ok(isGoodbye(t), t);
+    for (const t of c.open) assert.ok(!isGoodbye(t), t);
+    for (const t of c.ack) assert.ok(!isSubstantive(t), t);
+    for (const t of c.more) assert.ok(isSubstantive(t), t);
+  }
+  const { businessTimezone } = await import("../src/brief.mjs");
+  assert.equal(businessTimezone({ phone_number: "+34928123456" }), "Atlantic/Canary");
 });
 
 test("speakReminder: German calls translate mid-call instructions", async () => {

@@ -180,6 +180,9 @@ const COUNTRY_ZONES = {
   "+44": "Europe/London", "+353": "Europe/Dublin", "+64": "Pacific/Auckland",
   "+49": "Europe/Berlin", "+43": "Europe/Vienna", "+41": "Europe/Zurich", "+33": "Europe/Paris",
   "+39": "Europe/Rome",
+  // The Canary Islands first: they are an hour behind the rest of Spain.
+  "+34822": "Atlantic/Canary", "+34828": "Atlantic/Canary", "+34922": "Atlantic/Canary", "+34928": "Atlantic/Canary",
+  "+34": "Europe/Madrid",
 };
 
 // ---- spoken language (experiment, maintainer 2026-11-30) ----
@@ -200,6 +203,22 @@ export const CALL_LANGUAGES = {
     disclosure: "Sono un assistente di intelligenza artificiale",
     dates: "Say dates and times the Italian way: \"sabato 6 giugno\", \"il primo maggio\", \"alle 14 e 30\", \"alle due e mezza\".",
     // These flows say fixed English lines, so they are refused rather than started in English.
+    refuseEnglishLines: true,
+  },
+  fr: {
+    name: "French",
+    formal: "vous",
+    disclosureGreeting: "Bonjour ! Je suis un assistant IA",
+    disclosure: "Je suis un assistant IA",
+    dates: "Say dates and times the French way: \"samedi 6 juin\", \"le premier mai\", \"à 14 heures 30\", \"à deux heures et demie\".",
+    refuseEnglishLines: true,
+  },
+  es: {
+    name: "Spanish",
+    formal: "usted",
+    disclosureGreeting: "¡Hola! Soy un asistente de inteligencia artificial",
+    disclosure: "Soy un asistente de inteligencia artificial",
+    dates: "Say dates and times the Spanish way: \"el sábado 6 de junio\", \"el uno de mayo\", \"a las 14:30\", \"a las dos y media\". Use the vocabulary and accent of the country you are calling.",
     refuseEnglishLines: true,
   },
 };

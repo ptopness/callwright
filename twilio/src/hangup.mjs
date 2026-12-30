@@ -6,7 +6,7 @@
 // does not cancel it; a substantive reply (new words beyond pleasantries) does.
 // Never fires on silence alone, so holds are safe.
 
-const GOODBYE = /\b(good ?bye|bye(-bye)?|have a (great|good|nice|wonderful|lovely) (day|evening|night|weekend|one)|take care(?! of\b(?! yoursel(?:f|ves)\b)))\b|auf wiederh[öo]ren|auf wiedersehen|tsch[üu]ss?\b|sch[öo]nen (tag|abend|feierabend|wochenende)|\b(arrivederci|arrivederla|buona (giornata|serata|notte)|buon (fine settimana|weekend|proseguimento))\b/i;
+const GOODBYE = /\b(good ?bye|bye(-bye)?|have a (great|good|nice|wonderful|lovely) (day|evening|night|weekend|one)|take care(?! of\b(?! yoursel(?:f|ves)\b)))\b|auf wiederh[öo]ren|auf wiedersehen|tsch[üu]ss?\b|sch[öo]nen (tag|abend|feierabend|wochenende)|\b(arrivederci|arrivederla|buona (giornata|serata|notte)|buon (fine settimana|weekend|proseguimento))\b|(?<!\p{L})(au revoir|à bientôt|bon(ne)? (journée|soirée|nuit|fin de (journée|semaine)|week-?end|continuation)|adi[óo]s|hasta (luego|pronto)|(tenga|pase) (un |una )?(muy )?(buen|buena|feliz) (día|tarde|noche|fin de semana)|buen fin de semana)(?!\p{L})/iu;
 
 // Words that make up pleasantries/acks; anything else counts as substance.
 const ACK_WORDS = new Set([
@@ -22,6 +22,9 @@ const ACK_WORDS = new Set([
   "sì", "si", "grazie", "mille", "prego", "certo", "perfetto", "va", "bene", "d'accordo", "di", "nulla", "niente",
   "buona", "buon", "giornata", "serata", "buongiorno", "buonasera", "altrettanto", "anche", "lei", "voi", "ciao",
   "salve", "arrivederci", "arrivederla",
+  // French and Spanish pleasantries
+  "oui", "ouais", "non", "merci", "beaucoup", "bien", "très", "parfait", "d'accord", "entendu", "également", "pareillement", "bonjour", "madame", "monsieur",
+  "sí", "claro", "vale", "gracias", "muchas", "muy", "perfecto", "igualmente", "adiós", "adios", "hola", "señor", "señora", "chao",
 ]);
 
 // The goodbye has to close the utterance. A question or a longer explanation
@@ -29,19 +32,32 @@ const ACK_WORDS = new Set([
 const MAX_WORDS_AFTER_GOODBYE = 12;
 
 export function isGoodbye(text) {
-  const matches = [...String(text || "").replace(/\s+/g, " ").matchAll(new RegExp(GOODBYE.source, "gi"))];
+  const matches = [...String(text || "").replace(/\s+/g, " ").matchAll(new RegExp(GOODBYE.source, "giu"))];
   const last = matches.at(-1);
   if (!last) return false;
   const rest = last.input.slice(last.index + last[0].length);
   return !rest.includes("?") && rest.split(/\s+/).filter(Boolean).length <= MAX_WORDS_AFTER_GOODBYE;
 }
 
-// Whole Italian closings whose words ("settimana", "ringrazio") mean something on their own.
-const CLOSING_IT = /\bla ringrazio\b|\bbuon[ao]? (giornata|serata|notte|fine settimana|weekend|lavoro|proseguimento)\b|\bnon c'è (di che|problema)(?!\p{L})/gu;
+// Whole closings whose words ("settimana", "tarde", "ringrazio") mean something on their own.
+const CLOSINGS = new RegExp("(?<!\\p{L})(" + [
+  // Italian
+  "la ringrazio", "buon[ao]? (giornata|serata|notte|fine settimana|weekend|lavoro|proseguimento)", "non c'è (di che|problema)",
+  // French
+  "je vous (en prie|remercie)", "bon(ne)? (journée|soirée|nuit|fin de (journée|semaine)|week-?end|continuation)", "au revoir", "à bientôt",
+  "(il n'y a )?pas de (souci|problème|quoi)", "de rien", "(à )?vous (aussi|de même)", "c'est (noté|moi)",
+  // Spanish
+  "(que )?(tenga|pase) (un |una )?(muy )?(buen|buena|feliz) (día|tarde|noche|fin de semana)", "(muy )?buen[ao]?s? (días?|tardes?|noches?|fin de semana)",
+  "hasta (luego|pronto)", "no hay (de qué|problema)", "(con )?(mucho )?gusto", "de (acuerdo|nada)", "a (usted|ustedes)", "un saludo",
+].join("|") + ")(?!\\p{L})", "gu");
+
+// A correction made of words that otherwise only acknowledge: "non va bene", "no está bien", "c'est pas bon".
+const CORRECTION = /(?<!\p{L})(non (?!merci|rien|au|c'est)\p{L}|no (está|es|va|puede|puedo|tengo|hay)(?!\p{L})|pas(?!\p{L}))/u;
 
 export function isSubstantive(text) {
-  const words = String(text || "").toLowerCase().replace(/’/g, "'").replace(CLOSING_IT, " ").replace(/[^\p{L}0-9'\s-]/gu, " ").split(/[\s-]+/).filter(Boolean);
-  if (words.includes("non")) return true;   // "No, non va bene" is a correction, not an ack
+  const reply = String(text || "").toLowerCase().replace(/’/g, "'").replace(CLOSINGS, " ");
+  if (CORRECTION.test(reply)) return true;
+  const words = reply.replace(/[^\p{L}0-9'\s-]/gu, " ").split(/[\s-]+/).filter(Boolean);
   return words.filter((w) => !ACK_WORDS.has(w)).length >= 2;
 }
 
