@@ -722,3 +722,31 @@ test("a finished handoff transcript keeps the assistant's own result beside it",
   assert.equal(done.transcript[0].text, "Friday.");
   assert.equal(done.before_handoff.handoff.outcome, "bridged");
 });
+
+test("the call language follows the country code, the preview says so, and English can be asked for", async (t) => {
+  const previous = process.env.CALLWRIGHT_ALLOWED_NUMBERS;
+  t.after(() => { process.env.CALLWRIGHT_ALLOWED_NUMBERS = previous; });
+  const { client, provider } = await connect({ notes: { owner: "+15550004444" } });
+  const numbers = { "+390612345678": ["it", "Italian", "+39"], "+33142345678": ["fr", "French", "+33"], "+34912345678": ["es", "Spanish", "+34"], "+493012345678": ["de", "German", "+49"] };
+  process.env.CALLWRIGHT_ALLOWED_NUMBERS = [previous, "+15550004444", "+442071234567", ...Object.keys(numbers)].join(",");
+  const call = (phone_number, extra = {}) => client.callTool({ name: "place_call", arguments: { ...job, target: { ...job.target, phone_number }, ...extra } });
+  for (const [phone, [code, name, prefix]] of Object.entries(numbers)) {
+    const preview = parse(await call(phone)).read_back;
+    assert.match(preview, new RegExp(`Language:\\s+${name}`));
+    assert.ok(preview.includes(`Language chosen from the ${prefix} number: ${name}.`), preview);
+    assert.equal(parse(await call(phone, { confirm: true })).placed, true);
+    assert.equal(provider.placed.at(-1).speak, code);
+    const english = parse(await call(phone, { speak: "en" })).read_back;
+    assert.doesNotMatch(english, /Language/);
+    // What only works in English keeps the call in English, and the preview says why.
+    const wrongNumber = parse(await call(phone, { scenario_details: { phone_menu_mode: "inquiry", phone_menu_exit: "wrong_number" } })).read_back;
+    assert.ok(wrongNumber.includes(`English, not ${name}, because phone_menu_exit wrong_number works only in English`), wrongNumber);
+  }
+  const hybrid = parse(await call("+390612345678", { connect_on_human: true })).read_back;
+  assert.match(hybrid, /English, not Italian, because connect_on_human works only in English/);
+  assert.match(hybrid, /Press 1 to accept with a transcript/);
+  assert.equal(parse(await call("+390612345678", { speak: "en", confirm: true })).placed, true);
+  assert.equal(provider.placed.at(-1).speak, null);
+  assert.match(parse(await call("+390612345678", { speak: "fr" })).read_back, /Language:\s+French/);
+  for (const other of ["+442071234567", "+15550004444"]) assert.doesNotMatch(parse(await call(other)).read_back, /Language/);
+});
