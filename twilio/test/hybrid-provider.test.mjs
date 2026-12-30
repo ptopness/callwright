@@ -45,7 +45,6 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   t.mock.method(GPTLiveProvider.prototype, "dispatchModelEvent", async () => {});
   t.mock.method(GPTLiveProvider.prototype, "modelSend", (_id, event) => messages.push(event.content));
   t.mock.method(GPTLiveProvider.prototype, "getWebSocket", () => null);
-  t.mock.method(GPTLiveProvider.prototype, "openModelSocket", async () => ({ close() {} }));
   t.mock.method(globalThis, "fetch", async (_url, { body }) => {
     request = JSON.parse(body);
     if (request.text.format.name === "call_analysis") return { ok: false, status: 503 };
@@ -60,7 +59,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
     handoffSms: true, outboundSms: true, smsFrom: from, smsAllowlist: [],
     smsConsentFile: path.join(process.env.CALLWRIGHT_RESULTS_DIR, "consent.json"),
     twilio: { authToken: secret, publicDomain: domain, callerIdOptions: [from], callFrom: from },
-  }, { log() {} });
+  }, { log() {}, checkVoice: async () => {} });
   t.after(() => provider.fastify.close());
   const job = { call_type: "general_inquiry", target: { business_name: "Hotel", phone_number: hotel },
     scenario_details: { opening_disclosure: "on_request" },
