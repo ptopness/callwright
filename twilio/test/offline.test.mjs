@@ -516,11 +516,11 @@ test("Italian calls: language note, disclosure, goodbye detection and reminder",
     const w = createHangupWatcher({ silenceMs: 3000 });
     w.onAgentText("Grazie mille, arrivederci!", 1000);
     w.onAgentAudio(1500);
-    w.onUserText(reply, 2000);
+    for (const piece of [reply].flat()) w.onUserText(piece, 2000);
     return w.shouldHangUp(6000);
   };
-  for (const bye of ["La ringrazio, buona giornata.", "Buon fine settimana!", "D’accordo, grazie, arrivederci", "Non c'è di che, buona serata"]) assert.equal(hangsUpAfter(bye), true, bye);
-  for (const more of ["No, non va bene", "La settimana prossima siamo chiusi"]) assert.equal(hangsUpAfter(more), false, more);
+  for (const bye of ["La ringrazio, buona giornata.", "Buon fine settimana!", "D’accordo, grazie, arrivederci", "Non c'è di che, buona serata", ["Non", " c'è di che, buona serata"], ["La ring", "razio", ", buon fine", " settimana"]]) assert.equal(hangsUpAfter(bye), true, bye);
+  for (const more of ["No, non va bene", ["No, non", " va bene"], "La settimana prossima siamo chiusi"]) assert.equal(hangsUpAfter(more), false, more);
   const details = (scenario_details) => ({ ...it, scenario_details });
   for (const flow of [{ phone_menu_mode: "inspect" }, { phone_menu_mode: "inquiry", phone_menu_exit: "wrong_number" }]) {
     assert.throws(() => buildBrief(details(flow), { speak: "it" }), /isn't available on a call in Italian/);

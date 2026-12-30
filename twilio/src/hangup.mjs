@@ -52,8 +52,18 @@ export function createHangupWatcher({ silenceMs = 5000 } = {}) {
   let lastActivity = null;  // last agent audio or callee transcript
   let fired = false;
 
+  // Judge the reply only once the callee pauses or the agent answers. Transcripts arrive in
+  // pieces, and "Non" alone looks like a correction until "c'è di che, buona serata" follows.
+  function resumeIfSubstantive() {
+    if (goodbyeAt === null || !isSubstantive(userSinceGoodbye)) return;
+    goodbyeAt = null;      // the conversation continues
+    userSinceGoodbye = "";
+    agentRun = "";
+  }
+
   return {
     onAgentText(delta, t) {
+      resumeIfSubstantive();
       agentRun += delta;
       if (!isGoodbye(agentRun)) goodbyeAt = null;   // "take care" became "take care of that"
       else if (goodbyeAt === null) {
@@ -68,11 +78,6 @@ export function createHangupWatcher({ silenceMs = 5000 } = {}) {
       lastActivity = t;
       if (goodbyeAt !== null) {
         userSinceGoodbye += delta;
-        if (isSubstantive(userSinceGoodbye)) {
-          goodbyeAt = null;      // the conversation continues
-          userSinceGoodbye = "";
-          agentRun = "";
-        }
       } else {
         agentRun = "";
       }
@@ -80,13 +85,15 @@ export function createHangupWatcher({ silenceMs = 5000 } = {}) {
     shouldHangUp(t) {
       if (fired || goodbyeAt === null || lastActivity === null) return false;
       if (t - lastActivity >= silenceMs) {
+        resumeIfSubstantive();
+        if (goodbyeAt === null) return false;
         fired = true;
         return true;
       }
       return false;
     },
     state() {
-      return { goodbyeAt, lastActivity, fired };
+      return { goodbyeAt: isSubstantive(userSinceGoodbye) ? null : goodbyeAt, lastActivity, fired };
     },
   };
 }
