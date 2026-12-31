@@ -336,18 +336,43 @@ function normalizeLabel(label) {
   return label.toLowerCase().replace(/\s+/g, " ").replace(/^(?:a|an|the) /, "");
 }
 
-// Each option in a menu: where its key ends, its first word, and the sentences since the key before it.
+// Each option in a menu: where its key instruction is, its first word, and the sentences since the key before it.
 function menuOptions(text) {
   const options = [];
   let from = 0;
   for (const cue of text.matchAll(KEY_CUE)) {
-    if (!announcedKeys(cue[0]).length && !ANY_KEY_WORD.test(cue[1])) continue;
+    const [key] = announcedKeys(cue[0]);
+    if (key === undefined && !ANY_KEY_WORD.test(cue[1])) continue;
     const to = cue.index + cue[0].length;
     const sentences = text.slice(from, to).split(/[.!?。！？]/u).map(menuText).filter(Boolean);
-    options.push({ to, start: sentences.at(-1).split(" ")[0], sentences: sentences.length, keyFirst: menuText(cue[0]) === sentences.at(-1) });
+    options.push({ at: cue.index, to, key, start: sentences.at(-1).split(" ")[0], sentences: sentences.length,
+      keyFirst: menuText(cue[0]) === sentences.at(-1) });
     from = to;
   }
   return options;
+}
+
+// Whether an option says the same as the quoted one, "press 3" and "press three" alike.
+// Undefined while the words after its key are still coming in.
+function repeatsOption(text, option, quote) {
+  const quoted = menuOptions(quote).find(({ key }) => key === option.key);
+  if (!quoted) return false;
+  const lead = pinText(quote.slice(0, quoted.at)), rest = pinText(quote.slice(quoted.to));
+  const before = pinText(text.slice(0, option.at)), after = pinText(text.slice(option.to));
+  if (lead && !(" " + before).endsWith(" " + lead)) return false;
+  if (!rest || (after + " ").startsWith(rest + " ")) return true;
+  return rest.startsWith(after) ? undefined : false;
+}
+
+// Whether words heard since the choice go back to the start of an earlier menu.
+export function returnsToMenu(previous, menu, added) {
+  if (!previous?.trim()) return false;
+  const [first, second] = menuOptions(previous);
+  const sentence = previous.search(/\p{L}[^.!?。！？]*[.!?。！？]/u) < 0 ? "" : previous.match(/[^.!?。！？]*\p{L}[^.!?。！？]*/u)[0];
+  const option = first && previous.slice(0, first.keyFirst ? second?.at : first.to).split(/[.!?。！？]/u).filter(part => /\p{L}/u.test(part));
+  const heard = " " + pinText(menu + added) + " ", before = " " + pinText(menu) + " ";
+  return [sentence, option?.[first.keyFirst ? 0 : option.length - 1] ?? ""].map(pinText)
+    .some(start => start.length >= 8 && heard.includes(" " + start + " ") && !before.includes(" " + start + " "));
 }
 
 // What words heard since the choice say about it: true if the same menu is still playing,
@@ -355,25 +380,27 @@ function menuOptions(text) {
 export function stillOffered(menu, quote, key, added) {
   const words = menuText(added);
   if (!words) return undefined;
+  const text = menu + added;
   // "Press 3" may have been the start of "press 30".
-  if (!groundedOption(menu + added, quote)) return false;
-  const option = " " + menuText(quote) + " ";
-  const rest = (" " + words + " ").split(option);
-  if (rest.some(part => announcedKeys(part).includes(key))) return false;
-  const options = menuOptions(menu + added);
-  const last = options.at(-1);
+  if (!groundedOption(text, quote)) return false;
+  const options = menuOptions(text);
+  // An instruction may have begun before the choice and got its key since.
+  const next = options.findIndex(option => option.to > menu.length);
+  const repeats = next < 0 ? [] : options.slice(next).filter(option => option.key === key).map(option => repeatsOption(text, option, quote));
+  if (repeats.includes(false)) return false;
+  if (repeats.includes(undefined)) return undefined;
   // Words after the latest option must be more of this menu. Otherwise it may be a person.
-  let tail = (menu + added).slice(last?.to ?? 0);
+  const last = options.at(-1);
+  let tail = text.slice(last?.to ?? 0);
   if (last?.keyFirst) tail = tail.replace(/^[^.!?。！？]*/u, "");
   tail = menuText(tail);
   if (tail && !menuText(menu).startsWith(tail) && !options.some(option => option.start === tail.split(" ")[0])) return undefined;
-  if (rest.length > 1) return true;
-  // The menu starts over. Without a key yet, it could be a person whose greeting begins like it.
-  if (menuText(menu).startsWith(words) && announcedKeys(added).length) return true;
+  if (repeats.length) return true;
+  if (next < 0) return undefined;
+  // The menu starts over.
+  if (menuText(menu).startsWith(words)) return true;
   // Another option of this menu begins like the earlier ones and follows them directly. A
   // correction, a condition or a transfer doesn't, and another menu may follow it.
-  const next = options.findIndex(option => option.to > menu.length);
-  if (next < 0) return undefined;
   const { start, sentences, keyFirst } = options[next];
   return (sentences === 1 || (keyFirst && sentences === 2)) && options.slice(0, next).some(option => option.start === start) || undefined;
 }

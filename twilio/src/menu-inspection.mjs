@@ -2,7 +2,7 @@ import { createKeypadSender } from "./keypad-action.mjs";
 import { createSilentNavigation } from "./ivr-v2/adapter.mjs";
 import { describeGoal } from "./goals.mjs";
 import { MENU_INPUT_MODES } from "./menu-decision.mjs";
-import { quotesKey, menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, stillOffered, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
+import { quotesKey, menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, returnsToMenu, stillOffered, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -1561,9 +1561,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             }
             const same = !chars;
             // Going back to the opening of an earlier menu leaves this one.
-            const start = menuText(previousMenu?.trimStart().match(/^.+?[.!?。！？]/su)?.[0] ?? "");
-            const check = words => start.length >= 8 && menuText(words).includes(start) && !menuText(inputText).includes(start)
-              ? false : stillOffered(inputText, quote, result.keys, words);
+            const check = words => returnsToMenu(previousMenu, inputText, words) ? false
+              : stillOffered(inputText, quote, result.keys, words);
             const offered = !same && sameMenuReplay(history, latest) || check(added);
             if (offered === false) {
               reason = "stale";
