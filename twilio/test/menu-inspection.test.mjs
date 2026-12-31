@@ -3798,7 +3798,12 @@ test("a held key follows separators, longer keys and returns to an earlier menu"
   const sales = "Press 1 for sales. Press 3 for parts.";
   for (const [added, expected] of [[" Press 4 for service, please hold while we transfer your call.", undefined],
     [" Press 4 for service", undefined], [" Press 4 for service. Press 5 for billing.", true], [" Press 4 for service. Hello", undefined],
+    [" Press 4 for service only for dealers. Press 5 for billing.", true],
     [" Press 1 for sales.", true]]) assert.equal(stillOffered(sales, "Press 3 for parts", "3", added), expected, added);
+  for (const [added, expected] of [[" only if you are a registered dealer. Press 4 for service.", undefined], [" Please hold. Press 4 for service.", undefined],
+    [" Press 4 for service.", true], [". Press 4 for service.", true]]) {
+    assert.equal(stillOffered(sales.slice(0, -1), "Press 3 for parts", "3", added), expected, added);
+  }
   const keyFirst = "Press 1 for service. Press 3 for parts.";
   assert.equal(stillOffered(keyFirst, "Press 3 for parts", "3", " Press 4 for sales."), true);
   assert.equal(stillOffered(keyFirst, "Press 3 for parts", "3", " Please hold. Press 4 for sales."), undefined);
@@ -3807,7 +3812,7 @@ test("a held key follows separators, longer keys and returns to an earlier menu"
 test("\"un\" is a key only after a French instruction", async () => {
   const { announcedKeys } = await import("../src/phone-menu.mjs");
   for (const [text, keys] of [["Pour les réservations, tapez un.", ["1"]], ["Tapez un numéro", []],
-    ["Presione un número cualquiera", []], ["Prema un tasto qualsiasi", []], ["Prema uno", ["1"]]]) assert.deepEqual(announcedKeys(text), keys, text);
+    ["Appuyez sur un bouton", []], ["Tapez un pour les groupes", ["1"]], ["Tapez un autre chiffre", []], ["Presione un número cualquiera", []], ["Prema un tasto qualsiasi", []], ["Prema uno", ["1"]]]) assert.deepEqual(announcedKeys(text), keys, text);
 });
 
 for (const [name, chunks] of [["a separator on its own", [" Für das Restaurant wählen Sie die", " ", "Drei.", " Für Taxis wählen Sie die Vier."]]]) test("a held key reads " + name, async t => {
@@ -3878,9 +3883,13 @@ test("a period on its own doesn't block a held key", async t => {
 });
 
 test("an earlier menu is recognized by any of its options, also across the choice", async () => {
-  const { returnsToMenu } = await import("../src/phone-menu.mjs");
+  const { returnsToMenu, newToMenu } = await import("../src/phone-menu.mjs");
   const main = "Welcome to the dealership. For sales, press 1. For parts, press 2.", sub = "For tires, press 1. For brakes, press 3.";
   assert.equal(returnsToMenu(main, sub, " For parts, press two."), true);
+  assert.equal(returnsToMenu("Welcome to the dealership. Press 2 for parts.", "Press 1 for tires. Press 3 for brakes.", " Press 2 for parts."), true);
+  // An option that both menus have doesn't tell which one is playing.
+  assert.equal(newToMenu("For sales press 1. For parts press 2.", "For sales press 1. For brakes press 3.", " For sales press 1."), false);
+  assert.equal(newToMenu("For sales press 1. For parts press 2.", "For sales press 1. For brakes press 3.", " For sales press 1. For brakes press 3."), true);
   assert.equal(returnsToMenu(main, sub + " For sales, press", " 1."), true);
   assert.equal(returnsToMenu(main, sub, " For rims, press 4."), false);
   assert.equal(returnsToMenu(main, sub + " For parts, press 2.", " For rims, press 4."), false);
@@ -3901,4 +3910,24 @@ for (const [name, words, pressed] of [["past another key", " Thank you for calli
   r.hear(words, 4000);
   for (let ms = 4300; ms <= 15000; ms += 500) await r.tick(ms);
   assert.deepEqual(r.frames, pressed ? ["3"] : []);
+});
+
+test("an option that the earlier menu has too doesn't send a held key", async t => {
+  const main = "For sales press 1. For parts press 2.", sub = "For sales press 1. For brakes press 3.";
+  const answer = Promise.withResolvers();
+  let asked = 0;
+  const r = replay(t, { mode: "auto", decide: x => x.humanOnly ? { action: "wait" }
+    : x.transcript === main ? { action: "press", keys: "2", quote: "For parts press 2.", destination: "parts", inputMode: "keypad", route: "direct" }
+      : asked++ ? { action: "wait" } : answer.promise });
+  r.hear(main);
+  await r.tick(2000);
+  r.hear(sub, 3000);
+  await r.tick(5000);
+  r.menu.audio(5200);
+  answer.resolve({ action: "press", keys: "3", quote: "For brakes press 3.", destination: "brakes", inputMode: "keypad", route: "direct" });
+  await r.tick(5300);
+  r.hear(" For sales press 1.", 5600);
+  r.hear(" For parts press 2.", 6600);
+  for (let ms = 7000; ms <= 15000; ms += 500) await r.tick(ms);
+  assert.deepEqual(r.frames, ["2"]);
 });

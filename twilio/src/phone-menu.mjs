@@ -22,7 +22,7 @@ const DIGIT_WORDS = [
   "zéro un deux trois quatre cinq six sept huit neuf",
   "zero uno due tre quattro cinque sei sette otto nove",
 ].map(line => line.split(" "));
-const KEY_CUE = /\b(?:press|dial|push|pulse|presione|marque|oprima|drücken sie|wählen sie|tapez|appuyez sur|composez|faites(?=\s+le\s)|premere|prema|premi|digiti|digitare)\s+(?:(?:the|el|die|le|la|il)\s+)?(?:(?:number|key|número|taste|numéro|touche|tasto|numero)\s+)?(?!un\s+(?:num|code|chiffre|poste|autre|choix))([\p{L}\d]+)(?![\p{L}\d])/giu;
+const KEY_CUE = /\b(?:press|dial|push|pulse|presione|marque|oprima|drücken sie|wählen sie|tapez|appuyez sur|composez|faites(?=\s+le\s)|premere|prema|premi|digiti|digitare)\s+(?:(?:the|el|die|le|la|il)\s+)?(?:(?:number|key|número|taste|numéro|touche|tasto|numero)\s+)?(?!un\s+(?!(?:pour|afin|et|ou|puis)(?!\p{L}))\p{L})([\p{L}\d]+)(?![\p{L}\d])/giu;
 // "Un" is the French one, but an article after a Spanish or Italian verb.
 const FRENCH_CUE = /^(?:tapez|appuyez|composez|faites)\b/i;
 
@@ -351,22 +351,19 @@ function contains(text, part) {
   return (" " + text + " ").includes(" " + part + " ");
 }
 
-// Each option in a menu: where its key instruction is, and what was said since the key before it.
+// Each option in a menu: where its key instruction is, and what was said since the option before it.
 function menuOptions(text) {
-  const options = [];
+  const cues = [...text.matchAll(KEY_CUE)].filter(cue => announcedKeys(cue[0]).length || ANY_KEY_WORD.test(cue[1]));
   let from = 0;
-  for (const cue of text.matchAll(KEY_CUE)) {
-    const [key] = announcedKeys(cue[0]);
-    if (key === undefined && !ANY_KEY_WORD.test(cue[1])) continue;
+  return cues.map((cue, i) => {
     const to = cue.index + cue[0].length;
     const sentences = sentencesOf(text.slice(from, to));
     // "Press 4 for sales" names its key first. What it does follows, up to the end of the sentence.
     const keyFirst = menuText(cue[0]) === menuText(sentences.at(-1));
-    const rest = keyFirst ? text.slice(to).match(/^[^.!?。！？]*/u)[0] : "";
-    options.push({ at: cue.index, to, key, sentences, keyFirst, rest, ended: to + rest.length < text.length });
-    from = to;
-  }
-  return options;
+    const rest = keyFirst ? text.slice(to, cues[i + 1]?.index).match(/^[^.!?。！？]*/u)[0] : "";
+    from = to + rest.length;
+    return { at: cue.index, to, end: from, key: announcedKeys(cue[0])[0], sentences, keyFirst, rest };
+  });
 }
 
 function optionText({ keyFirst, sentences, rest }) {
@@ -394,6 +391,13 @@ export function returnsToMenu(previous, menu, added) {
     .some(part => part.length >= 8 && contains(heard, part) && !contains(before, part));
 }
 
+// Whether new words name an option that the earlier menu didn't have. One in both could be either.
+export function newToMenu(previous, menu, added) {
+  if (!previous?.trim()) return true;
+  const earlier = pinText(previous);
+  return menuOptions(menu + added).some(option => option.to > menu.length && !contains(earlier, optionText(option)));
+}
+
 // What words heard since the choice say about it: true if the same menu is still playing,
 // false if its key now does something else, undefined if they don't tell. Only complete options
 // worded like the earlier ones, or words the menu already said, show that it is still playing.
@@ -417,19 +421,13 @@ export function stillOffered(menu, quote, key, added) {
   const starts = new Set(known.map(({ sentences }) => menuText(sentences.at(-1)).split(" ")[0]));
   const restStarts = new Set(known.filter(option => option.keyFirst).map(({ rest }) => menuText(rest).split(" ")[0]));
   const restLike = ({ rest }) => !rest.includes(",") && like(rest, restStarts);
-  let previous = known.at(-1);
-  for (const option of heard) {
-    let sentences = option.sentences;
-    if (previous?.keyFirst) {
-      // The rest of the option before this one, unless the choice was made with it in view.
-      if (previous.to + previous.rest.length > menu.length && !restLike(previous)) return undefined;
-      sentences = sentences.slice(1);
-    }
-    if (!sentences.length || !like(sentences.at(-1), starts)) return undefined;
-    if (!sentences.slice(0, -1).every(part => contains(said, pinText(part)))) return undefined;
-    previous = option;
+  const latest = known.at(-1);
+  if (latest?.keyFirst && menuText(text.slice(menu.length, latest.end)) && (latest.key === key || !restLike(latest))) return undefined;
+  for (const [i, { sentences, keyFirst, ...option }] of heard.entries()) {
+    if (!like(sentences.at(-1), starts) || !sentences.slice(0, -1).every(part => contains(said, pinText(part)))) return undefined;
+    // The last one must have ended.
+    if (keyFirst && !(restLike(option) && (i < heard.length - 1 || option.end < text.length))) return undefined;
   }
   // Nothing may follow the latest option. Even the menu's own first words could be a person.
-  if (previous.keyFirst && !(previous.ended && restLike(previous))) return undefined;
-  return !menuText(text.slice(previous.to + previous.rest.length)) || undefined;
+  return !menuText(text.slice(heard.at(-1).end)) || undefined;
 }
