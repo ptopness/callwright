@@ -402,15 +402,27 @@ export function returnsToMenu(previous, menu, added) {
 
 // A person's greeting can begin like the recording. Nobody says this many of its words in a row.
 const REPLAY_WORDS = 12;
+// What may follow the chosen option before that, without a key of its own.
+const END_WORDS = 6;
 
-// The latest words repeat what the menu said before the chosen option, so it is playing again and
-// will offer the choice again. `text` starts after the last key, so this holds even if an earlier
-// menu begins with the same words.
+// The menu's opening, before its first option, is playing again after the chosen option, so the
+// choice will be offered again. `text` starts after the last key, so this holds even if an earlier
+// menu begins with the same words. Repeated words elsewhere could be a condition ("only if you
+// have a referral"), and anything new in between could be a transfer to a menu that begins alike.
 export function playsAgain(text, quote) {
-  const said = menuText(text), option = menuText(quote), chosen = said.lastIndexOf(option);
-  if (!option || chosen < 0) return false;
-  const words = said.slice(chosen + option.length).trim().split(" ").slice(-REPLAY_WORDS);
-  return words.length === REPLAY_WORDS && contains(said.slice(0, chosen), words.join(" "));
+  const chosen = text.lastIndexOf(quote), first = menuOptions(text)[0];
+  if (!quote || chosen < 0 || !first) return false;
+  const opening = sentencesOf(text.slice(0, first.at)).slice(0, first.keyFirst ? undefined : -1);
+  const starts = opening.map((_, i) => menuText(opening.slice(i).join(" ")) + " ");
+  const heard = text.slice(chosen + quote.length);
+  return [...heard.matchAll(/(?<![\p{L}\p{Nd}])[\p{L}\p{Nd}]/gu)].some(({ index }) => {
+    const again = menuText(heard.slice(index));
+    if (again.split(" ").length < REPLAY_WORDS || !starts.some(start => start.startsWith(again + " "))) return false;
+    // The end of the chosen option may come first ("or stay on the line"), and other options.
+    const [end, ...between] = (/[.!?。！？]\s*$/u.test(quote) ? "." : "").concat(heard.slice(0, index)).split(/[.!?。！？]/u);
+    return (menuText(end).split(" ").length <= END_WORDS || announcedKeys(end).length > 0) &&
+      between.every(part => !menuText(part) || announcedKeys(part).length > 0);
+  });
 }
 
 // Whether new words name an option that the earlier menu didn't have. One in both could be either.

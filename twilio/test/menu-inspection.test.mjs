@@ -3924,7 +3924,14 @@ test("a key held at the end of a menu goes out once the menu's opening is playin
   assert.equal(playsAgain(menu + " " + opening + " Hello, this is Sam", quote), false);
   assert.equal(playsAgain(opening, quote), false);
   assert.equal(playsAgain(menu + " We are sorry, nobody is available to take your call at the moment today", "for any other inquiries, press 3"), false);
-  assert.equal(playsAgain(menu + " " + opening, quote.toLowerCase().replace(",", "")), true);
+  // A transfer may lead to a menu that begins alike, and repeated words may be a condition.
+  for (const transfer of [" Please hold while we transfer your call.", " Please hold while we transfer your call", " One moment."])
+    assert.equal(playsAgain(menu + transfer + " " + opening, quote), false, transfer);
+  assert.equal(playsAgain(opening + " For any other inquiry, press 3. One moment. " + opening, quote), false);
+  assert.equal(playsAgain(opening + " For any other inquiry, press 3. One moment. " + opening, quote + "."), false);
+  const condition = "only if you already have a written referral from your own primary care doctor";
+  assert.equal(playsAgain(opening + " For tests, press 1, " + condition + ". For appointments, press 3, " + condition, "For appointments, press 3"), false);
+  assert.equal(playsAgain(opening + " For tests, press 1. For appointments, press 3. For billing, press 4 " + opening, "For appointments, press 3"), true);
 
   const keyFirst = opening + " Press 1 for rooms. Press 2 for events. Press 3 for any other inquiry", keyFirstQuote = "Press 3 for any other inquiry";
   assert.equal(playsAgain(keyFirst + " " + again.slice(0, 11).join(" "), keyFirstQuote), false);
@@ -3934,6 +3941,7 @@ test("a key held at the end of a menu goes out once the menu's opening is playin
     ["the opening again", again.slice(0, 16), true],
     ["the opening again after a key-first option without a period", again.slice(0, 16), true, keyFirst, keyFirstQuote],
     ["a person", "Thank you for calling the Harbor Hotel. This is Sam, how can I help you today".split(" "), false],
+    ["a transfer, then the same opening", ["Please hold while we transfer your call.", ...again.slice(0, 16)], false],
     ["a new use of the key, then the opening again", ["For payments, press 3.", ...again.slice(0, 16)], false],
   ]) await t.test(name, async t => {
     const r = await chosenDuringPause(t, start, { action: "press", keys: "3", quote: option, destination: "any other inquiry", inputMode: "keypad" },

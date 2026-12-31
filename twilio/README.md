@@ -57,8 +57,8 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   Sound or words that arrive during selection do not cancel the choice by themselves. The key
   is sent when the new words end with a complete option and hold nothing but options worded like
   the earlier ones, options with the next number or zero, or words the menu already said. It is
-  also sent once twelve words in a row repeat what the menu said before the chosen option,
-  because the menu has started over. It is dropped if they give its key to something else or
+  also sent once twelve words in a row repeat the menu's opening, from before its first option,
+  because the menu has started over. Anything new in between, such as a transfer, prevents that. It is dropped if they give its key to something else or
   return to an earlier menu. Otherwise the choice is `held`: sound that gets no words within
   1.5 to 2.5 seconds is ignored, and other words wait for the next option or for the next
   check's answer, whichever comes first. The later result has source `held`.
