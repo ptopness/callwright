@@ -28,6 +28,9 @@ const PICKUP_MORE_MS = 1000;
 const HELD_REPLY_MS = 6000;
 const HELD_REPLY_FRAMES = 512;
 const HELD_REPLIES = 4;
+// The voice stream doesn't mark where a reply starts. Speech this soon after an earlier reply
+// may be the rest of it, paused while the person spoke.
+const HELD_CONTINUES_MS = 2500;
 const PICKUP_SHARE = 0.2;   // of the request limit
 const EARLY_STABLE_MS = 300;
 const EARLY_QUIET_MS = 600;
@@ -183,6 +186,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   // Muted replies in order, each with the amount of incoming text heard when it started.
   let heldReplies = [];
   let mutedReplies = 0;
+  let mutedGap = Infinity;
+  let leadText = [];
   let maybePerson;
   let greetedFrom;
   let checkingHandoff = false;
@@ -396,16 +401,16 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       (!attempts || call.playedTone === attempts);
   }
 
-  function quoteStart(quote) {
-    const at = autoHistory.lastIndexOf(quote);
-    return at < 0 ? undefined : incomingChars - autoHistory.length + at;
+  function quoteStart(quote, history = autoHistory, chars = incomingChars) {
+    const at = history.lastIndexOf(quote);
+    return at < 0 ? undefined : chars - history.length + at;
   }
 
   // The check heard a person, but there has been more sound since.
   async function settlePerson(now) {
     const { result, quote, transcript, chars, epoch, keysSent, at } = maybePerson;
     if (epoch !== generation || keysSent !== attempts || !pickupAllowed()) {
-      maybePerson = undefined;
+      maybePerson = greetedFrom = undefined;
       return;
     }
     const more = incomingChars > chars ? autoHistory.slice(chars - incomingChars).trim() : "";
@@ -414,14 +419,15 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       return;
     }
     const quiet = now - Math.max(latestAudio, latestText);
-    if (!(more && quiet >= PICKUP_QUIET_MS) && now - at < PICKUP_MORE_MS) return;
+    // Endless noise never gets words, so it can't hold a person up for long.
+    if (now - at < PICKUP_UNHEARD_MS && (quiet < PICKUP_QUIET_MS || (!more && now - at < PICKUP_MORE_MS))) return;
     maybePerson = undefined;
     onDecision("phone_menu.person_settled", { waitedMs: now - at });
     await apply(result, quote, transcript);
   }
 
   async function evaluatePickup(now, keysSent, transcript, muted, still) {
-    const version = transcriptVersion, heard = revision, epoch = generation, turn = audioTurn, chars = incomingChars;
+    const version = transcriptVersion, heard = revision, epoch = generation, turn = audioTurn, chars = incomingChars, history = autoHistory;
     const details = { request: ++requestCount, mode, source: "early_pickup" };
     let action = "unknown", reason = "classifier_error";
     try {
@@ -439,7 +445,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       else if (quote.length > 240 || !/\p{L}/u.test(quote)) reason = "ungrounded";
       else if (!call.onHuman && !transcript.trimEnd().endsWith(quote)) reason = "ungrounded";
       else {
-        greetedFrom ??= quoteStart(quote);
+        greetedFrom ??= quoteStart(quote, history, chars);
         if (changed) {
           maybePerson = { result, quote, transcript, chars, epoch, keysSent, at: Date.now() };
           reason = "heard_more";
@@ -613,7 +619,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         heldReplies = [];
         maybePerson = greetedFrom = undefined;
         const replay = held.length > 0 && !call.onHuman && !prepared && !draft && !replyDelivered &&
-          held.every(reply => reply.frames) && Date.now() - held[0].at <= HELD_REPLY_MS;
+          held.every(reply => reply.frames) && held[0].gap >= HELD_CONTINUES_MS && Date.now() - held[0].at <= HELD_REPLY_MS;
         const cancelDraft = Boolean(draft) || (!replay && Date.now() - lastMutedSpeech < SPEECH_GAP_MS);
         draft = undefined;
         humanAt = Date.now();
@@ -978,13 +984,20 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       // Playback confirmation gates release, never capture of the opening.
       if (!auto || humanAt || voicemail || prepared || recordingReady || !autoHistory || replyDelivered) return;
       let reply = heldReplies.at(-1);
+      // Words can arrive before their sound. After a pause, they belong to whatever comes next.
+      if (!audio && reply?.started && Date.now() - lastMutedSpeech >= SPEECH_GAP_MS) {
+        leadText.push(replay);
+        return;
+      }
+      const lead = speech ? leadText : [];
+      if (speech) leadText = [];
       // A pause alone is part of the same reply. After a pause and new words, it's another one.
       if (!reply || (speech && reply.started && reply.number !== mutedReplies && incomingChars > reply.chars)) {
         reply = { frames: [], started: false };
         heldReplies.push(reply);
         if (heldReplies.length > HELD_REPLIES) heldReplies.shift();
       }
-      if (speech && !reply.started) Object.assign(reply, { started: true, at: Date.now(), chars: incomingChars });
+      if (speech && !reply.started) Object.assign(reply, { started: true, at: Date.now(), chars: incomingChars, gap: mutedGap });
       if (speech) reply.number = mutedReplies;
       if (!reply.frames) return;
       if (reply.frames.length >= HELD_REPLY_FRAMES || (reply.started && Date.now() - reply.at > HELD_REPLY_MS)) {
@@ -992,7 +1005,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         return;
       }
       if (!reply.started && audio && reply.frames.length >= 2) reply.frames.shift();
-      reply.frames.push(replay);
+      reply.frames.push(...lead, replay);
     },
     holdDraft(replay, speech, audio) {
       if (!draft) return;
@@ -1013,7 +1026,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     },
     agentAudio(muted) {
       if (muted) {
-        if (Date.now() - lastMutedSpeech >= SPEECH_GAP_MS) mutedReplies++;
+        const gap = Date.now() - lastMutedSpeech;
+        if (gap >= SPEECH_GAP_MS) {
+          mutedReplies++;
+          mutedGap = lastMutedSpeech ? gap : Infinity;
+        }
         lastMutedSpeech = Date.now();
       }
       if (!auto || humanAt || voicemail) return;
@@ -1116,7 +1133,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         return v2.tick(now, transport) ?? (inquiry && !humanAt && isActive() ? answerVoicemail(now) : null);
       }
       if (ended) return ended;
-      if (resumeHuman && (now - lastMutedSpeech >= SPEECH_GAP_MS || now - humanAt >= PERSON_DRAIN_MS) && isActive()) resumeLiveReply();
+      if (resumeHuman && now - lastMutedSpeech >= SPEECH_GAP_MS && isActive()) resumeLiveReply();
       if (restartReply !== undefined && now - lastMutedSpeech >= SPEECH_GAP_MS) restartMenuReply();
       if (draft && now - draft.at > 2500) draft = undefined;
       if (draining) {
