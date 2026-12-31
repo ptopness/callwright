@@ -801,6 +801,72 @@ for (const change of ["more words", "earlier quote", "failed check"]) test("no r
   assert.equal(r.menu.speechAllowed, false);
 });
 
+const noise = (t, r, from, to) => { for (let ms = from; ms <= to; ms += 100) { t.mock.timers.setTime(ms); r.menu.audio(ms); } };
+
+test("a greeting from before a transfer never completes it", async t => {
+  const check = Promise.withResolvers();
+  const r = await pressedInParis(t, () => check.promise);
+  r.hear(parisGreeting, 5000);
+  await r.tick(5500);
+  assert.equal(r.requests.at(-1).humanOnly, true);
+  r.menu.transfer("request");
+  assert.equal(r.menu.transfer("confirmed"), "listen");
+  check.resolve({ action: "human", quote: parisGreeting });
+  await r.tick(5600);
+  assert.equal(r.menu.answered, false);
+  assert.equal(r.menu.speechAllowed, false);
+  assert.ok(!r.events.some(e => e.evt === "inquiry.transfer_completed"));
+});
+
+test("a person who cuts into the menu after a keypress is answered on a noisy line", async t => {
+  const greeting = "Bonjour, comment puis-je vous aider ?";
+  const r = await pressedInParis(t, x => x.transcript.includes(greeting) ? { action: "human", quote: greeting } : { action: "wait" });
+  const recording = "Thank you for calling the front desk. For room service press 6. For the spa and the fitness centre press 7. ";
+  r.menu.audio(4900);
+  r.hear(recording, 5000);
+  await r.tick(5100);
+  noise(t, r, 5200, 7000);
+  r.hear(greeting, 7100);
+  for (let ms = 7200; ms <= 9000; ms += 100) { noise(t, r, ms, ms); if (ms % 500 === 0) await r.tick(ms); }
+  assert.equal(r.menu.answered, true);
+  assert.equal(r.menu.speechAllowed, true);
+});
+
+test("a failed person check is tried again, at most twice for the same words", async t => {
+  let checks = 0, broken = true;
+  const r = await pressedInParis(t, x => { checks++; if (broken) throw Error("classifier offline"); return { action: "human", quote: x.transcript.trim() }; });
+  const wait = async (from, to) => { for (let ms = from; ms <= to; ms += 100) { noise(t, r, ms, ms); if (ms % 500 === 0) await r.tick(ms); } };
+  noise(t, r, 4800, 4900);
+  r.hear("Allô ?", 5000);
+  await wait(5100, 10000);
+  assert.equal(checks, 3);
+  assert.equal(r.menu.speechAllowed, false);
+  broken = false;
+  r.hear(" Allô ?", 10100);
+  await wait(10200, 11500);
+  assert.equal(checks, 4);
+  assert.equal(r.menu.speechAllowed, true);
+});
+
+for (const resumed of ["a recording", "a noise"]) test("sound that starts during the person check is looked at again: " + resumed, async t => {
+  const first = Promise.withResolvers();
+  let checks = 0;
+  const r = await pressedInParis(t, x => ++checks === 1 ? first.promise
+    : x.transcript.includes("Tapez") ? { action: "wait" } : { action: "human", quote: x.transcript.trim() });
+  r.menu.audio(4900);
+  r.hear("Bonjour.", 5000);
+  await r.tick(5500);
+  noise(t, r, 5800, 5900);
+  first.resolve({ action: "human", quote: "Bonjour." });
+  await r.tick(6000);
+  assert.equal(r.menu.answered, false);
+  if (resumed === "a recording") r.hear(" Tapez 1 pour les chambres.", 6200);
+  await r.tick(6500);
+  await r.tick(7000);
+  await r.tick(7500);
+  assert.equal(r.menu.answered, resumed === "a noise");
+});
+
 test("a muted reply still playing is stopped before the person is answered", async t => {
   const check = Promise.withResolvers();
   const r = await pressedInParis(t, () => check.promise);

@@ -15,6 +15,9 @@ const QUIET_MS = 1700;
 const PICKUP_QUIET_MS = 250;
 // Room noise can keep the line from ever going quiet. No new words for this long will do.
 const PICKUP_TEXT_QUIET_MS = 1000;
+// A check that failed, or that new sound put in doubt, runs again on the same words.
+const PICKUP_RETRY_MS = 1000;
+const PICKUP_RETRIES = 2;
 const PICKUP_SHARE = 0.2;   // of the request limit
 const EARLY_STABLE_MS = 300;
 const EARLY_QUIET_MS = 600;
@@ -172,6 +175,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let pickupPending;
   let pickupVersion = 0;
   let pickupChecks = 0;
+  let pickupRetries = 0;
+  let pickupRetryAt;
   let used = 0;
   let routeHistory = "";
   let autoHistory = "";
@@ -340,14 +345,17 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   // An ordinary call needs this only while a keypress keeps the voice muted. A
   // person who answers then would otherwise hear nothing until a longer pause.
   function checkPickup(now) {
-    if (!auto || !(call.onHuman || (attempts && !menuActive && quietUntil > now)) || pickupPending || pickupVersion === transcriptVersion ||
+    if (!auto || !(call.onHuman || (attempts && quietUntil > now)) || pickupPending ||
+        (pickupVersion === transcriptVersion && !(pickupRetryAt <= now)) ||
         pickupChecks >= requestLimit * PICKUP_SHARE || used >= requestWarning || !spoken.trim()) return;
     const quiet = now - Math.max(latestAudio, latestText);
     const paused = quiet >= PICKUP_QUIET_MS || (!call.onHuman && now - latestText >= PICKUP_TEXT_QUIET_MS);
     if (!paused || quiet >= QUIET_MS || !pickupAllowed()) return;
+    if (pickupVersion !== transcriptVersion) pickupRetries = 0;
     pickupVersion = transcriptVersion;
+    pickupRetryAt = undefined;
     pickupChecks++;
-    pickupPending = evaluatePickup(now, call.onHuman ? revision : transcriptVersion, attempts, spoken).finally(() => { pickupPending = undefined; });
+    pickupPending = evaluatePickup(now, attempts, spoken).finally(() => { pickupPending = undefined; });
   }
 
   function pickupAllowed() {
@@ -356,7 +364,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       (!attempts || call.playedTone === attempts);
   }
 
-  async function evaluatePickup(now, version, keysSent, transcript) {
+  async function evaluatePickup(now, keysSent, transcript) {
+    const version = transcriptVersion, heard = revision, epoch = generation, turn = audioTurn;
     const details = { request: ++requestCount, mode, source: "early_pickup" };
     let action = "unknown", reason = "classifier_error";
     try {
@@ -366,8 +375,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       const result = await ask({ mode, humanOnly: true, transcript, handoffContext });
       action = result?.action === "human" ? "human" : "wait";
       const quote = typeof result?.quote === "string" ? result.quote.trim() : "";
-      // Sound alone does not undo a greeting, except before ringing the owner.
-      if (version !== (call.onHuman ? revision : transcriptVersion) || keysSent !== attempts || !pickupAllowed()) reason = "stale";
+      // Steady noise does not undo a greeting, except before ringing the owner. Sound that starts
+      // after a gap may be a recording whose words are still to come, so look again.
+      if ((call.onHuman ? heard !== revision : version !== transcriptVersion || turn !== audioTurn) ||
+          epoch !== generation || keysSent !== attempts || !pickupAllowed()) reason = "stale";
       else if (action !== "human") reason = "wait";
       else if (quote.length > 240 || !/\p{L}/u.test(quote)) reason = "ungrounded";
       else if (!call.onHuman && !transcript.trimEnd().endsWith(quote)) reason = "ungrounded";
@@ -376,6 +387,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (isActive()) onDecision("phone_menu.decision_failed");
     } finally {
       if (isActive()) onDecision("phone_menu.decision_result", { ...details, action, reason, elapsedMs: Date.now() - now });
+      if (!call.onHuman && version === transcriptVersion && epoch === generation && pickupRetries < PICKUP_RETRIES &&
+          (reason === "classifier_error" || (action === "human" && reason === "stale"))) {
+        pickupRetries++;
+        pickupRetryAt = Date.now() + PICKUP_RETRY_MS;
+      }
     }
     return reason;
   }
