@@ -98,10 +98,10 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   When a menu offers "any other key", Callwright presses the lowest unassigned digit from 2 to 9,
   after a pause or once the menu starts over, so a later option cannot claim that digit.
   Set `scenario_details.phone_menu_mode: off` to disable it.
-  For a line that may answer with a recording, a person or both, set
-  `scenario_details.phone_menu_mode: inquiry`, or supply
-  `scenario_details.phone_menu_option: parts` for an approved destination. See
-  [one mode for recordings and people](#one-mode-for-recordings-and-people). In auto and inquiry modes,
+  Calls need no menu setting. To stay silent and hang up if a person answers, set
+  `scenario_details.recordings_only: true`. To limit menus to one approved destination, supply
+  `scenario_details.phone_menu_option: parts`. See
+  [one mode for recordings and people](#one-mode-for-recordings-and-people). In automatic calls,
   voicemail requires both a recorded invitation and the carrier's end-of-greeting signal.
   With `overrides.on_voicemail: hang_up`, 3 seconds of quiet after the invitation
   also counts, or 6 seconds if there was further sound, such as an unreported beep.
@@ -123,27 +123,25 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   prompt to check whether the phone system accepted the key.
 - **Silent navigation V2** is enabled on `callwright-gptlive` by `twilio/fly.toml`.
   Set `CALLWRIGHT_SILENT_IVR_V2=1` before starting the provider to select V2 for
-  goal-only `scenario_details.phone_menu_mode: navigate` and for every `inquiry`. Unset it or use `0` for V1.
+  `scenario_details.recordings_only` without a sequence (also accepted as `phone_menu_mode: navigate`) and for
+  the "Sorry, wrong number" test. Unset it or use `0` for V1.
   Automatic and hybrid conversations, inspections, PINs, sequences and explicit keypad
   prompts stay on their existing paths.
   <a id="one-mode-for-recordings-and-people"></a>
-  **One mode for recordings and people.** With V2 on, `inquiry` listens silently and presses keys. It then:
-  - hangs up without speaking once a recording has given the whole answer, as `navigate` does. The result
-    has `analysis.recorded_answer` and the scored `goals`. If scoring disagrees, the answer is kept and the
-    result is `partial` or `answered_unverified`. The answer must cover every `success_when` and `must_confirm`
-    item that applies. Booking and message calls never finish on a recording.
-  - starts talking under the usual call brief once two checks agree that a person answered. If more words arrive
-    during the second check, a third reads those too. On a direct pickup,
-    one check is enough if the carrier also reports a person. The person hears silence until then. If a second
-    check never succeeds, it hangs up without speaking.
-  - leaves a voicemail only once two checks agree and the carrier has signaled recording since the last key.
-    First the model checks that nothing in the request or constraints rules out a message. If something does,
-    or the check fails, it hangs up. It keeps listening while it waits, so a person or a new menu can still take over.
-    Without that signal it hangs up after 8 seconds. With `on_voicemail: hang_up` it ends at once.
+  **One mode for recordings and people.** Every outbound call is automatic. It listens to menus, presses keys,
+  talks to people and to systems that take speech, and hangs up early once a recording has given the whole answer:
+  - Two reads in a row must agree that the recording answers every `success_when` and `must_confirm` item that
+    applies. The second needs new words or 1.2 seconds of quiet. Reads run at most every 3 seconds, or at a pause,
+    up to 100 per call, and skip words already heard. They never press keys, and they stop while a person or
+    voicemail has the call.
+  - The result has `analysis.recorded_answer` and the scored `goals`. If scoring disagrees, the answer is kept
+    and the result is `partial` or `answered_unverified`.
+  - Booking and message calls, and calls that connect the owner to a person, never finish on a recording.
 
-  Until something answers it follows the V2 limits below, including 300 seconds. After that the ordinary
-  10-minute cap applies. Unlike `navigate`, it may choose a staffed department, key 0, "any other key" or,
-  as a last resort, an operator. A digit the menu never told callers to press is sent only after a pause, or while the menu repeats itself. It does not talk to voice assistants that take only speech. Use `auto` for those.
+  `phone_menu_mode: inquiry`, the older listen-first mode, now means automatic. Its silent engine runs only with
+  `phone_menu_exit: wrong_number`, which says "Sorry, wrong number" to a person and hangs up. On that test
+  a person needs two agreeing checks, or one if the carrier also reports a person on a direct pickup.
+
   `get_call_outcome` lists each key in `navigation_digits` and why Callwright hung up in `end_reason`.
   A hang-up that failed is not listed there. `voice_connection_lost` means the connection to OpenAI
   closed during the call, which ends it. With no `end_reason`, the other side or the carrier ended the call.
@@ -859,7 +857,7 @@ The invocation cases expect exactly one tool request and one frame after an expl
 
 The evaluator can request a structured response after each scripted audio segment. A passing run verifies the model-to-handler path and frame construction in the simulator. To opt in to a live one-key inspection, set `scenario_details.phone_menu_mode` to `inspect` and give the caller’s goal in `request.summary`. The call listens for an applicable menu option, presses at most one key, captures the next announcement, and hangs up. If a person answers, the agent discloses that it is AI, apologizes briefly, and ends the call. Testing tone playback on the phone network is a separate step. Run `node --env-file=.env twilio/eval/menu-decisions.mjs` to replay the anonymized Kia prompts and Spanish menu against the deployed decision model without making phone calls.
 
-In `navigate` mode without an approved sequence, Callwright starts interpreting a
+With `recordings_only` and no approved sequence, Callwright starts interpreting a
 stable transcript while incoming audio continues. It allows up to two early checks
 per menu and eight per call, reserving the second check for a short audio gap.
 Changed transcripts cancel pending early presses. On continuously speaking
@@ -880,7 +878,7 @@ lists queued single-digit choices by tone number. Each `playback_ms` is the time
 until Twilio returned that tone's mark, or null if unconfirmed. Multi-digit inputs
 are excluded. Playback alone does not prove the destination accepted the choice.
 
-For a controlled multi-step test of a recorded information line, use `phone_menu_mode: navigate`. If the menu may ask for an approved public ID such as a transit stop ID, supply it as `phone_menu_sequence`. Callwright stays silent, waits for a fresh prompt before each choice, blocks standalone operator shortcuts, and ends the call after it captures the recorded answer. Run `node --env-file=.env twilio/eval/keypad-live.mjs navigation` to exercise the same controller with six simulated steps before dialing.
+For a controlled multi-step test of a recorded information line, use `recordings_only: true`. If the menu may ask for an approved public ID such as a transit stop ID, supply it as `phone_menu_sequence`. Callwright stays silent, waits for a fresh prompt before each choice, blocks standalone operator shortcuts, and ends the call after it captures the recorded answer. Run `node --env-file=.env twilio/eval/keypad-live.mjs navigation` to exercise the same controller with six simulated steps before dialing.
 
 For a phone-number entry, set `phone_menu_sequence_type` to `phone_number` and supply the exact digits in `phone_menu_sequence`. Include a trailing # only when the caller approved it and the menu requires it. The model quotes the current prompt asking for the number before Callwright submits the entire sequence in one action. The read-back redacts the sequence. For menu navigation that needs no ID, omit `phone_menu_sequence`. Run `node --env-file=.env twilio/eval/keypad-live.mjs phone_number` to test the flow with synthetic audio.
 

@@ -827,11 +827,15 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const audio = Buffer.alloc(160).toString("base64");
       const quote = "For office hours, press two.";
       let resolveDecision;
-      const fetch = st.mock.method(globalThis, "fetch", async (_url, opts) => {
+      let menuChecks = 0;
+      st.mock.method(globalThis, "fetch", async (_url, opts) => {
         if (JSON.parse(opts.body).text.format.name !== "phone_menu_decision") {
           return { ok: true, json: async () => ({ output_text: '{"status":"completed"}' }) };
         }
 
+        // The separate check for a recorded answer never touches the reply or the key.
+        if (JSON.parse(JSON.parse(opts.body).input[1].content).segments) return { ok: false, status: 500, json: async () => ({}) };
+        menuChecks++;
         const { current_incoming_transcript: prompt } = JSON.parse(JSON.parse(opts.body).input[1].content);
         if (prompt !== quote && prompt !== "For weekend hours press 1.") {
           const action = prompt.startsWith("Hello") ? "human" : "wait";
@@ -847,30 +851,30 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.deepEqual(frames, [{ event: "media", streamSid: "MZauto", media: { payload: audio } }]);
       t.mock.timers.tick(2000);
       await new Promise(setImmediate);
-      assert.equal(fetch.mock.callCount(), 1);
+      assert.equal(menuChecks, 1);
       await hear(quote);
       await reportAmd({ callSid: call_id, answeredBy: "machine_end_silence", isMachine: true });
       assert.equal(instructions.mock.callCount(), 0);
       t.mock.timers.tick(2000);
-      assert.equal(fetch.mock.callCount(), 2);
+      assert.equal(menuChecks, 2);
       await emit("session.output_audio.delta", audio);
       assert.equal(frames[1].media.payload, audio);
       resolveDecision();
       await new Promise(setImmediate);
-      assert.equal(fetch.mock.callCount(), 2);
+      assert.equal(menuChecks, 2);
       assert.deepEqual(frames.map(f => f.event), ["media", "media", "clear", "dtmf", "mark"]); // The key does not wait behind our speech.
       assert.equal(frames[3].dtmf.digits, "2");
       socket.emit("message", JSON.stringify(frames[4]));
       await hear("For weekend hours press 1.");
       t.mock.timers.tick(2000);
-      assert.equal(fetch.mock.callCount(), 3);
+      assert.equal(menuChecks, 3);
       await hear("Hello, how may I help you?");
       resolveDecision();
       await new Promise(setImmediate);
       t.mock.timers.tick(2500);
       await new Promise(setImmediate);
       await emit("session.output_audio.delta", audio);
-      assert.equal(fetch.mock.callCount(), 4);
+      assert.equal(menuChecks, 4);
       assert.deepEqual(frames.map(f => f.event), ["media", "media", "clear", "dtmf", "mark", "media"]);
       await finishCall({ callSid: call_id });
       const events = provider.getOutcome(call_id).record.events;
@@ -878,21 +882,21 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.equal(events.find(e => e.reason === "queued").proposal.digit, "2");
       assert.equal(events.find(e => e.reason === "queued").proposal.afterSpeech, true);
       assert.equal(events.find(e => e.reason === "queued").proposal.inputMode, "keypad");
-      const before = fetch.mock.callCount();
+      const before = menuChecks;
       const off = { ...job, scenario_details: { phone_menu_mode: "off" } };
       const { call_id: offId } = await provider.placeCall({ job: off, dialTo: job.target.phone_number });
       const offSession = { metadata: { streamSid: "MZoff" } };
       await voice.dispatchModelEvent(offId, offSession, { type: "session.started" });
       await voice.dispatchModelEvent(offId, offSession, { type: "session.input_transcript.delta", delta: quote });
       t.mock.timers.tick(3000);
-      assert.equal(fetch.mock.callCount(), before);
+      assert.equal(menuChecks, before);
       await finishCall({ callSid: offId });
     } finally {
       await provider.fastify.close();
     }
   });
 
-  await t.test("explicit inquiry uses the menu model and resumes the call brief after a live greeting", async (st) => {
+  await t.test("the older inquiry name uses the menu model and resumes the call brief after a live greeting", async (st) => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const menuJob = { ...job, scenario_details: { phone_menu_mode: "inquiry" } };
@@ -923,10 +927,10 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
         assert.equal(destination, undefined);
         assert.match(JSON.parse(request.input[1].content).authorized_objective, /open this Sunday/);
         if (text === "Hours desk, hello?") {
-          return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "human", keys: "", quote: text }) }) };
+          return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "human", quote: text }) }) };
         }
         assert.equal(text, "Para consultar el horario, pulse dos.");
-        return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "press", keys: "2", quote: text }) }) };
+        return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "press", keys: "2", quote: text, inputMode: "keypad", destination: "horario" }) }) };
       });
 
       assert.equal(provider.capabilities.dtmf, true);
@@ -953,7 +957,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       await hear("Hours desk, hello?");
       t.mock.timers.tick(2000);
       await new Promise(setImmediate);
-      assert.match(voiceInstruction.mock.calls.at(-1).arguments[1].content, /continue the original call objective/);
+      assert.match(voiceInstruction.mock.calls.at(-1).arguments[1].content, /say it now, even if you already said it to the recording/);
       assert.equal(endCall.mock.callCount(), 0);
       assert.equal(sent.mock.callCount(), 2);
       await finishCall({ callSid: call_id });
@@ -1014,16 +1018,16 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
   });
 
-  for (const ending of ["recording", "person"]) await t.test("inquiry on the silent engine ends with a " + ending, async st => {
+  for (const ending of ["recording", "person"]) await t.test("an automatic call ends with a " + ending, async st => {
     endCall.mock.resetCalls();
     const provider = await createGptLiveProvider({ ...config, silentIvrV2: true, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
-      const { call_id } = await provider.placeCall({ job: { ...inquiry, scenario_details: { phone_menu_mode: "inquiry" } }, dialTo: job.target.phone_number });
+      const { call_id } = await provider.placeCall({ job: inquiry, dialTo: job.target.phone_number });
       assert.equal(dial.mock.calls.at(-1).arguments[0].callOptions.timeLimit, 85);
       const voice = channel.provider;
       const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send(_, cb) { cb?.(); } });
       st.mock.method(voice, "getWebSocket", () => socket);
-      const said = st.mock.method(voice, "modelSend", () => {});
+      st.mock.method(voice, "modelSend", () => {});
       let scorings = 0;
       const none = { action: "wait", key: "", route: "", access: "none", transition: "unclear", offer: 0, evidence: 0, progress: "missing", answer: "" };
       st.mock.method(globalThis, "fetch", async (_, opts) => {
@@ -1034,6 +1038,9 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
           const goals = JSON.parse(body.input[1].content.match(/^Goals: (.*)$/m)[1]);
           d = { goals: goals.map(({ key, capture }) => ({ key, status: "met", value: capture === "boolean" ? true : capture ? ["19:00"] : null, reason: "Heard." })),
             follow_up: false, voicemail: false, call_summary: "Heard it.", booked_date: null, booked_time: null, confirmation_ref: null };
+        } else if (body.text.format.name === "phone_menu_decision" && !JSON.parse(body.input[1].content).segments) {
+          const quote = JSON.parse(body.input[1].content).current_incoming_transcript;
+          d = ending === "person" ? { action: "human", quote } : { action: "wait", quote };
         } else d = ending === "person" ? { ...none, scene: "person" }
           : { ...none, scene: "recording", progress: "complete", answer: "Yes, tables are free.",
             evidence: JSON.parse(body.input[1].content).segments.at(-1).id };
@@ -1049,9 +1056,9 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       if (ending === "recording") await emit("session.input_transcript.delta", " Please come by.");
       await pass(8);
       assert.equal(endCall.mock.callCount(), ending === "recording" ? 1 : 0);
-      assert.equal(said.mock.calls.some(c => /live person appears to have answered/.test(c.arguments[1].content)), ending === "person");
       await finishCall({ callSid: call_id, metadata: session.metadata });
       const { record } = provider.getOutcome(call_id);
+      assert.equal(record.events.some(e => e.evt === "hangup.recorded_answer"), ending === "recording");
       assert.equal(scorings, 1);
       assert.equal(record.analysis.outcome.successful, true);
       assert.ok(record.analysis.goals.length && record.analysis.goals.every(g => g.status === "met"));

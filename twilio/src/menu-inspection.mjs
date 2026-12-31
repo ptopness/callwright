@@ -1,6 +1,7 @@
 import { createKeypadSender } from "./keypad-action.mjs";
 import { createSilentNavigation } from "./ivr-v2/adapter.mjs";
 import { describeGoal } from "./goals.mjs";
+import { createRecordedAnswer } from "./recorded-answer.mjs";
 import { MENU_INPUT_MODES } from "./menu-decision.mjs";
 import { announcedKeys, quotesKey, menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, newToMenu, returnsToMenu, stillOffered, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
@@ -141,7 +142,7 @@ export function menuObjectives({request, constraints, must_confirm}, plan) {
   };
 }
 
-export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, silentObjective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, hangUpOnVoicemail = false, onDraft, stateful = false, silentIvrV2 = false, recordStopRules = false, recordedAnswers = true, overlapReads = true, clock, maxRequests }) {
+export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, silentObjective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, hangUpOnVoicemail = false, onDraft, stateful = false, silentIvrV2 = false, recordStopRules = false, recordedAnswers = true, finishOnAnswer = false, overlapReads = true, clock, maxRequests }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
   const navigate = mode === "navigate";
@@ -369,6 +370,17 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         // Outside ask(), so recording never spends the call's own requests.
         readEnding: recordStopRules ? decide : undefined,
       }) : null;
+
+  // An automatic call can finish on a recording too. Calls that connect the owner need a person.
+  const recorded = auto && finishOnAnswer && !call.onHuman ? createRecordedAnswer({ goal, ask, onDecision }) : undefined;
+  let voiceOnly = false;
+  let heardMachine = false;
+  // Keys show a machine, and so do a menu, a hold or a transfer, or a full check that did not
+  // hear a person. A system that takes only speech is a conversation, which the voice finishes itself.
+  function recordedPlaying(now) {
+    return isActive() && !ended && !humanAt && !voicemail && !prepared && !maybePerson && !voiceOnly &&
+      (heardMachine || menuActive || attempts > 0 || machineUntil > now);
+  }
 
   // Observe only. Never consume spoken, open a keypad window, mute Live or
   // delay the ordinary decision. New words replace, rather than queue behind,
@@ -655,6 +667,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         const cancelDraft = Boolean(draft) || Date.now() - lastMutedSpeech < SPEECH_GAP_MS;
         draft = undefined;
         humanAt = Date.now();
+        recorded?.reset();
+        heardMachine = false;
         if (transferPending) {
           transferPending = false;
           onDecision("inquiry.transfer_completed");
@@ -738,6 +752,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             provisional = undefined;
           }
           attempts++;
+          voiceOnly = false;
+          recorded?.key(keys, Date.now());
           earlyThisMenu = 0;
           if (keys.length > 1) enteredSequence = true;
           usedPrompts.add(routeId);
@@ -968,6 +984,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     },
     // The menu gave way to someone, or something, that Callwright answered.
     get answered() { return voicemail || humanAt !== 0; },
+    // What a recording said, once it had given everything the call asked for.
+    get recordedAnswer() {
+      if (!recorded?.answer || ended || humanAt || voicemail) return;
+      return { answer: recorded.answer, verified: true, source: "navigation_v2", playbackConfirmed: (call.playedTone ?? 0) >= attempts };
+    },
     // A chosen key is waiting to go out, or its delivery isn't settled yet.
     get pressing() {
       return (heldPress && !humanAt && Date.now() < heldPress.at + HELD_PRESS_MS) ||
@@ -1092,6 +1113,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         soundAt = now;
       }
       latestAudio = now;
+      recorded?.sound(now);
       revision++;
     },
     transcript(now, provider, streamSid, delta = "") {
@@ -1105,6 +1127,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       if (auto) incomingChars += delta.length;
       if (humanAt || voicemail) return;
+      recorded?.hear(delta, now);
       if (!delta.trim()) {
         if ((auto || (navigate && !sequence)) && spoken) spoken = (spoken + delta).slice(-4000);
         if (auto && autoHistory) autoHistory = (autoHistory + delta).slice(-4000);
@@ -1171,6 +1194,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         return null;
       }
       if (auto && (humanAt || voicemail)) return null;
+      if (recorded) {
+        const playing = recordedPlaying(now);
+        if (recorded.answer && playing && !this.pressing) return "hangup.recorded_answer";
+        recorded.tick(now, playing);
+      }
       if (pendingLoop) {
         if (isActive() && menuActive && (autoHistory === pendingLoop.text || sameMenuReplay(pendingLoop.text, autoHistory))) {
           // Audio can precede a transfer greeting. Start one bounded grace
@@ -1377,6 +1405,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             }
           }
           if (!preview && auto) invitation = undefined;
+          if (auto && ["menu", "press"].includes(result?.action)) voiceOnly = result.inputMode === "voice";
+          if (!preview && ["wait", "menu", "press"].includes(result?.action)) heardMachine = true;
           if (["press", "human", "wait", "stop", "voicemail", "found", "menu", "incomplete", "repeat", "candidate", "option_repeat", "conflict", "cycle"].includes(result?.action)) action = result.action;
           if (readOnly && action === "press") {
             reason = "limit";

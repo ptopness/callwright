@@ -733,7 +733,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (active.connectedAt && now - active.connectedAt >= KEYPAD_TEST_MAX_MS) return endActive("hangup.keypad_test_timeout");
       return;
     }
-    const loop = Boolean(active.connectedAt) && active.menuObserver?.tick(now) === "hangup.phone_menu_loop";
+    const menuEnd = active.connectedAt ? active.menuObserver?.tick(now) : null;
+    if (menuEnd === "hangup.recorded_answer") return endActive(menuEnd);
+    const loop = menuEnd === "hangup.phone_menu_loop";
     // Silent modes end themselves until a person answers. Voicemail has its own limit.
     if (active.progress && !active.voicemailAt && (!active.menuInspection || active.menuInspection.continueConversation)) {
       const pressing = (active.menuObserver ?? active.menuInspection)?.pressing || active.keypadSocket?.readyState === 1;
@@ -1022,6 +1024,10 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       keypadTones: queuedKeypadTones(record.events),
       ownerJoined: call.hybrid ? Boolean(call.ownerJoined) : undefined,
     });
+    // The recorded result stands even if scoring the goals fails.
+    const scoreRecording = async () => call.brief?.plan && !call.brief.plan.legacy
+      ? scoreTranscript().catch((err) => { note("analysis.goals_unavailable", {}, call); return { goals: scoreGoals(call.brief.plan), error: String(err.message || err) }; })
+      : undefined;
     try {
       if (call.direction === "inbound") {
         if (call.handoff?.outcome !== "bridged") {
@@ -1040,12 +1046,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         if (!call.menuInspection.inquiry) record.analysis = menuInspectionOutcome(record.events);
         else if (!heard) record.analysis = await scoreTranscript();
         else {
-          // The recorded result stands even if scoring the goals fails.
-          const scored = call.brief?.plan && !call.brief.plan.legacy
-            ? await scoreTranscript().catch((err) => { note("analysis.goals_unavailable", {}, call); return { goals: scoreGoals(call.brief.plan), error: String(err.message || err) }; })
-            : undefined;
-          record.analysis = recordedInquiryAnalysis(record.events, scored);
+          record.analysis = recordedInquiryAnalysis(record.events, await scoreRecording());
         }
+      } else if (call.menuObserver?.recordedAnswer) {
+        // A recording gave an automatic call its answer.
+        record.events.push({ evt: "phone_menu.answer", t: new Date().toISOString(), callSid: call.callSid, ...call.menuObserver.recordedAnswer });
+        record.analysis = recordedInquiryAnalysis(record.events, await scoreRecording());
       } else record.analysis = await scoreTranscript();
     } catch (err) {
       record.analysis = withoutAnalysis(String(err.message || err), "Post-call analysis was unavailable.");
@@ -1670,8 +1676,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           silentIvrV2: config.silentIvrV2 === true,
           recordStopRules: config.recordStopRules === true,
           stateful: true, information, mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
-          ...menuObjectives({ ...job, constraints: [...(job.constraints ?? []), menuLanguageRule(speak)] }, mode === "inquiry" && brief.recordedAnswers ? brief.plan : undefined),
-          recordedAnswers: brief.recordedAnswers,
+          ...menuObjectives({ ...job, constraints: [...(job.constraints ?? []), menuLanguageRule(speak), mode === "auto" && keypadRoute?.option && `In a phone menu, only choose the option for "${keypadRoute.option}".`] }, (mode === "inquiry" || mode === "auto") && brief.recordedAnswers ? brief.plan : undefined),
+          recordedAnswers: brief.recordedAnswers, finishOnAnswer: brief.recordedAnswers && !hybrid,
           hangUpOnVoicemail: !hybrid && brief.hangUpOnVoicemail,
           onDraft: provider => { if (!hybrid) requestVoicemail(call, provider); },
           onVoicemail: hybrid ? () => endActive("handoff.voicemail") :

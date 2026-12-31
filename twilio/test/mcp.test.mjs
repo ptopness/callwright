@@ -701,14 +701,14 @@ test("a long hold returns the first and last menu decisions and counts the rest"
   assert.equal(result.menu_decisions_omitted, 4800);
 });
 
-test("place_call promises a recorded finish only on the engine that has one", async () => {
-  for (const silentIvrV2 of [true, false]) {
-    const { client } = await connect({ silentIvrV2 });
-    const tool = (await client.listTools()).tools.find(({ name }) => name === "place_call");
-    assert.equal(/finishes if a recording gives/.test(tool.description), silentIvrV2);
-    assert.equal(/For silent recorded information, set/.test(tool.description), !silentIvrV2);
-    assert.equal(/finish on a recorded answer/.test(tool.inputSchema.properties.scenario_details.description), silentIvrV2);
-  }
+test("place_call describes one menu behavior and one option", async () => {
+  const { client } = await connect({});
+  const tool = (await client.listTools()).tools.find(({ name }) => name === "place_call");
+  const details = tool.inputSchema.properties.scenario_details.description;
+  assert.match(tool.description, /finishes early if a recording gives the whole answer/);
+  assert.match(tool.description, /recordings_only to true.*hangs up if a person answers/);
+  assert.match(details, /Menus need no setting/);
+  assert.doesNotMatch(tool.description + details, /phone_menu_mode|inquiry|navigate|inspect/);
 });
 
 test("a finished handoff transcript keeps the assistant's own result beside it", async () => {
