@@ -400,6 +400,43 @@ export function returnsToMenu(previous, menu, added) {
     .some(part => part.length >= 8 && contains(heard, part) && !contains(before, part));
 }
 
+// A person's greeting can begin like the recording. Nobody says this many of its words in a row.
+const REPLAY_WORDS = 12;
+// What may follow the chosen option before that, without a key of its own.
+const END_WORDS = 6;
+
+// Whether a sentence holds only options, or ends the option before it when it may (`ends`). What
+// follows a key goes on in the same sentence: "Please hold" with a capital is a new one.
+function onlyOptions(part, ends = false) {
+  if (!menuText(part)) return true;
+  const latest = menuOptions(part).at(-1);
+  if (!latest && !ends) return false;
+  const rest = latest ? part.slice(latest.to) : part, words = menuText(rest).split(" ").length;
+  if (/^\P{L}*\p{Lu}/u.test(rest)) return false;
+  return latest?.keyFirst ? words <= OPTION_WORDS && !rest.includes(",") : words <= END_WORDS;
+}
+
+// The menu's opening, before its first option, is playing again after the chosen option, so the
+// choice will be offered again. `text` starts after the last key, so this holds even if an earlier
+// menu begins with the same words. Repeated words elsewhere could be a condition ("only if you
+// have a referral"), and anything new in between could be a transfer to a menu that begins alike.
+export function playsAgain(text, quote) {
+  const chosen = text.lastIndexOf(quote), first = menuOptions(text)[0];
+  if (!quote || chosen < 0 || !first) return false;
+  // The last sentence belongs to the first option, unless a transcript without periods has only one.
+  const lead = sentencesOf(text.slice(0, first.at));
+  const opening = first.keyFirst || lead.length < 2 ? lead : lead.slice(0, -1);
+  const starts = opening.map((_, i) => menuText(opening.slice(i).join(" ")) + " ");
+  const heard = text.slice(chosen + quote.length);
+  return [...heard.matchAll(/(?<![\p{L}\p{Nd}])[\p{L}\p{Nd}]/gu)].some(({ index }) => {
+    const again = menuText(heard.slice(index));
+    if (again.split(" ").length < REPLAY_WORDS || !starts.some(start => start.startsWith(again + " "))) return false;
+    // The end of the chosen option may come first ("or stay on the line"), and other options.
+    const [end, ...between] = (/[.!?。！？]\s*$/u.test(quote) ? "." : "").concat(heard.slice(0, index)).split(/[.!?。！？]/u);
+    return onlyOptions(end, true) && between.every(part => onlyOptions(part));
+  });
+}
+
 // Whether new words name an option that the earlier menu didn't have. One in both could be either.
 export function newToMenu(previous, menu, added) {
   if (!previous?.trim()) return true;
@@ -435,12 +472,13 @@ export function stillOffered(menu, quote, key, added) {
     const words = menuText(part).split(" ");
     return contains(said, pinText(part)) || (words.length <= OPTION_WORDS && starts.has(words[0]) && !corrects(part));
   };
-  // Menus count up, so an option with the next number belongs to this one however it is worded. It
-  // must be a sentence of its own: "press one, unless you are a dealer, then press two" is a condition.
+  // Menus count up and often end with zero, so an option with the next number or zero belongs to
+  // this one however it is worded. It must be a sentence of its own: "press one, unless you are a
+  // dealer, then press two" is a condition.
   const all = [...known, ...heard];
   const countsUp = i => {
     const option = heard[i], previous = all[known.length + i - 1];
-    return previous && !option.rest.includes(",") && Number(option.key) === Number(previous.key) + 1 &&
+    return previous && !option.rest.includes(",") && (option.key === "0" || Number(option.key) === Number(previous.key) + 1) &&
       /^\s*(?:[.!?。！？]|\p{Lu})/u.test(text.slice(previous.end)) && !corrects(optionText(option));
   };
   const starts = new Set(known.map(({ sentences }) => menuText(sentences.at(-1)).split(" ")[0]));

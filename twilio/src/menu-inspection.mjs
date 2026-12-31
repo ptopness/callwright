@@ -3,7 +3,7 @@ import { createSilentNavigation } from "./ivr-v2/adapter.mjs";
 import { describeGoal } from "./goals.mjs";
 import { createRecordedAnswer } from "./recorded-answer.mjs";
 import { MENU_INPUT_MODES } from "./menu-decision.mjs";
-import { announcedKeys, quotesKey, menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, newToMenu, returnsToMenu, stillOffered, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
+import { announcedKeys, quotesKey, menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, newToMenu, playsAgain, returnsToMenu, stillOffered, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -1581,9 +1581,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
               // Going back to an earlier menu leaves this one.
               if (returnsToMenu(previousMenu, inputText, words)) return false;
               // Or the menu has already repeated and goes on word for word, past another key.
-              // Without a key it could be a person whose greeting begins like the menu.
+              // With neither a key nor a long repeat, it could be a person whose greeting begins like the menu.
               const offered = stillOffered(inputText, quote, result.keys, words);
               if (offered === false) return false;
+              if (playsAgain(history + words, quote)) return true;
               return ((offered || (announcedKeys(words).length > 0 && sameMenuReplay(history, history + words))) &&
                 newToMenu(previousMenu, inputText, words)) || undefined;
             };
