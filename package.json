@@ -59,7 +59,8 @@
     "start:retell": "node server.js",
     "init": "node init.js",
     "status": "node init.js status",
-    "test": "node --test"
+    "test": "node --test",
+    "calls": "node twilio/eval/saved-calls.mjs"
   },
   "keywords": [
     "mcp",
