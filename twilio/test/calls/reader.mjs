@@ -92,7 +92,7 @@ export function createReader({ script, line, clock, requests, take = 0 }) {
   }
 
   // Silent navigation cites numbered segments instead of quoting.
-  function silent({ user, schema }) {
+  function silent({ system, user, schema }) {
     const { phase, segments = [], tones = [] } = user;
     const has = key => key in schema.properties;
     if (has("allowed")) return { allowed: script.allowsMessage === true };
@@ -133,8 +133,10 @@ export function createReader({ script, line, clock, requests, take = 0 }) {
       const from = last?.sentThrough ?? 0;
       const list = options(visit);
       // "possible" is the model's own word for a choice that may not be the best one.
+      // Before it had that word, it pressed such a key at once when told to find staff.
+      const tempted = has("match") || /only job is to reach a person/.test(system);
       const wholeMenu = visit.pass > 1 || visit.done;
-      const choice = list.find(o => o.match !== "possible" && find(o.text, from)) ?? list.find(o => o.match === "possible" && find(o.text, from) && has("match") && !wholeMenu);
+      const choice = list.find(o => o.match !== "possible" && find(o.text, from)) ?? list.find(o => o.match === "possible" && find(o.text, from) && tempted && !wholeMenu);
       const at = choice && find(choice.text, from);
       if (at) Object.assign(result, { action: "press", access: "public", key: choice.key, route: choice.destination, offer: last ? at.startId : at.endId, match: choice.match ?? "clear" });
     }
@@ -172,8 +174,8 @@ export function createReader({ script, line, clock, requests, take = 0 }) {
       kind = "progress";
       answer = { state: progress() };
     } else {
-      // Scoring the finished call is not what these cases test.
-      return { ok: false, status: 503, text: async () => "saved call: no scoring", json: async () => ({}) };
+      // Scoring the finished call and recording fixed lines are not what these cases test.
+      return { ok: false, status: 503, text: async () => "not part of a saved call", json: async () => ({}) };
     }
     const ms = slow(kind);
     await new Promise((resolve, reject) => {

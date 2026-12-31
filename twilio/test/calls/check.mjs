@@ -9,7 +9,7 @@ export function keyWaits(script, line) {
   return line.presses.flatMap(({ key, at, visit }) => {
     const option = visit.step.options?.find(o => o.key === key)?.text;
     const heard = option && line.optionHeardAt(visit.name, option);
-    return heard === undefined ? [] : [{ key, option, waited: at - heard }];
+    return option ? [{ key, option, waited: heard === undefined ? undefined : at - heard }] : [];
   });
 }
 
@@ -23,6 +23,7 @@ export function problems(script, { line, ended, outcome: { outcome, analysis }, 
 
   for (const { key, waited, option } of keyWaits(script, line)) {
     const limit = script.late?.[key] ?? PRESS_WITHIN;
+    if (waited === undefined || waited < 0) found.push(`pressed ${key} before hearing "${option}" in full`);
     if (waited > limit * 1000) found.push(`pressed ${key} ${s(waited)} after hearing "${option}", more than ${limit} s`);
   }
 
@@ -61,7 +62,13 @@ export function problems(script, { line, ended, outcome: { outcome, analysis }, 
   const early = line.heard.filter(w => expect.silent || w.visit.step.kind !== "person");
   if ((expect.silent || expect.silentUntilPerson) && early.length) found.push(`spoke when it should stay silent: "${early.map(w => w.text).join(" ")}"`);
 
-  if (expect.ends === "goodbye" && ended.by !== "callwright") found.push(`the ${ended.by} ended the call, not Callwright after its goodbye`);
+  if (expect.ends === "goodbye") {
+    if (ended.by !== "callwright") found.push(`the ${ended.by} ended the call, not Callwright after its goodbye`);
+    // Its last words have to reach the person before it hangs up.
+    const last = people.at(-1), goodbye = last?.step.replies.at(-1)?.agent;
+    const text = last ? wordsTo(last).map(w => w.text).join(" ") : "";
+    if (goodbye && !text.endsWith(goodbye)) found.push(`the person never heard the whole goodbye. They heard: "${text}"`);
+  }
   if (expect.holds && ended.at - line.startedAt < expect.holds * 1000) found.push(`the call ended after ${at(ended.at)}, before the hold was over`);
   if (expect.answer) {
     const answer = analysis?.recorded_answer ?? "";

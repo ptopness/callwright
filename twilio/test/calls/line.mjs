@@ -131,13 +131,13 @@ export function createLine({ script, clock, callSid, customParameters, timeLimit
       if (reply.to.test(text)) {
         visit.replies = (visit.replies ?? 0) + 1;
         visit.answeredAt = now;
-        visit.saidAt = lay(reply.say, now + 200);
+        visit.saidAt = visit.quietFrom = lay(reply.say, now + 200);
         visit.done = false;
         visit.next = reply.then;
         return;
       }
     }
-    const quietSince = Math.max(visit.saidAt, spokenTo ? visit.agentUntil - visit.at : 0);
+    const quietSince = Math.max(visit.quietFrom ?? visit.saidAt, spokenTo ? visit.agentUntil - visit.at : 0);
     if (visit.next && now - quietSince > 300) return enter(visit.next);
     const patience = (step.patience ?? 20) * 1000;
     if (now - quietSince >= patience) { visit.gaveUp = true; return end("line"); }
@@ -145,7 +145,7 @@ export function createLine({ script, clock, callSid, customParameters, timeLimit
       visit.again = true;
       visit.saidAt = lay(step.again, now);
       visit.done = false;
-      visit.saidAt -= patience * 0.6;    // The hello doesn't restart their patience.
+      visit.quietFrom = visit.saidAt - patience * 0.6;    // The hello doesn't restart their patience.
     }
   }
 

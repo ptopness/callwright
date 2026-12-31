@@ -10,7 +10,7 @@ for (const script of cases) test(`real call: ${script.name}`, async t => {
   for (const take of TAKES) {
     const call = await replay(script, jobFor(script), take);
     for (const problem of problems(script, call)) found.push(`take ${take}: ${problem}`);
-    for (const { key, waited } of keyWaits(script, call.line)) waits[key] = Math.max(waits[key] ?? 0, Math.round(waited / 1000));
+    for (const { key, waited } of keyWaits(script, call.line)) waits[key] = Math.max(waits[key] ?? 0, Math.round((waited ?? 0) / 1000));
   }
   for (const [key, limit] of Object.entries(script.late ?? {})) t.diagnostic(`known to be slow: ${key} took up to ${waits[key]} s (allowed ${limit} s)`);
   assert.ok(!found.length, `${script.name}\n  ${found.join("\n  ")}\n  History: ${script.from}`);

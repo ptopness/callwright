@@ -17,7 +17,7 @@ for (const script of cases.filter(({ name }) => wanted.test(name))) {
   for (const take of TAKES) {
     try {
       const call = await replay(script, jobFor(script), take);
-      waits.push(keyWaits(script, call.line).map(({ key, waited }) => `${key} in ${Math.round(waited / 1000)} s`).join(", "));
+      waits.push(keyWaits(script, call.line).map(({ key, waited }) => waited === undefined ? `${key} unheard` : `${key} in ${Math.round(waited / 1000)} s`).join(", "));
       for (const problem of problems(script, call)) found.set(problem, [...(found.get(problem) ?? []), take]);
     } catch (error) { found.set(error.message, [...(found.get(error.message) ?? []), take]); }
   }

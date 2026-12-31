@@ -3,6 +3,7 @@
 // the text model are stand-ins, and time is pretend. Nothing touches the network.
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -18,7 +19,7 @@ export const BUSINESS = "+15550001111";
 function isolate() {
   const dir = mkdtempSync(path.join(tmpdir(), "saved-calls-"));
   for (const file of ["config.json", "scenario-profiles.json"]) writeFileSync(path.join(dir, file), "{}");
-  for (const key of Object.keys(process.env)) if (/^(CALLWRIGHT_|TWILIO_|TAC_)/.test(key) && key !== "CALLWRIGHT_SRC") delete process.env[key];
+  for (const key of Object.keys(process.env)) if (/^(CALLWRIGHT_|TWILIO_|TAC_|OPENAI_|DATA_DIR$)/.test(key) && key !== "CALLWRIGHT_SRC") delete process.env[key];
   Object.assign(process.env, {
     OPENAI_API_KEY: "offline", TWILIO_ACCOUNT_SID: "AC" + "a".repeat(32), TWILIO_AUTH_TOKEN: "offline",
     TWILIO_API_KEY: "SK" + "b".repeat(32), TWILIO_API_KEY_SID: "SK" + "b".repeat(32),
@@ -35,12 +36,30 @@ function isolate() {
 // CALLWRIGHT_SRC points at another checkout's twilio/src, to try the same calls on older code.
 const src = file => pathToFileURL(path.resolve(process.env.CALLWRIGHT_SRC ?? path.join(import.meta.dirname, "../../src"), file)).href;
 
+// The copy of a package that this code uses. Another checkout can have its own,
+// and stand-ins placed on the wrong copy would let the call reach the network.
+const packaged = name => createRequire(src("provider.mjs")).resolve(name);
+
+// The last guard: a saved call that gets past the stand-ins fails instead of
+// reaching a real service, which could cost money.
+let reached;
+function blockNetwork() {
+  Socket.prototype.connect = function (...args) {
+    const [to] = args.flat();
+    reached ??= new Error(`a saved call tried to reach the network: ${to?.host ?? to?.path ?? to}`);
+    process.nextTick(() => this.destroy(reached));
+    return this;
+  };
+}
+
 let loaded;
 async function load() {
   isolate();
-  // The copy of the SDK that this code uses. Another checkout can have its own, and
-  // stand-ins placed on the wrong copy would let the call reach the network.
-  const sdk = await import(pathToFileURL(createRequire(src("provider.mjs")).resolve("twilio-agent-connect")).href);
+  blockNetwork();
+  // Nobody's .env either: the app reads it as it loads.
+  const { default: dotenv } = await import(pathToFileURL(packaged("dotenv")).href);
+  dotenv.config = () => ({ parsed: {} });
+  const sdk = await import(pathToFileURL(packaged("twilio-agent-connect")).href);
   const { config } = await import(src("config.mjs"));
   const { createGptLiveProvider } = await import(src("provider.mjs"));
   const { toOutcome } = await import(src("mcp.mjs"));
@@ -65,7 +84,8 @@ export async function replay(script, job, take = 0) {
   const callSid = "CA" + String(++calls).padStart(32, "0");
   const clock = installClock(Date.parse("2026-12-31T15:00:00Z") + calls * 86400000);
   const instructions = [], requests = [], dials = [];
-  let line, voice, channel, record, ended, fault;
+  let line, voice, channel, record, ended, fault, read;
+  reached = undefined;
 
   try {
     const client = {
@@ -80,6 +100,14 @@ export async function replay(script, job, take = 0) {
     };
     VoiceChannel.prototype.getTwilioClient = VoiceChannel.prototype.getTwilioClientInternal = function () { channel = this; return client; };
     GPTLiveProvider.prototype.openModelSocket = async () => voice.socket;
+
+    // In place before the provider exists, because parts of it keep the fetch they start with.
+    globalThis.fetch = async (...args) => {
+      try {
+        if (!read) throw new Error(`a saved call made a request before it began: ${args[0]}`);
+        return await read(...args);
+      } catch (error) { if (!/abort|timeout/i.test(error.name + error.message)) fault ??= error; throw error; }
+    };
 
     const owner = script.connect ? { handoffTarget: OWNER, handoffNumber: OWNER, handoffScreenFirst: true, principalName: "Alex", outboundName: "Alex Example" } : {};
     const provider = await createGptLiveProvider({ ...config, port: 0, ...owner }, {
@@ -102,17 +130,14 @@ export async function replay(script, job, take = 0) {
         setTimeout(() => channel.onCallStatusHandler?.({ callSid, callStatus: "completed" }), 300);
       },
     });
-    const read = createReader({ script, line, clock, requests, take });
-    globalThis.fetch = async (...args) => {
-      try { return await read(...args); } catch (error) { if (!/abort|timeout/i.test(error.name + error.message)) fault ??= error; throw error; }
-    };
+    read = createReader({ script, line, clock, requests, take });
     channel.handleWebSocketConnection(line.socket);
     line.start();
     for (const { at, answeredBy } of script.carrier ?? []) setTimeout(() => {
       channel.onAmdHandler?.({ callSid, answeredBy, isMachine: answeredBy.startsWith("machine") });
     }, at * 1000);
     const finished = await clock.run(() => record, LIMIT_MS);
-    if (fault) throw fault;
+    if (fault ?? reached) throw fault ?? reached;
     if (!finished) throw new Error("the call never ended");
     void provider.fastify.close();
     return { record, outcome: toOutcome(record), line, ended, instructions, requests, dials, seconds: Math.round((ended.at - line.startedAt) / 100) / 10 };

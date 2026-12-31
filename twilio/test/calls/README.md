@@ -1,6 +1,6 @@
 # Saved real calls
 
-Every case here is a call Callwright really made, failures included, with the outcome it should have had. `npm test` replays all of them, so they run on every pull request and before every deploy. They use no network, phone or paid AI.
+Every case here is a call Callwright really made, failures included, with the outcome it should have had. `npm test` replays all of them, so they run on every pull request and before every deploy. They use no network, phone or paid AI. A case that tries to reach the network fails.
 
 ```
 npm run calls                                  # all of them, with how long each key took
