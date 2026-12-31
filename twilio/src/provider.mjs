@@ -30,7 +30,7 @@ import { createLiveConference, liveConferenceSettings } from "./live-conference.
 import { createNotetaker } from "./notetaker.mjs";
 import { assertVoiceAccess } from "./voice-access.mjs";
 
-import { buildBrief, menuLanguageRule, speakReminder, voicemailOptions } from "./brief.mjs";
+import { buildBrief, CALL_LANGUAGES, menuLanguageRule, speakReminder, voicemailOptions } from "./brief.mjs";
 import { analyzeCall, analyzeInbound } from "./analyze.mjs";
 import {
   inboundInstructions, inboundGreetingInstruction, callerIdInstruction,
@@ -1546,7 +1546,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           onDraft: provider => { if (!hybrid) requestVoicemail(call, provider); },
           onVoicemail: hybrid ? () => endActive("handoff.voicemail") :
             (mode === "inquiry" || mode === "auto") && !wrongNumber ? (provider, prepared) => leaveOutboundVoicemail(call, provider, prepared) : undefined,
-          decide: (input) => decideMenu({ ...input, hybrid, hangUpOnVoicemail: brief.hangUpOnVoicemail }, { apiKey: config.openaiKey, model: config.models.delegate }),
+          decide: (input) => decideMenu({ ...input, callLanguage: CALL_LANGUAGES[speak]?.name, hybrid, hangUpOnVoicemail: brief.hangUpOnVoicemail }, { apiKey: config.openaiKey, model: config.models.delegate }),
           isActive: () => call === active && !call.inquiryClosed && !call.ended && !call.ending && !call.finished && !call.voicemailAt,
           onDecision: (event, details) => note(event, { callSid, ...details }, call),
           onTone: (socket, streamSid, key) => {

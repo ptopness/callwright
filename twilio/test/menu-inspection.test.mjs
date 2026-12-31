@@ -928,6 +928,33 @@ test("a person is still found when both the fast and the ordinary check fail onc
   assert.equal(r.menu.speechAllowed, true);
 });
 
+test("a retry left over from before a transfer never completes it", async t => {
+  let fails = 0;
+  const r = await pressedInParis(t, x => { throw Error("classifier offline " + ++fails); });
+  r.hear("Allô ?", 5000);
+  await r.tick(5500);
+  assert.equal(fails, 1);
+  r.menu.transfer("request");
+  assert.equal(r.menu.transfer("confirmed"), "listen");
+  for (let ms = 6500; ms <= 9000; ms += 500) await r.tick(ms);
+  assert.equal(fails, 1);
+  assert.equal(r.menu.answered, false);
+});
+
+test("sound that resumes after a short gap waits for its words before the person check", async t => {
+  const r = await pressedInParis(t, x => x.transcript.includes("Tapez") ? { action: "wait" } : { action: "human", quote: x.transcript.trim() });
+  r.menu.audio(4950);
+  r.hear("Bonjour.", 5000);
+  const before = r.requests.length;
+  noise(t, r, 5350, 5750);
+  await r.tick(6000);
+  assert.equal(r.requests.length, before);
+  r.hear(" Tapez 1 pour les chambres.", 6100);
+  await r.tick(6500);
+  assert.equal(r.menu.answered, false);
+  assert.equal(r.menu.speechAllowed, false);
+});
+
 test("a muted reply still playing is stopped before the person is answered", async t => {
   const check = Promise.withResolvers();
   const r = await pressedInParis(t, () => check.promise);

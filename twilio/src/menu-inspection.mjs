@@ -181,8 +181,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let pickupRetryAt;
   let pickupText = "";
   let failedVersion;
-  let audioTurnAt = 0;
-  let wordsTurn = 0;
+  // Sound after even a short gap, until words arrive for it. Zero when there is none.
+  let unheardAt = 0;
   let used = 0;
   let routeHistory = "";
   let autoHistory = "";
@@ -361,10 +361,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     const text = again ? pickupText : spoken;
     if (!text.trim()) return;
     const quiet = now - Math.max(latestAudio, latestText);
-    const heard = !afterKey || audioTurn === wordsTurn;
+    const heard = !afterKey || !unheardAt;
     const still = quiet >= (heard ? PICKUP_QUIET_MS : PICKUP_TEXT_QUIET_MS);
     const paused = still || (afterKey && now - latestText >= PICKUP_TEXT_QUIET_MS &&
-      (heard || now - audioTurnAt >= PICKUP_UNHEARD_MS));
+      (heard || now - unheardAt >= PICKUP_UNHEARD_MS));
     if (!paused || (quiet >= QUIET_MS && !again) || !pickupAllowed()) return;
     if (pickupVersion !== transcriptVersion) pickupRetries = 0;
     pickupVersion = transcriptVersion;
@@ -422,6 +422,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     if (newRoute) {
       // A quiet gap alone does not settle a reply that nobody heard, or let
       // the tail of one that is still draining be heard.
+      pickupRetryAt = failedVersion = undefined;
+      pickupText = "";
       replySuppressed = false;
       restartReply = undefined;
       prepared = false;
@@ -984,12 +986,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       if (now - latestAudio >= SPEECH_GAP_MS) {
         audioTurn++;
-        audioTurnAt = now;
         // Silence can no longer finalize a single answer once speech resumes.
         candidateAnswer = undefined;
         heldReply = undefined;
         invitation = undefined;
       }
+      if (now - latestAudio >= PICKUP_QUIET_MS) unheardAt ||= now;
       latestAudio = now;
       revision++;
     },
@@ -1028,7 +1030,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       if (!observeAfter) observeAfter = now + OBSERVE_INTERVAL_MS;
       latestText = now;
-      wordsTurn = audioTurn;
+      unheardAt = 0;
       if (routing) {
         candidateAnswer = undefined;
         transcriptTurn = audioTurn;
