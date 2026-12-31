@@ -79,6 +79,7 @@ export function createKeypadSender({ current, automatic, onQueued }) {
         }
       };
     },
+    get sending() { return pending !== undefined; },
     // A replaced socket may never run its original write callback.
     checkTransport() {
       if (pending && !pending.available()) pending.resolve("send_unconfirmed");

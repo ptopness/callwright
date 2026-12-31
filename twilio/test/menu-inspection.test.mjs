@@ -898,7 +898,7 @@ function classified(choice, destination = choice.quote?.split(/[ ,]/u)[0]) {
   return { ...choice, action: "public_information", destination };
 }
 
-function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective, decide, verify, sendDone = cb => cb(), information = false, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false, hangUpOnVoicemail } = {}) {
+function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective, decide, verify, sendDone = cb => cb(), information = false, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false, hangUpOnVoicemail, maxRequests } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
   const frames = [];
   const requests = [];
@@ -911,7 +911,7 @@ function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective,
   let active = true;
   let proposed;
   const menu = createMenuInspection({
-    call, isActive: () => active, information, objective, mode, pin, phoneNumber, sequence, wrongNumber, hangUpOnVoicemail,
+    call, isActive: () => active, information, objective, mode, pin, phoneNumber, sequence, wrongNumber, hangUpOnVoicemail, maxRequests,
     async decide(input) {
       // Existing timing replays simulate agreement unless testing a veto.
       if (input.verifyRoute) {
@@ -1492,7 +1492,7 @@ for (const quote of ["directions and parking", "press 2"]) for (const [middle, s
 
 test("the final unpaired auto request cannot propose or send a key", async t => {
   let schema;
-  const r = replay(t, { mode: "auto", decide: input => input.readOnly
+  const r = replay(t, { mode: "auto", maxRequests: 120, decide: input => input.readOnly
     ? decideMenu(input, { model: "test", fetchImpl: async (_, opts) => {
       schema = JSON.parse(opts.body).text.format.schema;
       return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "press", keys: "2", quote: input.transcript }) }) };
@@ -1508,7 +1508,7 @@ test("the final unpaired auto request cannot propose or send a key", async t => 
 });
 
 test("exhaustion releases the speech gate even with continuing hold audio", async t => {
-  const r = replay(t, { mode: "auto", decide: ({ transcript }) => ({ action: "menu", quote: transcript }) });
+  const r = replay(t, { mode: "auto", maxRequests: 120, decide: ({ transcript }) => ({ action: "menu", quote: transcript }) });
   for (let i = 1; i <= 120; i++) {
     r.hear("Hold announcement " + i + ".", i * 2500);
     await r.tick(i * 2500 + 2000);
@@ -1642,7 +1642,7 @@ for (const alternate of [true, false]) test("Fairmont returns from parking with 
 });
 
 test("auto counts selector calls, warns once at 96 and caps at 120", async t => {
-  const r = replay(t, { mode: "auto", decide: ({ transcript }) =>
+  const r = replay(t, { mode: "auto", maxRequests: 120, decide: ({ transcript }) =>
     ({ action: "press", keys: "2", quote: transcript, destination: transcript.split(" ")[2] }), verify: () => ({ action: "wait" }) });
   for (let n = 1; n <= 125; n++) {
     r.hear("For service " + "x".repeat(n) + " press two.", 2100 * n);
@@ -3614,8 +3614,10 @@ async function chosenDuringPause(t, menu, choice, { sound = true, ...options } =
 test("Hilton Berlin: sound without words does not undo a choice", async t => {
   const r = await chosenDuringPause(t, berlin, berlinChoice);
   assert.deepEqual(r.frames, [], "the sound may still turn out to be a person");
+  assert.equal(r.menu.pressing, true);
   for (let ms = 4100; ms <= 6500; ms += 200) { r.menu.audio(ms); await r.tick(ms); }
   assert.deepEqual(r.frames, ["3"]);
+  assert.equal(r.menu.pressing, false);
 });
 
 for (const [name, words, pressed] of [
@@ -3765,6 +3767,15 @@ for (const [name, words, pressed] of [["a greeting", " Hilton Berlin, guten Tag"
   if (words) r.hear(words, 4600);
   for (let ms = 4900; ms <= 15000; ms += 500) await r.tick(ms);
   assert.deepEqual(r.frames, pressed ? ["3"] : []);
+});
+
+test("a held key that was never sent stops counting as on its way", async t => {
+  const r = await chosenDuringPause(t, berlin, berlinChoice);
+  assert.equal(r.menu.pressing, true);
+  // No tick clears it, as after an early pickup.
+  t.mock.timers.setTime(12000);
+  assert.equal(r.menu.pressing, false);
+  assert.deepEqual(r.frames, []);
 });
 
 test("a period on its own doesn't block a held key", async t => {
