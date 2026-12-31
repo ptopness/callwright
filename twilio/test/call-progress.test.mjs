@@ -26,7 +26,8 @@ test("one stuck check never ends a call, two in a row do", async () => {
   assert.equal(checks.length, 0);
   for (const minute of [3, 4, 5, 6]) assert.equal(await tick(minute * MINUTE), null);
   assert.deepEqual(checks.map(c => c.state), ["stuck", "waiting", "stuck", "stuck"]);
-  assert.equal(await tick(6 * MINUTE + 500), "hangup.no_progress");
+  assert.equal(await tick(6 * MINUTE + 500), null);
+  assert.equal(await tick(6 * MINUTE + 3000), "hangup.no_progress");
 });
 
 test("a repeating passage is checked at once, and a queue message is let off", async () => {
@@ -41,19 +42,21 @@ test("a repeating passage is checked at once, and a queue message is let off", a
   assert.equal(asked.length, 1);
   assert.equal(progress.takeLoopCleared(), true);
   assert.equal(await tick(100000, { loop: true }), null);
-  assert.equal(await tick(100500, { loop: true }), "hangup.phone_menu_loop");
+  await tick(100500, { loop: true });
+  assert.equal(await tick(103000, { loop: true }), "hangup.phone_menu_loop");
 });
 
-for (const [words, ends] of [[" Hi, this is Andrew.", false], [" All agents are busy.", true]]) test("words heard during the deciding check, ends " + ends, async () => {
+for (const [words, ends] of [[" Hi, this is Andrew.", false], [" Hi", false], [" Please stay", false], [" All agents are busy.", true]]) test("words heard during the deciding check, ends " + ends, async () => {
   let release;
   const { progress, checks, tick } = setup(["stuck", () => new Promise(r => { release = () => r("stuck"); }), "person"]);
-  progress.hear(hold, 1000);
+  progress.hear(hold + hold, 1000);
   await tick(3 * MINUTE);
   await tick(4 * MINUTE);
   progress.hear(words, 4 * MINUTE + 500);
   release();
   await new Promise(setImmediate);
-  assert.equal(await tick(4 * MINUTE + 1000), ends ? "hangup.no_progress" : null);
+  await tick(4 * MINUTE + 1000);
+  assert.equal(await tick(4 * MINUTE + 3500), ends ? "hangup.no_progress" : null);
   if (ends) return;
   assert.equal(checks[1].changed, true);
   await tick(4 * MINUTE + 10000);
@@ -65,8 +68,45 @@ test("new words just before the hang-up cancel it", async () => {
   progress.hear(hold, 1000);
   await tick(3 * MINUTE);
   await tick(4 * MINUTE);
-  progress.hear(" Reception, good morning.", 4 * MINUTE + 100);
-  assert.equal(await tick(4 * MINUTE + 500), null);
+  await tick(4 * MINUTE + 500);
+  progress.hear(" Reception, good morning.", 4 * MINUTE + 2000);
+  for (let s = 3; s < 60; s++) assert.equal(await tick(4 * MINUTE + s * 1000), null);
+});
+
+test("our own new answer is judged before the call ends", async () => {
+  const { progress, asked, tick } = setup(["stuck"]);
+  progress.hear("Sorry, how can I help?", 1000);
+  await tick(3 * MINUTE);
+  await tick(4 * MINUTE);
+  await tick(4 * MINUTE + 500);
+  progress.say("The hotel gym.", 4 * MINUTE + 1000);
+  assert.equal(await tick(4 * MINUTE + 4000), null);
+  assert.equal(asked.length, 2);
+  await tick(4 * MINUTE + 11000);
+  assert.match(asked[2].log, /US: The hotel gym\.$/);
+  await tick(4 * MINUTE + 11500);
+  assert.equal(await tick(4 * MINUTE + 14000), "hangup.no_progress");
+});
+
+test("a failed check between two stuck ones starts the count over", async () => {
+  const { progress, checks, tick } = setup(["stuck", () => { throw Error("offline"); }, "stuck", "waiting"]);
+  progress.hear(hold, 1000);
+  for (let now = 3 * MINUTE; now <= 7 * MINUTE; now += 1000) assert.equal(await tick(now), null);
+  assert.deepEqual(checks.slice(0, 3).map(c => c.state), ["stuck", "failed", "stuck"]);
+});
+
+test("a key pressed during a check keeps its own minute", async () => {
+  let release;
+  const { progress, asked, tick } = setup([() => new Promise(r => { release = () => r("stuck"); }), "moving"]);
+  progress.hear(hold, 1000);
+  await tick(3 * MINUTE);
+  progress.key("2", 3 * MINUTE + 1000);
+  release();
+  await new Promise(setImmediate);
+  await tick(3 * MINUTE + 30000);
+  assert.equal(asked.length, 1);
+  await tick(4 * MINUTE + 1000);
+  assert.equal(asked.length, 2);
 });
 
 test("a key starts the count over", async () => {

@@ -1272,9 +1272,9 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       t.mock.timers.tick(1000);
       await new Promise(setImmediate);
       t.mock.timers.tick(1500);
-      // The loop is checked against a queue before it ends the call.
+      // The loop is checked against a queue, then given time for new words.
       await new Promise(setImmediate);
-      t.mock.timers.tick(500);
+      for (let i = 0; i < 7; i++) t.mock.timers.tick(500);
       assert.equal(endCall.mock.callCount(), before + 1);
       assert.deepEqual(endCall.mock.calls.at(-1).arguments, [call_id]);
       await finishCall({ callSid: call_id });
@@ -1316,7 +1316,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
         await new Promise(setImmediate);
         if (endCall.mock.callCount()) ended = ms;
       }
-      if (endsAt) assert.ok(ended >= endsAt && ended <= endsAt + 3000, String(ended));
+      if (endsAt) assert.ok(ended >= endsAt && ended <= endsAt + 5000, String(ended));
       else assert.equal(ended, undefined);
       await finishCall({ callSid: call_id });
       const { events } = provider.getOutcome(call_id).record;

@@ -188,7 +188,8 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     end_reason: endReason(events) ?? (events.some(e => e.evt === "voice.connection_lost") ? "voice_connection_lost" : undefined),
     menu_loop_ended: events.some(e => e.evt === "hangup.phone_menu_loop") || undefined,
     // Checks on whether the call was still getting anywhere. Two "stuck" in a row, or one on a repeating menu, end it.
-    progress_checks: checks.length ? checks : undefined,
+    progress_checks: checks.length ? endsOnly(checks) : undefined,
+    progress_checks_omitted: checks.length - endsOnly(checks).length || undefined,
     // What the stop rules would have done. None of them can end a call.
     menu_stop_rules: stopRules.length ? stopRules : undefined,
     menu_decisions_omitted: decisions.length - endsOnly(decisions).length || undefined,

@@ -10,6 +10,8 @@ const INTERVAL_MS = 60000;
 const RETRY_MS = 10000;
 // No sound at all. Ringing, hold music and announcements all count as sound.
 export const DEAD_LINE_MS = 600000;
+// Someone may have started to answer as the deciding check ran. Their words take a moment to arrive.
+const VERDICT_GRACE_MS = 2500;
 const LOG_CHARS = 8000;
 const GAP_MS = 10000;
 
@@ -24,6 +26,14 @@ const POLICY = [
 ].join("\n");
 
 const plain = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
+
+// The new words only carry on a recording heard before: they follow the same words as last time.
+// Matching them anywhere would take "Hi" for part of "this".
+function replays(before, added) {
+  if (!plain(added)) return true;
+  const known = plain(before), all = plain(before + added);
+  return all.startsWith(known) && known.length > 30 && known.includes(all.slice(known.length - 30));
+}
 
 export async function judgeProgress({ log, secondsConnected, secondsSinceWords, secondsSinceSound, loop }, { apiKey, model, fetchImpl = fetch }) {
   const response = await fetchImpl("https://api.openai.com/v1/responses", {
@@ -52,9 +62,9 @@ export async function judgeProgress({ log, secondsConnected, secondsSinceWords, 
 export function createCallProgress({ connectedAt, judge, onCheck = () => {} }) {
   let log = "", heard = "", keys = 0, speaker, lastWords = connectedAt, lastSound = connectedAt, lastFrame = -Infinity;
   let nextCheck = connectedAt + FIRST_CHECK_MS, lastLoop = -Infinity;
-  let strikes = 0, pending = false, verdict = null, loopCleared = false;
-  // Words from the other end since the running check was asked.
-  let added = "";
+  let strikes = 0, pending = false, verdict = null, verdictAt, loopCleared = false;
+  // The words the latest check had, and what came after them.
+  let before = "", added = "", spoke = false;
 
   function write(who, text, now) {
     if (now - lastWords >= GAP_MS) {
@@ -70,42 +80,65 @@ export function createCallProgress({ connectedAt, judge, onCheck = () => {} }) {
 
   async function check(now, loop) {
     pending = true;
+    before = heard;
     added = "";
-    const asked = log, known = plain(heard), sent = keys;
+    spoke = false;
+    const asked = log, sent = keys;
     let state = "failed";
     try {
       state = await judge({ log: asked.trim(), loop, secondsConnected: Math.round((now - connectedAt) / 1000),
         secondsSinceWords: Math.round((now - lastWords) / 1000), secondsSinceSound: Math.round((now - lastSound) / 1000) });
     } catch { /* A failed check never ends a call. */ }
     pending = false;
-    // Someone may have answered while the check ran. More of the same recording changes nothing.
-    const changed = keys !== sent || (Boolean(plain(added)) && !known.includes(plain(added)));
+    // Whatever was judged is out of date after a key, an answer of ours or new words.
+    // More of the same recording changes nothing.
+    const pressed = keys !== sent, newWords = !replays(before, added);
+    const changed = pressed || spoke || newWords;
     onCheck({ atMs: now - connectedAt, state, ...(loop && { loop }), ...(state === "stuck" && changed && { changed }) });
     if (loop && (state !== "stuck" || changed)) loopCleared = true;
     if (state === "failed" || (state === "stuck" && changed)) {
+      // Our own answer alone does not undo an earlier stuck check, but it earns a new look.
+      if (state === "failed" || pressed || newWords) strikes = 0;
       if (loop) lastLoop = now + RETRY_MS - INTERVAL_MS;
-      else nextCheck = now + RETRY_MS;
+      else if (!pressed) nextCheck = now + RETRY_MS;
       return;
     }
     strikes = state === "stuck" ? strikes + 1 : 0;
-    if (state === "stuck" && (loop || strikes > 1)) verdict = loop ? "hangup.phone_menu_loop" : "hangup.no_progress";
+    if (state === "stuck" && (loop || strikes > 1)) {
+      verdict = loop ? "hangup.phone_menu_loop" : "hangup.no_progress";
+      verdictAt = undefined;
+    }
+  }
+
+  // Look again before ending the call.
+  function reconsider(now) {
+    verdict = null;
+    loopCleared = true;
+    lastLoop = now + RETRY_MS - INTERVAL_MS;
+    nextCheck = now + RETRY_MS;
   }
 
   return {
     hear(text, now) {
       if (!text) return;
-      if (pending) added += text;
-      // Words after the last check can be someone new.
-      if (verdict && !plain(heard).includes(plain(text))) {
-        verdict = null;
+      if (pending || verdict) added += text;
+      if (verdict && !replays(before, added)) {
         strikes = 0;
+        reconsider(now);
       }
       heard = (heard + text).slice(-LOG_CHARS);
       if (text.trim()) write("OTHER", text, now);
       else if (speaker === "OTHER") log += text;
     },
     say(text, now) {
-      if (text?.trim()) write("US", text, now);
+      if (text?.trim()) {
+        spoke = true;
+        if (verdict) {
+          strikes = Math.min(strikes, 1);
+          reconsider(now);
+        }
+        write("US", text, now);
+      }
       else if (text && speaker === "US") log += text;
     },
     key(digit, now) {
@@ -130,7 +163,7 @@ export function createCallProgress({ connectedAt, judge, onCheck = () => {} }) {
     // Returns why the call should end, or null.
     tick(now, { loop = false } = {}) {
       if (now - lastFrame < GAP_MS && now - lastSound >= DEAD_LINE_MS) return "hangup.dead_line";
-      if (verdict) return verdict;
+      if (verdict) return now - (verdictAt ??= now) >= VERDICT_GRACE_MS ? verdict : null;
       if (pending) return null;
       if (loop && now - lastLoop >= INTERVAL_MS) {
         lastLoop = now;

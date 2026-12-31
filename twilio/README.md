@@ -190,7 +190,8 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   - outbound calls, when they stop getting anywhere. After 3 minutes, and then every minute, a model reads
     what was heard and says `person`, `waiting`, `moving`, `stuck` or `unclear`. Two `stuck` in a row end the call
     (`no_progress`), so a hold or a conversation has no time limit of its own. A key press starts the count
-    over. A failed check, or new words during it, never ends a call. `get_call_outcome` lists the checks in
+    over. A failed check never ends a call, and neither does one followed by new words or a new answer of ours
+    within 2.5 seconds. `get_call_outcome` lists the checks in
     `progress_checks`
   - outbound calls with no sound at all for 10 minutes (`dead_line`). Constant noise without words counts as sound
   - every outbound call, at 4 hours, as a backstop. Calls that connect you (`connect_on_human`) have only this limit.

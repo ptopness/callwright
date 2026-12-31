@@ -549,7 +549,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const report = (error) => {
       if (call !== active || call.finished) return;
       note(error ? "phone_menu.tone_failed" : "phone_menu.tone_queued", { callSid: call.callSid });
-      if (!error) trackKeypadPlayback(socket, streamSid, call);
+      if (error) return;
+      call.progress?.key(route.digit, Date.now());
+      trackKeypadPlayback(socket, streamSid, call);
     };
     try { sendKeypadFrame(socket, streamSid, digits, report); } catch (error) { report(error); }
   }
