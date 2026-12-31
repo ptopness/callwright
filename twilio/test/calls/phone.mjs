@@ -2,6 +2,7 @@
 // and Twilio messages as a live call. Only the phone line, the voice model and
 // the text model are stand-ins, and time is pretend. Nothing touches the network.
 import { mkdtempSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -37,7 +38,9 @@ const src = file => pathToFileURL(path.resolve(process.env.CALLWRIGHT_SRC ?? pat
 let loaded;
 async function load() {
   isolate();
-  const sdk = await import("twilio-agent-connect");
+  // The copy of the SDK that this code uses. Another checkout can have its own, and
+  // stand-ins placed on the wrong copy would let the call reach the network.
+  const sdk = await import(pathToFileURL(createRequire(src("provider.mjs")).resolve("twilio-agent-connect")).href);
   const { config } = await import(src("config.mjs"));
   const { createGptLiveProvider } = await import(src("provider.mjs"));
   const { toOutcome } = await import(src("mcp.mjs"));

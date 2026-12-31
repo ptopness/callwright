@@ -149,6 +149,16 @@ export function createLine({ script, clock, callSid, customParameters, timeLimit
     }
   }
 
+  // A spoken menu goes on only when it heard its answer. Otherwise it asks once
+  // more, then gives up.
+  function moveOn() {
+    const { step, name, pass } = visit;
+    const text = heard.filter(w => w.visit === visit).map(w => w.text).join(" ");
+    if (!step.hears || step.hears.test(text)) return enter(step.then);
+    if (pass > 1) return end("line");
+    enter(name);
+  }
+
   function frame() {
     const from = clock.now() - visit.at;
     const loud = parts.some(p => p.from < from + FRAME_MS && p.to > from);
@@ -164,7 +174,7 @@ export function createLine({ script, clock, callSid, customParameters, timeLimit
       onTurn({ visit });
     }
     if (ended) return;
-    if (visit.done && visit.step.then && visit.step.kind !== "person" && from >= visit.saidAt + (visit.step.after ?? 0) * 1000) enter(visit.step.then);
+    if (visit.done && visit.step.then && visit.step.kind !== "person" && from >= visit.saidAt + (visit.step.after ?? 0) * 1000) moveOn();
     if (ended) return;
     elapsed += FRAME_MS;
     socket.receive({ event: "media", streamSid, media: { track: "inbound", chunk: String(++frames), timestamp: String(frames * FRAME_MS), payload: loud ? SOUND : SILENCE } });

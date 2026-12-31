@@ -26,7 +26,7 @@ Each call is replayed five times ("takes"), answering a little later each time a
 
 Add a case to `cases.mjs`. This repository is public: keep a business's recording word for word, but replace people's names, the caller's details and any account number.
 
-- `steps`: what the line plays. `kind` is `menu`, `recording`, `hold`, `voicemail` or `person`. `keys` says where each key leads, `then` what follows after `after` seconds.
+- `steps`: what the line plays. `kind` is `menu`, `recording`, `hold`, `voicemail` or `person`. `keys` says where each key leads, `then` what follows after `after` seconds. For a spoken menu, `hears` is what it must hear first. Otherwise it asks once more, then hangs up.
 - `options`: what the AI chose from that menu, best first, quoted exactly. `needs` is for a choice it makes only if the prompt tells it something.
 - `replies`: what a person says once they have heard words matching `to`, and what the voice says next. `patience` is how many seconds of silence they accept.
 - `mode`: what the caller wanted, not a setting. `jobFor` is the only place that turns it into settings.

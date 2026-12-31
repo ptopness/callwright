@@ -13,8 +13,9 @@ export function keyWaits(script, line) {
   });
 }
 
-export function problems(script, { line, ended, outcome, record, dials }) {
+export function problems(script, { line, ended, outcome: { outcome, analysis }, dials }) {
   const { expect } = script;
+  const status = outcome?.status;
   const found = [];
   const at = ms => s(ms - line.startedAt);
   const pressed = line.presses.map(p => p.key).join(" ");
@@ -63,12 +64,13 @@ export function problems(script, { line, ended, outcome, record, dials }) {
   if (expect.ends === "goodbye" && ended.by !== "callwright") found.push(`the ${ended.by} ended the call, not Callwright after its goodbye`);
   if (expect.holds && ended.at - line.startedAt < expect.holds * 1000) found.push(`the call ended after ${at(ended.at)}, before the hold was over`);
   if (expect.answer) {
-    const answer = record.events.find(e => e.evt === "phone_menu.answer")?.answer ?? "";
+    const answer = analysis?.recorded_answer ?? "";
     if (!expect.answer.test(answer)) found.push(`the answer should match ${expect.answer}. It was "${answer}"`);
+    if (!["completed", "answered_unverified"].includes(status)) found.push(`the result was ${status}, although the call heard the answer`);
   }
   if (expect.closed) {
-    const notice = record.events.find(e => e.evt === "phone_menu.office_closed")?.message ?? "";
-    if (!expect.closed.test(notice)) found.push(`should report the office closed, matching ${expect.closed}. Result: ${outcome.status ?? outcome.outcome?.status}`);
+    const note = analysis?.callback_note ?? "";
+    if (status !== "closed" || !expect.closed.test(note)) found.push(`should report the office closed, with a note matching ${expect.closed}. The result was ${status}, with the note "${note}"`);
   }
   return found;
 }

@@ -226,8 +226,8 @@ export const cases = [
     asks: "gym", mode: "talk", connect: true, opening: "The front desk, please.", nudge: "Representative, please.",
     start: "assistant",
     steps: {
-      assistant: { kind: "menu", input: "voice", say: hyatt[0][1], after: 9, then: "assistantAgain", options: [], agentSays: [{ after: 12, say: "The front desk, please." }] },
-      assistantAgain: { kind: "menu", input: "voice", say: followUp, after: 8, then: "connecting", options: [], agentSays: [{ after: 10, say: "No, just the front desk." }] },
+      assistant: { kind: "menu", input: "voice", say: hyatt[0][1], hears: /front desk/i, after: 9, then: "assistantAgain", options: [], agentSays: [{ after: 12, say: "The front desk, please." }] },
+      assistantAgain: { kind: "menu", input: "voice", say: followUp, hears: /front desk/i, after: 8, then: "connecting", options: [], agentSays: [{ after: 10, say: "No, just the front desk." }] },
       connecting: { kind: "hold", say: ["Please hold on the line while I connect you to the operator.", ringing(3)], then: "operator" },
       operator: { kind: "menu", say: operatorMenu, keys: { 0: "desk" }, after: 5, then: "operator",
         options: [{ key: "0", text: "For all other inquiries, press zero to be transferred to the hotel operator", destination: "hotel operator" }] },
