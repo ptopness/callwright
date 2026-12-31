@@ -224,6 +224,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let spokeOnMenu = false;
   // A choice made just before new sound or words. It is sent unless they show that the menu moved on.
   let heldPress;
+  let sendingHeld = false;
+  // The menu check under way. A held key may go out before it answers.
+  let runningCheck;
   let soundAt = 0;
   // Where the latest stretch of speech began, and when it first went unanswered.
   let speechStart;
@@ -597,6 +600,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     if ((!offered || soundAt > latestText) && now < wordsDue(at)) return;
     if (!offered && menuText(added)) return;
     heldPress = undefined;
+    const running = pending;
+    sendingHeld = true;
     pending = (async () => {
       let reason = "classifier_error";
       try {
@@ -609,7 +614,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           proposal: menuProposal({ mode, action: "press", proposal }),
         });
       }
-    })().finally(() => { pending = undefined; });
+    })().finally(() => {
+      sendingHeld = false;
+      // The check that was running is still the one to wait for.
+      pending = running && runningCheck === running ? running : undefined;
+    });
   }
 
   function trackVoiceConversation() {
@@ -1162,7 +1171,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       keypad.checkTransport();
       revision++;
       // An option just ended. The next words may leave it unclear again.
-      if (heldPress && !pending && heldPress.check(heldPress.added)) pressHeld(now);
+      if (heldPress && !sendingHeld && heldPress.check(heldPress.added)) pressHeld(now);
       if (draft && now - draft.at >= 150 && !pending) {
         nextCheck = 0;
         this.tick(now);
@@ -1225,7 +1234,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         void apply({ action: "found" }, candidateAnswer, spoken);
         return ended;
       }
-      if (heldPress && !pending) pressHeld(now);
+      if (heldPress && !sendingHeld) pressHeld(now);
       const quietCheck = routing && quietVersion === transcriptVersion && quietMs >= QUIET_MS;
       if (!isActive() || pending || !spoken.trim() || (considered === transcriptVersion && !quietCheck)) return null;
       if (routing) {
@@ -1346,15 +1355,15 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       const send = keypad.open(transport);
       const request = ++requestCount;
-      // This check has heard more than the held choice.
-      if (!preview) heldPress = undefined;
+      // This check has heard more than the held choice. Until it answers, that choice can still go out.
+      const olderHeld = heldPress, keysSent = attempts;
       // The invitation has already been selected. Revalidate it once with
       // the complete text, then fall back to normal classification on doubt.
       const confirmationQuote = autoListen ? draft?.quote : undefined;
       if (confirmationQuote) draft.quote = undefined;
       const source = answerOnly ? "answer" : destinationOnly ? "destination" : pin ? "exact" : preview ? "preview" : autoListen ? "continuous" : observe ? "observation" : early ? "early" : "model";
       onDecision("phone_menu.decision_requested", { request, mode, source });
-      pending = (async () => {
+      const thisCheck = pending = (async () => {
         let action = "unknown";
         let reason = "classifier_error";
         let proposal;
@@ -1381,7 +1390,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             action = "press";
             proposal = { digit: result.keys, route: result.route, inputMode: result.inputMode, afterSpeech: spokeOnMenu, verification: "not_run" };
           }
-          if (generation !== epoch || (call.onHuman && humanAt)) { reason = "stale"; return; }
+          if (!preview && heldPress === olderHeld) heldPress = undefined;
+          // A held key went out while this check ran, so it read a menu that is behind us.
+          if (generation !== epoch || (auto && (sendingHeld || keysSent !== attempts)) || (call.onHuman && humanAt)) { reason = "stale"; return; }
           // A menu-wide invitation can precede every relevant option. Retain
           // it even on wait. Earlier evidence may only restrict a later key.
           if (auto && (result?.inputMode === "both" || result?.inputMode === "voice") &&
@@ -1732,7 +1743,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           });
         }
       })().finally(() => {
-        pending = undefined;
+        runningCheck = undefined;
+        if (!sendingHeld) pending = undefined;
         earlyController = undefined;
         observationController = undefined;
         // A negative or stale confirmation can't decide who answered. Run
@@ -1742,6 +1754,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           this.tick(Date.now());
         }
       });
+      runningCheck = thisCheck;
       return null;
     },
   };

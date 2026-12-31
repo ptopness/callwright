@@ -520,6 +520,7 @@ test("German calls: language note, disclosure and goodbye detection", async () =
   assert.match(b.instructions, /Europe\/Berlin/);
   assert.doesNotMatch(b.instructions, /day first, e\.g\. "Sunday the 6th/);   // English date rule left out
   assert.equal(languageNote(null), "");
+  assert.match(languageNote("de"), /the only right one is German\. Never say the word or\s+number for another language, English included/);
   assert.match(readback(de, { speak: "de" }).join("\n"), /Language:\s+German/);
   assert.ok(hasDisclosed("Hallo! Ich bin ein KI-Assistent mit einer kurzen Frage"));
   assert.ok(!hasDisclosed("Hallo! Ich habe eine kurze Frage zu Ihren Zimmern"));

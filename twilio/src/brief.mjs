@@ -273,6 +273,9 @@ export function languageNote(speak) {
     `These instructions are in English, but the call is in ${L.name}. Say EVERYTHING in natural, polite`,
     `${L.name} (use the formal "${L.formal}"), from your first word to your goodbye. Translate your question, follow-ups`,
     `and read-backs; never switch to English unless they ask for it.`,
+    // Hilton Berlin, 2026-12-31: it said "two" to "For English press two" on a call held in German.
+    `- If an automated system offers a choice of languages, the only right one is ${L.name}. Never say the word or`,
+    `  number for another language, English included. If the choice is made by pressing a key, say nothing: Callwright presses it.`,
     `- Start with "${L.disclosureGreeting}" and end the sentence with the opening ask, translated into ${L.name}.`,
     `- The AI disclosure in ${L.name} is "${L.disclosure}". Say it exactly once, up front.`,
     `- ${L.dates}`,
