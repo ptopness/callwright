@@ -21,7 +21,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   const session = { metadata: { streamSid: "stream", transcript: [] } };
   let model, config, request, carrier = () => {};
   const dials = [], messages = [], texts = [], moves = [], transcriptions = [];
-  const withTranscript = joins === "both, with a transcript";
+  const withTranscript = ["both, with a transcript", "owner only"].includes(joins);
   const optedOut = joins === "after losing the stream";   // asked for no transcript when placing the call
   t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
     accountSid: "AC" + "a".repeat(32), authToken: secret, apiKey: "SK" + "b".repeat(32),
@@ -100,8 +100,9 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   assert.doesNotMatch(messages.join(" "), /Connecting you to/);
   assert.doesNotMatch(config.sessionConfig.instructions, /ask them to stay on while you connect/);
   // The owner's text needs no general allowlist entry, and arrives while the phone rings.
-  assert.match(dials[0].twiml, notOffered ? /<Say>Callwright reached a person at Hotel\.<\/Say><Say>Press one to accept, or two to decline\./
-    : /<Say>Callwright reached a person at Hotel\.<\/Say><Say>Press one to accept with a transcript, two to decline, or three to accept without one\./);
+  assert.equal(dials[0].twiml, undefined, "no brief and no key on a call the owner asked for");
+  assert.equal(dials[0].machineDetection, "Enable");
+  const pickup = () => provider.realtimeHandoff.onOwnerPickup({ AnsweredBy: "human", CallSid: ownerSid });
   provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "initiated", To: owner }, provider.realtimeHandoff.snapshot().attempt_id);
   await wait(20);
   assert.deepEqual(texts.map(({ to, from }) => [to, from]), [[owner, from]]);
@@ -109,16 +110,19 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   const rejected = Object.assign(Error("rejected"), { status: 400 });
   if (joins) {
     const { realtimeHandoff } = provider, attempt = realtimeHandoff.snapshot().attempt_id;
-    // The owner cannot accept while a hang-up is under way. If Twilio refuses it, they can.
+    // The owner waits while a hang-up is under way. If Twilio refuses it, they join.
     let refuse;
     carrier = () => new Promise((_, reject) => { refuse = reject; });
     const hangingUp = provider.hangUp(callSid, "grok");
-    assert.match(realtimeHandoff.onOwnerKey("1", ownerSid), /Press one to accept/);
+    const answered = pickup();
+    await wait(20);
     assert.equal(realtimeHandoff.snapshot().phase, "ringing");
     refuse(rejected);
     assert.deepEqual(await hangingUp, { status: "failed" });
     carrier = () => {};
-    assert.match(realtimeHandoff.onOwnerKey(withTranscript || notOffered ? "1" : "3", ownerSid), /<Conference/);
+    const joined = await answered;
+    assert.match(joined, /<Conference/);
+    assert.equal(/with a transcript/.test(joined), !notOffered);
     // Accepting is enough: from here on the call belongs to the owner.
     const refused = { status: "owner_connected" };
     assert.deepEqual(await provider.hangUp(callSid, "grok"), refused);
@@ -132,7 +136,8 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
       assert.equal(provider.isBusy(), true);
     }
     join(ownerSid);
-    await wait(20);
+    // They are moved once nobody has spoken for a moment.
+    for (let i = 0; i < 100 && realtimeHandoff.snapshot().outcome !== "bridged"; i++) await wait(20);
     assert.equal(realtimeHandoff.snapshot().outcome, "bridged");
     assert.deepEqual(await provider.hangUp(callSid, "grok"), refused);
     // The caller can still hang up during the announcement, before they join.
@@ -140,8 +145,8 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
     await wait(20);
     // The person hears the notice before joining, and only then does it start.
     assert.equal(moves.some(({ twiml }) => /This call is being transcribed\.<\/Say><Dial>/.test(twiml || "")), withTranscript);
-    assert.deepEqual(transcriptions, withTranscript ? [ownerSid] : []);
-    if (withTranscript) {
+    assert.deepEqual(transcriptions, withTranscript && joins !== "owner only" ? [ownerSid] : []);
+    if (withTranscript && joins !== "owner only") {
       assert.equal(provider.notetaker.read(callSid, "grok").transcription, "active");
       assert.equal(provider.notetaker.read(callSid, "other"), null);
     }
@@ -155,7 +160,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   for (const error of [Error("socket hang up"), rejected]) {
     carrier = () => { throw error; };
     assert.deepEqual(await provider.hangUp(callSid, "grok"), { status: "failed" });
-    assert.match(provider.realtimeHandoff.onOwnerKey("1", ownerSid), /Press one to accept/);
+    assert.match(await pickup(), /<Hangup/);
   }
   carrier = () => {};
   provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "no-answer" }, provider.realtimeHandoff.snapshot().attempt_id);

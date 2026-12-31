@@ -448,8 +448,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
           .describe("Optional. Extra things to capture if this business calls back (e.g. 'confirmation number'). Callbacks are recognised automatically and already capture whatever the call left open; only add items beyond that."),
         lang: z.literal("en").optional().describe("Only 'en' is supported by this provider."),
         speak: z.enum(["en", ...Object.keys(CALL_LANGUAGES)]).optional().describe("Hold the call in this language: 'en' (English), 'de' (German), 'it' (Italian), 'fr' (French) or 'es' (Spanish). Omit it to use the country's language for +49, +39, +33 and +34 numbers and English elsewhere; the read-back names the choice, so point it out to the user. Set 'en' when the user wants English there. Other languages are experimental. Write the request in English; the agent speaks the chosen language throughout and opens by saying it is an AI assistant in that language. Italian, French and Spanish can't be combined with connect_on_human, phone_menu_exit wrong_number or phone_menu_mode inspect; when speak is omitted, those calls stay in English."),
-        connect_on_human: z.boolean().optional().describe("Hybrid outbound only on explicit request. Navigate automatically, then ring the owner once for a live person. The owner presses 1 to join with a transcript, which get_call_outcome then returns, or 3 to join without one. Open watch_call for optional Start Notes after connection."),
-        with_transcript: z.boolean().optional().describe("Only with connect_on_human, where a transcript of the conversation the owner joins is on by default (English calls only). Set false only when the user asks for no transcript on this call. Then pressing 1 connects them without one."),
+        connect_on_human: z.boolean().optional().describe("Hybrid outbound only on explicit request. Navigate automatically, then ring the owner once for a live person. The owner says hello and is connected at once. Someone who answers without speaking is asked to press 1. The assistant introduces both people and leaves. A transcript of the rest is on by default, and get_call_outcome returns it. Open watch_call for optional Start Notes after connection."),
+        with_transcript: z.boolean().optional().describe("Only with connect_on_human, where a transcript of the conversation the owner joins is on by default (English calls only). Set false only when the user asks for no transcript on this call. They cannot turn it off as they answer."),
         from_number: z.string().optional().describe("Override the outbound caller ID with a served number in E.164. Defaults to the server's configured caller ID."),
         test_to: z.string().optional().describe("Route the actual dial to this number (e.g. the user's own phone) while keeping the business in the read-back."),
         notify: z.object({
@@ -505,8 +505,8 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         const second = checkDial(notes.owner, { history: [...history, { to: dialTo, startedAt: new Date().toISOString() }] });
         if (!second.ok) dialError = second.reason;
         readbackLines.push("Hybrid: ring " + notes.owner + " once for a live person. " + (withTranscript === false || speak
-          ? "Press 1 to accept or 2 to decline. No transcript, " + (speak ? "because it works only in English." : "as requested.")
-          : "Press 1 to accept with a transcript (the other person is told), 2 to decline, or 3 to accept without one.") + " No voicemail. Optional Start Notes only after everyone agrees.");
+          ? "Say hello to be connected (press 1 only if asked). No transcript, " + (speak ? "because it works only in English." : "as requested.")
+          : "Say hello to be connected (press 1 only if asked). The call is then transcribed (the other person is told).") + " No voicemail. Optional Start Notes only after everyone agrees.");
         const opening = hybridHoldLine(job.principal, config, outboundDisclosureMode(job, { lang, speak }));
         if (opening) readbackLines.push(`At human handoff: "${opening}"`);
         readbackLines.push("If already speaking to the person, skip the introduction and ask them to hold.");
