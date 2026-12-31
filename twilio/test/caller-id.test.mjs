@@ -81,7 +81,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     [true, navigation, 315],
     [false, navigation, 225],
     [true, { ...navigation, scenario_details: { phone_menu_mode: "navigate", phone_menu_sequence: "1234" } }, 225],
-    [true, inquiry, 600],
+    [true, inquiry, 14400],
+    [true, job, 14400],
   ]) {
     const provider = await createGptLiveProvider({ ...config, silentIvrV2, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     const { call_id } = await provider.placeCall({ job: callJob, dialTo: callJob.target.phone_number });
@@ -472,7 +473,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     } finally { endCall.mock.resetCalls(); await provider.fastify.close(); }
   });
 
-  // Ordinary calls end at the configured cap. Only a call that connects the owner gets four hours.
+  // A configured cap still applies to ordinary calls, but not to one that connects the owner.
   for (const [hybrid, capMs] of [[false, 70000], [true, 4 * 3600000]]) await t.test("a quiet hold ends at its cap, hybrid " + hybrid, async st => {
     st.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ output_text: JSON.stringify({ action: "wait", quote: "" }) }) }));
     const provider = await createGptLiveProvider({ ...config, handoffTarget: "+12025550111", handoffScreenFirst: true,
@@ -1007,7 +1008,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     const provider = await createGptLiveProvider({ ...config, silentIvrV2: true, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const { call_id } = await provider.placeCall({ job: { ...inquiry, scenario_details: { phone_menu_mode: "inquiry" } }, dialTo: job.target.phone_number });
-      assert.equal(dial.mock.calls.at(-1).arguments[0].callOptions.timeLimit, 600);
+      assert.equal(dial.mock.calls.at(-1).arguments[0].callOptions.timeLimit, 14400);
       const voice = channel.provider;
       const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send(_, cb) { cb?.(); } });
       st.mock.method(voice, "getWebSocket", () => socket);
@@ -1257,8 +1258,9 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
       const session = { metadata: { streamSid: "MZloop" } };
       const before = endCall.mock.callCount();
-      st.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({
-        output_text: JSON.stringify({ action: "menu", quote: mgm.split(".")[0] }),
+      st.mock.method(globalThis, "fetch", async (_, { body }) => ({ ok: true, json: async () => ({
+        output_text: JSON.stringify(JSON.parse(body).text.format.name === "call_progress" ? { state: "stuck" }
+          : { action: "menu", quote: mgm.split(".")[0] }),
       }) }));
       const emit = (type, delta) => channel.provider.dispatchModelEvent(call_id, session, { type, delta });
       await emit("session.started");
@@ -1270,11 +1272,58 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       t.mock.timers.tick(1000);
       await new Promise(setImmediate);
       t.mock.timers.tick(1500);
+      // The loop is checked against a queue before it ends the call.
+      await new Promise(setImmediate);
+      t.mock.timers.tick(500);
       assert.equal(endCall.mock.callCount(), before + 1);
       assert.deepEqual(endCall.mock.calls.at(-1).arguments, [call_id]);
       await finishCall({ callSid: call_id });
       assert.ok(provider.getOutcome(call_id).record.events.some(e => e.evt === "hangup.phone_menu_loop"));
     } finally {
+      await provider.fastify.close();
+    }
+  });
+
+  // The Fairmont and Hilton Berlin calls of 2026-12-31: one was cut off while waiting, one never ended.
+  for (const [state, line, endsAt, evt] of [
+    ["waiting", "We are presently assisting other guests and will be with you momentarily. ", null],
+    ["stuck", "Für alle anderen Anfragen wählen Sie die Drei. ", 240000, "hangup.no_progress"],
+    ["silence", null, 600000, "hangup.dead_line"],
+  ]) await t.test("without a set cap a call lasts as long as it gets somewhere: " + state, async st => {
+    const cap = process.env.CALLWRIGHT_MAX_CALL_MS;
+    delete process.env.CALLWRIGHT_MAX_CALL_MS;
+    endCall.mock.resetCalls();
+    st.mock.method(globalThis, "fetch", async (_, { body }) => ({ ok: true, json: async () => ({
+      output_text: JSON.stringify(JSON.parse(body).text.format.name === "call_progress"
+        ? { state: state === "silence" ? "unclear" : state } : { action: "wait", quote: "" }),
+    }) }));
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
+    try {
+      const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
+      const voice = channel.provider, ws = new EventEmitter();
+      const session = { metadata: { streamSid: "MZhold" } };
+      voice.calls.set(call_id, { twilioWs: ws, modelWs: { readyState: 1, send() {} } });
+      const said = delta => voice.dispatchModelEvent(call_id, session, { type: "session.input_transcript.delta", delta });
+      await voice.dispatchModelEvent(call_id, session, { type: "session.started" });
+      await said("Thank you for calling. ");
+      const media = byte => JSON.stringify({ event: "media", media: { track: "inbound", payload: Buffer.alloc(160, byte).toString("base64") } });
+      const loud = media(0x20), quiet = media(0xff);
+      let ended;
+      for (let ms = 1000; ms <= 45 * 60000 && !ended; ms += 1000) {
+        ws.emit("message", line ? loud : quiet);
+        if (line && ms % 20000 === 0) await said(line);
+        t.mock.timers.tick(1000);
+        await new Promise(setImmediate);
+        if (endCall.mock.callCount()) ended = ms;
+      }
+      if (endsAt) assert.ok(ended >= endsAt && ended <= endsAt + 3000, String(ended));
+      else assert.equal(ended, undefined);
+      await finishCall({ callSid: call_id });
+      const { events } = provider.getOutcome(call_id).record;
+      assert.deepEqual(events.filter(e => e.evt.startsWith("hangup.")).map(e => e.evt), evt ? [evt] : []);
+    } finally {
+      process.env.CALLWRIGHT_MAX_CALL_MS = cap;
+      endCall.mock.resetCalls();
       await provider.fastify.close();
     }
   });

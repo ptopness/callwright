@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createCallProgress, judgeProgress, DEAD_LINE_MS } from "../src/call-progress.mjs";
+
+const MINUTE = 60000;
+const hold = " All agents are busy. Please stay on the line, or press 1 to leave a message.";
+
+function setup(states) {
+  const asked = [], checks = [];
+  const progress = createCallProgress({
+    connectedAt: 0, onCheck: c => checks.push(c),
+    judge: async input => { asked.push(input); const s = states[Math.min(asked.length, states.length) - 1]; return typeof s === "function" ? s() : s; },
+  });
+  const tick = async (now, options) => {
+    const reason = progress.tick(now, options);
+    await new Promise(setImmediate);
+    return reason;
+  };
+  return { progress, asked, checks, tick };
+}
+
+test("one stuck check never ends a call, two in a row do", async () => {
+  const { progress, checks, tick } = setup(["stuck", "waiting", "stuck", "stuck"]);
+  progress.hear(hold, 1000);
+  assert.equal(await tick(2 * MINUTE), null);
+  assert.equal(checks.length, 0);
+  for (const minute of [3, 4, 5, 6]) assert.equal(await tick(minute * MINUTE), null);
+  assert.deepEqual(checks.map(c => c.state), ["stuck", "waiting", "stuck", "stuck"]);
+  assert.equal(await tick(6 * MINUTE + 500), "hangup.no_progress");
+});
+
+test("a repeating passage is checked at once, and a queue message is let off", async () => {
+  const { progress, asked, tick } = setup(["waiting", "stuck"]);
+  progress.hear(hold + hold, 1000);
+  assert.equal(await tick(40000, { loop: true }), null);
+  assert.equal(asked[0].loop, true);
+  assert.equal(progress.takeLoopCleared(), true);
+  assert.equal(progress.takeLoopCleared(), false);
+  // Asked again no sooner than a minute later, without holding up the menu reader.
+  assert.equal(await tick(50000, { loop: true }), null);
+  assert.equal(asked.length, 1);
+  assert.equal(progress.takeLoopCleared(), true);
+  assert.equal(await tick(100000, { loop: true }), null);
+  assert.equal(await tick(100500, { loop: true }), "hangup.phone_menu_loop");
+});
+
+for (const [words, ends] of [[" Hi, this is Andrew.", false], [" All agents are busy.", true]]) test("words heard during the deciding check, ends " + ends, async () => {
+  let release;
+  const { progress, checks, tick } = setup(["stuck", () => new Promise(r => { release = () => r("stuck"); }), "person"]);
+  progress.hear(hold, 1000);
+  await tick(3 * MINUTE);
+  await tick(4 * MINUTE);
+  progress.hear(words, 4 * MINUTE + 500);
+  release();
+  await new Promise(setImmediate);
+  assert.equal(await tick(4 * MINUTE + 1000), ends ? "hangup.no_progress" : null);
+  if (ends) return;
+  assert.equal(checks[1].changed, true);
+  await tick(4 * MINUTE + 10000);
+  assert.equal(checks[2].state, "person");
+});
+
+test("new words just before the hang-up cancel it", async () => {
+  const { progress, tick } = setup(["stuck", "stuck", "person"]);
+  progress.hear(hold, 1000);
+  await tick(3 * MINUTE);
+  await tick(4 * MINUTE);
+  progress.hear(" Reception, good morning.", 4 * MINUTE + 100);
+  assert.equal(await tick(4 * MINUTE + 500), null);
+});
+
+test("a key starts the count over", async () => {
+  const { progress, asked, tick } = setup(["stuck"]);
+  progress.hear(hold, 1000);
+  await tick(3 * MINUTE);
+  progress.key("3", 3.5 * MINUTE);
+  await tick(4 * MINUTE);
+  assert.equal(asked.length, 1);
+  assert.equal(await tick(4.5 * MINUTE), null);
+  assert.match(asked[1].log, /\[we pressed 3\]/);
+  assert.equal(await tick(5 * MINUTE), null);
+});
+
+test("failed checks never end a call and are retried", async () => {
+  const { progress, checks, tick } = setup([() => { throw Error("offline"); }]);
+  progress.hear(hold, 1000);
+  for (let now = 3 * MINUTE; now < 9 * MINUTE; now += 1000) assert.equal(await tick(now), null);
+  assert.ok(checks.length > 30);
+  assert.ok(checks.every(c => c.state === "failed"));
+});
+
+test("only a line with no sound at all counts as dead, and only while audio arrives", async () => {
+  for (const [frames, audible, ends] of [[true, false, true], [true, true, false], [false, false, false]]) {
+    const { progress, tick } = setup(["unclear"]);
+    let reason;
+    for (let now = 0; now <= DEAD_LINE_MS + 5000 && !reason; now += 1000) {
+      if (frames) progress.frame(now, audible);
+      reason = await tick(now);
+    }
+    assert.equal(reason ?? null, ends ? "hangup.dead_line" : null);
+  }
+});
+
+test("the log given to the model names speakers, keys and pauses", async () => {
+  const { progress, asked, tick } = setup(["waiting"]);
+  progress.hear("For the operator,", 1000);
+  progress.hear(" press nine.", 1500);
+  progress.key("9", 2000);
+  progress.hear("Please hold.", 30000);
+  progress.say("Hi, does", 31000);
+  progress.say(" your gym", 31100);
+  await tick(3 * MINUTE);
+  assert.equal(asked[0].log, "OTHER: For the operator, press nine.\n[we pressed 9]\n[29 seconds without words]\nOTHER: Please hold.\nUS: Hi, does your gym");
+  assert.equal(asked[0].secondsSinceWords, 149);
+});
+
+test("an answer outside the known states is a failure", async () => {
+  const reply = state => ({ apiKey: "x", model: "m", fetchImpl: async () => ({ ok: true, json: async () => ({ output_text: JSON.stringify({ state }) }) }) });
+  assert.equal(await judgeProgress({ log: "" }, reply("waiting")), "waiting");
+  await assert.rejects(judgeProgress({ log: "" }, reply("hang up")));
+});

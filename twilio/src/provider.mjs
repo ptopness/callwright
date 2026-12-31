@@ -55,6 +55,7 @@ import {
   createOpeningAudio, openingTimeout, endReason, outboundHelloDue, OUTBOUND_HELLO, inboundSilenceStep, INBOUND_CHECK_IN, INBOUND_SILENT_GOODBYE,
   DEFAULT_LIMITS,
 } from "./endrules.mjs";
+import { createCallProgress, judgeProgress } from "./call-progress.mjs";
 import { classifyAmd, outboundAudioWarning, voicemailInstruction, menuInstruction } from "./amd.mjs";
 import { KEYPAD_TEST_NUMBER, findPromptDigit, inspectionPin, outboundMenuMode, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
 import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
@@ -66,12 +67,14 @@ const SEGMENT_GAP_MS = Number(process.env.CALLWRIGHT_SEGMENT_GAP_MS || 700);
 // Inbound: end if neither side has spoken for this long (caller left or line went quiet).
 const INBOUND_IDLE_MS = Number(process.env.CALLWRIGHT_INBOUND_IDLE_MS || 20000);
 const INBOUND_MEDIA_TIMEOUT_MS = 20_000;
-// Hard cap for any other call (outbound also has Twilio's timeLimit).
+// Hard cap for inbound calls and keypad tests.
 const MAX_CALL_MS = Number(process.env.CALLWRIGHT_MAX_CALL_MS || 600000);
-// A call that connects the owner may wait on hold first, and Twilio's limit keeps
-// running after they join. Four hours is Twilio's default maximum.
-const MAX_HYBRID_CALL_MS = 4 * 3600000;
-const maxCallMs = (call) => (call.hybrid ? MAX_HYBRID_CALL_MS : MAX_CALL_MS);
+// An outbound call may wait on hold for a person, and Twilio's limit keeps running
+// after the owner joins. Four hours is Twilio's default maximum. It is only a
+// backstop: call-progress.mjs ends a call that is stuck long before this.
+const MAX_HOLD_CALL_MS = 4 * 3600000;
+const maxCallMs = (call) => (call.hybrid ? MAX_HOLD_CALL_MS
+  : call.direction === "outbound" && !call.listenOnly ? Number(process.env.CALLWRIGHT_MAX_CALL_MS || MAX_HOLD_CALL_MS) : MAX_CALL_MS);
 // Voicemail: after the agent's message, hang up once it's been quiet this long.
 const VOICEMAIL_DONE_SILENCE_MS = Number(process.env.CALLWRIGHT_VOICEMAIL_DONE_SILENCE_MS || 3000);
 const VOICEMAIL_MAX_MS = 60000;
@@ -175,6 +178,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
     if (type === "session.input_transcript.delta") {
       if (thisCall?.inputAudio) thisCall.inputAudio.transcriptDeltas++;
+      if (typeof event.delta === "string") thisCall?.progress?.hear(event.delta, now);
       thisCall?.audioTalk?.transcriptDelta(now);
       probe.lastUserAt = now;
       if (active && !active.callerSpokeAt) active.callerSpokeAt = now;
@@ -205,6 +209,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     } else if (type === "session.output_transcript.delta") {
       if (typeof event.delta === "string") {
         if (active) active.agentText = (active.agentText || "") + event.delta;
+        thisCall?.progress?.say(event.delta, now);
         if (active?.callSid === conversationId && (active.direction === "inbound" || active.hybrid)) realtime.onAgentText(active, active.agentText);
         if (active?.voicemailAt) active.voicemailAgentChars = (active.voicemailAgentChars || 0) + event.delta.length;
         if (active?.possibleMachineAt) {
@@ -269,6 +274,15 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (type === "session.started" && active && active.callSid === conversationId) {
       active.connected = true;
       active.connectedAt = now;
+      // A call that connects the owner stays on the line until they decide.
+      if (active.direction === "outbound" && !active.hybrid && !active.listenOnly) {
+        const call = active;
+        call.progress = createCallProgress({
+          connectedAt: now,
+          judge: input => judgeProgress(input, { apiKey: config.openaiKey, model: config.models.delegate }),
+          onCheck: check => note("call.progress", check, call),
+        });
+      }
       if (RECORD_AGENT_AUDIO) active.recorder = createAgentRecorder({ startMs: now });
       try { watchCallerAudio(this, conversationId, active, now); } catch { /* measurement only */ }
     }
@@ -396,7 +410,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       }
       if (call.direction === "inbound" && isSpeech(msg.media?.payload, CALLER_SPEECH_RMS)) call.lastCallerAudioAt = t;
       const menu = call.menuObserver ?? call.menuInspection;
-      if (menu?.frame) menu.frame(t, isSpeech(msg.media?.payload, SOUND_RMS));
+      const audible = isSpeech(msg.media?.payload, SOUND_RMS);
+      call.progress?.frame(t, audible);
+      if (menu?.frame) menu.frame(t, audible);
       if (menu && isSpeech(msg.media?.payload)) menu.audio(t);
       // Quiet media frames time a pickup more finely than the 500 ms poll.
       else menu?.checkPickup?.(t);
@@ -679,8 +695,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (active.connectedAt && now - active.connectedAt >= KEYPAD_TEST_MAX_MS) return endActive("hangup.keypad_test_timeout");
       return;
     }
-    if (active.connectedAt && active.menuObserver?.tick(now) === "hangup.phone_menu_loop") {
-      return endActive("hangup.phone_menu_loop");
+    const loop = Boolean(active.connectedAt) && active.menuObserver?.tick(now) === "hangup.phone_menu_loop";
+    // Silent modes end themselves until a person answers. Voicemail has its own limit.
+    if (active.progress && !active.voicemailAt && (!active.menuInspection || active.menuInspection.continueConversation)) {
+      const stuck = active.progress.tick(now, { loop });
+      if (stuck) return endActive(stuck);
+      if (active.progress.takeLoopCleared()) active.menuObserver?.dismissLoop();
     }
     if (active.menuObserver?.speechAllowed === false) {
       if (now - active.startedMs >= maxCallMs(active)) return endActive("hangup.max_duration", { maxMs: maxCallMs(active) });
@@ -1493,7 +1513,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         sessionConfig: voiceConfig,
         // DetectMessageEnd: Twilio reports a machine only after the greeting/beep, so
         // the voicemail message is left at the right moment (not over the greeting).
-        callOptions: { machineDetection: "DetectMessageEnd", asyncAmd: true, timeLimit: navigate ? navigateLimit : listenOnly || inspect ? 75 : hybrid ? MAX_HYBRID_CALL_MS / 1000 : 600, timeout: 30 },
+        callOptions: { machineDetection: "DetectMessageEnd", asyncAmd: true, timeLimit: navigate ? navigateLimit : listenOnly || inspect ? 75 : MAX_HOLD_CALL_MS / 1000, timeout: 30 },
       };
       let callSid;
       dialing = true;
@@ -1553,6 +1573,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
             const tone = (call.keypadMarkCount ?? 0) + 1;
             const digit = (navigate || mode === "auto" || mode === "inquiry") && typeof key === "string" && /^[0-9]$/.test(key) ? key : undefined;
             note("phone_menu.tone_queued", { callSid, tone, digit, key: mode === "inspect" ? key : undefined });
+            call.progress?.key(digit, Date.now());
             trackKeypadPlayback(socket, streamSid, call);
           },
         });

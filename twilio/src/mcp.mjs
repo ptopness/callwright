@@ -140,6 +140,8 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
   const playback = new Map(events.filter(e => e.evt === "phone_menu.playback_mark" && Number.isInteger(e.tone))
     .map(e => [e.tone, e.afterMs]));
   const decisions = events.filter(e => e.evt === "phone_menu.decision_result");
+  const checks = events.filter(e => e.evt === "call.progress" && Number.isFinite(e.atMs))
+    .map(({ atMs, state, loop, changed }) => ({ at_ms: atMs, state, loop, changed }));
   const stopRules = events.filter(e => e.evt === "phone_menu.stop_rule")
     .map(({ rule, would, atMs, endedMs, later }) => ({ rule, would, at_ms: atMs, ended_ms: endedMs, later }));
   return {
@@ -185,6 +187,8 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     // Why the call ended on our side. Absent when the other side ended it.
     end_reason: endReason(events) ?? (events.some(e => e.evt === "voice.connection_lost") ? "voice_connection_lost" : undefined),
     menu_loop_ended: events.some(e => e.evt === "hangup.phone_menu_loop") || undefined,
+    // Checks on whether the call was still getting anywhere. Two "stuck" in a row, or one on a repeating menu, end it.
+    progress_checks: checks.length ? checks : undefined,
     // What the stop rules would have done. None of them can end a call.
     menu_stop_rules: stopRules.length ? stopRules : undefined,
     menu_decisions_omitted: decisions.length - endsOnly(decisions).length || undefined,

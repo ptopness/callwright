@@ -1142,7 +1142,7 @@ function classified(choice, destination = choice.quote?.split(/[ ,]/u)[0]) {
   return { ...choice, action: "public_information", destination };
 }
 
-function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective, decide, verify, sendDone = cb => cb(), information = false, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false, hangUpOnVoicemail } = {}) {
+function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective, decide, verify, sendDone = cb => cb(), information = false, mode = "inspect", destination, pin, sequence, phoneNumber, wrongNumber, allowVoicemail = false, hangUpOnVoicemail, maxRequests } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
   const frames = [];
   const requests = [];
@@ -1154,7 +1154,7 @@ function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective,
   let active = true;
   let proposed;
   const menu = createMenuInspection({
-    call, isActive: () => active, information, objective, mode, pin, phoneNumber, sequence, wrongNumber, hangUpOnVoicemail,
+    call, isActive: () => active, information, objective, mode, pin, phoneNumber, sequence, wrongNumber, hangUpOnVoicemail, maxRequests,
     async decide(input) {
       // Existing timing replays simulate agreement unless testing a veto.
       if (input.verifyRoute) {
@@ -1547,7 +1547,7 @@ for (const quote of ["directions and parking", "press 2"]) for (const [middle, s
 
 test("the final unpaired auto request cannot propose or send a key", async t => {
   let schema;
-  const r = replay(t, { mode: "auto", decide: input => input.readOnly
+  const r = replay(t, { mode: "auto", maxRequests: 120, decide: input => input.readOnly
     ? decideMenu(input, { model: "test", fetchImpl: async (_, opts) => {
       schema = JSON.parse(opts.body).text.format.schema;
       return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "press", keys: "2", quote: input.transcript }) }) };
@@ -1563,7 +1563,7 @@ test("the final unpaired auto request cannot propose or send a key", async t => 
 });
 
 test("exhaustion releases the speech gate even with continuing hold audio", async t => {
-  const r = replay(t, { mode: "auto", decide: ({ transcript }) => ({ action: "menu", quote: transcript }) });
+  const r = replay(t, { mode: "auto", maxRequests: 120, decide: ({ transcript }) => ({ action: "menu", quote: transcript }) });
   for (let i = 1; i <= 120; i++) {
     r.hear("Hold announcement " + i + ".", i * 2500);
     await r.tick(i * 2500 + 2000);
@@ -1697,7 +1697,7 @@ for (const alternate of [true, false]) test("Fairmont returns from parking with 
 });
 
 test("auto counts selector calls, warns once at 96 and caps at 120", async t => {
-  const r = replay(t, { mode: "auto", decide: ({ transcript }) =>
+  const r = replay(t, { mode: "auto", maxRequests: 120, decide: ({ transcript }) =>
     ({ action: "press", keys: "2", quote: transcript, destination: transcript.split(" ")[2] }), verify: () => ({ action: "wait" }) });
   for (let n = 1; n <= 125; n++) {
     r.hear("For service " + "x".repeat(n) + " press two.", 2100 * n);
