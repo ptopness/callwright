@@ -960,7 +960,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     // The menu gave way to someone, or something, that Callwright answered.
     get answered() { return voicemail || humanAt !== 0; },
     // A chosen key is waiting to go out, or its delivery isn't settled yet.
-    get pressing() { return (heldPress && !humanAt && Date.now() < heldPress.at + HELD_PRESS_MS) || keypad.sending; },
+    get pressing() {
+      return (heldPress && !humanAt && Date.now() < heldPress.at + HELD_PRESS_MS) ||
+        (pendingPress && !humanAt && Date.now() < pendingPress.at + SPEECH_ANSWER_LIMIT_MS) || keypad.sending;
+    },
     // The caller of tick() found that a reported loop is no reason to hang up.
     dismissLoop() { pendingLoop = undefined; },
     get continueConversation() { return voicemail || (inquiry && !wrongNumber && humanAt !== 0); },
@@ -1433,7 +1436,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
                 !(lastSpeechChars < requestedChars && groundedOption(inputText.slice(lastSpeechChars - requestedChars), quote))) {
               // Newer words get their own check.
               if (requestedVersion !== transcriptVersion) return "stale";
-              pendingPress = { result, quote, evidence, destination, proposal, epoch, request };
+              pendingPress = { result, quote, evidence, destination, proposal, epoch, request, at: Date.now() };
               return "speech_pending";
             }
             return apply(result, quote, evidence, { destination, send: sender });

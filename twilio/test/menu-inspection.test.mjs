@@ -941,6 +941,18 @@ function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective,
 const mixedPool = "For the pool, press or say four.";
 const poolPress = { action: "press", keys: "4", quote: mixedPool, destination: "pool", inputMode: "both" };
 
+test("a key waiting after speech holds back a stuck-call hang-up, but not for long", async t => {
+  const r = replay(t, { mode: "auto", decide: () => poolPress });
+  r.hear(mixedPool);
+  t.mock.timers.setTime(1500);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  assert.ok(r.menu.pressing);
+  for (let ms = 2500; ms <= 12500; ms += 500) { t.mock.timers.setTime(ms); r.menu.audio(ms); } // Endless noise.
+  assert.deepEqual(r.frames, []);
+  assert.ok(!r.menu.pressing);
+});
+
 test("a voice that never pauses holds a key back for ten seconds at most", async t => {
   const r = replay(t, { mode: "auto", decide: () => poolPress });
   r.hear(mixedPool);
