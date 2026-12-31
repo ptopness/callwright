@@ -559,14 +559,19 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     pauseSpeech();
   }
 
+  // When words for the latest sound should have arrived.
+  function wordsDue(since) {
+    return Math.min(Math.max(latestText, soundAt) + WORDS_DUE_MS, since + WORDS_DUE_LIMIT_MS);
+  }
+
   function pressHeld(now) {
-    const { added, due, expires, epoch, request, proposal, press, check } = heldPress;
+    const { added, at, epoch, request, proposal, press, check } = heldPress;
     const offered = check(added);
-    if (offered === false || now >= expires || epoch !== generation || !isActive() || ended || humanAt || voicemail || recordingReady || prepared) {
+    if (offered === false || now >= at + HELD_PRESS_MS || epoch !== generation || !isActive() || ended || humanAt || voicemail || recordingReady || prepared) {
       heldPress = undefined;
       return;
     }
-    if (!offered && (added.trim() || now < due)) return;
+    if (!offered && (added.trim() || now < wordsDue(at))) return;
     heldPress = undefined;
     pending = (async () => {
       let reason = "classifier_error";
@@ -1098,12 +1103,14 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       if (now - latestAudio >= SPEECH_GAP_MS) {
         audioTurn++;
-        soundAt = now;
         // Silence can no longer finalize a single answer once speech resumes.
         candidateAnswer = undefined;
         invitation = undefined;
       }
-      if (now - latestAudio >= PICKUP_QUIET_MS) unheardAt ||= now;
+      if (now - latestAudio >= PICKUP_QUIET_MS) {
+        unheardAt ||= now;
+        soundAt = now;
+      }
       latestAudio = now;
       revision++;
     },
@@ -1121,6 +1128,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (!delta.trim()) {
         if ((auto || (navigate && !sequence)) && spoken) spoken = (spoken + delta).slice(-4000);
         if (auto && autoHistory) autoHistory = (autoHistory + delta).slice(-4000);
+        if (heldPress) heldPress.added += delta;
         return;
       }
       if (auto) {
@@ -1545,31 +1553,30 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             const punctuated = canPressEarly(inputText, quote);
             const complete = groundedOption(inputText, quote) && quotesKey(inputText, quotedAt, quotedAt + quote.length);
             const readPast = complete && /^\s+\p{L}/u.test(after);
-            // The last option has no words after it.
-            const last = complete && !after.trim();
+            // The last option has no words after it, and without punctuation it may not be finished.
+            const last = complete && !punctuated && !after.trim();
             if (!punctuated && !readPast && !last) {
               reason = "stale";
               return;
             }
-            const same = !chars || sameMenuReplay(history, latest);
+            const same = !chars;
             // Going back to the opening of an earlier menu leaves this one.
-            const check = words => currentMenu(inputText + words) !== inputText + words ? false
-              : stillOffered(inputText, quote, result.keys, words);
-            const offered = check(same ? "" : added);
+            const start = menuText(previousMenu?.trimStart().match(/^.+?[.!?。！？]/su)?.[0] ?? "");
+            const check = words => start.length >= 8 && menuText(words).includes(start) && !menuText(inputText).includes(start)
+              ? false : stillOffered(inputText, quote, result.keys, words);
+            const offered = !same && sameMenuReplay(history, latest) || check(added);
             if (offered === false) {
               reason = "stale";
               return;
             }
-            if (offered || (same && (punctuated || readPast) && (menuActive || autoListen))) {
+            const now = Date.now();
+            if (offered || (same && (now >= wordsDue(now) || (requestedRevision === revision && !last)))) {
               reason = await automaticPress(inputText);
               return;
             }
             // New sound may be a person, or more of the option. Its words will tell.
             if (!replyDelivered) confirmMenu(requestedVersion);
-            const now = Date.now();
-            heldPress = { added, check, epoch, request, proposal, expires: now + HELD_PRESS_MS,
-              due: Math.min(Math.max(latestText, soundAt) + WORDS_DUE_MS, now + WORDS_DUE_LIMIT_MS),
-              press: sender => automaticPress(inputText, sender) };
+            heldPress = { added, check, epoch, request, proposal, at: now, press: sender => automaticPress(inputText, sender) };
             reason = "held";
             return;
           }

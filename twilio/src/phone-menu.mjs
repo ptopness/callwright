@@ -22,11 +22,14 @@ const DIGIT_WORDS = [
   "zéro un deux trois quatre cinq six sept huit neuf",
   "zero uno due tre quattro cinque sei sette otto nove",
 ].map(line => line.split(" "));
-const KEY_CUE = /\b(?:press|dial|push|pulse|presione|marque|oprima|drücken sie|wählen sie|tapez|appuyez sur|composez|faites(?=\s+le\s)|premere|prema|premi|digiti|digitare)\s+(?:(?:the|el|die|le|la|il)\s+)?(?:(?:number|key|número|taste|numéro|touche|tasto|numero)\s+)?([\p{L}\d]+)(?![\p{L}\d])/giu;
+const KEY_CUE = /\b(?:press|dial|push|pulse|presione|marque|oprima|drücken sie|wählen sie|tapez|appuyez sur|composez|faites(?=\s+le\s)|premere|prema|premi|digiti|digitare)\s+(?:(?:the|el|die|le|la|il)\s+)?(?:(?:number|key|número|taste|numéro|touche|tasto|numero)\s+)?(?!un\s+(?:num|code|chiffre|poste|autre|choix))([\p{L}\d]+)(?![\p{L}\d])/giu;
+// "Un" is the French one, but an article after a Spanish or Italian verb.
+const FRENCH_CUE = /^(?:tapez|appuyez|composez|faites)\b/i;
 
 export function announcedKeys(text) {
   const keys = [];
-  for (const [, token] of text.matchAll(KEY_CUE)) {
+  for (const [cue, token] of text.matchAll(KEY_CUE)) {
+    if (/^un$/i.test(token) && !FRENCH_CUE.test(cue)) continue;
     if (/^\d$/.test(token)) keys.push(token);
     else {
       const digit = DIGIT_WORDS.map(words => words.indexOf(token.toLowerCase())).find(i => i >= 0);
@@ -271,13 +274,6 @@ export function menuRestarted(text, quote) {
   return option === 0 ? repeated.length >= replay.cycle.trim().length : option > 0 && repeated.split(" ").length >= 5;
 }
 
-// The words after a finished menu are the start of the same menu again.
-export function startsOver(menu, added) {
-  const words = menuText(added);
-  // One or two words could be a person whose greeting starts like the recording.
-  return words.split(" ").length > 2 && words !== menuText(menu) && menuText(menu).startsWith(words);
-}
-
 export function sameMenuReplay(snapshot, current) {
   if (!current.startsWith(snapshot)) return false;
   const replay = sentenceReplay(snapshot) ?? wordReplay(snapshot);
@@ -335,19 +331,38 @@ function normalizeLabel(label) {
   return label.toLowerCase().replace(/\s+/g, " ").replace(/^(?:a|an|the) /, "");
 }
 
-// Words that qualify an option instead of adding the next one.
-const QUALIFIES = /^[\s,;]*(?:unless|except|only|but|or)\b/i;
+// Each option in a menu: where its key ends, its first word, and the sentences since the key before it.
+function menuOptions(text) {
+  const options = [];
+  let from = 0;
+  for (const cue of text.matchAll(KEY_CUE)) {
+    if (!announcedKeys(cue[0]).length && !ANY_KEY_WORD.test(cue[1])) continue;
+    const to = cue.index + cue[0].length;
+    const sentences = text.slice(from, to).split(/[.!?。！？]/u).map(menuText).filter(Boolean);
+    options.push({ to, start: sentences.at(-1).split(" ")[0], sentences: sentences.length, keyFirst: menuText(cue[0]) === sentences.at(-1) });
+    from = to;
+  }
+  return options;
+}
 
 // What words heard since the choice say about it: true if the same menu is still playing,
 // false if its key now does something else, undefined if they don't tell.
 export function stillOffered(menu, quote, key, added) {
-  if (!added.trim()) return undefined;
-  if (startsOver(menu, added)) return true;
-  if (QUALIFIES.test(added)) return undefined;
-  if (menuText(added).includes(menuText(quote))) return true;
-  const keys = announcedKeys(added);
-  if (keys.includes(key)) return false;
-  // "Please hold. For billing, press one." may already be the next menu.
-  const next = added.match(/[^.!?。！？]*\p{L}[^.!?。！？]*/u)?.[0] ?? "";
-  return announcedKeys(next).length > 0 || undefined;
+  const words = menuText(added);
+  if (!words) return undefined;
+  // "Press 3" may have been the start of "press 30".
+  if (!groundedOption(menu + added, quote)) return false;
+  const option = " " + menuText(quote) + " ";
+  const rest = (" " + words + " ").split(option);
+  if (rest.some(part => announcedKeys(part).includes(key))) return false;
+  if (rest.length > 1) return true;
+  // The menu starts over. Without a key yet, it could be a person whose greeting begins like it.
+  if (menuText(menu).startsWith(words) && announcedKeys(added).length) return true;
+  // Another option of this menu begins like the earlier ones and follows them directly. A
+  // correction, a condition or a transfer doesn't, and another menu may follow it.
+  const options = menuOptions(menu + added);
+  const next = options.findIndex(option => option.to > menu.length);
+  if (next < 0) return undefined;
+  const { start, sentences, keyFirst } = options[next];
+  return (sentences === 1 || (keyFirst && sentences === 2)) && options.slice(0, next).some(option => option.start === start) || undefined;
 }
