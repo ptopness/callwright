@@ -134,7 +134,8 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   10-minute cap applies. Unlike `navigate`, it may choose a staffed department, key 0, "any other key" or,
   as a last resort, an operator. A digit the menu never told callers to press is sent only after a pause, or while the menu repeats itself. It does not talk to voice assistants that take only speech. Use `auto` for those.
   `get_call_outcome` lists each key in `navigation_digits` and why Callwright hung up in `end_reason`.
-  A hang-up that failed is not listed there.
+  A hang-up that failed is not listed there. `voice_connection_lost` means the connection to OpenAI
+  closed during the call, which ends it. With no `end_reason`, the other side or the carrier ended the call.
 
   V2 uses the configured delegate model, the existing DTMF sender and matching playback
   marks. Each call has 300 seconds, 12 keys and 180 model requests, with a warning at 144.
