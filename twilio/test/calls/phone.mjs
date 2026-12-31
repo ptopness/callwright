@@ -1,0 +1,124 @@
+// Runs one saved call through the real provider: same prompts, timers, menu code
+// and Twilio messages as a live call. Only the phone line, the voice model and
+// the text model are stand-ins, and time is pretend. Nothing touches the network.
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { installClock } from "./clock.mjs";
+import { createLine } from "./line.mjs";
+import { createReader } from "./reader.mjs";
+import { createVoice } from "./voice.mjs";
+
+const FROM = "+15550002222", OWNER = "+15550003333";
+export const BUSINESS = "+15550001111";
+
+// Set before config.mjs loads, so nobody's own settings reach a saved call.
+function isolate() {
+  const dir = mkdtempSync(path.join(tmpdir(), "saved-calls-"));
+  for (const file of ["config.json", "scenario-profiles.json"]) writeFileSync(path.join(dir, file), "{}");
+  for (const key of Object.keys(process.env)) if (/^(CALLWRIGHT_|TWILIO_|TAC_)/.test(key) && key !== "CALLWRIGHT_SRC") delete process.env[key];
+  Object.assign(process.env, {
+    OPENAI_API_KEY: "offline", TWILIO_ACCOUNT_SID: "AC" + "a".repeat(32), TWILIO_AUTH_TOKEN: "offline",
+    TWILIO_API_KEY: "SK" + "b".repeat(32), TWILIO_API_KEY_SID: "SK" + "b".repeat(32),
+    TWILIO_API_SECRET: "offline", TWILIO_API_KEY_SECRET: "offline",
+    TWILIO_PHONE_NUMBER: FROM, TWILIO_PHONE_NUMBERS: FROM, TWILIO_CALL_FROM: FROM, TWILIO_EXTRA_NUMBERS: "",
+    TWILIO_VOICE_PUBLIC_DOMAIN: "saved-calls.invalid", TAC_ANALYTICS_DISABLED: "true",
+    // The settings the live app runs with (twilio/fly.toml).
+    CALLWRIGHT_DISCLOSURE: "on_request", CALLWRIGHT_SILENT_IVR_V2: "1", CALLWRIGHT_RECORD_STOP_RULES: "1",
+    CALLWRIGHT_DATA_DIR: dir, CALLWRIGHT_RESULTS_DIR: dir,
+    CALLWRIGHT_ALLOWED_NUMBERS: [BUSINESS, OWNER].join(","),
+  });
+}
+
+// CALLWRIGHT_SRC points at another checkout's twilio/src, to try the same calls on older code.
+const src = file => pathToFileURL(path.resolve(process.env.CALLWRIGHT_SRC ?? path.join(import.meta.dirname, "../../src"), file)).href;
+
+let loaded;
+async function load() {
+  isolate();
+  const sdk = await import("twilio-agent-connect");
+  const { config } = await import(src("config.mjs"));
+  const { createGptLiveProvider } = await import(src("provider.mjs"));
+  const { toOutcome } = await import(src("mcp.mjs"));
+  return { sdk, config, createGptLiveProvider, toOutcome };
+}
+
+let calls = 0;
+const LIMIT_MS = 20 * 60000;
+
+// Checks run on their own clock, so where a word falls between two of them can
+// decide a call. Each take answers the phone a little later and shifts how long
+// the checks last.
+export const TAKES = [0, 1, 2, 3, 4];
+const TAKE_MS = 1100;
+
+export async function replay(script, job, take = 0) {
+  const { sdk, config, createGptLiveProvider, toOutcome } = await (loaded ??= load());
+  const { GPTLiveProvider, VoiceChannel } = sdk;
+  // Each provider wraps the SDK's methods. Put the originals back afterwards.
+  const originals = [GPTLiveProvider, VoiceChannel].map(({ prototype }) => [prototype, Object.getOwnPropertyDescriptors(prototype)]);
+  const realFetch = globalThis.fetch;
+  const callSid = "CA" + String(++calls).padStart(32, "0");
+  const clock = installClock(Date.parse("2026-12-31T15:00:00Z") + calls * 86400000);
+  const instructions = [], requests = [], dials = [];
+  let line, voice, channel, record, ended, fault;
+
+  try {
+    const client = {
+      calls: Object.assign(sid => ({
+        update: async change => { if (sid === callSid && change.status === "completed") line?.hangUp(); return { status: change.status ?? "in-progress" }; },
+        transcriptions: { create: async () => ({ sid: "GT" + "0".repeat(32) }) },
+      }), {
+        create: async params => { dials.push({ at: clock.now(), params }); return { sid: dials.length === 1 ? callSid : "CA" + "f".repeat(32) }; },
+      }),
+      conferences: Object.assign(() => ({ update: async () => ({}), participants: () => ({ update: async () => ({}), remove: async () => true }) }), { list: async () => [] }),
+      messages: { create: async () => ({ sid: "SM" + "0".repeat(32) }) },
+    };
+    VoiceChannel.prototype.getTwilioClient = VoiceChannel.prototype.getTwilioClientInternal = function () { channel = this; return client; };
+    GPTLiveProvider.prototype.openModelSocket = async () => voice.socket;
+
+    const owner = script.connect ? { handoffTarget: OWNER, handoffNumber: OWNER, handoffScreenFirst: true, principalName: "Alex", outboundName: "Alex Example" } : {};
+    const provider = await createGptLiveProvider({ ...config, port: 0, ...owner }, {
+      log: () => {}, checkVoice: async () => {}, onCallFinished: r => { record = r; },
+    });
+    if (script.connect) await provider.realtimeHandoff.attach(provider.fastify);
+
+    await provider.placeCall({ job, dialTo: BUSINESS, placedBy: "saved-calls", ...(script.speak && { speak: script.speak }), ...(script.connect && { hybrid: true }) });
+    const { twiml, timeLimit } = dials[0].params;
+    voice = createVoice({ script, clock, log: instructions });
+    line = createLine({
+      script, clock, callSid, timeLimit, pickupMs: take * TAKE_MS, wordText: id => voice.wordText(id),
+      customParameters: Object.fromEntries([...twiml.matchAll(/<Parameter name="([^"]+)" value="([^"]*)"/g)].map(m => [m[1], m[2]])),
+      onWords: delta => voice.socket.receive({ type: "session.input_transcript.delta", delta }),
+      onTurn: turn => voice.onTurn(turn),
+      onStep: visit => voice.overRecording(visit),
+      onEnd: result => {
+        ended = result;
+        voice.close();
+        setTimeout(() => channel.onCallStatusHandler?.({ callSid, callStatus: "completed" }), 300);
+      },
+    });
+    const read = createReader({ script, line, clock, requests, take });
+    globalThis.fetch = async (...args) => {
+      try { return await read(...args); } catch (error) { if (!/abort|timeout/i.test(error.name + error.message)) fault ??= error; throw error; }
+    };
+    channel.handleWebSocketConnection(line.socket);
+    line.start();
+    for (const { at, answeredBy } of script.carrier ?? []) setTimeout(() => {
+      channel.onAmdHandler?.({ callSid, answeredBy, isMachine: answeredBy.startsWith("machine") });
+    }, at * 1000);
+    const finished = await clock.run(() => record, LIMIT_MS);
+    if (fault) throw fault;
+    if (!finished) throw new Error("the call never ended");
+    void provider.fastify.close();
+    return { record, outcome: toOutcome(record), line, ended, instructions, requests, dials, seconds: Math.round((ended.at - line.startedAt) / 100) / 10 };
+  } finally {
+    clock.restore();
+    globalThis.fetch = realFetch;
+    for (const [prototype, descriptors] of originals) {
+      for (const key of Object.getOwnPropertyNames(prototype)) if (!(key in descriptors)) delete prototype[key];
+      Object.defineProperties(prototype, descriptors);
+    }
+  }
+}
