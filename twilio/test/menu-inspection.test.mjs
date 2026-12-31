@@ -3777,7 +3777,7 @@ test("a held key follows separators, longer keys and returns to an earlier menu"
     ["0. For sales press 1.", false], [" For parts press 30. For sales press 4.", undefined],
     [" For payments press 3.", false], [" For parts press 3. For service press 1.", true],
     [" For parts press 3. Correction: for payments press 3.", false],
-    [" Correction, press 8 for parts instead", undefined],
+    [" Correction, press 8 for parts instead", undefined], [" For parts, instead press 9.", undefined],
     [". Please hold while we transfer you. To return to the main menu, press 9", undefined],
     [". Please hold while we transfer you. For billing press 9", undefined],
     [" unless this is an emergency, then press 9", undefined],

@@ -414,9 +414,12 @@ export function stillOffered(menu, quote, key, added) {
   if (repeats.includes(false)) return false;
   if (repeats.includes(undefined)) return undefined;
   const said = pinText(menu);
+  // Words that only the chosen option has. A new option with all of them may correct it.
+  const others = new Set(known.filter(option => option.key !== key).flatMap(option => optionText(option).split(" ")));
+  const own = pinText(quote).split(" ").filter(word => word.length > 3 && !others.has(word));
   const like = (part, starts) => {
     const words = menuText(part).split(" ");
-    return contains(said, pinText(part)) || (words.length <= OPTION_WORDS && starts.has(words[0]));
+    return contains(said, pinText(part)) || (words.length <= OPTION_WORDS && starts.has(words[0]) && !(own.length && own.every(word => words.includes(word))));
   };
   const starts = new Set(known.map(({ sentences }) => menuText(sentences.at(-1)).split(" ")[0]));
   const restStarts = new Set(known.filter(option => option.keyFirst).map(({ rest }) => menuText(rest).split(" ")[0]));
