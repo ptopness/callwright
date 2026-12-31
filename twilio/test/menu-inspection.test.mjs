@@ -1395,9 +1395,9 @@ for (const { name, intro, menu: pass, quote, keys, destination } of hotels) {
     r.hear(rest, 6000);
     resolve(proposal);
     await r.tick(6550);
-    // More options of the same menu don't make the choice out of date. The rest of the MGM
-    // menu begins unlike its earlier options, so that takes one more check.
-    assert.deepEqual(r.frames, name === "MGM Grand" ? [] : [keys]);
+    // More options of the same menu don't make the choice out of date. The rest of these menus
+    // begins unlike the earlier options or stops halfway, so that takes one more check.
+    assert.deepEqual(r.frames, []);
     await r.tick(8000);
     resolve(proposal);
     await r.tick(8100);
@@ -3782,13 +3782,23 @@ test("a held key follows separators, longer keys and returns to an earlier menu"
     [". Please hold while we transfer you. For billing press 9", undefined],
     [" unless this is an emergency, then press 9", undefined],
     [" Hello, parts desk", undefined], [" For sales press 4. Hello, parts desk", undefined],
-    [" For parts press 3. Hello, parts desk", undefined], [" For sales press 4. For", true],
+    [" For parts press 3. Hello, parts desk", undefined], [" For sales press 4. For", undefined],
   ]) assert.equal(stillOffered(menu, quote, "3", added), expected, added);
-  for (const [added, expected] of [[" For parts press three. For sales press 4.", true], [" For parts press 3 for parts press 3", true],
+  for (const [added, expected] of [[" For parts press three. For sales press 4.", true], [" For parts press 3 for parts press 3.", true], [" For parts press 3", undefined],
     [" For parts, dial the number three.", true]]) assert.equal(stillOffered(menu, quote, "3", added), expected, added);
   assert.equal(stillOffered(menu + ". For payments press", quote, "3", " 3."), false);
   assert.equal(stillOffered("Press 1 for service. Press 3 for parts.", "Press 3 for parts", "3", " Press 3 for"), undefined);
   assert.equal(stillOffered("Press 1 for service. Press 3 for parts.", "Press 3 for parts", "3", " Press 3 for payments."), false);
+  // Everything after the choice must be this menu, not only its first new option.
+  for (const added of [" For sales press 4. Please hold. For billing press 9.", " Please hold. For parts press 3. For sales press 4.",
+    " For sales press 4. For security reasons please hold while we transfer your call.", " For parts press 3 please hold. For sales press 4."]) {
+    assert.equal(stillOffered(menu, quote, "3", added), undefined, added);
+  }
+  assert.equal(stillOffered(menu + ". " + menu, quote, "3", "0. For sales press 4."), false);
+  const sales = "Press 1 for sales. Press 3 for parts.";
+  for (const [added, expected] of [[" Press 4 for service, please hold while we transfer your call.", undefined],
+    [" Press 4 for service", undefined], [" Press 4 for service. Press 5 for billing.", true], [" Press 4 for service. Hello", undefined],
+    [" Press 1 for sales.", true]]) assert.equal(stillOffered(sales, "Press 3 for parts", "3", added), expected, added);
   const keyFirst = "Press 1 for service. Press 3 for parts.";
   assert.equal(stillOffered(keyFirst, "Press 3 for parts", "3", " Press 4 for sales."), true);
   assert.equal(stillOffered(keyFirst, "Press 3 for parts", "3", " Please hold. Press 4 for sales."), undefined);
@@ -3845,13 +3855,18 @@ for (const [information, main, again] of [[true, "Welcome to the dealership. For
 });
 
 for (const [name, words, pressed] of [["a greeting", " Hilton Berlin, guten Tag", false], ["no words", "", true]]) test("sound after another option of the menu gets time for its words: " + name, async t => {
-  const r = await chosenDuringPause(t, berlin, berlinChoice);
-  r.hear(" Für das Restaurant wählen Sie die Vier.", 3800);
-  r.menu.audio(4500);
-  await r.tick(4600);
+  const answer = Promise.withResolvers();
+  const r = replay(t, { mode: "auto", decide: x => x.humanOnly || r.requests.length > 1 ? { action: "wait" } : answer.promise });
+  r.hear(berlin);
+  await r.tick(2000);
+  r.hear(". Für das Restaurant wählen Sie die Vier.", 3000);
+  r.menu.audio(3800);
+  t.mock.timers.setTime(3900);
+  answer.resolve(berlinChoice);
+  await r.tick(3900);
   assert.deepEqual(r.frames, []);
-  if (words) r.hear(words, 5200);
-  for (let ms = 5500; ms <= 15000; ms += 500) await r.tick(ms);
+  if (words) r.hear(words, 4600);
+  for (let ms = 4900; ms <= 15000; ms += 500) await r.tick(ms);
   assert.deepEqual(r.frames, pressed ? ["3"] : []);
 });
 
@@ -3860,4 +3875,30 @@ test("a period on its own doesn't block a held key", async t => {
   r.hear(".", 3700);
   for (let ms = 4000; ms <= 6500; ms += 200) await r.tick(ms);
   assert.deepEqual(r.frames, ["3"]);
+});
+
+test("an earlier menu is recognized by any of its options, also across the choice", async () => {
+  const { returnsToMenu } = await import("../src/phone-menu.mjs");
+  const main = "Welcome to the dealership. For sales, press 1. For parts, press 2.", sub = "For tires, press 1. For brakes, press 3.";
+  assert.equal(returnsToMenu(main, sub, " For parts, press two."), true);
+  assert.equal(returnsToMenu(main, sub + " For sales, press", " 1."), true);
+  assert.equal(returnsToMenu(main, sub, " For rims, press 4."), false);
+  assert.equal(returnsToMenu(main, sub + " For parts, press 2.", " For rims, press 4."), false);
+});
+
+test("a held key is sent when the next option ends, before the words after it", async t => {
+  const r = await chosenDuringPause(t, berlin, berlinChoice);
+  let now = 4000;
+  for (const word of " Für das Restaurant wählen Sie die Vier. Für den Concierge".match(/\s*\S+/g)) r.hear(word, now += 50);
+  await new Promise(setImmediate);
+  await r.tick(4600);
+  assert.deepEqual(r.frames, ["3"]);
+});
+
+for (const [name, words, pressed] of [["past another key", " Thank you for calling Acme. For service press 1.", true], ["only its greeting", " Thank you for calling", false]]) test("a menu heard twice goes on word for word: " + name, async t => {
+  const pass = "Thank you for calling Acme. For service press 1. If you need parts press 3. ";
+  const r = await chosenDuringPause(t, (pass + pass).trim(), { action: "press", keys: "3", quote: "If you need parts press 3.", destination: "parts", inputMode: "keypad", route: "direct" });
+  r.hear(words, 4000);
+  for (let ms = 4300; ms <= 15000; ms += 500) await r.tick(ms);
+  assert.deepEqual(r.frames, pressed ? ["3"] : []);
 });
