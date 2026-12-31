@@ -3784,6 +3784,11 @@ test("a held key follows separators, longer keys and returns to an earlier menu"
     [" Hello, parts desk", undefined], [" For sales press 4. Hello, parts desk", undefined],
     [" For parts press 3. Hello, parts desk", undefined], [" For sales press 4. For", true],
   ]) assert.equal(stillOffered(menu, quote, "3", added), expected, added);
+  for (const [added, expected] of [[" For parts press three. For sales press 4.", true], [" For parts press 3 for parts press 3", true],
+    [" For parts, dial the number three.", true]]) assert.equal(stillOffered(menu, quote, "3", added), expected, added);
+  assert.equal(stillOffered(menu + ". For payments press", quote, "3", " 3."), false);
+  assert.equal(stillOffered("Press 1 for service. Press 3 for parts.", "Press 3 for parts", "3", " Press 3 for"), undefined);
+  assert.equal(stillOffered("Press 1 for service. Press 3 for parts.", "Press 3 for parts", "3", " Press 3 for payments."), false);
   const keyFirst = "Press 1 for service. Press 3 for parts.";
   assert.equal(stillOffered(keyFirst, "Press 3 for parts", "3", " Press 4 for sales."), true);
   assert.equal(stillOffered(keyFirst, "Press 3 for parts", "3", " Please hold. Press 4 for sales."), undefined);
@@ -3820,19 +3825,20 @@ test("new sound during the choice also waits when the option has a period", asyn
   assert.deepEqual(r.frames, ["3"]);
 });
 
-for (const information of [true, false]) test("going back to the earlier menu drops the choice, information=" + information, async t => {
-  const main = "Welcome to the dealership. For parts, press 2.", sub = "For tires, press 1. For brakes, press 3";
+for (const [information, main, again] of [[true, "Welcome to the dealership. For parts, press 2."], [false, "Welcome to the dealership. For parts, press 2."],
+  [false, "For parts, press 2"], [false, "Welcome to the dealership. For parts, press 2.", "For parts, press two."]]) test("going back to the earlier menu drops the choice: " + [information, main, again].join(" / "), async t => {
+  const sub = "For tires, press 1. For brakes, press 3";
   const answer = Promise.withResolvers();
   let asked = 0;
   const r = replay(t, { mode: "auto", information, decide: x => x.humanOnly ? { action: "wait" }
-    : x.transcript === main ? { action: "press", keys: "2", quote: "For parts, press 2.", destination: "parts", inputMode: "keypad", route: "direct" }
+    : x.transcript === main ? { action: "press", keys: "2", quote: main.slice(main.indexOf("For")), destination: "parts", inputMode: "keypad", route: "direct" }
       : asked++ ? { action: "wait" } : answer.promise });
   r.hear(main);
   await r.tick(2000);
   assert.deepEqual(r.frames, ["2"]);
   r.hear(sub, 3000);
   await r.tick(5000);
-  r.hear(" Welcome to the dealership. For parts, press 2.", 5200);
+  r.hear(" " + (again ?? main), 5200);
   answer.resolve({ action: "press", keys: "3", quote: "For brakes, press 3", destination: "brakes", inputMode: "keypad", route: "direct" });
   for (let ms = 5500; ms <= 15000; ms += 500) await r.tick(ms);
   assert.deepEqual(r.frames, ["2"]);
