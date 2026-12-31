@@ -1578,13 +1578,13 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             }
             const same = !chars;
             const check = words => {
-              if (playsAgain(history + words, quote)) return true;
               // Going back to an earlier menu leaves this one.
               if (returnsToMenu(previousMenu, inputText, words)) return false;
               // Or the menu has already repeated and goes on word for word, past another key.
-              // Without a key it could be a person whose greeting begins like the menu.
+              // With neither a key nor a long repeat, it could be a person whose greeting begins like the menu.
               const offered = stillOffered(inputText, quote, result.keys, words);
               if (offered === false) return false;
+              if (playsAgain(history + words, quote)) return true;
               return ((offered || (announcedKeys(words).length > 0 && sameMenuReplay(history, history + words))) &&
                 newToMenu(previousMenu, inputText, words)) || undefined;
             };

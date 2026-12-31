@@ -403,15 +403,14 @@ export function returnsToMenu(previous, menu, added) {
 // A person's greeting can begin like the recording. Nobody says this many of its words in a row.
 const REPLAY_WORDS = 12;
 
-// The words after the latest option repeat what the menu said before the chosen one, so it is
-// playing again and will offer the choice again. `text` starts after the last key, so this holds
-// even if an earlier menu begins with the same words.
+// The latest words repeat what the menu said before the chosen option, so it is playing again and
+// will offer the choice again. `text` starts after the last key, so this holds even if an earlier
+// menu begins with the same words.
 export function playsAgain(text, quote) {
-  const latest = menuOptions(text).at(-1);
-  if (!latest) return false;
-  const words = menuText(text.slice(latest.end)).split(" ").slice(-REPLAY_WORDS);
-  const said = menuText(text), chosen = said.lastIndexOf(menuText(quote));
-  return words.length === REPLAY_WORDS && chosen > 0 && contains(said.slice(0, chosen), words.join(" "));
+  const said = menuText(text), option = menuText(quote), chosen = said.lastIndexOf(option);
+  if (!option || chosen < 0) return false;
+  const words = said.slice(chosen + option.length).trim().split(" ").slice(-REPLAY_WORDS);
+  return words.length === REPLAY_WORDS && contains(said.slice(0, chosen), words.join(" "));
 }
 
 // Whether new words name an option that the earlier menu didn't have. One in both could be either.

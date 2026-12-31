@@ -3926,11 +3926,17 @@ test("a key held at the end of a menu goes out once the menu's opening is playin
   assert.equal(playsAgain(menu + " We are sorry, nobody is available to take your call at the moment today", "for any other inquiries, press 3"), false);
   assert.equal(playsAgain(menu + " " + opening, quote.toLowerCase().replace(",", "")), true);
 
-  for (const [name, words, pressed] of [
+  const keyFirst = opening + " Press 1 for rooms. Press 2 for events. Press 3 for any other inquiry", keyFirstQuote = "Press 3 for any other inquiry";
+  assert.equal(playsAgain(keyFirst + " " + again.slice(0, 11).join(" "), keyFirstQuote), false);
+  assert.equal(playsAgain(keyFirst + " " + again.slice(0, 12).join(" "), keyFirstQuote), true);
+
+  for (const [name, words, pressed, start = menu, option = quote] of [
     ["the opening again", again.slice(0, 16), true],
+    ["the opening again after a key-first option without a period", again.slice(0, 16), true, keyFirst, keyFirstQuote],
     ["a person", "Thank you for calling the Harbor Hotel. This is Sam, how can I help you today".split(" "), false],
+    ["a new use of the key, then the opening again", ["For payments, press 3.", ...again.slice(0, 16)], false],
   ]) await t.test(name, async t => {
-    const r = await chosenDuringPause(t, menu, { action: "press", keys: "3", quote, destination: "any other inquiry", inputMode: "keypad" },
+    const r = await chosenDuringPause(t, start, { action: "press", keys: "3", quote: option, destination: "any other inquiry", inputMode: "keypad" },
       // The next check is still being answered, as in the calls.
       { later: new Promise(() => {}) });
     let now = 4000;
