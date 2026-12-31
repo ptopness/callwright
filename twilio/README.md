@@ -50,7 +50,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   Auto mode checks printed numbers across the whole option, including the
   destination. Multiple printed numbers or one that conflicts with the key block dispatch.
   Sound or words that arrive during selection do not cancel the choice by themselves. The key
-  is sent if the new words start the same menu over or add another option. It is dropped if they
+  is sent if the new words repeat an option of the menu or add one worded like the others. It is dropped if they
   give its key to something else or return to an earlier menu. If they tell neither, or there is
   only sound, the choice is `held`: sound that gets no words within 1.5 to 2.5 seconds is ignored,
   and other words wait for the next check. The later result has source `held`.
