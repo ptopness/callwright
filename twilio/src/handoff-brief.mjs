@@ -22,7 +22,7 @@ export function ownerScreenTwiml({ brief, action, timeout = 4, transcribe = fals
   const xml = new twilio.twiml.VoiceResponse();
   // By default # ends the gather without a digit, and the call would hang up.
   const gather = xml.gather({ input: "dtmf", numDigits: 1, finishOnKey: "", timeout, action });
-  gather.say(brief);
+  if (brief) gather.say(brief);
   gather.say(pressKeyLine(transcribe));
   xml.hangup();
   return xml.toString();

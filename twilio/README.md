@@ -434,12 +434,13 @@ For a **hybrid outbound** call, ask the assistant to navigate to a person and
 connect you. Use `place_call` with `connect_on_human: true`, automatic routing
 and the usual read-back and confirmation. The phone menu classifier must
 identify a live person and ground the latest greeting before the owner rings.
-When you answer, say hello. You hear "Connecting you now" and join, with no brief and no key to
+When you answer, say hello. You hear "Connecting you now" and join, with no brief and normally no key to
 press. To decline, don't answer. Your phone rings for about 22 seconds. Twilio checks whether
-a person or a voicemail answered, which takes a few seconds, longer if you don't speak. Voicemail is
+a person or a voicemail answered, which takes a few seconds. If you don't speak it can't tell, and
+you are asked to press 1 (3 joins without a transcript). Voicemail is
 not joined to the call: the other person is told you could not join.
-The assistant keeps talking to them meanwhile, and they are moved only at a pause (or after six
-seconds), so it is not cut off mid-sentence. With the live introduction set up, it then tells them
+The assistant keeps talking to them meanwhile, and they are moved only at a pause (or six seconds
+after you join), so it is not cut off mid-sentence. With the live introduction set up, it then tells them
 you are on the line, tells you who they are, and leaves. The call is transcribed
 from then on (see [Joining with a transcript](#joining-with-a-transcript)). One owner attempt, no redial.
 With handoff text alerts on, a text naming the business arrives while your phone rings.
@@ -475,7 +476,7 @@ outside Callwright are accessible.
 
 When Callwright rings you to join an incoming call, 1 connects you with a transcript of your
 conversation, 2 declines, and 3 connects you without a transcript. With 1, the other person hears "This call is
-being transcribed" before transcription starts. On an outgoing call there is no key: the
+being transcribed" before transcription starts. On an outgoing call there is normally no key: the
 transcript is on unless you turned it off when placing the call, and the assistant says the notice as it
 leaves. A caller with a saved callback rule, who rings you
 directly, also hears it just before joining. They hear ringing for a moment longer

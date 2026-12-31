@@ -17,19 +17,21 @@ const until = async (check, what) => {
   assert.fail("timed out: " + what);
 };
 
-for (const scenario of ["introduced", "assistant unavailable", "move refused"]) test("the owner joins an outgoing call: " + scenario, { timeout: 20_000 }, async (t) => {
+for (const scenario of ["introduced", "assistant unavailable", "assistant late", "move refused", "owner leaves"]) test("the owner joins an outgoing call: " + scenario, { timeout: 20_000 }, async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-outgoing-live-"));
   const owner = "+12025550111", business = "+12025550112", from = "+12025550113";
   Object.assign(process.env, { CALLWRIGHT_RESULTS_DIR: dir, CALLWRIGHT_ALLOWED_NUMBERS: [owner, business].join(","), OPENAI_API_KEY: "offline" });
   const { createGptLiveProvider } = await import("../src/provider.mjs");
   const secret = "test-auth", domain = "voice.example.test";
   // Saved calls outlive each run, so each scenario has its own call.
-  const callSid = sid("CA", { introduced: "a", "assistant unavailable": "b", "move refused": "c" }[scenario]);
-  const ownerSid = sid("CA", "2"), agent = sid("CA", "3"), conference = sid("CF", "4");
+  const callSid = sid("CA", { introduced: "a", "assistant unavailable": "b", "move refused": "c", "assistant late": "d", "owner leaves": "e" }[scenario]);
+  const ownerSid = sid("CA", "2"), agent = sid("CA", "3"), participantSid = sid("CA", "8"), conference = sid("CF", "4");
   const firstStream = sid("MZ", "5"), roomStream = sid("MZ", "6"), key = "7".repeat(32);
   const dials = [], moves = [], participants = [], said = [], heard = [], transcriptions = [];
   const saved = Promise.withResolvers();
-  let sessions = 0, model;
+  const moving = Promise.withResolvers();
+  let sessions = 0, model, name = "Alex Example";
+  if (scenario === "move refused") name = undefined;
   t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
     accountSid: sid("AC", "a"), authToken: secret, apiKey: sid("SK", "b"), apiSecret: "offline",
     phoneNumber: from, phoneNumbers: [from], voicePublicDomain: domain,
@@ -40,6 +42,7 @@ for (const scenario of ["introduced", "assistant unavailable", "move refused"]) 
       async update(change) {
         moves.push({ id, ...change });
         if (scenario === "move refused" && id === callSid) throw Object.assign(Error("refused"), { status: 400 });
+        if (scenario === "owner leaves" && id === callSid && !change.twiml?.includes("handoff_return")) await moving.promise;
         return {};
       },
       transcriptions: { async create() { transcriptions.push(id); return { sid: "GTtest" }; } },
@@ -47,6 +50,7 @@ for (const scenario of ["introduced", "assistant unavailable", "move refused"]) 
     conferences: () => ({ async update() {}, participants: { async create(options) {
       participants.push(options);
       if (scenario === "assistant unavailable") throw Object.assign(Error("no capacity"), { status: 400 });
+      return { callSid: participantSid };
     } } }),
   }));
   t.mock.method(GPTLiveProvider.prototype, "connectModel", async function (id) { sessions++; model = { provider: this, id }; });
@@ -60,7 +64,7 @@ for (const scenario of ["introduced", "assistant unavailable", "move refused"]) 
     return { ok: true, json: async () => ({ output_text: JSON.stringify({ action: "human", quote: "This is Maria in lending", livePerson: true }) }) };
   });
   const provider = await createGptLiveProvider({
-    models: { live: "gpt-live-1", delegate: "test", voice: "marin" }, port: 0, principalName: "Alex",
+    models: { live: "gpt-live-1", delegate: "test", voice: "marin" }, port: 0, principalName: "Alex", outboundName: "Alex Example",
     handoffTarget: owner, handoffScreenFirst: true, handoffLiveAppSid: sid("AP", "6"), handoffLiveRouteKey: key,
     twilio: { authToken: secret, publicDomain: domain, callerIdOptions: [from], callFrom: from },
   }, { log() {}, checkVoice: async () => {}, onCallFinished: saved.resolve });
@@ -79,7 +83,12 @@ for (const scenario of ["introduced", "assistant unavailable", "move refused"]) 
       headers: { host: domain, "x-forwarded-proto": "https", "x-twilio-signature": sign("wss://" + domain + route) } });
     sockets.push(socket);
     socket.frames = [];
-    socket.on("message", (raw) => socket.frames.push(JSON.parse(raw)));
+    socket.on("message", (raw) => {
+      const received = JSON.parse(raw);
+      socket.frames.push(received);
+      // Twilio returns a mark once the speech sent before it has played.
+      if (/^callwright-pause/.test(received.mark?.name)) setTimeout(() => socket.send(raw.toString()), 700);
+    });
     await once(socket, "open");
     return socket;
   };
@@ -87,7 +96,7 @@ for (const scenario of ["introduced", "assistant unavailable", "move refused"]) 
 
   await provider.placeCall({ dialTo: business, placedBy: "grok", hybrid: true, job: {
     call_type: "general_inquiry", target: { business_name: "Lending", phone_number: business },
-    scenario_details: { opening_disclosure: "on_request" }, principal: { name: "Alex" },
+    scenario_details: { opening_disclosure: "on_request" }, principal: name ? { name } : {},
     request: { summary: "Connect me with lending.", opening_ask: "May I speak with lending?" } } });
   const first = await connect("/ws");
   frame(first, firstStream, "start", { start: { callSid, streamSid: firstStream, accountSid: sid("AC", "a"), tracks: ["inbound"], customParameters: {},
@@ -112,12 +121,13 @@ for (const scenario of ["introduced", "assistant unavailable", "move refused"]) 
   assert.equal(participants[0].endConferenceOnExit, false);
   const callerMoves = () => moves.filter(({ id }) => id === callSid);
 
-  if (scenario === "assistant unavailable") {
+  if (scenario === "assistant unavailable" || scenario === "assistant late") {
     await until(() => callerMoves().length, "the plain connection");
     assert.match(callerMoves()[0].twiml, /<Say>Thanks for holding\. Alex is on the line now\. This call is being transcribed\.<\/Say><Dial>/);
     await room("participant-join", callSid);
     assert.deepEqual(transcriptions, [ownerSid]);
     assert.equal(said.some((text) => /let you two talk/.test(text)), false);
+    assert.deepEqual(moves.filter(({ id }) => id === participantSid), scenario === "assistant late" ? [{ id: participantSid, status: "completed" }] : []);
     first.close();
     await post(callerMoves()[0].statusCallback, { CallSid: callSid, CallStatus: "completed" });
     assert.equal((await saved.promise).handoff.outcome, "bridged");
@@ -126,12 +136,36 @@ for (const scenario of ["introduced", "assistant unavailable", "move refused"]) 
   const answer = (await post("/handoff/live/agent?key=" + key, { CallSid: agent })).body;
   const second = await connect(new URL(answer.match(/<Stream url="([^"]+)"/)[1]).pathname);
   frame(second, roomStream, "start", { start: { callSid: agent, streamSid: roomStream } });
+  await until(() => first.frames.some((f) => f.event === "mark"), "the check that its sentence has played");
   await sleep(300);
   assert.equal(callerMoves().length, 0, "the assistant finishes its sentence first");
   await until(() => callerMoves().length, "the other person to be moved");
   assert.equal(sessions, 1);
 
+  // Until Twilio really moves them, the assistant and the other person still hear each other.
+  heard.length = first.frames.length = 0;
+  frame(first, firstStream, "media", { media: { payload: "AAAA" } });
+  await until(() => heard.includes("AAAA"), "their voice during the move");
+  await event({ type: "session.output_audio.delta", delta: "AAAAAA==" });
+  await until(() => first.frames.some((f) => f.event === "media" && f.streamSid === firstStream), "speech during the move");
+  heard.length = 0;
+
+  if (scenario === "owner leaves") {
+    frame(first, firstStream, "stop");
+    first.close();
+    await until(() => session.metadata.streamSid === roomStream, "the assistant to change streams");
+    const left = once(second, "close");
+    await post(dials[0].statusCallback, { CallSid: ownerSid, CallStatus: "completed" });
+    moving.resolve();
+    await left;
+    await until(() => callerMoves().length > 1, "the other person to be brought back");
+    assert.match(callerMoves()[1].twiml, /handoff_return=1/);
+    assert.equal(provider.isBusy(), true, "the call goes on");
+    return;
+  }
   if (scenario === "move refused") {
+    assert.match(said.join(" "), /the person I'm calling for/i);
+    assert.doesNotMatch(said.join(" "), /Alex/, "a name left out of the call is not spoken");
     await until(() => said.some((text) => /could not join the call/.test(text)), "the apology");
     second.close();
     assert.equal(session.metadata.streamSid, firstStream);
@@ -143,6 +177,7 @@ for (const scenario of ["introduced", "assistant unavailable", "move refused"]) 
   }
   assert.doesNotMatch(callerMoves()[0].twiml, /<Say>/, "the assistant does the talking");
   first.close();   // Twilio closes the old stream when it moves the call
+  await until(() => session.metadata.streamSid === roomStream, "the assistant to change streams");
   frame(second, roomStream, "media", { media: { payload: "AAAA" } });
   await until(() => heard.length, "audio from the conference");
   assert.equal(heard[0], "////", "the owner alone in the room is not mistaken for the other person");

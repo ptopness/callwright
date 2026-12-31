@@ -13,7 +13,7 @@ import { TRANSCRIPTION_NOTICE } from "./handoff-brief.mjs";
 // conference and the assistant leaves the call.
 //
 // On a hybrid call the owner asked for the call, so there is no brief and no key.
-// A live pickup is enough. Where live-conference.mjs is set up, the assistant moves
+// A live pickup is enough. If Twilio cannot tell who picked up, it asks for a key. Where live-conference.mjs is set up, the assistant moves
 // into the conference too, introduces both people and then leaves.
 
 // On a hybrid call the assistant is the caller, and it has already reached the
@@ -37,7 +37,8 @@ export const CALLER_HOLD_PATH = "/handoff/caller-hold";
 export const HANDOFF_WAIT_MS = 6000;
 
 // Moving someone to the conference cuts off whoever is talking. Wait for a pause
-// long enough that the assistant has finished and is not about to answer.
+// long enough that the assistant has finished and is not about to answer. "since" is
+// when the owner joined: they wait in silence, so the limit covers everything.
 export const MOVE_WAIT_MS = 6000;
 export function pausedForMove(now, { since, lastAgentAt = 0, lastCallerAt = 0 }) {
   return now - since >= MOVE_WAIT_MS || (now - (lastAgentAt || 0) >= 800 && now - (lastCallerAt || 0) >= 1500);
@@ -61,6 +62,12 @@ export const DEFAULT_HANDOFF_TIMING = {
 export function connectingLine(name) {
   const who = String(name || "").trim() || "them";
   return `Connecting you to ${who} now.`;
+}
+
+// The name this call may use for the owner, or "" when it was left out or withheld.
+export function spokenOwnerName(principal, config) {
+  const name = !principal?.anonymous && principal?.name?.trim() || "";
+  return name && name === config.outboundName ? config.principalName || name : name;
 }
 
 export function hybridHoldLine(principal, config, disclosureMode, { replyStarted = false } = {}) {

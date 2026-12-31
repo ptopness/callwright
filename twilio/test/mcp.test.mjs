@@ -176,10 +176,10 @@ test("hybrid readback and confirmation are explicit, Start Notes needs prior con
   assert.equal(parse(await place(true)).placed, true);
   assert.equal(provider.placed[0].hybrid, true);
   assert.equal(provider.placed[0].withTranscript, undefined);
-  assert.match(parse(await place(false)).read_back, /Say hello to be connected, with no key to press\. The call is then transcribed \(the other person is told\)/);
+  assert.match(parse(await place(false)).read_back, /Say hello to be connected \(press 1 only if asked\)\. The call is then transcribed \(the other person is told\)/);
   const asked = (extra) => client.callTool({ name: "place_call", arguments: { ...args, with_transcript: false, ...extra } });
-  assert.match(parse(await asked()).read_back, /Say hello to be connected, with no key to press\. No transcript, as requested/);
-  assert.match(parse(await asked({ with_transcript: undefined, speak: "de" })).read_back, /Say hello to be connected, with no key to press\. No transcript, because it works only in English/);
+  assert.match(parse(await asked()).read_back, /Say hello to be connected \(press 1 only if asked\)\. No transcript, as requested/);
+  assert.match(parse(await asked({ with_transcript: undefined, speak: "de" })).read_back, /Say hello to be connected \(press 1 only if asked\)\. No transcript, because it works only in English/);
   const italian = await asked({ with_transcript: undefined, speak: "it" });
   assert.equal(italian.isError, true);
   assert.match(italian.content[0].text, /connect_on_human isn't available on a call in Italian/);

@@ -783,8 +783,8 @@ test("press 1 tells the other person first and asks for a transcript, press 3 jo
   }
 });
 
-test("a call the owner asked for connects them on pickup, and voicemail never joins", async () => {
-  for (const [AnsweredBy, joins] of [["human", true], ["unknown", true], ["machine_start", false], ["fax", false]]) {
+test("a call the owner asked for connects them on pickup, asks for a key when unsure, and never joins voicemail", async () => {
+  for (const [AnsweredBy, joins] of [["human", true], ["unknown", true], [undefined, true], ["machine_start", false], ["fax", false]]) {
     const dials = [], hungup = [], said = [];
     const controller = createHandoffController({
       enabled: true, principalName: "Phil", ownerNumber: "+15550001111", fromNumber: "+15550009999",
@@ -797,7 +797,12 @@ test("a call the owner asked for connects them on pickup, and voicemail never jo
     assert.match(dials[0].url, /owner-prompt/);
     assert.equal(dials[0].machineDetection, "Enable");
     controller.onOwnerStatus({ CallStatus: "answered", CallSid: "CAowner" }, attempt);
-    const answer = controller.onOwnerPickup({ AnsweredBy, CallSid: "CAowner" });
+    let answer = await controller.onOwnerPickup({ AnsweredBy, CallSid: "CAowner" });
+    if (joins && AnsweredBy !== "human") {
+      assert.match(answer, /<Gather[^>]*><Say>Press/, "a silent person and a slow voicemail look alike");
+      assert.equal(controller.snapshot().phase, "screening");
+      answer = controller.onOwnerKey("1", "CAowner");
+    }
     assert.doesNotMatch(answer, /Press|<Gather/);
     assert.equal(/<Say>Connecting you now, with a transcript\.<\/Say><Dial><Conference/.test(answer), joins, AnsweredBy);
     await new Promise((resolve) => setImmediate(resolve));

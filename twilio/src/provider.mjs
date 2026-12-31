@@ -22,7 +22,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createCallbackHandoff, createHandoffRuleStore, registerHandoffRoutes } from "./handoff-callback.mjs";
 import { createHandoffController } from "./handoff-controller.mjs";
 import { createHandoffSms, introducedAs, ownerAlert } from "./handoff-sms.mjs";
-import { callerBridgeLine, fallbackEndTwiml, ownerConnectingLine, handoffIdleAnchor, hybridHoldLine, pausedForMove } from "./handoff.mjs";
+import { callerBridgeLine, fallbackEndTwiml, ownerConnectingLine, handoffIdleAnchor, hybridHoldLine, MOVE_WAIT_MS, pausedForMove, spokenOwnerName } from "./handoff.mjs";
 import { createWarmHandoff } from "./warm-handoff.mjs";
 import { createVoiceClips, twilioVoice } from "./voice-clips.mjs";
 import { pressKeyLine, TRANSCRIPTION_NOTICE } from "./handoff-brief.mjs";
@@ -405,7 +405,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         if (!call.pickupAudioAt || t - call.pickupAudioAt > 180) call.pickupStart = t;
         call.pickupAudioAt = t;
       }
-      if (call.direction === "inbound" && isSpeech(msg.media?.payload, CALLER_SPEECH_RMS)) call.lastCallerAudioAt = t;
+      if ((call.direction === "inbound" || call.hybrid) && isSpeech(msg.media?.payload, CALLER_SPEECH_RMS)) call.lastCallerAudioAt = t;
       const menu = call.menuObserver ?? call.menuInspection;
       const audible = isSpeech(msg.media?.payload, SOUND_RMS);
       call.progress?.frame(t, audible);
@@ -581,6 +581,27 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     try {
       socket.send(JSON.stringify({ event: "mark", streamSid, mark: { name } }), (error) => { if (error) cleanup(); });
     } catch { cleanup(); }
+  }
+
+  // The model produces speech faster than Twilio plays it. A mark comes back once
+  // everything sent before it has played. False when there is no stream to ask.
+  function askPlayback(call, played) {
+    const ws = liveProvider?.calls?.get?.(call.callSid)?.twilioWs;
+    const streamSid = voiceChannel.getConversationSession?.(call.callSid)?.metadata?.streamSid;
+    if (!ws || !streamSid || ws.readyState !== ws.OPEN) return false;
+    const name = `callwright-pause-${call.pauseMarks = (call.pauseMarks ?? 0) + 1}`;
+    const cleanup = () => { ws.off("message", onMessage); ws.off("close", cleanup); };
+    const onMessage = (data) => {
+      let event;
+      try { event = JSON.parse(data.toString()); } catch { return; }
+      if (event.event !== "mark" || event.mark?.name !== name) return;
+      cleanup();
+      played();
+    };
+    ws.on("message", onMessage);
+    ws.once("close", cleanup);
+    try { ws.send(JSON.stringify({ event: "mark", streamSid, mark: { name } })); } catch { cleanup(); return false; }
+    return true;
   }
 
   function sessionConfig(instructions, options) {
@@ -1156,8 +1177,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return serveMedia.call(this, socket);
     };
   }
-  // The assistant's place in the conference of an outgoing call. Until take(), it stays with
-  // the other person on their own stream. leave() puts it back if they could not be moved.
+  // The assistant's place in the conference of an outgoing call. take() reserves it, and the
+  // assistant changes over when the other person's own stream ends. leave() gives it up.
   const assistantSeat = {
     event: (body) => { if (active?.liveRoom?.outgoing) liveConference.onRoomEvent(active.liveRoom, body); },
     async bring(call, conferenceSid) {
@@ -1167,7 +1188,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const { room, media } = seat;
       const metadata = voiceChannel.getConversationSession(call.callSid)?.metadata;
       const before = { socket: call.media.socket, streamSid: metadata?.streamSid };
-      let taken = false;
+      let taken = false, moved = false;
       return {
         room,
         take() {
@@ -1176,17 +1197,20 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
             return false;
           }
           taken = true;
-          call.media.use(media);
-          metadata.streamSid = room.streamSid;
           call.liveRoom = room;
+          call.media.moveTo(media, () => {
+            moved = true;
+            metadata.streamSid = room.streamSid;
+            if (call.closingStreamSid) call.closingStreamSid = room.streamSid;
+          });
           return true;
         },
+        arrive() { call.media.arrive(); },
         leave({ callerMoved = false } = {}) {
-          if (taken && before.socket.readyState === before.socket.OPEN) {
-            call.media.use(before.socket);
-            metadata.streamSid = before.streamSid;
-            // Its close is expected only if the other person did leave that stream.
-            call.closingStreamSid = callerMoved ? before.streamSid : null;
+          if (taken) {
+            call.media.stay();
+            // The stream's close is expected only if the other person did leave it.
+            call.closingStreamSid = !callerMoved ? null : moved ? room.streamSid : before.streamSid;
           }
           call.liveRoom = null;
           liveConference.finish(room, Date.now());
@@ -1250,16 +1274,27 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     fromNumber: () => (active?.hybrid ? active.from : active?.called) || config.twilio?.callFrom || config.twilio?.phoneNumber || "",
     canTranscribe,
     assistant: liveConference ? assistantSeat : null,
-    async untilPause(call) {
-      const since = Date.now();
-      while (call === active && !call.ended && !pausedForMove(Date.now(), {
-        since, lastAgentAt: probe.lastAgentAudioAt, lastCallerAt: Math.max(probe.lastUserAt ?? 0, call.lastCallerAudioAt ?? 0),
-      })) await new Promise((resolve) => setTimeout(resolve, 100));
+    async untilPause(call, since) {
+      let asked = 0, played = 0;   // up to when speech was checked, and known to have played
+      while (call === active && !call.ended && Date.now() - since < MOVE_WAIT_MS) {
+        const now = Date.now(), lastAgentAt = probe.lastAgentAudioAt ?? 0;
+        if (pausedForMove(now, { since, lastAgentAt, lastCallerAt: Math.max(probe.lastUserAt ?? 0, call.lastCallerAudioAt ?? 0) })) {
+          if (played >= lastAgentAt) return;
+          if (asked < lastAgentAt) {
+            asked = now;
+            if (!askPlayback(call, () => { played = Math.max(played, now); })) return;
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
     },
     onConnected: (call, ownerSid, { transcribe, seat, ownerName } = {}) => {
       if (call) call.ownerJoined = true;   // both people are in the conference
       // The assistant introduces them first. Notes and any transcript start once it has left.
-      if (seat) return liveConference.introduce(seat.room, Date.now(), { ownerSid, transcribe, ownerName });
+      if (seat) {
+        seat.arrive();
+        return liveConference.introduce(seat.room, Date.now(), { ownerSid, transcribe, ownerName });
+      }
       attachNotes(call, ownerSid);
       if (call && transcribe) transcribeForOwner(call.callSid);
     },
@@ -1599,7 +1634,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       } finally { dialing = false; }
       resetCallState();
       active = {
-        callSid, direction: "outbound", hybrid, noTranscript: !withTranscript, anonymous: job.principal?.anonymous,
+        callSid, direction: "outbound", hybrid, noTranscript: !withTranscript, ownerName: hybrid ? spokenOwnerName(job.principal, config) : undefined,
         inputAudio: { inboundFrames: 0, appendAttempts: 0, socketNotOpen: 0, transcriptDeltas: 0 },
         // Non-PII job context, kept so a callback from this number can be recognised and finished.
         job: {

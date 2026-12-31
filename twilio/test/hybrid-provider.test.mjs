@@ -110,16 +110,17 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   const rejected = Object.assign(Error("rejected"), { status: 400 });
   if (joins) {
     const { realtimeHandoff } = provider, attempt = realtimeHandoff.snapshot().attempt_id;
-    // The owner cannot accept while a hang-up is under way. If Twilio refuses it, they can.
+    // The owner waits while a hang-up is under way. If Twilio refuses it, they join.
     let refuse;
     carrier = () => new Promise((_, reject) => { refuse = reject; });
     const hangingUp = provider.hangUp(callSid, "grok");
-    assert.match(pickup(), /<Hangup/);
+    const answered = pickup();
+    await wait(20);
     assert.equal(realtimeHandoff.snapshot().phase, "ringing");
     refuse(rejected);
     assert.deepEqual(await hangingUp, { status: "failed" });
     carrier = () => {};
-    const joined = pickup();
+    const joined = await answered;
     assert.match(joined, /<Conference/);
     assert.equal(/with a transcript/.test(joined), !notOffered);
     // Accepting is enough: from here on the call belongs to the owner.
@@ -159,7 +160,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   for (const error of [Error("socket hang up"), rejected]) {
     carrier = () => { throw error; };
     assert.deepEqual(await provider.hangUp(callSid, "grok"), { status: "failed" });
-    assert.match(pickup(), /<Hangup/);
+    assert.match(await pickup(), /<Hangup/);
   }
   carrier = () => {};
   provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "no-answer" }, provider.realtimeHandoff.snapshot().attempt_id);

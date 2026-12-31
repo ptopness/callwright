@@ -20,24 +20,40 @@ export function liveConferenceSettings(appSid, routeKey) {
 
 // One media stream for the SDK while the phone line behind it changes. An outgoing
 // call starts on its own stream. When the owner joins, the assistant moves to a
-// conference stream and keeps the same voice session.
+// conference stream and keeps the same voice session. After moveTo(), it stays on the
+// old stream until Twilio ends that stream, so nothing said in between is lost.
 export function switchableMedia(first) {
   const media = new EventEmitter();
-  let current, release = () => {};
-  media.use = (socket) => {
+  let current, pending, release = () => {};
+  const ending = (data) => { try { return JSON.parse(data.toString()).event === "stop"; } catch { return false; } };
+  function use(socket) {
     release();
     current = socket;
-    const handlers = Object.fromEntries(["message", "close", "error"].map((type) => [type, (...args) => media.emit(type, ...args)]));
+    const handlers = {
+      message: (...args) => pending && ending(args[0]) ? media.arrive() : media.emit("message", ...args),
+      close: (...args) => pending ? media.arrive() : media.emit("close", ...args),
+      error: (...args) => media.emit("error", ...args),
+    };
     for (const [type, handler] of Object.entries(handlers)) socket.on(type, handler);
     release = () => {
       for (const [type, handler] of Object.entries(handlers)) socket.off(type, handler);
       socket.on("error", () => {});   // a socket left behind must not crash the app
     };
+  }
+  media.moveTo = (socket, moved) => { pending = { socket, moved }; };
+  media.stay = () => { pending = null; };
+  media.arrive = () => {
+    if (!pending) return;
+    const { socket, moved } = pending;
+    pending = null;
+    use(socket);
+    moved();
+    if (socket.readyState !== socket.OPEN) media.emit("close");   // it closed while it was waiting
   };
   for (const key of ["OPEN", "readyState"]) Object.defineProperty(media, key, { get: () => current[key] });
   for (const method of ["send", "close", "terminate"]) media[method] = (...args) => current[method](...args);
   Object.defineProperty(media, "socket", { get: () => current });
-  media.use(first);
+  use(first);
   return media;
 }
 
@@ -140,7 +156,8 @@ export function createLiveConference({
     if (room.outgoing) {
       room.arrived.resolve(null);
       clearTimeout(room.departureTimeout);
-      room.socket?.close();
+      if (room.socket) room.socket.close();
+      else cancelAgent(room);
       return;
     }
     clearTimeout(room.connectTimeout);
@@ -170,14 +187,24 @@ export function createLiveConference({
   async function addAgent(room) {
     room.agentRequested = true;
     try {
-      await client().conferences(room.sid).participants.create({
+      const participant = await client().conferences(room.sid).participants.create({
         from: room.called, to: "app:" + settings.appSid, label: "agent", beep: "false",
         endConferenceOnExit: false, startConferenceOnEnter: true,
       });
+      room.participantSid = participant?.callSid;
+      if (room.finished && !room.socket) cancelAgent(room);
     } catch (error) {
       note("agent_leg_failed", room, { status: error.status, code: error.code });
       await fallback(room);
     }
+  }
+
+  // An outgoing call went on without the assistant, so its line must not arrive later.
+  function cancelAgent(room) {
+    if (!room.outgoing || !room.participantSid) return;
+    const sid = room.participantSid;
+    room.participantSid = null;
+    void (async () => client().calls(sid).update({ status: "completed" }))().catch(() => note("agent_cancel_failed", room));
   }
 
   function joinOwner(room, params, at) {
