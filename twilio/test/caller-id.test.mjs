@@ -1287,6 +1287,24 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
   });
 
+  await t.test("a call whose voice never starts is ended at Twilio", async () => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
+    try {
+      const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
+      updateCall.mock.resetCalls();
+      t.mock.timers.tick(69000);
+      await new Promise(setImmediate);
+      assert.equal(updateCall.mock.callCount(), 0);
+      t.mock.timers.tick(5000);
+      await new Promise(setImmediate);
+      assert.deepEqual(updateCall.mock.calls.map(c => c.arguments), [[call_id, { status: "completed" }]]);
+      await finishCall({ callSid: call_id });
+      assert.ok(provider.getOutcome(call_id).record.events.some(e => e.evt === "hangup.max_duration"));
+    } finally {
+      await provider.fastify.close();
+    }
+  });
+
   // The Fairmont and Hilton Berlin calls of 2026-12-31: one was cut off while waiting, one never ended.
   for (const [state, line, endsAt, evt] of [
     ["waiting", "We are presently assisting other guests and will be with you momentarily. ", null],

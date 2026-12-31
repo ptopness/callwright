@@ -675,6 +675,15 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       log("[callwright] inbound.media_timeout", JSON.stringify({ callSid: abandoned.callSid }));
       return;
     }
+    // The voice never started, so nothing below can end this call. End it at Twilio itself.
+    if (active.direction === "outbound" && !active.connectedAt && !active.ended && !active.ending && now - active.startedMs >= MAX_CALL_MS) {
+      const call = active;
+      call.ending = true;
+      note("hangup.max_duration", { callSid: call.callSid, maxMs: MAX_CALL_MS }, call);
+      Promise.resolve().then(() => phone().calls(call.callSid).update({ status: "completed" }))
+        .catch(() => note("hangup.request_failed", { callSid: call.callSid }, call));
+      return;
+    }
     if (active.ended && !realtime.holding()) return;
     const liveView = realtime.snapshot();
     const handedOff = Boolean(liveView && liveView.call_id === active.callSid && (
