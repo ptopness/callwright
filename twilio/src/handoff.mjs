@@ -38,7 +38,7 @@ export const HANDOFF_WAIT_MS = 6000;
 
 // Moving someone to the conference cuts off whoever is talking. Wait for a pause
 // long enough that the assistant has finished and is not about to answer. "since" is
-// when the owner joined: they wait in silence, so the limit covers everything.
+// when the owner joined, so the limit covers everything.
 export const MOVE_WAIT_MS = 6000;
 export function pausedForMove(now, { since, lastAgentAt = 0, lastCallerAt = 0 }) {
   return now - since >= MOVE_WAIT_MS || (now - (lastAgentAt || 0) >= 800 && now - (lastCallerAt || 0) >= 1500);
@@ -140,7 +140,7 @@ export function fallbackSayTwiml(line, { conferenceName: name, holdUrl, statusCa
   return `<?xml version="1.0" encoding="UTF-8"?><Response>${say}${rest}</Response>`;
 }
 
-function conferenceStatusUrl(state) {
+export function conferenceStatusUrl(state) {
   const hold = String(state.holdUrl || "");
   const origin = hold.replace(/\/handoff\/caller-hold$/, "");
   if (!origin || origin === hold) return "";
@@ -221,14 +221,16 @@ export function callerBridgeLine(name, transcribe) {
 
 // The owner's key press returns their TwiML. The caller moves only once the
 // conference confirms the owner joined.
-function bridge(state, now, transcribe) {
+function bridge(state, now, { transcribe, quiet }) {
   const name = conferenceName(state.attemptId);
   const statusCallback = conferenceStatusUrl(state);
   const line = callerBridgeLine(state.principalName, transcribe);
   return {
     state: { ...state, phase: "bridging", bridgeStartedAt: now },
     commands: [
-      { type: "owner_twiml", twiml: fallbackSayTwiml(ownerConnectingLine(transcribe), { conferenceName: name, statusCallback }), bridge: true },
+      // Quiet: the owner hears the call itself while they wait, so nothing talks over it.
+      { type: "owner_twiml", bridge: true, twiml: quiet ? conferenceTwiml(name, { statusCallback })
+        : fallbackSayTwiml(ownerConnectingLine(transcribe), { conferenceName: name, statusCallback }) },
       { type: "caller_twiml", twiml: fallbackSayTwiml(line, { conferenceName: name, statusCallback }), bridge: true, fallback: true, line },
     ],
   };
@@ -372,7 +374,7 @@ export function reduceHandoff(state, event) {
   if (event.type === "owner_key") {
     // A quick key press can arrive before the "answered" callback does.
     if (state.phase !== "ringing" && state.phase !== "screening") return { state, commands: [] };
-    if (event.digit === "1") return bridge(state, now, event.transcribe);
+    if (event.digit === "1") return bridge(state, now, event);
     if (event.digit === "2") return resume(state, now, "declined", "is unavailable");
     // Any other key replays the prompt, so its deadline starts over.
     return { state: state.phase === "screening" ? { ...state, screeningStartedAt: now } : state, commands: [] };

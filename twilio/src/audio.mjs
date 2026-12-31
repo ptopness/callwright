@@ -33,3 +33,15 @@ export const SPEECH_RMS = Number(process.env.CALLWRIGHT_SPEECH_RMS || 300);
 export function isSpeech(base64, threshold = SPEECH_RMS) {
   return mulawRms(base64) >= threshold;
 }
+
+function toMulaw(sample) {
+  const sign = sample < 0 ? 0x80 : 0;
+  const level = Math.min(Math.abs(sample), 32635) + 0x84;
+  const exponent = 24 - Math.clz32(level);   // 0 to 7: the position of the highest bit
+  return ~(sign | (exponent << 4) | ((level >> (exponent + 3)) & 0x0f)) & 0xff;
+}
+
+// Two people talking at once, as one mu-law stream. The first sets the length.
+export function mixMulaw(first, second) {
+  return first.map((byte, i) => i < second.length ? toMulaw(MULAW_TO_LINEAR[byte] + MULAW_TO_LINEAR[second[i]]) : byte);
+}

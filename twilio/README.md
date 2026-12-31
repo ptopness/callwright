@@ -434,8 +434,9 @@ For a **hybrid outbound** call, ask the assistant to navigate to a person and
 connect you. Use `place_call` with `connect_on_human: true`, automatic routing
 and the usual read-back and confirmation. The phone menu classifier must
 identify a live person and ground the latest greeting before the owner rings.
-When you answer, say hello. You hear "Connecting you now" and join, with no brief and normally no key to
-press. To decline, don't answer. Your phone rings for about 22 seconds. Twilio checks whether
+When you answer, say hello. You then hear the live call, both the other person and the assistant, until
+you are put through. They can't hear you yet, and don't know you are listening. There is no brief and normally
+no key to press. (Without the live introduction set up, you hear "Connecting you now" and wait instead.) To decline, don't answer. Your phone rings for about 22 seconds. Twilio checks whether
 a person or a voicemail answered, which takes a few seconds. If you don't speak it can't tell, and
 you are asked to press 1 (3 joins without a transcript). Voicemail is
 not joined to the call: the other person is told you could not join.

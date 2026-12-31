@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import websocket from "@fastify/websocket";
 import twilio from "twilio";
-import { isSpeech } from "./audio.mjs";
+import { isSpeech, mixMulaw } from "./audio.mjs";
 import { TRANSCRIPTION_NOTICE } from "./handoff-brief.mjs";
 import { twilioVoice } from "./voice-clips.mjs";
 import { HANDOFF_WAIT_MS, handoffWaitLine } from "./handoff.mjs";
@@ -51,10 +51,35 @@ export function switchableMedia(first) {
     if (socket.readyState !== socket.OPEN) media.emit("close");   // it closed while it was waiting
   };
   for (const key of ["OPEN", "readyState"]) Object.defineProperty(media, key, { get: () => current[key] });
-  for (const method of ["send", "close", "terminate"]) media[method] = (...args) => current[method](...args);
+  for (const method of ["close", "terminate"]) media[method] = (...args) => current[method](...args);
+  media.send = (...args) => { media.emit("sent", args[0]); return current.send(...args); };
   Object.defineProperty(media, "socket", { get: () => current });
   use(first);
   return media;
+}
+
+// Lets the owner hear the call before they are in it. Both voices go to their conference
+// through the assistant's stream there. Nothing goes the other way. The other person's
+// frames keep time: Twilio plays what the assistant sends at the same pace.
+export function listenIn(media, room, streamSid) {
+  let speech = Buffer.alloc(0);
+  const parse = (data) => { try { return JSON.parse(data.toString()); } catch { return {}; } };
+  const heard = (data) => {
+    const frame = parse(data);
+    if (frame.event !== "media" || !frame.media?.payload || room.readyState !== room.OPEN) return;
+    const voice = Buffer.from(frame.media.payload, "base64");
+    const payload = Buffer.from(mixMulaw(voice, speech)).toString("base64");
+    speech = speech.subarray(voice.length);
+    try { room.send(JSON.stringify({ event: "media", streamSid, media: { payload } })); } catch { /* it just closed */ }
+  };
+  const sent = (data) => {
+    const frame = parse(data);
+    if (frame.event === "clear") speech = Buffer.alloc(0);
+    if (frame.event === "media") speech = Buffer.concat([speech, Buffer.from(frame.media?.payload || "", "base64")]);
+  };
+  media.on("message", heard);
+  media.on("sent", sent);
+  return () => { media.off("message", heard); media.off("sent", sent); };
 }
 
 function mediaAsCaller(socket, room, onClose, onMark) {
@@ -133,12 +158,13 @@ export function createLiveConference({
     return room;
   }
 
-  // An outgoing call: the owner is waiting in a conference and the other person is
-  // still on the assistant's own stream. Bring the assistant in. Resolves to its new
-  // stream, or null when it cannot come, and then the two are connected without it.
-  async function bringAssistant({ parent, called, conferenceSid, waitMs = 5000 }) {
+  // An outgoing call: the owner has picked up and the other person is still on the
+  // assistant's own stream. Bring the assistant into the owner's conference, often before
+  // the owner. Resolves to its new stream, or null when it cannot come, and then the two
+  // are connected without it.
+  async function bringAssistant({ parent, called, name, statusUrl, waitMs = 5000 }) {
     if (current && !current.finished && !current.fallingBack) return null;
-    const room = current = { id: randomUUID(), parent, called, sid: conferenceSid, outgoing: true, ready: true,
+    const room = current = { id: randomUUID(), parent, called, name, statusUrl, outgoing: true, ready: true,
       arrived: Promise.withResolvers(), streamClosed: Promise.withResolvers() };
     const timer = setTimeout(() => room.arrived.resolve(null), waitMs);
     void addAgent(room);
@@ -187,9 +213,12 @@ export function createLiveConference({
   async function addAgent(room) {
     room.agentRequested = true;
     try {
-      const participant = await client().conferences(room.sid).participants.create({
+      const participant = await client().conferences(room.sid || room.name).participants.create({
         from: room.called, to: "app:" + settings.appSid, label: "agent", beep: "false",
         endConferenceOnExit: false, startConferenceOnEnter: true,
+        // Whoever joins first sets these for the whole conference.
+        ...(room.statusUrl && { waitUrl: "", conferenceStatusCallback: room.statusUrl, conferenceStatusCallbackMethod: "POST",
+          conferenceStatusCallbackEvent: ["join", "leave", "end", "announcement"] }),
       });
       room.participantSid = participant?.callSid;
       if (room.finished && !room.socket) cancelAgent(room);

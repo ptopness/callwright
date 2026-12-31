@@ -4,7 +4,7 @@
 import twilio from "twilio";
 import { randomUUID } from "node:crypto";
 import {
-  CALLER_HOLD_PATH, callerBridgeLine, callerHoldTwiml, conferenceName, conferenceTwiml, containsSay, ownerConnectingLine, fallbackSayTwiml,
+  CALLER_HOLD_PATH, callerBridgeLine, callerHoldTwiml, conferenceName, conferenceStatusUrl, conferenceTwiml, containsSay, ownerConnectingLine, fallbackSayTwiml,
   handoffLineSpoken, handoffSnapshot, initialHandoffState, reduceHandoff, suppressInboundIdle,
 } from "./handoff.mjs";
 import { ownerBrief, ownerScreenTwiml, pressKeyLine } from "./handoff-brief.mjs";
@@ -52,8 +52,8 @@ export function createHandoffController({
   canTranscribe = () => false,
   // Resolves once nobody would be cut off by moving the other person.
   untilPause = null,
-  // The assistant's own place in the conference: bring(call, conferenceSid) moves it
-  // there, or resolves to null. event() gets every conference callback.
+  // The assistant's own place in the conference: bring(call, name, statusUrl) invites it,
+  // or resolves to null. event() gets every conference callback.
   assistant = null,
   onChange = null,
   screenFirst = false,
@@ -77,6 +77,7 @@ export function createHandoffController({
   let resumedAtMs = 0;
   let ownerTwiml = "";
   let acceptedTwiml = "";
+  let arriving = null;   // the assistant's place, asked for while Twilio checks who picked up
   let transcribeOffered = false;
   let transcribe = false;
   let callerBridgeXml = "";
@@ -251,6 +252,17 @@ export function createHandoffController({
     apply(step({ type: "caller_hold", now: Date.now() }).commands);
   }
 
+  function inviteAssistant() {
+    if (!assistant || arriving || state?.source !== "hybrid" || !callRef) return;
+    const place = arriving = assistant.bring(callRef, conferenceName(state.attemptId), conferenceStatusUrl(state)).catch(() => null);
+    return place;
+  }
+
+  function releaseAssistant() {
+    void arriving?.then((seat) => seat?.leave());
+    arriving = null;
+  }
+
   function step(event) {
     if (!state) return { commands: [] };
     const before = state.phase;
@@ -258,6 +270,7 @@ export function createHandoffController({
     state = result.state;
     notifyConnected();
     if (before === "bridging" && state.phase !== "bridging") pendingCallerBridge = null;
+    if (["resumed", "failed"].includes(state.phase)) releaseAssistant();
     if ((state.phase === "resumed" || state.phase === "failed") && before !== state.phase) resumedAtMs = Date.now();
     return result;
   }
@@ -431,7 +444,7 @@ export function createHandoffController({
         apply(step({ type: "owner_key", digit, now: Date.now() }).commands);
         return hangup;
       }
-      const { commands } = step({ type: "owner_key", digit, transcribe: withTranscript, now: Date.now() });
+      const { commands } = step({ type: "owner_key", digit, transcribe: withTranscript, quiet: state.source === "hybrid" && Boolean(assistant), now: Date.now() });
       if (digit !== "1") return ownerTwiml;
       transcribe = withTranscript;
       pendingCallerBridge = {
@@ -479,8 +492,11 @@ export function createHandoffController({
       const joinedAt = Date.now();
       void (async () => {
         const waiting = () => state?.attemptId === attemptId && state.phase === "bridging";
-        let seat = null;
-        if (assistant && caller?.hybrid && params.ConferenceSid) seat = await assistant.bring(caller, params.ConferenceSid).catch(() => null);
+        inviteAssistant();   // unless that happened when they picked up
+        const place = arriving;
+        let seat = await place;
+        if (arriving === place) arriving = null;
+        else seat = null;   // the attempt ended, and that released it
         if (untilPause && waiting()) await untilPause(caller, joinedAt);
         if (!waiting()) {
           seat?.leave();
@@ -488,7 +504,7 @@ export function createHandoffController({
           return;
         }
         // From here the assistant speaks into the conference, so Twilio need not announce anyone.
-        if (seat?.take()) {
+        if (seat?.take(params.ConferenceSid)) {
           room.seat = seat;
           callerCmd.twiml = conferenceTwiml(conferenceName(attemptId));
         } else seat = null;
@@ -523,6 +539,7 @@ export function createHandoffController({
       onCallerCompleted?.({ callSid, status });
     },
     clear() {
+      releaseAssistant();
       resumedAtMs = 0;
       state = null;
       ownerSid = null;
@@ -558,6 +575,7 @@ export function createHandoffController({
       const now = Date.now();
       if (status === "answered" || status === "in-progress") {
         apply(step({ type: "owner_answered", now }).commands);
+        inviteAssistant();
         return;
       }
       if (/^(completed|busy|no-answer|failed|canceled)$/.test(status)) {
