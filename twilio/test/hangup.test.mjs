@@ -109,3 +109,14 @@ test("closings count only as whole clauses, and a 'no' keeps its courtesies in e
     "Das ist nicht in Ordnung", "C'est bon pour demain", "No es todo",
   ]) assert.ok(isSubstantive(reply), reply);
 });
+
+test("a forgotten goodbye does not end the call, and a later one still does", () => {
+  const w = createHangupWatcher({ silenceMs: 5000 });
+  w.onAgentText("Thanks, goodbye!", 0);
+  w.onAgentAudio(0);
+  w.forget();
+  w.onUserText("Hola", 1000);
+  assert.equal(w.shouldHangUp(20000), false);
+  w.onAgentText("Adiós.", 21000);
+  assert.equal(w.shouldHangUp(27000), true);
+});

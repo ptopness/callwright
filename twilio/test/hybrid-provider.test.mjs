@@ -80,6 +80,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   assert.ok(request.text.format.schema.required.includes("livePerson"));
   const audio = delta => model.dispatchModelEvent(callSid, session, { type: "session.output_audio.delta", delta });
   await audio("AAAAAA=="); // A spoken response to the bot is not a human greeting.
+  await wait(800);
   await send("Please wait for the next available agent, or press This is Maria, good");
   await audio(earlyReply ? "AAAAAA==" : "/////w==");
   await send(" afternoon");

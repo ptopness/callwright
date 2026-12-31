@@ -164,11 +164,6 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     // Ignore generated speech on exact-prompt tests so it cannot interrupt the
     // recording or divide the incoming transcript.
     if (muteAgent && (type === "session.output_audio.delta" || type === "session.output_transcript.delta")) {
-      menu?.holdReply(() => {
-        if (active === thisCall && !thisCall.ending && !thisCall.ended && !thisCall.finished && !thisCall.voicemailAt) {
-          this.dispatchModelEvent(conversationId, session, event).catch(() => note("phone_menu.reply_playback_failed"));
-        }
-      }, speech, type === "session.output_audio.delta");
       menu?.holdDraft(() => {
         if (active === thisCall && thisCall.voicemailAt && !thisCall.ending && !thisCall.ended) {
           this.dispatchModelEvent(conversationId, session, event).catch(() => note("voicemail.playback_failed"));
@@ -217,7 +212,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           if (!active.agentSpokeAfterMachineAt) active.agentSpokeAfterMachineAt = now;
         }
         const wasArmed = hangup.state().goodbyeAt !== null;
-        hangup.onAgentText(event.delta, now);
+        // A goodbye to a menu must not end the call once a person answers.
+        if (thisCall?.menuObserver?.onMachine) hangup.forget();
+        else hangup.onAgentText(event.delta, now);
         if (!wasArmed && hangup.state().goodbyeAt !== null) note("hangup.armed", { atMs: now - (active?.startedMs ?? now) });
       }
     } else if (type === "response.event") {
@@ -456,7 +453,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     async ({ reason, outcome } = {}) => {
       const sid = active?.callSid;
       if (active?.hybrid && realtime.holding()) return { ok: false, error: "A handoff is in progress. Stay connected." };
-      if ((active?.menuObserver ?? active?.menuInspection)?.speechAllowed === false) return { ok: false, error: "Menu decision in progress." };
+      if ((active?.menuObserver?.onMachine ?? active?.menuInspection?.speechAllowed === false)) return { ok: false, error: "Menu decision in progress." };
       if (active?.liveRoom?.ownerJoinedAt) return { ok: false, error: "The human participants are connected." };
       if (active?.information) {
         if (toolContext.getStore() !== sid) return { ok: false, error: "Inactive inquiry." };
@@ -723,7 +720,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (stuck) return endActive(stuck);
       if (active.progress.takeLoopCleared()) active.menuObserver?.dismissLoop();
     }
-    if (active.menuObserver?.speechAllowed === false) {
+    // Nothing Callwright says to a menu or a hold ends the call.
+    if (active.menuObserver?.onMachine) {
+      hangup.forget(); // It may have been said before the menu was recognized.
       if (now - active.startedMs >= maxCallMs(active)) return endActive("hangup.max_duration", { maxMs: maxCallMs(active) });
       return;
     }

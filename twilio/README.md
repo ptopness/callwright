@@ -39,14 +39,19 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   Callwright requires one verbatim option and one digit for the stated goal.
   The selector supplies the destination and digit. Callwright checks the current
   quote, digit mapping, duplicate routes and fallback allowance before sending.
-  If GPT-Live has already spoken, a key requires a keypad-only classification
-  from the same selector. A spoken option offered earlier in that menu still
-  counts across pauses. After a spoken selection, a keypad-only submenu needs
-  both a confirmed transition and a new option heard after the reply.
-  Muted drafts do not count as speech. A new keypad
-  route or confirmed transfer clears this state. The proposal reports
-  `inputMode` and, when applicable, `afterSpeech`. A blocked second selection
-  has reason `speech_conflict`.
+  GPT-Live may speak while a menu or hold plays. Its voice is held back only while
+  a possible voicemail recording is being checked, because anything said there could be
+  left as an unapproved message. Goodbyes said while a machine is likely do not end the call.
+  When a person comes on after a machine, GPT-Live is told to give its full opening
+  unless its reply to them already did.
+  A key chosen on a keypad-only menu is sent at once, even after speech. If the menu
+  also takes speech, or may, the spoken words could already have picked an option, and the
+  key would land in the next menu. The key then waits until the option is heard again,
+  which shows the same menu is still offering it, or until the line has been quiet
+  for 4 seconds after the speech ends (10 seconds at most if the voice never pauses). New words cancel the wait and the selector chooses again.
+  Speech still queued for playback is cleared so the tone goes out promptly.
+  The proposal reports `inputMode` and, when applicable, `afterSpeech`. A waiting key has
+  reason `speech_pending`. Its later result has source `after_speech`.
   Auto mode checks printed numbers across the whole option, including the
   destination. Multiple printed numbers or one that conflicts with the key block dispatch.
   Sound or words that arrive during selection do not cancel the choice by themselves. The key
