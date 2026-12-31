@@ -419,7 +419,7 @@ export function stillOffered(menu, quote, key, added) {
   const others = new Set(known.filter(option => option.key !== key).flatMap(option => optionText(option).split(" ")));
   const own = pinText(quote).split(" ").filter(word => word.length > 3 && !others.has(word));
   const corrects = part => {
-    const words = menuText(part).split(" ");
+    const words = pinText(part).split(" ");
     return own.length > 0 && own.every(word => words.includes(word));
   };
   const like = (part, starts) => {

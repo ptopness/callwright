@@ -3881,7 +3881,7 @@ test("an option with the next number shows that the menu is still playing, unles
     [". If you have an order press 2. If you need a tow truck press 3.", true],
     [". If you have an order press 3.", undefined],
     [", unless you are a dealer, then press 2.", undefined], [" unless you are a dealer then press 2.", undefined],
-    [". Correction, to reach the parts desk press 2.", undefined],
+    [". Correction, to reach the parts desk press 2.", undefined], [". Correction, to reach the parts desk dial 2.", undefined],
     [". Please hold while we transfer you. If you have an order press 2.", undefined],
     [". If you have an order press 2. Hello, this is Sam", undefined],
     [". If you have an order press 1.", false],
