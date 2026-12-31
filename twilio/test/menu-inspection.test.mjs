@@ -743,6 +743,79 @@ test("early hybrid pickup does not run on ordinary calls", async t => {
   assert.ok(!r.requests[0].humanOnly);
 });
 
+// Hyatt Regency Paris Etoile, 2026-12-31: a person answered while the voice was muted after a
+// keypress, waited, said "Allo" twice and hung up 14.3 s after the key. No check ever ran.
+const parisMenu = "Hello and welcome to Hyatt Regency Paris Étoile. For any concierge request press 3. For any other request press 4.";
+const parisGreeting = "Hello Hyatt Regency Paris Étoile ici, bonjour, comment puis-je vous aider";
+async function pressedInParis(t, humanOnly, options) {
+  const call = { connectedAt: 1, callSid: "paris" };
+  const r = replay(t, { mode: "auto", call, information: true, allowVoicemail: true, ...options, decide: x => x.humanOnly ? humanOnly(x)
+    : x.transcript.includes("press 4") ? { action: "press", keys: "4", quote: "For any other request press 4.", destination: "any other request", inputMode: "keypad", route: "direct" }
+      : { action: "wait" } });
+  r.hear(parisMenu);
+  await r.tick(2000);
+  await r.tick(2100);
+  assert.deepEqual(r.frames, ["4"]);
+  call.playedTone = 1;
+  assert.equal(r.menu.speechAllowed, false);
+  return r;
+}
+
+for (const noisy of [false, true]) test("a person who answers during the mute after a keypress is answered, noisy=" + noisy, async t => {
+  const r = await pressedInParis(t, x => ({ action: "human", quote: x.transcript.trim() }));
+  r.hear(parisGreeting, 9000);
+  // The voice model replied, but nobody could hear it.
+  for (let ms = 9100; ms <= 10600; ms += 100) {
+    if (noisy) { t.mock.timers.setTime(ms); r.menu.audio(ms); }
+    if (ms % 500 === 0) await r.tick(ms);
+  }
+  assert.equal(r.menu.answered, true);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => /live person answered after a menu/.test(x)).length, 1);
+  assert.equal(r.events.filter(e => e.source === "early_pickup" && e.reason === "human").length, 1);
+  assert.deepEqual(r.frames, ["4"]);
+});
+
+test("a recording after a keypress stays muted and keeps its own menu check", async t => {
+  const r = await pressedInParis(t, () => ({ action: "wait" }));
+  r.hear("Please hold while we connect you.", 5000);
+  await r.tick(5500);
+  assert.equal(r.requests.at(-1).humanOnly, true);
+  assert.equal(r.menu.speechAllowed, false);
+  await r.tick(7000);
+  assert.ok(!r.requests.at(-1).humanOnly);
+  assert.equal(r.menu.answered, false);
+  assert.equal(r.menu.speechAllowed, false);
+});
+
+for (const change of ["more words", "earlier quote", "failed check"]) test("no reply after a keypress on " + change, async t => {
+  const check = Promise.withResolvers();
+  const r = await pressedInParis(t, () => check.promise);
+  r.hear("Bonjour.", 5000);
+  await r.tick(5500);
+  if (change === "more words") r.hear(" Tapez 1 pour les chambres.", 5600);
+  if (change === "failed check") check.reject(Error("classifier offline"));
+  else check.resolve({ action: "human", quote: change === "earlier quote" ? "Bonj" : "Bonjour." });
+  await r.tick(5700);
+  assert.equal(r.menu.answered, false);
+  assert.equal(r.menu.speechAllowed, false);
+});
+
+test("a muted reply still playing is stopped before the person is answered", async t => {
+  const check = Promise.withResolvers();
+  const r = await pressedInParis(t, () => check.promise);
+  r.hear(parisGreeting, 9000);
+  await r.tick(9500);
+  t.mock.timers.setTime(9600);
+  r.menu.agentAudio(true);
+  check.resolve({ action: "human", quote: parisGreeting });
+  await r.tick(9700);
+  assert.equal(r.menu.speechAllowed, false);
+  await r.tick(10500);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.speech.filter(x => /live person answered after a menu/.test(x)).length, 1);
+});
+
 // Simulated verifier for timing tests. Safety tests supply their own classification.
 function classified(choice, destination = choice.quote?.split(/[ ,]/u)[0]) {
   return { ...choice, action: "public_information", destination };

@@ -258,6 +258,12 @@ export function assertLanguageSupported(job, speak, { hybrid = false } = {}) {
   if (flow) throw new Error(`${flow} isn't available on a call in ${L.name}: what it says to the person is in English.`);
 }
 
+// The menu reader works from the English brief, so it has to be told what the call is held in.
+export function menuLanguageRule(speak) {
+  const L = CALL_LANGUAGES[speak];
+  return L ? `If a phone menu offers a choice of language, choose ${L.name}.` : "";
+}
+
 export function languageNote(speak) {
   const L = CALL_LANGUAGES[speak];
   if (!L) return "";

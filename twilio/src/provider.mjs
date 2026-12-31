@@ -30,7 +30,7 @@ import { createLiveConference, liveConferenceSettings } from "./live-conference.
 import { createNotetaker } from "./notetaker.mjs";
 import { assertVoiceAccess } from "./voice-access.mjs";
 
-import { buildBrief, speakReminder, voicemailOptions } from "./brief.mjs";
+import { buildBrief, menuLanguageRule, speakReminder, voicemailOptions } from "./brief.mjs";
 import { analyzeCall, analyzeInbound } from "./analyze.mjs";
 import {
   inboundInstructions, inboundGreetingInstruction, callerIdInstruction,
@@ -1540,7 +1540,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           silentIvrV2: config.silentIvrV2 === true,
           recordStopRules: config.recordStopRules === true,
           stateful: true, information, mode, pin, sequence, phoneNumber, wrongNumber, option: keypadRoute?.option,
-          ...menuObjectives(job, mode === "inquiry" && brief.recordedAnswers ? brief.plan : undefined),
+          ...menuObjectives({ ...job, constraints: [...(job.constraints ?? []), menuLanguageRule(speak)] }, mode === "inquiry" && brief.recordedAnswers ? brief.plan : undefined),
           recordedAnswers: brief.recordedAnswers,
           hangUpOnVoicemail: !hybrid && brief.hangUpOnVoicemail,
           onDraft: provider => { if (!hybrid) requestVoicemail(call, provider); },

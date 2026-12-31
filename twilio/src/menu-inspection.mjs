@@ -13,6 +13,8 @@ export const MENU_INQUIRY_INSTRUCTIONS =
 
 const QUIET_MS = 1700;
 const PICKUP_QUIET_MS = 250;
+// Room noise can keep the line from ever going quiet. No new words for this long will do.
+const PICKUP_TEXT_QUIET_MS = 1000;
 const PICKUP_SHARE = 0.2;   // of the request limit
 const EARLY_STABLE_MS = 300;
 const EARLY_QUIET_MS = 600;
@@ -335,14 +337,17 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   // Observe only. Never consume spoken, open a keypad window, mute Live or
   // delay the ordinary decision. New words replace, rather than queue behind,
   // an obsolete snapshot once the outstanding check finishes.
+  // An ordinary call needs this only while a keypress keeps the voice muted. A
+  // person who answers then would otherwise hear nothing until a longer pause.
   function checkPickup(now) {
-    if (!auto || !call.onHuman || pickupPending || pickupVersion === transcriptVersion ||
+    if (!auto || !(call.onHuman || (attempts && !menuActive && quietUntil > now)) || pickupPending || pickupVersion === transcriptVersion ||
         pickupChecks >= requestLimit * PICKUP_SHARE || used >= requestWarning || !spoken.trim()) return;
     const quiet = now - Math.max(latestAudio, latestText);
-    if (quiet < PICKUP_QUIET_MS || quiet >= QUIET_MS || !pickupAllowed()) return;
+    const paused = quiet >= PICKUP_QUIET_MS || (!call.onHuman && now - latestText >= PICKUP_TEXT_QUIET_MS);
+    if (!paused || quiet >= QUIET_MS || !pickupAllowed()) return;
     pickupVersion = transcriptVersion;
     pickupChecks++;
-    pickupPending = evaluatePickup(now, revision, attempts, spoken).finally(() => { pickupPending = undefined; });
+    pickupPending = evaluatePickup(now, call.onHuman ? revision : transcriptVersion, attempts, spoken).finally(() => { pickupPending = undefined; });
   }
 
   function pickupAllowed() {
@@ -361,10 +366,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       const result = await ask({ mode, humanOnly: true, transcript, handoffContext });
       action = result?.action === "human" ? "human" : "wait";
       const quote = typeof result?.quote === "string" ? result.quote.trim() : "";
-      if (version !== revision || keysSent !== attempts || !pickupAllowed()) reason = "stale";
+      // Sound alone does not undo a greeting, except before ringing the owner.
+      if (version !== (call.onHuman ? revision : transcriptVersion) || keysSent !== attempts || !pickupAllowed()) reason = "stale";
       else if (action !== "human") reason = "wait";
       else if (quote.length > 240 || !/\p{L}/u.test(quote)) reason = "ungrounded";
-      else reason = await apply(result, quote, transcript);
+      else if (!call.onHuman && !transcript.trimEnd().endsWith(quote)) reason = "ungrounded";
+      else reason = await apply(result, quote, transcript, { recovered: !call.onHuman });
     } catch {
       if (isActive()) onDecision("phone_menu.decision_failed");
     } finally {
