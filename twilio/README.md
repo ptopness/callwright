@@ -34,8 +34,8 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   to pause outgoing audio. It checks new menu text during playback and after
   1.7 seconds of quiet. A confirmed human ends observation. A menu pause ends
   on a confirmed person, authorized voicemail, or 15 seconds without menu text.
-  Each automatic call allows 120 menu model requests including handoff checks (10,000 on calls that connect you).
-  A warning is logged at 96. The last request is read-only.
+  Each automatic call allows 10,000 menu model requests including handoff checks, enough for hours on hold.
+  A warning is logged at 8,000. The last request is read-only.
   Callwright requires one verbatim option and one digit for the stated goal.
   The selector supplies the destination and digit. Callwright checks the current
   quote, digit mapping, duplicate routes and fallback allowance before sending.
@@ -58,7 +58,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   The last option of a menu needs no period or following words, but it must show its key.
   Automatic routing uses a single selector to recognize restricted actions. Explicit
   recorded navigation retains its existing blocking checks. Two complete repeated passes
-  of a confirmed menu without a viable route can end the call.
+  of a confirmed menu without a viable route end the call, once a model check agrees that it is not a queue message.
   Repeated passes are matched on their words, so missing or different punctuation in the
   transcript does not matter. A changed word does.
   Transcription and interpretation can still err.
@@ -187,7 +187,16 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   - voicemail, once the message is left after the beep. Set `overrides.on_voicemail: hang_up`
     on `place_call` to hang up without leaving one. The default is `leave_message`.
   - inbound dead air, after 20 s
-  - every call, at 10 min. Calls that connect you (`connect_on_human`) get 4 hours
+  - inbound calls, at 10 min
+  - outbound calls, when they stop getting anywhere. After 3 minutes, and then every minute, a model reads
+    what was heard and says `person`, `waiting`, `moving`, `stuck` or `unclear`. Two `stuck` in a row end the call
+    (`no_progress`), so a hold or a conversation has no time limit of its own. A key press starts the count
+    over. A failed check never ends a call, and neither does one followed by new words or a new answer of ours
+    within 2.5 seconds. `get_call_outcome` lists the checks in
+    `progress_checks`
+  - outbound calls with no sound at all for 10 minutes (`dead_line`). Constant noise without words counts as sound
+  - every outbound call, at 4 hours, as a backstop. Calls that connect you (`connect_on_human`) have only this limit.
+    Silent calls keep their own shorter limits until a person answers
 - The AI disclosure is also enforced: if an interruption swallows it, the server prompts the agent
   once to say it.
 
@@ -656,7 +665,7 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_INBOUND_GREET_DELAY_MS` | `1000` | inbound: pause after the line connects before greeting (skipped if the caller speaks first) |
 | `CALLWRIGHT_OUTBOUND_HELLO_MS` | `4000` | Earliest automatic "Hello?" on a quiet outbound call. Wait for 1.5 s without above-threshold audio. |
 | `CALLWRIGHT_OUTBOUND_SILENT_MS` | `20000` | Initial outbound silence limit from answer or the last sustained sound, before the first transcript. |
-| `CALLWRIGHT_MAX_CALL_MS` | `600000` | hard cap on any call except hybrid ones, which get 4 hours |
+| `CALLWRIGHT_MAX_CALL_MS` | 10 min inbound, 4 hours outbound | hard cap on any call except hybrid ones, which always get 4 hours |
 | `CALLWRIGHT_RECORD_OWNER_CALLS` | off | `1` also records the other side, but ONLY when it is your own phone (`CALLWRIGHT_HANDOFF_TARGET`), as `results/audio/<call_id>.both.wav` (left agent, right caller) |
 | `CALLWRIGHT_CALLER_SPEECH_RMS` | `500` | caller loudness counted as speech for the audio talk-over measure (`talkOverAudio`; each record logs the caller's loudness spread) |
 | `CALLWRIGHT_RECORD_AGENT_AUDIO` | off | `1` saves only the agent's own voice per call to `results/audio/<call_id>.wav` (first 15 minutes; a longer call's record says `truncated`; never the other party; no recording consent needed) |

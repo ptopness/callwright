@@ -64,8 +64,10 @@ test("automatic keypad permits one decimal action in its original window only", 
   const queued = send("0");
   assert.equal(await send("0"), "stale");
   assert.equal(await sender.open()("1"), "stale");
+  assert.equal(sender.sending, true);
   ack();
   assert.equal(await queued, "queued");
+  assert.equal(sender.sending, false);
   const next = sender.open()("0");
   sender.disconnect();
   ack();

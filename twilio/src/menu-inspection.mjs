@@ -46,10 +46,10 @@ const INSPECT_TIMEOUT_MS = 60000;
 const NAVIGATION_TIMEOUT_MS = 210000;
 const MAX_NAVIGATION_ACTIONS = 8;
 export const MENU_REQUEST_LIMIT = 120;
-// A call that will connect the owner can hold for hours. Without a check left it
-// cannot tell that a person picked up. Four hours of separate announcements 2.5 s
-// apart take 5,760 settled checks, plus the early pickup share.
-const HYBRID_REQUEST_LIMIT = 10000;
+// An automatic call can hold for hours. Without a check left it cannot tell that
+// a person picked up. Four hours of separate announcements 2.5 s apart take
+// 5,760 settled checks, plus the early pickup share.
+export const HOLD_REQUEST_LIMIT = 10000;
 // Silent V2 only. A records menu with a transfer needs over 200 seconds, and
 // V2 reads about every 2.5 seconds, so both limits have to rise together.
 export const SILENT_NAVIGATION_TIMEOUT_MS = 300000;
@@ -143,7 +143,7 @@ export function menuObjectives({request, constraints, must_confirm}, plan) {
   };
 }
 
-export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, silentObjective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, hangUpOnVoicemail = false, onDraft, stateful = false, silentIvrV2 = false, recordStopRules = false, recordedAnswers = true, overlapReads = true, clock }) {
+export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, silentObjective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, hangUpOnVoicemail = false, onDraft, stateful = false, silentIvrV2 = false, recordStopRules = false, recordedAnswers = true, overlapReads = true, clock, maxRequests }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
   const navigate = mode === "navigate";
@@ -271,7 +271,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   });
 
   const silentV2 = stateful && usesSilentV2({ silentIvrV2, mode, option, sequence, pin, phoneNumber, wrongNumber });
-  const requestLimit = silentV2 ? SILENT_REQUEST_LIMIT : call.onHuman ? HYBRID_REQUEST_LIMIT : MENU_REQUEST_LIMIT;
+  const requestLimit = maxRequests ?? (silentV2 ? SILENT_REQUEST_LIMIT : auto ? HOLD_REQUEST_LIMIT : MENU_REQUEST_LIMIT);
   const requestWarning = requestLimit * 0.8;
   // Hold announcements repeat too. A call waiting for a person stays on, and
   // repeats do not earn extra checks.
@@ -973,6 +973,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     },
     // The menu gave way to someone, or something, that Callwright answered.
     get answered() { return voicemail || humanAt !== 0; },
+    // A chosen key is waiting to go out, or its delivery isn't settled yet.
+    get pressing() { return (heldPress && !humanAt && Date.now() < heldPress.at + HELD_PRESS_MS) || keypad.sending; },
+    // The caller of tick() found that a reported loop is no reason to hang up.
+    dismissLoop() { pendingLoop = undefined; },
     get continueConversation() { return voicemail || (inquiry && !wrongNumber && humanAt !== 0); },
     resumeAfterVoicemail() {
       if (!voicemail) return;
