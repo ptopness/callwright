@@ -27,7 +27,7 @@ export const lines = [
   }, want: { keys: /^21$/, answer: /\d/ } },
   { name: "library in Spanish", business: "Longmont Public Library", goal: generalGoal, start: "main", stages: {
     main: { text: spokenMenu, keys: { 1: "info" } }, info: { text: libraryAnswer, plays: 3 },
-  }, want: { keys: /^1$/, answer: /ID|identif/i } },
+  }, want: { keys: /^1$/, answer: /Sun|domingo/i } },
   { name: "library hours", business: "Longmont Public Library", goal: "Find the library's recorded location and opening hours.", start: "main", stages: {
     main: { text: spokenMenu, keys: { 1: "info" } }, info: { text: libraryAnswer, plays: 3 },
   }, want: { keys: /^1$/, answer: /Kimbark|9/i } },

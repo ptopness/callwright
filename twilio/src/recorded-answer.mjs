@@ -14,6 +14,7 @@ export function createRecordedAnswer({ goal, ask, onDecision = () => {}, limit =
   const segments = [], tones = [];
   let reads = 0, readAt = 0, through = 0, heardAt = 0, soundAt = 0, pending = false, epoch = 0;
   let first, result;
+  let looped = false, loopRead = false; // A recording that starts over has finished. Read it once more then.
 
   // Hold messages repeat for hours. Words heard before cannot add an answer.
   function newWords() {
@@ -21,7 +22,10 @@ export function createRecordedAnswer({ goal, ask, onDecision = () => {}, limit =
     if (!fresh) return 0;
     const before = " " + menuText(segments.slice(0, through).map(s => s.text).join("")) + " ";
     if (!before.includes(" " + fresh + " ")) return fresh.length;
-    if (fresh.length >= MIN_NEW_CHARS) through = segments.length;
+    if (fresh.length >= MIN_NEW_CHARS) {
+      through = segments.length;
+      looped = !loopRead;
+    }
     return 0;
   }
 
@@ -71,7 +75,14 @@ export function createRecordedAnswer({ goal, ask, onDecision = () => {}, limit =
       }
       if (now - readAt < READ_EVERY_MS && !quiet) return;
       const fresh = newWords();
-      if (fresh >= MIN_NEW_CHARS || (quiet && fresh)) void read(now);
+      if (fresh >= MIN_NEW_CHARS || (quiet && fresh)) {
+        loopRead = false;
+        void read(now);
+      } else if (looped) {
+        looped = false;
+        loopRead = true;
+        void read(now);
+      }
     },
     get answer() { return result; },
   };

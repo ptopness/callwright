@@ -61,14 +61,14 @@ test("nothing is read while a person or a conversation has the call", async () =
   assert.equal(r.recorded.answer, undefined);
 });
 
-test("a repeating hold message is read once, and reads are capped", async () => {
+test("a repeating hold message is read once more when it starts over, and reads are capped", async () => {
   const r = reader([open]);
   for (let i = 0; i < 20; i++) {
     r.recorded.hear(hours, 4000 + i * 5000);
     await r.tick(4000 + i * 5000);
     await r.tick(6000 + i * 5000);
   }
-  assert.equal(r.asked.length, 1);
+  assert.equal(r.asked.length, 2);
   const capped = reader([open], 2);
   for (let i = 0; i < 5; i++) {
     capped.recorded.hear(`Notice number ${i} is about a different department and its own hours. `, 4000 + i * 5000);
