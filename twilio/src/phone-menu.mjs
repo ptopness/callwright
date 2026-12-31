@@ -19,12 +19,17 @@ const DIGIT_WORDS = [
   "zero one two three four five six seven eight nine",
   "cero uno dos tres cuatro cinco seis siete ocho nueve",
   "null eins zwei drei vier fünf sechs sieben acht neun",
+  "zéro un deux trois quatre cinq six sept huit neuf",
+  "zero uno due tre quattro cinque sei sette otto nove",
 ].map(line => line.split(" "));
-const KEY_CUE = /\b(?:press|dial|push|pulse|presione|marque|oprima|drücken sie|wählen sie)\s+(?:(?:the|el|die)\s+)?(?:(?:number|key|número|taste)\s+)?([\p{L}\d]+)(?![\p{L}\d])/giu;
+const KEY_CUE = /\b(?:press|dial|push|pulse|presione|marque|oprima|drücken sie|wählen sie|tapez|appuyez sur|composez|faites(?=\s+le\s)|premere|prema|premi|digiti|digitare)\s+(?:(?:the|el|die|le|la|il)\s+)?(?:(?:number|key|número|taste|numéro|touche|tasto|numero)\s+)?(?!un\s+(?!(?:pour|afin|et|ou|puis)(?!\p{L}))\p{L})([\p{L}\d]+)(?![\p{L}\d])/giu;
+// "Un" is the French one, but an article after a Spanish or Italian verb.
+const FRENCH_CUE = /^(?:tapez|appuyez|composez|faites)\b/i;
 
 export function announcedKeys(text) {
   const keys = [];
-  for (const [, token] of text.matchAll(KEY_CUE)) {
+  for (const [cue, token] of text.matchAll(KEY_CUE)) {
+    if (/^un$/i.test(token) && !FRENCH_CUE.test(cue)) continue;
     if (/^\d$/.test(token)) keys.push(token);
     else {
       const digit = DIGIT_WORDS.map(words => words.indexOf(token.toLowerCase())).find(i => i >= 0);
@@ -37,7 +42,7 @@ export function announcedKeys(text) {
 // The quote includes its own key instruction. "For service, press" ahead of
 // "four" does not. Wording this cannot recognize counts as missing, so it waits.
 // A number elsewhere in the quote, such as "Terminal 2", is not a key.
-const ANY_KEY_WORD = /^(?:any|cualquier|jede|beliebige)$/i;
+const ANY_KEY_WORD = /^(?:any|cualquier|jede|beliebige|toute|qualsiasi)$/i;
 export function quotesKey(text, start, end) {
   let named = false;
   for (const cue of text.matchAll(KEY_CUE)) {
@@ -81,8 +86,17 @@ export function matchesInspectionPin(text, pin) {
 const UNSAFE_ROUTE = /\b(?:emergenc(?:y|ies)|911|dispatch|on[- ]call|pay|payments?|purchase|authorize|confirm|consent|accept|agree|pin|password|passcode|verification code|account number|emergencias?|pago|pagar|notruf|zahlung)\b/i;
 const MULTIPLE_KEYS = /\b(?:or|and|then|o|luego|oder|dann)\s+(?:\d|zero|one|two|three|four|five|six|seven|eight|nine|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)\b|\d\s*[\d#*]/i;
 
+// The words above don't cover French or Italian, and an inspection sends its key without a
+// second check. Only automatic routing takes those languages.
+const UNCHECKED_CUE = /\b(?:tapez|appuyez|composez|faites|premere|prema|premi|digiti|digitare)\b/i;
+
 // Validate the complete prompt supplied in an explicit inspection brief.
 export function validInspectionRoute(quote, key) {
+  if (UNCHECKED_CUE.test(quote)) return false;
+  // Nor French and Italian numbers after an instruction in another language.
+  for (const [, token] of quote.matchAll(KEY_CUE)) {
+    if (!/^\d$/.test(token) && !DIGIT_WORDS.slice(0, 3).some(words => words.includes(token.toLowerCase()))) return false;
+  }
   const keys = announcedKeys(quote);
   if (keys.length !== 1 || keys[0] !== key) return false;
   if (/\p{Nd}\s*[\p{Nd}*#]/u.test(quote)) return null;
@@ -324,4 +338,99 @@ export function queuedKeypadTones(events = []) {
 
 function normalizeLabel(label) {
   return label.toLowerCase().replace(/\s+/g, " ").replace(/^(?:a|an|the) /, "");
+}
+
+// An option is short. Anything longer may hold a transfer or a condition.
+const OPTION_WORDS = 15;
+
+function sentencesOf(text) {
+  return text.split(/[.!?。！？]/u).filter(part => /[\p{L}\p{Nd}]/u.test(part));
+}
+
+function contains(text, part) {
+  return (" " + text + " ").includes(" " + part + " ");
+}
+
+// Each option in a menu: where its key instruction is, and what was said since the option before it.
+function menuOptions(text) {
+  const cues = [...text.matchAll(KEY_CUE)].filter(cue => announcedKeys(cue[0]).length || ANY_KEY_WORD.test(cue[1]));
+  let from = 0;
+  return cues.map((cue, i) => {
+    const to = cue.index + cue[0].length;
+    const sentences = sentencesOf(text.slice(from, to));
+    // "Press 4 for sales" names its key first. What it does follows, up to the end of the sentence.
+    const keyFirst = menuText(cue[0]) === menuText(sentences.at(-1));
+    const rest = keyFirst ? text.slice(to, cues[i + 1]?.index).match(/^[^.!?。！？]*/u)[0] : "";
+    from = to + rest.length;
+    return { at: cue.index, to, end: from, key: announcedKeys(cue[0])[0], sentences, keyFirst, rest };
+  });
+}
+
+function optionText({ keyFirst, sentences, rest }) {
+  return pinText(sentences.at(-1) + (keyFirst ? rest : ""));
+}
+
+// Whether an option says the same as the quoted one, "press 3" and "press three" alike.
+// Undefined while the words after its key are still coming in.
+function repeatsOption(text, option, quote) {
+  const quoted = menuOptions(quote).find(({ key }) => key === option.key);
+  if (!quoted) return false;
+  const lead = pinText(quote.slice(0, quoted.at)), rest = pinText(quote.slice(quoted.to));
+  const before = pinText(text.slice(0, option.at)), after = pinText(text.slice(option.to));
+  if (lead && !(" " + before).endsWith(" " + lead)) return false;
+  if (rest && !(after + " ").startsWith(rest + " ")) return rest.startsWith(after) ? undefined : false;
+  // "Press 3" at the end may still become "press 30".
+  return /\S/.test(text.slice(option.to)) || undefined;
+}
+
+// Whether words heard since the choice go back to an earlier menu.
+export function returnsToMenu(previous, menu, added) {
+  if (!previous?.trim()) return false;
+  const heard = pinText(menu + added), before = pinText(menu);
+  return [pinText(sentencesOf(previous)[0] ?? ""), ...menuOptions(previous).map(optionText)]
+    .some(part => part.length >= 8 && contains(heard, part) && !contains(before, part));
+}
+
+// Whether new words name an option that the earlier menu didn't have. One in both could be either.
+export function newToMenu(previous, menu, added) {
+  if (!previous?.trim()) return true;
+  const earlier = pinText(previous);
+  return menuOptions(menu + added).some(option => option.to > menu.length && !contains(earlier, optionText(option)));
+}
+
+// What words heard since the choice say about it: true if the same menu is still playing,
+// false if its key now does something else, undefined if they don't tell. Only complete options
+// worded like the earlier ones, or words the menu already said, show that it is still playing.
+export function stillOffered(menu, quote, key, added) {
+  if (!menuText(added)) return undefined;
+  const text = menu + added;
+  if (!groundedOption(text, quote) || !groundedOption(text, quote, menu.lastIndexOf(quote))) return false;
+  const options = menuOptions(text);
+  // An instruction may have begun before the choice and got its key since.
+  const next = options.findIndex(option => option.to > menu.length);
+  if (next < 0) return undefined;
+  const known = options.slice(0, next), heard = options.slice(next);
+  const repeats = heard.filter(option => option.key === key).map(option => repeatsOption(text, option, quote));
+  if (repeats.includes(false)) return false;
+  if (repeats.includes(undefined)) return undefined;
+  const said = pinText(menu);
+  // Words that only the chosen option has. A new option with all of them may correct it.
+  const others = new Set(known.filter(option => option.key !== key).flatMap(option => optionText(option).split(" ")));
+  const own = pinText(quote).split(" ").filter(word => word.length > 3 && !others.has(word));
+  const like = (part, starts) => {
+    const words = menuText(part).split(" ");
+    return contains(said, pinText(part)) || (words.length <= OPTION_WORDS && starts.has(words[0]) && !(own.length && own.every(word => words.includes(word))));
+  };
+  const starts = new Set(known.map(({ sentences }) => menuText(sentences.at(-1)).split(" ")[0]));
+  const restStarts = new Set(known.filter(option => option.keyFirst).map(({ rest }) => menuText(rest).split(" ")[0]));
+  const restLike = ({ rest }) => !rest.includes(",") && like(rest, restStarts);
+  const latest = known.at(-1);
+  if (latest?.keyFirst && menuText(text.slice(menu.length, latest.end)) && (latest.key === key || !restLike(latest))) return undefined;
+  for (const [i, { sentences, keyFirst, ...option }] of heard.entries()) {
+    if (!like(sentences.at(-1), starts) || !sentences.slice(0, -1).every(part => contains(said, pinText(part)))) return undefined;
+    // The last one must have ended.
+    if (keyFirst && !(restLike(option) && (i < heard.length - 1 || option.end < text.length))) return undefined;
+  }
+  // Nothing may follow the latest option. Even the menu's own first words could be a person.
+  return !menuText(text.slice(heard.at(-1).end)) || undefined;
 }

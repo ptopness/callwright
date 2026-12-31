@@ -2,7 +2,7 @@ import { createKeypadSender } from "./keypad-action.mjs";
 import { createSilentNavigation } from "./ivr-v2/adapter.mjs";
 import { describeGoal } from "./goals.mjs";
 import { MENU_INPUT_MODES } from "./menu-decision.mjs";
-import { quotesKey, menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
+import { announcedKeys, quotesKey, menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, newToMenu, returnsToMenu, stillOffered, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -31,6 +31,11 @@ const HELD_REPLIES = 4;
 // The voice stream doesn't mark where a reply starts. Speech this soon after an earlier reply
 // may be the rest of it, paused while the person spoke.
 const HELD_CONTINUES_MS = 2500;
+// Speech gets its words within this time. Sound that stays without words for longer is noise.
+const WORDS_DUE_MS = 1500;
+const WORDS_DUE_LIMIT_MS = 2500;
+// New words that don't tell whether the menu still offers a choice. The next check decides by then.
+const HELD_PRESS_MS = 8000;
 const PICKUP_SHARE = 0.2;   // of the request limit
 const EARLY_STABLE_MS = 300;
 const EARLY_QUIET_MS = 600;
@@ -226,6 +231,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   // Reply playback resets per transcript turn. A spoken selection can still
   // count across pauses, repeated prompts and pending selector requests.
   let spokeOnMenu = false;
+  // A choice made just before new sound or words. It is sent unless they show that the menu moved on.
+  let heldPress;
+  let soundAt = 0;
   let voiceOffered = false;
   // Unlike voiceOffered, this never outlives the current menu.
   let menuTakesSpeech = false;
@@ -473,6 +481,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     draft = undefined;
     invitation = undefined;
     menuTakesSpeech = provisionalMute = false;
+    heldPress = undefined;
     if (newRoute) {
       // A quiet gap alone does not settle a reply that nobody heard, or let
       // the tail of one that is still draining be heard.
@@ -548,6 +557,37 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     if (!menuActive) detectedAtVersion = version;
     menuActive = true;
     pauseSpeech();
+  }
+
+  // When words for the latest sound should have arrived.
+  function wordsDue(since) {
+    return Math.min(Math.max(latestText, soundAt) + WORDS_DUE_MS, since + WORDS_DUE_LIMIT_MS);
+  }
+
+  function pressHeld(now) {
+    const { added, at, epoch, request, proposal, press, check } = heldPress;
+    const offered = check(added);
+    if (offered === false || now >= at + HELD_PRESS_MS || epoch !== generation || !isActive() || ended || humanAt || voicemail || recordingReady || prepared) {
+      heldPress = undefined;
+      return;
+    }
+    // Sound after the last words may be a person, even when those words were another option.
+    if ((!offered || soundAt > latestText) && now < wordsDue(at)) return;
+    if (!offered && menuText(added)) return;
+    heldPress = undefined;
+    pending = (async () => {
+      let reason = "classifier_error";
+      try {
+        reason = await press(keypad.open(transport));
+      } catch {
+        if (isActive()) onDecision("phone_menu.decision_failed");
+      } finally {
+        if (isActive() || reason === "send_unconfirmed") onDecision("phone_menu.decision_result", {
+          request, mode, source: "held", action: "press", reason, elapsedMs: 0,
+          proposal: menuProposal({ mode, action: "press", proposal }),
+        });
+      }
+    })().finally(() => { pending = undefined; });
   }
 
   function trackVoiceConversation() {
@@ -1067,7 +1107,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         candidateAnswer = undefined;
         invitation = undefined;
       }
-      if (now - latestAudio >= PICKUP_QUIET_MS) unheardAt ||= now;
+      if (now - latestAudio >= PICKUP_QUIET_MS) {
+        unheardAt ||= now;
+        soundAt = now;
+      }
       latestAudio = now;
       revision++;
     },
@@ -1085,6 +1128,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (!delta.trim()) {
         if ((auto || (navigate && !sequence)) && spoken) spoken = (spoken + delta).slice(-4000);
         if (auto && autoHistory) autoHistory = (autoHistory + delta).slice(-4000);
+        if (heldPress) heldPress.added += delta;
         return;
       }
       if (auto) {
@@ -1097,6 +1141,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           resetMenu();
         }
         autoHistory = (autoHistory + delta).slice(-4000);
+        if (heldPress) heldPress.added += delta;
         if (menuActive && used < requestLimit) quietUntil = now + 15000;
       }
       draining = false;
@@ -1120,6 +1165,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       transport = { provider, streamSid, socket: provider.getWebSocket(call.callSid) };
       keypad.checkTransport();
       revision++;
+      // An option just ended. The next words may leave it unclear again.
+      if (heldPress && !pending && heldPress.check(heldPress.added)) pressHeld(now);
       if (draft && now - draft.at >= 150 && !pending) {
         nextCheck = 0;
         this.tick(now);
@@ -1175,6 +1222,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         void apply({ action: "found" }, candidateAnswer, spoken);
         return ended;
       }
+      if (heldPress && !pending) pressHeld(now);
       const quietCheck = routing && quietVersion === transcriptVersion && quietMs >= QUIET_MS;
       if (!isActive() || pending || !spoken.trim() || (considered === transcriptVersion && !quietCheck)) return null;
       if (routing) {
@@ -1295,6 +1343,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       const send = keypad.open(transport);
       const request = ++requestCount;
+      // This check has heard more than the held choice.
+      if (!preview) heldPress = undefined;
       // The invitation has already been selected. Revalidate it once with
       // the complete text, then fall back to normal classification on doubt.
       const confirmationQuote = autoListen ? draft?.quote : undefined;
@@ -1396,7 +1446,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             return null;
           };
 
-          const automaticPress = evidence => {
+          const automaticPress = (evidence, sender = send) => {
             if (typeof result.keys !== "string" || !/^[0-9]$/.test(result.keys) ||
                 !groundedOption(evidence, quote)) return "ungrounded";
             confirmMenu(requestedVersion);
@@ -1415,7 +1465,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
                   !menuText(beforeSpeech).includes(menuText(quote)) &&
                   groundedOption(inputText.slice(boundary.chars - requestedChars), quote))) return "speech_conflict";
             }
-            return apply(result, quote, evidence, { destination, send });
+            return apply(result, quote, evidence, { destination, send: sender });
           };
           if (observe) {
             if (observationController.signal.aborted || !isActive() || ended || humanAt || voicemail) {
@@ -1477,12 +1527,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             reason = await apply({ action: "press", keys: result.keys }, quote, transcript + continuation, { send });
             return;
           }
-          if (auto && (autoListen || (menuActive && requestedRevision !== revision)) && action === "press" && quote) {
-            // No verifier now sees new text before dispatch. Only known replays
-            // can extend a selection without another look by the selector.
+          if (auto && (autoListen || requestedRevision !== revision) && action === "press" && quote) {
+            // The menu kept going while the choice was made. That alone is no reason to drop it.
             const latest = autoHistory;
-            if (!isActive() || ended || humanAt || voicemail || !(menuActive || previewed) ||
-                (latest !== history && !sameMenuReplay(history, latest))) {
+            const chars = incomingChars - requestedChars;
+            const added = chars > 0 ? latest.slice(-chars) : "";
+            if (!isActive() || ended || humanAt || voicemail || epoch !== generation) {
               reason = "stale";
               return;
             }
@@ -1498,19 +1548,45 @@ export function createMenuInspection({ call, information = false, isActive, onTo
               reason = "incomplete";
               return;
             }
-            const evidence = routeContext ? transcript + latest.slice(history.length) : latest;
-            // Punctuation is a transcription detail. The selector judges whether
-            // the option is complete once it has also read the words after it. The quote
-            // must show its key, and a comma or key right after it means a part is missing.
+            // Punctuation is a transcription detail. The quote must show its key, and a comma
+            // or key right after it means a part is missing.
             const quotedAt = inputText.indexOf(quote);
-            const readPast = groundedOption(inputText, quote) && groundedOption(evidence, quote) &&
-              /^\s+\p{L}/u.test(inputText.slice(quotedAt + quote.length)) &&
-              quotesKey(inputText, quotedAt, quotedAt + quote.length);
-            if (currentMenu(evidence) !== evidence || (!canPressEarly(evidence, quote) && !readPast)) {
+            const after = inputText.slice(quotedAt + quote.length);
+            const punctuated = canPressEarly(inputText, quote);
+            const complete = groundedOption(inputText, quote) && quotesKey(inputText, quotedAt, quotedAt + quote.length);
+            const readPast = complete && /^\s+\p{L}/u.test(after);
+            // The last option has no words after it, and without punctuation it may not be finished.
+            const last = complete && !punctuated && !after.trim();
+            if (!punctuated && !readPast && !last) {
               reason = "stale";
               return;
             }
-            reason = await automaticPress(evidence);
+            const same = !chars;
+            const check = words => {
+              // Going back to an earlier menu leaves this one.
+              if (returnsToMenu(previousMenu, inputText, words)) return false;
+              // Or the menu has already repeated and goes on word for word, past another key.
+              // Without a key it could be a person whose greeting begins like the menu.
+              const offered = stillOffered(inputText, quote, result.keys, words);
+              if (offered === false) return false;
+              return ((offered || (announcedKeys(words).length > 0 && sameMenuReplay(history, history + words))) &&
+                newToMenu(previousMenu, inputText, words)) || undefined;
+            };
+            const offered = check(added);
+            if (offered === false) {
+              reason = "stale";
+              return;
+            }
+            const now = Date.now();
+            const settled = now >= wordsDue(now);
+            if ((offered && (settled || soundAt <= latestText)) || (same && (settled || (requestedRevision === revision && !last)))) {
+              reason = await automaticPress(inputText);
+              return;
+            }
+            // New sound may be a person, or more of the option. Its words will tell.
+            if (!replyDelivered) confirmMenu(requestedVersion);
+            heldPress = { added, check, epoch, request, proposal, at: now, press: sender => automaticPress(inputText, sender) };
+            reason = "held";
             return;
           }
           if (answerOnly && action === "found" && !quote) {

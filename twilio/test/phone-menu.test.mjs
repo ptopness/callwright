@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findPromptDigit, queuedKeypadTones } from "../src/phone-menu.mjs";
+import { findPromptDigit, queuedKeypadTones, validInspectionRoute } from "../src/phone-menu.mjs";
 
 test("an approved echo-test key is sent only after the complete exact prompt", () => {
   const prompt = "Press any key on your keypad and you will hear it played back";
@@ -63,7 +63,9 @@ test("a quote must include its own key instruction", async () => {
     ["For service, press the number four or hold", "For service, press the", false],
     ["Para repuestos, marque tres o espere", "Para repuestos, marque", false],
     ["Pour le service, tapez quatre ou patientez", "Pour le service, tapez", false],
-    ["Pour le service, tapez 4 ou patientez", "Pour le service, tapez 4", false],
+    ["Pour le service, tapez 4 ou patientez", "Pour le service, tapez 4", true],
+    ["Per il servizio, prema il tasto quattro o attenda", "Per il servizio, prema il tasto quattro", true],
+    ["Pour le service, faites le quatre ou patientez", "Pour le service, faites le quatre", true],
     ["For Terminal 2 information please press four or hold", "For Terminal 2 information", false],
     ["For service, press or say four", "For service, press or say", false],
     ["Para hablar con nosotros, marque cualquier otra tecla", "Para hablar con nosotros, marque cualquier otra tecla", true],
@@ -98,4 +100,12 @@ test("a menu that takes speech or keys repeats as a whole, whatever part was quo
     for (const quotes of [[one], [menu], [one, menu]]) assert.equal(menuReplay(menu + " " + menu, quotes)?.complete, true);
     assert.equal(menuReplay(menu + " " + two + " " + two, [two]), undefined);
   }
+});
+
+test("an exact inspection doesn't take French or Italian, which its safety words don't cover", () => {
+  for (const [quote, key] of [["Pour les urgences, tapez un.", "1"], ["Per emergenze, prema due.", "2"],
+    ["Pour les réservations, appuyez sur le 3.", "3"], ["Per informazioni, digiti 4.", "4"], ["Pour les urgences, marque trois.", "3"]]) {
+    assert.equal(validInspectionRoute(quote, key), false, quote);
+  }
+  assert.equal(validInspectionRoute("Für Reservierungen, wählen Sie drei.", "3"), true);
 });
