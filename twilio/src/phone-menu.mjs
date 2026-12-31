@@ -400,6 +400,20 @@ export function returnsToMenu(previous, menu, added) {
     .some(part => part.length >= 8 && contains(heard, part) && !contains(before, part));
 }
 
+// A person's greeting can begin like the recording. Nobody says this many of its words in a row.
+const REPLAY_WORDS = 12;
+
+// The words after the latest option repeat what the menu said before the chosen one, so it is
+// playing again and will offer the choice again. `text` starts after the last key, so this holds
+// even if an earlier menu begins with the same words.
+export function playsAgain(text, quote) {
+  const latest = menuOptions(text).at(-1);
+  if (!latest) return false;
+  const words = menuText(text.slice(latest.end)).split(" ").slice(-REPLAY_WORDS);
+  const said = menuText(text), chosen = said.lastIndexOf(menuText(quote));
+  return words.length === REPLAY_WORDS && chosen > 0 && contains(said.slice(0, chosen), words.join(" "));
+}
+
 // Whether new words name an option that the earlier menu didn't have. One in both could be either.
 export function newToMenu(previous, menu, added) {
   if (!previous?.trim()) return true;
@@ -435,12 +449,13 @@ export function stillOffered(menu, quote, key, added) {
     const words = menuText(part).split(" ");
     return contains(said, pinText(part)) || (words.length <= OPTION_WORDS && starts.has(words[0]) && !corrects(part));
   };
-  // Menus count up, so an option with the next number belongs to this one however it is worded. It
-  // must be a sentence of its own: "press one, unless you are a dealer, then press two" is a condition.
+  // Menus count up and often end with zero, so an option with the next number or zero belongs to
+  // this one however it is worded. It must be a sentence of its own: "press one, unless you are a
+  // dealer, then press two" is a condition.
   const all = [...known, ...heard];
   const countsUp = i => {
     const option = heard[i], previous = all[known.length + i - 1];
-    return previous && !option.rest.includes(",") && Number(option.key) === Number(previous.key) + 1 &&
+    return previous && !option.rest.includes(",") && (option.key === "0" || Number(option.key) === Number(previous.key) + 1) &&
       /^\s*(?:[.!?。！？]|\p{Lu})/u.test(text.slice(previous.end)) && !corrects(optionText(option));
   };
   const starts = new Set(known.map(({ sentences }) => menuText(sentences.at(-1)).split(" ")[0]));
