@@ -115,6 +115,7 @@ export function createLine({ script, clock, callSid, customParameters, timeLimit
     parts = [];
     elapsed = 0;
     visit.saidAt = lay(step.say ?? [], 300 + (visits.length === 1 ? pickupMs : 0));
+    visit.speaksAt = visit.at + (parts.find(p => p.text)?.from ?? 0);    // after any ringing
     onStep?.(visit);
   }
 

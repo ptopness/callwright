@@ -12,7 +12,12 @@ const { TAKES, replay } = await import("../test/calls/phone.mjs");
 
 const wanted = new RegExp(positionals[0] ?? "", "i");
 let failed = 0;
-for (const script of cases.filter(({ name }) => wanted.test(name))) {
+const chosen = cases.filter(({ name }) => wanted.test(name));
+if (!chosen.length) {
+  console.error(`No saved call matches "${positionals[0]}". The calls are:\n  ${cases.map(({ name }) => name).join("\n  ")}`);
+  process.exit(1);
+}
+for (const script of chosen) {
   const found = new Map(), waits = [];
   for (const take of TAKES) {
     try {

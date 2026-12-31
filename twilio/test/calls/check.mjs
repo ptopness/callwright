@@ -50,7 +50,7 @@ export function problems(script, { line, ended, outcome: { outcome, analysis }, 
     if (expect.rings) {
       const dial = dials[1];
       if (!dial) found.push("the owner's phone never rang");
-      else if (dial.at < person.at) found.push(`the owner's phone rang ${s(person.at - dial.at)} before a person answered`);
+      else if (dial.at < person.speaksAt) found.push(`the owner's phone rang ${s(person.speaksAt - dial.at)} before a person answered`);
       else if (dial.at - greeted > expect.rings * 1000) found.push(`the owner's phone rang ${s(dial.at - greeted)} after the greeting, more than ${expect.rings} s`);
     }
     for (const visit of people) {
