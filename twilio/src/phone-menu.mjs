@@ -360,12 +360,18 @@ export function stillOffered(menu, quote, key, added) {
   const option = " " + menuText(quote) + " ";
   const rest = (" " + words + " ").split(option);
   if (rest.some(part => announcedKeys(part).includes(key))) return false;
+  const options = menuOptions(menu + added);
+  const last = options.at(-1);
+  // Words after the latest option must be more of this menu. Otherwise it may be a person.
+  let tail = (menu + added).slice(last?.to ?? 0);
+  if (last?.keyFirst) tail = tail.replace(/^[^.!?。！？]*/u, "");
+  tail = menuText(tail);
+  if (tail && !menuText(menu).startsWith(tail) && !options.some(option => option.start === tail.split(" ")[0])) return undefined;
   if (rest.length > 1) return true;
   // The menu starts over. Without a key yet, it could be a person whose greeting begins like it.
   if (menuText(menu).startsWith(words) && announcedKeys(added).length) return true;
   // Another option of this menu begins like the earlier ones and follows them directly. A
   // correction, a condition or a transfer doesn't, and another menu may follow it.
-  const options = menuOptions(menu + added);
   const next = options.findIndex(option => option.to > menu.length);
   if (next < 0) return undefined;
   const { start, sentences, keyFirst } = options[next];
