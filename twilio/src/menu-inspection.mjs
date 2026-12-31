@@ -1176,7 +1176,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (!auto && now - call.connectedAt >= (mode === "inspect" ? INSPECT_TIMEOUT_MS : NAVIGATION_TIMEOUT_MS)) return endReason("timeout");
       const quietMs = now - Math.max(latestAudio, latestText);
       checkPickup(now);
-      if (pendingPress && !pending && quietMs >= SPEECH_ANSWER_MS &&
+      // A check that may have heard a person settles first.
+      if (pendingPress && !pending && !pickupPending && !maybePerson && quietMs >= SPEECH_ANSWER_MS &&
           (now - lastSpeech >= SPEECH_ANSWER_MS || now - unansweredAt >= SPEECH_ANSWER_LIMIT_MS)) pressPending();
       if (hangUpOnVoicemail && voicemailVersion === transcriptVersion &&
           quietMs >= (latestAudio > latestText ? VOICEMAIL_SOUND_QUIET_MS : VOICEMAIL_QUIET_MS)) {

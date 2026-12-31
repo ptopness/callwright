@@ -1088,6 +1088,28 @@ test("a person who picks up while we finish a sentence begun before the key stil
   assert.equal(pickups[0].replyStarted, false);
 });
 
+for (const person of [true, false]) test("a held key waits for a check that may have heard a person: " + person, async t => {
+  const pickup = Promise.withResolvers();
+  const intro = "For rooms, press one.";
+  const text = " For the pool, press or say four. Hello?";
+  const r = replay(t, { mode: "auto", decide: x => x.humanOnly ? pickup.promise
+    : x.transcript.includes("pool") ? { ...poolPress, quote: "For the pool, press or say four." } : { action: "menu", quote: intro, inputMode: "both" } });
+  r.hear(intro);
+  await r.tick(2000);
+  r.menu.agentAudio(false);
+  r.hear(text, 2500);
+  t.mock.timers.setTime(2600);
+  r.menu.agentAudio(false);
+  for (let ms = 2700; ms <= 9000; ms += 100) await r.tick(ms);
+  assert.ok(r.requests.some(x => x.humanOnly));
+  assert.ok(r.events.some(e => e.reason === "speech_pending"));
+  assert.deepEqual(r.frames, []);
+  pickup.resolve(person ? { action: "human", quote: "Hello?" } : { action: "wait" });
+  for (let ms = 9100; ms <= 10000; ms += 100) await r.tick(ms);
+  assert.equal(r.menu.answered, person);
+  assert.deepEqual(r.frames, person ? [] : ["4"]);
+});
+
 for (const inputMode of ["both", "voice", "unknown", undefined, "unexpected"]) {
   test("auto after speech first waits for the menu to react, " + inputMode, async t => {
     const quote = "For the pool, press or say four.";
