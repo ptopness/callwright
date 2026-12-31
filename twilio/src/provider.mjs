@@ -207,7 +207,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           if (!active.agentSpokeAfterMachineAt) active.agentSpokeAfterMachineAt = now;
         }
         const wasArmed = hangup.state().goodbyeAt !== null;
-        hangup.onAgentText(event.delta, now);
+        // A goodbye to a menu must not end the call once a person answers.
+        if (thisCall?.menuObserver?.onMachine) hangup.forget();
+        else hangup.onAgentText(event.delta, now);
         if (!wasArmed && hangup.state().goodbyeAt !== null) note("hangup.armed", { atMs: now - (active?.startedMs ?? now) });
       }
     } else if (type === "response.event") {

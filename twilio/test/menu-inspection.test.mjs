@@ -938,6 +938,137 @@ function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective,
   };
 }
 
+const mixedPool = "For the pool, press or say four.";
+const poolPress = { action: "press", keys: "4", quote: mixedPool, destination: "pool", inputMode: "both" };
+
+test("a voice that never pauses holds a key back for ten seconds at most", async t => {
+  const r = replay(t, { mode: "auto", decide: () => poolPress });
+  r.hear(mixedPool);
+  for (let ms = 1500; ms <= 11000; ms += 500) {
+    t.mock.timers.setTime(ms);
+    r.menu.agentAudio(false);
+    await r.tick(ms);
+  }
+  assert.deepEqual(r.frames, []);
+  t.mock.timers.setTime(11600);
+  r.menu.agentAudio(false);
+  await r.tick(11600);
+  assert.deepEqual(r.frames, ["4"]);
+});
+
+test("sound without words restarts the full wait for a held key", async t => {
+  const r = replay(t, { mode: "auto", decide: () => poolPress });
+  r.hear(mixedPool);
+  t.mock.timers.setTime(1500);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  t.mock.timers.setTime(5400);
+  r.menu.audio(5400);
+  for (const ms of [6200, 7000, 9300]) await r.tick(ms);
+  assert.deepEqual(r.frames, []);
+  await r.tick(9500);
+  assert.deepEqual(r.frames, ["4"]);
+});
+
+test("an option offered while we were still speaking waits for the menu to react", async t => {
+  const r = replay(t, { mode: "auto", decide: () => poolPress });
+  r.hear("Welcome to the hotel.");
+  t.mock.timers.setTime(500);
+  r.menu.agentAudio(false);
+  r.hear(" " + mixedPool, 900);
+  r.menu.agentAudio(false); // "Four, please", with no gap since the words above.
+  await r.tick(3000);
+  assert.deepEqual(r.frames, []);
+  assert.equal(r.events.at(-1).reason, "speech_pending");
+  await r.tick(5000);
+  assert.deepEqual(r.frames, ["4"]);
+});
+
+test("a choice that newer words overtook after speech is checked again, not kept", async t => {
+  const first = Promise.withResolvers();
+  let calls = 0;
+  const r = replay(t, { mode: "auto", decide: () => calls++ ? { action: "wait" } : first.promise });
+  r.hear("For rooms, press one. For the pool, press four.");
+  t.mock.timers.setTime(1500);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  r.hear(" For the spa, press five.", 2200);
+  first.resolve({ ...poolPress, quote: "For the pool, press four." });
+  for (let ms = 2300; ms <= 12000; ms += 500) await r.tick(ms);
+  assert.ok(calls > 1);
+  assert.deepEqual(r.frames, []);
+});
+
+for (const fails of ["clear", "key"]) test("a held key survives a failing phone connection: " + fails, async t => {
+  const r = replay(t, { mode: "auto", decide: () => poolPress });
+  r.hear(mixedPool);
+  t.mock.timers.setTime(1500);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  if (fails === "clear") r.provider.twilioSend = () => { throw new Error("closed"); };
+  else Object.defineProperty(r.socket, "readyState", { get() { throw new Error("closed"); } });
+  await r.tick(6000);
+  await r.tick(6500);
+  assert.deepEqual(r.frames, fails === "clear" ? ["4"] : []);
+  assert.ok(r.events.some(e => e.evt === (fails === "clear" ? "phone_menu.clear_failed" : "phone_menu.decision_failed")));
+});
+
+test("a false recording signal on a recognized menu does not drop the held key", async t => {
+  const r = replay(t, { mode: "auto", allowVoicemail: true, decide: () => poolPress });
+  r.hear(mixedPool);
+  t.mock.timers.setTime(1500);
+  r.menu.agentAudio(false);
+  r.menu.markRecordingReady("machine_end_silence");
+  await r.tick(2000);
+  assert.equal(r.menu.speechAllowed, true);
+  await r.tick(6000);
+  assert.deepEqual(r.frames, ["4"]);
+});
+
+test("a menu only partly heard, or a key sent, does not free the voice after a recording signal", async t => {
+  const quote = "For office hours, press two.";
+  const r = replay(t, { mode: "auto", allowVoicemail: true, decide: x => x.preview ? { action: "menu", quote: "For office hours" }
+    : { action: "press", keys: "2", quote, destination: "office hours", inputMode: "keypad" } });
+  r.hear("You have reached the front desk of the hotel. We can't come to the phone just now, so please listen. For office hours");
+  r.menu.audio(1);
+  r.menu.markRecordingReady("machine_end_beep");
+  for (let ms = 100; ms <= 2500; ms += 100) { t.mock.timers.setTime(ms); r.menu.audio(ms); await r.tick(ms); }
+  assert.ok(r.requests.some(x => x.preview));
+  assert.equal(r.menu.speechAllowed, false);
+  r.hear(", press two.", 2600);
+  await r.tick(5000);
+  assert.deepEqual(r.frames, ["2"]);
+  assert.equal(r.menu.speechAllowed, false, "the next recording is not known to be a menu yet");
+});
+
+test("a beep on one menu does not hold the voice on the next one", async t => {
+  const next = "For today, press or say one.";
+  const r = replay(t, { mode: "auto", allowVoicemail: true, decide: x => x.transcript.includes("today") ? { action: "menu", quote: next, inputMode: "both" }
+    : { action: "press", keys: "2", quote: "For office hours, press two.", destination: "office hours", inputMode: "keypad" } });
+  r.hear("For office hours, press two.");
+  r.menu.markRecordingReady("machine_end_beep");
+  await r.tick(2000);
+  assert.deepEqual(r.frames, ["2"]);
+  r.hear(next, 4000);
+  r.menu.markRecordingReady("machine_end_silence");
+  assert.equal(r.menu.speechAllowed, false);
+  await r.tick(6000);
+  assert.equal(r.menu.speechAllowed, true);
+});
+
+test("a person who picks up during our very first words still gets the full opening", async t => {
+  const pickups = [];
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "this-call", onHuman: x => pickups.push(x) },
+    decide: () => ({ action: "human", quote: "Front desk, hello?", livePerson: true }) });
+  r.menu.agentAudio(false); // Before any words arrived.
+  r.hear("Front desk, hello?", 300);
+  t.mock.timers.setTime(500);
+  r.menu.agentAudio(false); // The same sentence goes on.
+  for (let ms = 1000; ms <= 5000; ms += 250) await r.tick(ms);
+  assert.equal(pickups.length, 1);
+  assert.equal(pickups[0].replyStarted, false);
+});
+
 for (const inputMode of ["both", "voice", "unknown", undefined, "unexpected"]) {
   test("auto after speech first waits for the menu to react, " + inputMode, async t => {
     const quote = "For the pool, press or say four.";
@@ -954,12 +1085,16 @@ for (const inputMode of ["both", "voice", "unknown", undefined, "unexpected"]) {
     assert.equal(decision.proposal.inputMode, ["both", "voice", "unknown"].includes(inputMode) ? inputMode : undefined);
     await r.tick(5500);
     assert.deepEqual(r.frames, []);
-    // The voice keeps talking to a silent menu. That can't hold the key back forever.
+    // The four seconds count from the end of our speech, not its start.
     r.menu.agentAudio(false);
     await r.tick(6100);
+    assert.deepEqual(r.frames, []);
+    await r.tick(9400);
+    assert.deepEqual(r.frames, []);
+    await r.tick(9600);
     assert.deepEqual(r.frames, ["4"]);
     assert.deepEqual(r.events.filter(e => e.event === "clear").length, 1);
-    await r.tick(12000);
+    await r.tick(15000);
     assert.deepEqual(r.frames, ["4"]);
   });
 }

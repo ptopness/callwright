@@ -32,6 +32,8 @@ const HELD_PRESS_MS = 8000;
 // A speech menu acts on what it heard, or asks again, within a few seconds. A menu that stays
 // quiet for this long after Callwright spoke is still waiting for a key.
 const SPEECH_ANSWER_MS = 4000;
+// A voice that never pauses can't hold a key back for longer than this.
+const SPEECH_ANSWER_LIMIT_MS = 10000;
 const PICKUP_SHARE = 0.2;   // of the request limit
 const EARLY_STABLE_MS = 300;
 const EARLY_QUIET_MS = 600;
@@ -224,6 +226,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let soundAt = 0;
   // Where the latest stretch of speech began, and when it first went unanswered.
   let speechStart;
+  let lastSpeechChars;
   let lastSpeech = -Infinity;
   let unansweredAt = 0;
   // A key held back until the menu shows that Callwright's words did not pick an option.
@@ -237,6 +240,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let voicemail = false;
   let recordingReady = false;
   let beepVersion = -1;
+  // A recognized menu explained the carrier's recording signal.
+  let menuRecording = false;
   let prepared = false;
   let audioTurn = 0;
   let transcriptTurn = 0;
@@ -471,8 +476,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       replySuppressed = false;
       prepared = false;
       spokeOnMenu = false;
-      recordingUntil = 0;
-      speechStart = undefined;
+      speechStart = lastSpeechChars = undefined;
       pendingPress = undefined;
       voiceOffered = false;
       speechBoundary = undefined;
@@ -533,23 +537,29 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     voicemail = true;
   }
 
-  function confirmMenu(version) {
+  function confirmMenu(version, settled = true) {
     invitation = undefined;
     if (!menuActive) detectedAtVersion = version;
     menuActive = true;
-    // The carrier's recording is a menu. A beep may still mean voicemail.
-    if (beepVersion < 0) recordingUntil = 0;
+    // The carrier's recording is a menu. A beep may still mean voicemail, and
+    // so may a menu that has only been partly heard.
+    if (settled && beepVersion < 0 && version === transcriptVersion) {
+      recordingUntil = 0;
+      menuRecording = true;
+    }
     expectMachine();
   }
 
   function pressPending() {
     const { result, quote, evidence, destination, proposal, epoch, request } = pendingPress;
     pendingPress = undefined;
-    if (epoch !== generation || !isActive() || ended || humanAt || voicemail || recordingReady || prepared) return;
+    if (epoch !== generation || !isActive() || ended || humanAt || voicemail || (recordingReady && !menuRecording) || prepared) return;
     pending = (async () => {
       let reason = "classifier_error";
       try {
         reason = await apply(result, quote, evidence, { destination, send: keypad.open(transport) });
+      } catch {
+        if (isActive()) onDecision("phone_menu.decision_failed");
       } finally {
         if (isActive() || reason === "send_unconfirmed") onDecision("phone_menu.decision_result", {
           request, mode, source: "after_speech", action: "press", reason, elapsedMs: 0,
@@ -567,7 +577,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   function pressHeld(now) {
     const { added, at, epoch, request, proposal, press, check } = heldPress;
     const offered = check(added);
-    if (offered === false || now >= at + HELD_PRESS_MS || epoch !== generation || !isActive() || ended || humanAt || voicemail || recordingReady || prepared) {
+    if (offered === false || now >= at + HELD_PRESS_MS || epoch !== generation || !isActive() || ended || humanAt || voicemail || (recordingReady && !menuRecording) || prepared) {
       heldPress = undefined;
       return;
     }
@@ -697,11 +707,15 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             routeHistory = "";
             previousMenu = transcript;
             // The tone must not wait behind speech that is still playing.
-            if (Date.now() - lastSpeech < SPEECH_ANSWER_MS) {
-              transport.provider.twilioSend?.(call.callSid, { event: "clear", streamSid: transport.streamSid });
+            if (spokeOnMenu) {
+              try { transport.provider.twilioSend?.(call.callSid, { event: "clear", streamSid: transport.streamSid }); }
+              catch { onDecision("phone_menu.clear_failed"); }
             }
             attemptedOptions.push(quote);
             resetMenu(true);
+            // The signal was about the menu we are leaving. Speech still waits
+            // until the next one is recognized.
+            beepVersion = -1;
             expectMachine();
           }
           if (mode === "inspect") firstMenu = transcript;
@@ -938,6 +952,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       previousMenu = undefined;
       routeHistory = "";
       resetMenu(true);
+      recordingUntil = 0;
       expectMachine();
       onDecision("inquiry.transfer_confirmed");
       return "listen";
@@ -948,6 +963,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     resumeAfterVoicemail() {
       if (!voicemail) return;
       voicemail = recordingReady = false;
+      recordingUntil = 0;
       voicemailVersion = undefined;
       humanAt = Date.now();
     },
@@ -970,7 +986,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         answerVoicemail(Date.now());
         return;
       }
-      if (answeredBy === "machine_end_beep") beepVersion = transcriptVersion;
+      beepVersion = answeredBy === "machine_end_beep" ? transcriptVersion : -1;
+      menuRecording = false;
       const recordingAt = Date.now();
       // A beep during an invitation can start generation, never playback.
       // A changed transcript still requires a fresh, grounded decision.
@@ -1023,7 +1040,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         // Speech after a gap is a fresh reply, not the tail of the muted one.
         const now = Date.now();
         if (now - lastMutedSpeech >= SPEECH_GAP_MS) replySuppressed = false;
-        if (!speechStart || now - lastSpeech >= SPEECH_GAP_MS) speechStart = incomingChars;
+        if (speechStart === undefined || now - lastSpeech >= SPEECH_GAP_MS) speechStart = incomingChars;
+        lastSpeechChars = incomingChars;
         lastSpeech = now;
         unansweredAt ||= now;
         // Words that began before a greeting are no reply to it.
@@ -1158,7 +1176,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (!auto && now - call.connectedAt >= (mode === "inspect" ? INSPECT_TIMEOUT_MS : NAVIGATION_TIMEOUT_MS)) return endReason("timeout");
       const quietMs = now - Math.max(latestAudio, latestText);
       checkPickup(now);
-      if (pendingPress && !pending && quietMs >= SPEECH_GAP_MS && now - Math.max(unansweredAt, latestText) >= SPEECH_ANSWER_MS) pressPending();
+      if (pendingPress && !pending && quietMs >= SPEECH_ANSWER_MS &&
+          (now - lastSpeech >= SPEECH_ANSWER_MS || now - unansweredAt >= SPEECH_ANSWER_LIMIT_MS)) pressPending();
       if (hangUpOnVoicemail && voicemailVersion === transcriptVersion &&
           quietMs >= (latestAudio > latestText ? VOICEMAIL_SOUND_QUIET_MS : VOICEMAIL_QUIET_MS)) {
         recordingReady = true;
@@ -1364,7 +1383,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             // Continuing audio is expected. A new transcript may be a greeting.
             if (action === "menu" && quote && requestedVersion === transcriptVersion &&
                 isActive() && !ended && !humanAt && !voicemail) {
-              confirmMenu(requestedVersion);
+              confirmMenu(requestedVersion, false);
               lastCheck = 0;
               reason = "menu";
             } else reason = "wait";
@@ -1406,7 +1425,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             // all, shows that this menu is still waiting.
             const takesSpeech = result.inputMode !== "keypad" || (voiceOffered && !(beforeSpeech && result.newSubmenu === true));
             if (spokeOnMenu && takesSpeech &&
-                !(speechStart < requestedChars && groundedOption(inputText.slice(speechStart - requestedChars), quote))) {
+                !(lastSpeechChars < requestedChars && groundedOption(inputText.slice(lastSpeechChars - requestedChars), quote))) {
+              // Newer words get their own check.
+              if (requestedVersion !== transcriptVersion) return "stale";
               pendingPress = { result, quote, evidence, destination, proposal, epoch, request };
               return "speech_pending";
             }

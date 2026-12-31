@@ -755,7 +755,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
   });
 
-  await t.test("Fireline: a goodbye said to the menu does not end the call, and a live greeting gets the opening", async (st) => {
+  for (const greeting of ["Hello, how may I help you?", "Hola"]) await t.test("Fireline: a goodbye said to the menu does not end the call, and a live greeting gets the opening: " + greeting, async (st) => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
@@ -786,12 +786,16 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.equal(instructions.mock.callCount(), 0);
       t.mock.timers.tick(5000);
       await new Promise(setImmediate);
-      await emit("session.input_transcript.delta", "Hello, how may I help you?");
+      await emit("session.input_transcript.delta", greeting);
       t.mock.timers.tick(2000);
       await new Promise(setImmediate);
       assert.equal(endCall.mock.callCount(), ends);
       assert.equal(instructions.mock.callCount(), 1);
       assert.match(instructions.mock.calls[0].arguments[1].content, /say it now, even if you already said it to the recording/);
+      // The new opening is slow to start. The old goodbye must not end the call meanwhile.
+      t.mock.timers.tick(8000);
+      await new Promise(setImmediate);
+      assert.equal(endCall.mock.callCount(), ends);
       await finishCall({ callSid: call_id });
     } finally {
       await provider.fastify.close();

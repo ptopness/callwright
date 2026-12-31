@@ -47,8 +47,8 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   A key chosen on a keypad-only menu is sent at once, even after speech. If the menu
   also takes speech, or may, the spoken words could already have picked an option, and the
   key would land in the next menu. The key then waits until the option is heard again,
-  which shows the same menu is still offering it, or until the menu has said nothing for
-  4 seconds after the speech. New words cancel the wait and the selector chooses again.
+  which shows the same menu is still offering it, or until the line has been quiet
+  for 4 seconds after the speech ends (10 seconds at most if the voice never pauses). New words cancel the wait and the selector chooses again.
   Speech still queued for playback is cleared so the tone goes out promptly.
   The proposal reports `inputMode` and, when applicable, `afterSpeech`. A waiting key has
   reason `speech_pending`. Its later result has source `after_speech`.

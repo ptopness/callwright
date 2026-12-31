@@ -103,6 +103,10 @@ export function createHangupWatcher({ silenceMs = 5000 } = {}) {
         userSinceGoodbye = "";
       }
     },
+    forget() {
+      agentRun = userSinceGoodbye = "";
+      goodbyeAt = null;
+    },
     onAgentAudio(t) {
       lastActivity = t;
     },
