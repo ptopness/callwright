@@ -1047,6 +1047,29 @@ for (const gap of [1800, 3000]) test("speech resuming " + gap + " ms after an ea
   assert.equal(r.speech.filter(x => /full opening/.test(x)).length, gap === 3000 ? 0 : 1);
 });
 
+for (const onset of [false, true]) test("after a new route only a reply heard from its start is played, onset=" + onset, async t => {
+  const check = Promise.withResolvers();
+  const r = await pressedInParis(t, () => check.promise);
+  const heard = [];
+  r.menu.audio(3000);
+  r.hear("Please hold.", 3000);
+  say(r, heard, ["old"]);
+  t.mock.timers.setTime(4000);
+  r.menu.holdReply(() => heard.push("(old text)"), false, false);
+  assert.equal(r.menu.transfer("confirmed"), "listen");
+  // The voice talks on before anyone is heard on the new route.
+  if (!onset) for (let ms = 7000; ms < 9000; ms += 100) { t.mock.timers.setTime(ms); say(r, heard, ["start"]); }
+  r.menu.audio(8950);
+  r.hear(madridGreeting, 9000);
+  t.mock.timers.setTime(9050);
+  say(r, heard, ["next"]);
+  await r.tick(9300);
+  check.resolve({ action: "human", quote: madridGreeting });
+  for (let ms = 9400; ms <= 10500; ms += 100) await r.tick(ms);
+  assert.equal(r.menu.answered, true);
+  assert.deepEqual(heard, onset ? ["next"] : []);
+});
+
 test("the opening between two identical greetings is still played", async t => {
   const check = Promise.withResolvers();
   const r = await pressedInParis(t, () => check.promise);

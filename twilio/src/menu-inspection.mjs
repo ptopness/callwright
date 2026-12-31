@@ -468,6 +468,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     hybridVoiceConversation = false;
     unclassifiedSpeech = undefined;
     heldReplies = [];
+    leadText = [];
     maybePerson = greetedFrom = undefined;
     draft = undefined;
     invitation = undefined;
@@ -497,6 +498,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   function prepareVoicemail() {
     if (!auto || prepared || !onVoicemail || recordingReady || !isActive() || humanAt || ended || voicemail) return;
     heldReplies = [];
+    leadText = [];
     prepared = true;
     pauseSpeech();
     onDecision("voicemail.prepared");
@@ -617,6 +619,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         const first = heldReplies.findIndex(reply => reply.started && reply.chars > greetedAt);
         const held = first < 0 ? [] : heldReplies.slice(first);
         heldReplies = [];
+        leadText = [];
         maybePerson = greetedFrom = undefined;
         const replay = held.length > 0 && !call.onHuman && !prepared && !draft && !replyDelivered &&
           held.every(reply => reply.frames) && held[0].gap >= HELD_CONTINUES_MS && Date.now() - held[0].at <= HELD_REPLY_MS;
@@ -949,6 +952,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     markRecordingReady(answeredBy) {
       if (recordingReady || humanAt || voicemail || ended || !onVoicemail || !isActive()) return;
       heldReplies = [];
+      leadText = [];
       recordingReady = true;
       if (v2) {
         answerVoicemail(Date.now());
@@ -1027,10 +1031,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     agentAudio(muted) {
       if (muted) {
         const gap = Date.now() - lastMutedSpeech;
-        if (gap >= SPEECH_GAP_MS) {
-          mutedReplies++;
-          mutedGap = lastMutedSpeech ? gap : Infinity;
-        }
+        if (gap >= SPEECH_GAP_MS) mutedReplies++;
+        mutedGap = lastMutedSpeech ? gap : Infinity;
         lastMutedSpeech = Date.now();
       }
       if (!auto || humanAt || voicemail) return;
