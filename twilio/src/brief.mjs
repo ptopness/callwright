@@ -135,6 +135,8 @@ const platformNote = (information, auto) => `
 ## One request per turn
 Ask one question or make one request, then stop. Wait for their answer before making another request.
 If they interrupt, listen and use their answer. Ask only for what is still missing.
+A pause after your question usually means they're checking or transferring you. Say nothing until someone speaks.
+Never answer or explain your own question, talk about the call, or say that you're waiting.
 
 ## Before you say goodbye: is the objective fully answered?
 Your objective is: {{objective}}{{must_confirm_line}}

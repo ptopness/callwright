@@ -38,6 +38,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
 
   const { config } = await import("../src/config.mjs");
   const { createGptLiveProvider } = await import("../src/provider.mjs");
+  const { toOutcome } = await import("../src/mcp.mjs");
   const job = JSON.parse(readFileSync(new URL("../jobs/01-simple-inquiry.json", import.meta.url), "utf8"));
   const inquiry = { ...job, request: {
     goal_type: "information", summary: "Ask whether they are open today.",
@@ -265,6 +266,65 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
     const { record } = provider.getOutcome(callId);
     assert.ok(record.events.some(e => e.evt === "hangup.voicemail_declined"));
+  });
+
+  // Rome, 2026-12-31: the carrier reported a voicemail beep on a call where two people had answered.
+  for (const when of ["before the person is recognised", "after the person is recognised", "after a transfer"]) await t.test("on_voicemail hang_up ignores a false voicemail signal " + when, async st => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
+    let callId;
+    try {
+      const { call_id } = await provider.placeCall({ job: { ...inquiry, overrides: { on_voicemail: "hang_up" } }, dialTo: job.target.phone_number });
+      callId = call_id;
+      const voice = channel.provider;
+      st.mock.method(voice, "twilioSend", () => {});
+      const model = st.mock.method(voice, "modelSend", () => {});
+      const quote = "Buongiorno, sono Silvia, posso esserle utile?";
+      st.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ output_text: JSON.stringify({ action: "human", quote }) }) }));
+      const session = { metadata: { streamSid: "MZrome" } };
+      const emit = (type, delta) => voice.dispatchModelEvent(call_id, session, { type, delta });
+      const advance = async ms => { for (let i = 0; i < ms; i += 500) { t.mock.timers.tick(500); await new Promise(setImmediate); } };
+      const beep = () => reportAmd({ callSid: call_id, answeredBy: "machine_end_beep", isMachine: true });
+      const before = endCall.mock.callCount();
+      await emit("session.started");
+      await emit("session.input_transcript.delta", quote);
+      await emit("session.output_audio.delta", "AAAAAA==");
+      await emit("session.output_transcript.delta", "Salve! Sono un assistente di intelligenza artificiale. Avete una Peloton?");
+      if (when.startsWith("before")) await beep();
+      await advance(3000);
+      if (when === "after the person is recognised") await beep();
+      await advance(8000);
+      await emit("session.input_transcript.delta", "Guest Relations, Stefania, come posso aiutarla?");
+      if (when === "after a transfer") await beep();
+      await emit("session.output_audio.delta", "AAAAAA==");
+      await emit("session.output_transcript.delta", "Salve! Avete una Peloton?");
+      await advance(20000);
+      assert.equal(endCall.mock.callCount(), before);
+      assert.equal(provider.isBusy(), true);
+      assert.ok(!model.mock.calls.some(c => /voicemail|answered after a menu/i.test(c.arguments[1]?.content || "")));
+    } finally {
+      if (callId) await finishCall({ callSid: callId });
+      await provider.fastify.close();
+    }
+    const { record } = provider.getOutcome(callId);
+    assert.ok(!record.events.some(e => e.evt.startsWith("hangup.")));
+    assert.equal(toOutcome(record).end_reason, undefined);
+  });
+
+  await t.test("a lost voice connection is recorded as the reason the call ended", async () => {
+    for (const [closing, expected] of [[false, "voice_connection_lost"], [true, undefined]]) {
+      const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
+      try {
+        const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
+        const voice = channel.provider;
+        let closed = 0;
+        voice.calls.set(call_id, { twilioWs: { close: () => closed++ }, modelWs: null });
+        if (closing) voice.closingCalls.add(call_id);   // the phone side went first
+        voice.endCallFromModel(call_id);
+        assert.equal(closed, 1);
+        await finishCall({ callSid: call_id });
+        assert.equal(toOutcome(provider.getOutcome(call_id).record).end_reason, expected);
+      } finally { await provider.fastify.close(); }
+    }
   });
 
   for (const [kind, base] of [["goal-scored", inquiry], ["legacy", job]]) await t.test("on_voicemail hang_up ends the call without a message: " + kind, async st => {

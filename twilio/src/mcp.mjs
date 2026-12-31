@@ -182,8 +182,8 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
         && typeof e.digit === "string" && /^[0-9]$/.test(e.digit))
       .map(({ tone, digit }) => ({ tone, digit, playback_ms: playback.get(tone) ?? null })),
     menu_budget: Number.isInteger(used) ? { used, limit: menuLimit, exhausted: used >= menuLimit } : undefined,
-    // Why Callwright hung up. Absent when the other side ended the call.
-    end_reason: endReason(events),
+    // Why the call ended on our side. Absent when the other side ended it.
+    end_reason: endReason(events) ?? (events.some(e => e.evt === "voice.connection_lost") ? "voice_connection_lost" : undefined),
     menu_loop_ended: events.some(e => e.evt === "hangup.phone_menu_loop") || undefined,
     // What the stop rules would have done. None of them can end a call.
     menu_stop_rules: stopRules.length ? stopRules : undefined,

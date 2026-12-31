@@ -599,6 +599,15 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
     return sendToModel.call(this, id, payload);
   };
+  // The SDK hangs up when the voice model's connection goes first. Without a note, that call
+  // looks as if the other side had ended it.
+  const dropCall = model.endCallFromModel;
+  model.endCallFromModel = function (id) {
+    if (this.calls.has(id) && !this.closingCalls.has(id) && active?.callSid === id && !active.ended && !active.ending) {
+      note("voice.connection_lost", { callSid: id });
+    }
+    return dropCall.call(this, id);
+  };
 
   function endActive(reason, data = {}) {
     if (!active?.callSid || active.ended || active.ending) return;
