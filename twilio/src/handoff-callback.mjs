@@ -234,7 +234,7 @@ export function createCallbackHandoff({
     }).catch(() => ({ ...describe(attempt), status: "redirect_unconfirmed" }));
   }
 
-  const briefFor = (attempt) => ownerBrief({ source: attempt.source, label: attempt.label, evidence: attempt.rule?.evidence });
+  const briefFor = (attempt) => ownerBrief({ label: attempt.label, evidence: attempt.rule?.evidence });
   const offerTranscript = (attempt) => attempt.transcribeOffered ??= Boolean(client && canTranscribe());
 
   function voiceResponse(attempt) {

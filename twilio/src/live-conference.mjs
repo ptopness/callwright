@@ -18,10 +18,50 @@ export function liveConferenceSettings(appSid, routeKey) {
   return APP_SID.test(appSid || "") && /^[0-9a-f]{32}$/i.test(routeKey || "") ? { appSid, routeKey } : null;
 }
 
+// One media stream for the SDK while the phone line behind it changes. An outgoing
+// call starts on its own stream. When the owner joins, the assistant moves to a
+// conference stream and keeps the same voice session. After moveTo(), it stays on the
+// old stream until Twilio ends that stream, so nothing said in between is lost.
+export function switchableMedia(first) {
+  const media = new EventEmitter();
+  let current, pending, release = () => {};
+  const ending = (data) => { try { return JSON.parse(data.toString()).event === "stop"; } catch { return false; } };
+  function use(socket) {
+    release();
+    current = socket;
+    const handlers = {
+      message: (...args) => pending && ending(args[0]) ? media.arrive() : media.emit("message", ...args),
+      close: (...args) => pending ? media.arrive() : media.emit("close", ...args),
+      error: (...args) => media.emit("error", ...args),
+    };
+    for (const [type, handler] of Object.entries(handlers)) socket.on(type, handler);
+    release = () => {
+      for (const [type, handler] of Object.entries(handlers)) socket.off(type, handler);
+      socket.on("error", () => {});   // a socket left behind must not crash the app
+    };
+  }
+  media.moveTo = (socket, moved) => { pending = { socket, moved }; };
+  media.stay = () => { pending = null; };
+  media.arrive = () => {
+    if (!pending) return;
+    const { socket, moved } = pending;
+    pending = null;
+    use(socket);
+    moved();
+    if (socket.readyState !== socket.OPEN) media.emit("close");   // it closed while it was waiting
+  };
+  for (const key of ["OPEN", "readyState"]) Object.defineProperty(media, key, { get: () => current[key] });
+  for (const method of ["send", "close", "terminate"]) media[method] = (...args) => current[method](...args);
+  Object.defineProperty(media, "socket", { get: () => current });
+  use(first);
+  return media;
+}
+
 function mediaAsCaller(socket, room, onClose, onMark) {
   const relay = new EventEmitter();
   for (const key of ["OPEN", "readyState"]) Object.defineProperty(relay, key, { get: () => socket[key] });
   for (const method of ["send", "close", "terminate"]) relay[method] = socket[method].bind(socket);
+  if (room.outgoing) relay.on("error", () => {});   // nobody listens until the assistant moves over
   socket.on("message", (data, isBinary) => {
     let frame;
     try { frame = JSON.parse(data.toString()); } catch { socket.close(1008); return; }
@@ -35,11 +75,18 @@ function mediaAsCaller(socket, room, onClose, onMark) {
       room.streamSid = frame.start.streamSid;
       // Keep one GPT-Live session and record under the original caller SID.
       frame.start.callSid = room.parent;
+      if (room.outgoing) { room.arrived.resolve(relay); return; }   // its session is already running
       relay.emit("message", Buffer.from(JSON.stringify(frame)), isBinary);
       return;
     }
     if (frame.streamSid !== room.streamSid || frame.event === "start") return;
     if (frame.event === "mark") onMark(room, frame.mark?.name);
+    // Until both people are in, the owner is alone here. The assistant must not take them
+    // for the person it was talking to, so it hears silence.
+    if (frame.event === "media" && room.outgoing && !room.ownerJoinedAt) {
+      frame.media.payload = Buffer.alloc(Buffer.from(frame.media.payload || "", "base64").length, 0xff).toString("base64");
+      data = Buffer.from(JSON.stringify(frame));
+    }
     if (frame.event !== "media" || !room.departureMark) relay.emit("message", data, isBinary);
   });
   socket.on("close", (...args) => {
@@ -86,9 +133,33 @@ export function createLiveConference({
     return room;
   }
 
+  // An outgoing call: the owner is waiting in a conference and the other person is
+  // still on the assistant's own stream. Bring the assistant in. Resolves to its new
+  // stream, or null when it cannot come, and then the two are connected without it.
+  async function bringAssistant({ parent, called, conferenceSid, waitMs = 5000 }) {
+    if (current && !current.finished && !current.fallingBack) return null;
+    const room = current = { id: randomUUID(), parent, called, sid: conferenceSid, outgoing: true, ready: true,
+      arrived: Promise.withResolvers(), streamClosed: Promise.withResolvers() };
+    const timer = setTimeout(() => room.arrived.resolve(null), waitMs);
+    void addAgent(room);
+    const media = await room.arrived.promise;
+    clearTimeout(timer);
+    if (media && !room.finished) return { room, media };
+    note("assistant_unavailable", room);
+    finish(room, Date.now());
+    return null;
+  }
+
   function finish(room, timestamp) {
     if (room.finished || room.fallingBack) return;
     room.finished = true;
+    if (room.outgoing) {
+      room.arrived.resolve(null);
+      clearTimeout(room.departureTimeout);
+      if (room.socket) room.socket.close();
+      else cancelAgent(room);
+      return;
+    }
     clearTimeout(room.connectTimeout);
     clearTimeout(room.departureTimeout);
     ended?.(room, timestamp);
@@ -96,6 +167,7 @@ export function createLiveConference({
   }
 
   async function fallback(room) {
+    if (room.outgoing) return room.arrived.resolve(null);
     if (room.finished || room.fallingBack || room.ownerJoinedAt) return;
     room.fallingBack = true;
     onFallback?.(room);
@@ -115,31 +187,65 @@ export function createLiveConference({
   async function addAgent(room) {
     room.agentRequested = true;
     try {
-      await client().conferences(room.sid).participants.create({
+      const participant = await client().conferences(room.sid).participants.create({
         from: room.called, to: "app:" + settings.appSid, label: "agent", beep: "false",
         endConferenceOnExit: false, startConferenceOnEnter: true,
       });
+      room.participantSid = participant?.callSid;
+      if (room.finished && !room.socket) cancelAgent(room);
     } catch (error) {
       note("agent_leg_failed", room, { status: error.status, code: error.code });
       await fallback(room);
     }
   }
 
+  // An outgoing call went on without the assistant, so its line must not arrive later.
+  function cancelAgent(room) {
+    if (!room.outgoing || !room.participantSid) return;
+    const sid = room.participantSid;
+    room.participantSid = null;
+    void (async () => client().calls(sid).update({ status: "completed" }))().catch(() => note("agent_cancel_failed", room));
+  }
+
   function joinOwner(room, params, at) {
     const attempt = room.attempt;
     if (!attempt || attempt.outcome || !attempt.warm.accepted ||
         attempt.warm.targetSid !== params.CallSid || room.ownerJoinedAt) return;
+    ownerJoined(room, at);
+    introduce(room, at, { ownerSid: params.CallSid, transcribe: attempt.warm.transcribe });
+  }
+
+  // Both people are in the conference with the assistant. It introduces them and leaves.
+  // Incoming and outgoing calls share this. Only who is introduced to whom differs.
+  function introduce(room, at, { ownerSid, transcribe, ownerName } = {}) {
+    if (room.ownerJoinedAt || room.finished) return;
     room.ownerJoinedAt = at;
-    if (attempt.warm.transcribe) voice.prepare(TRANSCRIPTION_NOTICE);
+    room.ownerSid = ownerSid;
+    room.transcribe = transcribe;
+    if (transcribe) voice.prepare(TRANSCRIPTION_NOTICE);
     note("owner_joined", room);
     room.finalSpeech = "";
     room.lastSpeech = Date.now();
-    ownerJoined(room, at);
+    if (room.agentGone) {   // its line dropped while the other person was being moved
+      room.agentDetached = true;
+      return agentLeft(room);
+    }
+    const who = ownerName || "the person you are calling for";
+    const introduction = room.outgoing
+      ? `Call control: ${who} has joined, and both people can hear you now. The wait is over. In one or two short sentences, tell the person you called that ${who} is on the line, and tell ${who} who that person is and what you have already told or asked them, using only facts from this call. If they asked you something you have not answered yet, such as a name or the reason for the call, answer it as part of this. Do not ask for anyone, and do not ask them to hold.`
+      : "Call control: the owner has joined and both people can hear you. Introduce the caller to the owner once, in one short sentence, using facts the caller actually shared. Include one useful, non-sensitive detail if they gave one.";
     room.departureTimeout = setTimeout(() => detach(room, false), 35_000).unref();
     if (room.socket?.readyState === room.socket?.OPEN && room.streamSid) {
-      instruct(room.parent, "Call control: the owner has joined and both people can hear you. Introduce the caller to the owner once, in one short sentence, using facts the caller actually shared. Include one useful, non-sensitive detail if they gave one. Keep sensitive details private, and respect anything the caller asked to keep private. A hello or greeting is not a request to repeat the introduction. Answer a brief direct follow-up if asked; otherwise finish the introduction and hand the conversation over in the same turn. Say exactly: " +
-        (attempt.warm.transcribe ? TRANSCRIPTION_NOTICE + " " : "") + "I'll let you two talk. Then stay silent.");
+      instruct(room.parent, introduction + " Keep sensitive details private, and respect anything the " + (room.outgoing ? "other person" : "caller") + " asked to keep private. A hello or greeting is not a request to repeat the introduction. Answer a brief direct follow-up if asked; otherwise finish the introduction and hand the conversation over in the same turn. Say exactly: " +
+        (transcribe ? TRANSCRIPTION_NOTICE + " " : "") + "I'll let you two talk. Then stay silent.");
     }
+  }
+
+  function agentLeft(room) {
+    room.agentLeft = true;
+    onConnected?.(room, room.ownerSid);
+    if (room.noticeSpoken) onTranscriptionNotice?.(room);
+    else if (room.transcribe) void announceTranscription(room);
   }
 
   function detach(room, played) {
@@ -147,7 +253,7 @@ export function createLiveConference({
     room.agentDetached = true;
     clearTimeout(room.departureTimeout);
     // The mark comes back only after everything the assistant said has played.
-    room.noticeSpoken = Boolean(played && room.attempt?.warm.transcribe &&
+    room.noticeSpoken = Boolean(played && room.transcribe &&
       NOTICE_THEN_GOODBYE.test(room.finalSpeech.replace(/\s+/g, " ")));
     note("agent_departed", room, { goodbye_played: played, notice_spoken: room.noticeSpoken });
     onAgentDeparture?.(room);
@@ -238,13 +344,14 @@ export function createLiveConference({
       if (!signed(req, ["wss", "https"]) || !room?.agentLeg || room.finished || room.fallingBack ||
           room.socket || req.params.id !== room.id) { socket.close(1008); return; }
       room.socket = socket;
-      connectMedia(mediaAsCaller(socket, room, (closed) => {
+      const media = mediaAsCaller(socket, room, (closed) => {
         if (closed.ownerJoinedAt) {
           if (!closed.finished && !closed.agentDetached) detach(closed, false);
         } else if (!closed.finished && !closed.fallingBack) {
           void fallback(closed);
         }
-      }, mark));
+      }, mark);
+      if (!room.outgoing) connectMedia(media);
     });
 
     fastify.post(path + "/:step/:id", (req, reply) => {
@@ -263,43 +370,46 @@ export function createLiveConference({
         return reply.type("text/xml").send(room.notice);
       }
       if (req.params.step !== "events") return reply.code(404).send();
-      const timestamp = Date.parse(body.Timestamp) || Date.now();
-      if (room.finished || room.fallingBack || !CONF_SID.test(body.ConferenceSid || "") ||
-          (room.sid && room.sid !== body.ConferenceSid)) return reply.code(204).send();
-      if (body.StatusCallbackEvent === "participant-join") {
-        if (body.ParticipantLabel === "caller" && body.CallSid === room.parent && !room.agentRequested) {
-          room.sid = body.ConferenceSid;
-          void addAgent(room);
-        } else if (room.sid && body.ParticipantLabel === "owner") {
-          joinOwner(room, body, timestamp);
-        }
-      } else if (body.StatusCallbackEvent === "participant-leave" && room.sid && room.ownerJoinedAt &&
-          body.ParticipantLabel === "agent" && !room.agentLeft) {
-        // The conference participant and the TwiML app's stream are different legs.
-        room.agentLeft = true;
-        onConnected?.(room, room.attempt.warm.targetSid);
-        if (room.noticeSpoken) onTranscriptionNotice?.(room);
-        else if (room.attempt.warm.transcribe) void announceTranscription(room);
-      } else if (body.StatusCallbackEvent === "announcement-end" && room.noticeUrl && !room.noticePlayed) {
-        if (!room.notice || !voice.fetched(room.notice)) {   // Twilio never got it, so nobody heard it
-          note("transcription_notice_unheard", room, { retrying: !room.noticeRetried });
-          if (!room.noticeRetried) {
-            room.noticeRetried = true;
-            void announceTranscription(room);
-          }
-          return reply.code(204).send();
-        }
-        room.noticePlayed = true;
-        onTranscriptionNotice?.(room);
-      } else if (body.StatusCallbackEvent === "announcement-fail" && room.noticeUrl) {
-        note("transcription_notice_failed", room, { reason: body.ReasonAnnouncementFailed });
-      } else if (body.StatusCallbackEvent === "conference-end" && room.sid) {
-        finish(room, timestamp);
-      }
+      onRoomEvent(room, body);
       return reply.code(204).send();
     });
   }
 
-  return { attach, open, callerTwiml: (room) => twiml(room, "caller"), ownerTwiml: (room) => twiml(room, "owner"),
+  function onRoomEvent(room, body) {
+    const timestamp = Date.parse(body.Timestamp) || Date.now();
+    if (room.finished || room.fallingBack || !CONF_SID.test(body.ConferenceSid || "") ||
+        (room.sid && room.sid !== body.ConferenceSid)) return;
+    if (body.StatusCallbackEvent === "participant-join") {
+      if (body.ParticipantLabel === "caller" && body.CallSid === room.parent && !room.agentRequested) {
+        room.sid = body.ConferenceSid;
+        void addAgent(room);
+      } else if (room.sid && body.ParticipantLabel === "owner") {
+        joinOwner(room, body, timestamp);
+      }
+    } else if (body.StatusCallbackEvent === "participant-leave" && room.sid && room.ownerJoinedAt &&
+        body.ParticipantLabel === "agent" && !room.agentLeft) {
+      // The conference participant and the TwiML app's stream are different legs.
+      agentLeft(room);
+    } else if (room.outgoing && body.StatusCallbackEvent === "participant-leave" && body.ParticipantLabel === "agent" && !room.ownerJoinedAt) {
+      room.agentGone = true;
+    } else if (body.StatusCallbackEvent === "announcement-end" && room.noticeUrl && !room.noticePlayed) {
+      if (!room.notice || !voice.fetched(room.notice)) {   // Twilio never got it, so nobody heard it
+        note("transcription_notice_unheard", room, { retrying: !room.noticeRetried });
+        if (!room.noticeRetried) {
+          room.noticeRetried = true;
+          void announceTranscription(room);
+        }
+        return;
+      }
+      room.noticePlayed = true;
+      onTranscriptionNotice?.(room);
+    } else if (body.StatusCallbackEvent === "announcement-fail" && room.noticeUrl) {
+      note("transcription_notice_failed", room, { reason: body.ReasonAnnouncementFailed });
+    } else if (body.StatusCallbackEvent === "conference-end" && room.sid) {
+      finish(room, timestamp);
+    }
+  }
+
+  return { attach, open, bringAssistant, introduce, onRoomEvent, callerTwiml: (room) => twiml(room, "caller"), ownerTwiml: (room) => twiml(room, "owner"),
     finish, onModelEvent, tick };
 }

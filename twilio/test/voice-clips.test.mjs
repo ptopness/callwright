@@ -109,8 +109,7 @@ for (const heard of [true, false]) test("an outgoing handoff speaks in one voice
   assert.equal(dials[0].twiml, undefined);
   const prompt = dials[0].url.slice(("https://" + domain).length);
   assert.equal((await app.inject({ method: "POST", url: prompt })).statusCode, 403);
-  assert.match((await signedPost(app, prompt)).body, /<Gather [^>]*><Play>[^<]+<\/Play><Play>[^<]+<\/Play><\/Gather>/);
-  const joining = (await signedPost(app, "/handoff/owner-digit?attempt=" + attempt, { Digits: "1", CallSid: "CAowner" })).body;
+  const joining = (await signedPost(app, prompt, { AnsweredBy: "human", CallSid: "CAowner" })).body;
   assert.match(joining, /<Play>[^<]+<\/Play><Dial><Conference/);
   const join = (CallSid) => controller.onOwnerConferenceJoin({ StatusCallbackEvent: "participant-join", CallSid, ConferenceSid: "CF1" }, attempt);
   join("CAowner");
