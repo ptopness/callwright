@@ -49,7 +49,12 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   has reason `speech_conflict`.
   Auto mode checks printed numbers across the whole option, including the
   destination. Multiple printed numbers or one that conflicts with the key block dispatch.
-  New text during selection invalidates the choice unless it continues a known replay.
+  Sound or words that arrive during selection do not cancel the choice by themselves. The key
+  is sent if the new words start the same menu over or add another option. It is dropped if they
+  give its key to something else or return to an earlier menu. If they tell neither, or there is
+  only sound, the choice is `held`: sound that gets no words within 1.5 to 2.5 seconds is ignored,
+  and other words wait for the next check. The later result has source `held`.
+  The last option of a menu needs no period or following words, but it must show its key.
   Automatic routing uses a single selector to recognize restricted actions. Explicit
   recorded navigation retains its existing blocking checks. Two complete repeated passes
   of a confirmed menu without a viable route can end the call.

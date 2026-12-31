@@ -19,8 +19,10 @@ const DIGIT_WORDS = [
   "zero one two three four five six seven eight nine",
   "cero uno dos tres cuatro cinco seis siete ocho nueve",
   "null eins zwei drei vier fünf sechs sieben acht neun",
+  "zéro un deux trois quatre cinq six sept huit neuf",
+  "zero uno due tre quattro cinque sei sette otto nove",
 ].map(line => line.split(" "));
-const KEY_CUE = /\b(?:press|dial|push|pulse|presione|marque|oprima|drücken sie|wählen sie)\s+(?:(?:the|el|die)\s+)?(?:(?:number|key|número|taste)\s+)?([\p{L}\d]+)(?![\p{L}\d])/giu;
+const KEY_CUE = /\b(?:press|dial|push|pulse|presione|marque|oprima|drücken sie|wählen sie|tapez|appuyez sur|composez|faites(?=\s+le\s)|premere|prema|premi|digiti|digitare)\s+(?:(?:the|el|die|le|la|il)\s+)?(?:(?:number|key|número|taste|numéro|touche|tasto|numero)\s+)?([\p{L}\d]+)(?![\p{L}\d])/giu;
 
 export function announcedKeys(text) {
   const keys = [];
@@ -37,7 +39,7 @@ export function announcedKeys(text) {
 // The quote includes its own key instruction. "For service, press" ahead of
 // "four" does not. Wording this cannot recognize counts as missing, so it waits.
 // A number elsewhere in the quote, such as "Terminal 2", is not a key.
-const ANY_KEY_WORD = /^(?:any|cualquier|jede|beliebige)$/i;
+const ANY_KEY_WORD = /^(?:any|cualquier|jede|beliebige|toute|qualsiasi)$/i;
 export function quotesKey(text, start, end) {
   let named = false;
   for (const cue of text.matchAll(KEY_CUE)) {
@@ -269,6 +271,13 @@ export function menuRestarted(text, quote) {
   return option === 0 ? repeated.length >= replay.cycle.trim().length : option > 0 && repeated.split(" ").length >= 5;
 }
 
+// The words after a finished menu are the start of the same menu again.
+export function startsOver(menu, added) {
+  const words = menuText(added);
+  // One or two words could be a person whose greeting starts like the recording.
+  return words.split(" ").length > 2 && words !== menuText(menu) && menuText(menu).startsWith(words);
+}
+
 export function sameMenuReplay(snapshot, current) {
   if (!current.startsWith(snapshot)) return false;
   const replay = sentenceReplay(snapshot) ?? wordReplay(snapshot);
@@ -324,4 +333,19 @@ export function queuedKeypadTones(events = []) {
 
 function normalizeLabel(label) {
   return label.toLowerCase().replace(/\s+/g, " ").replace(/^(?:a|an|the) /, "");
+}
+
+// Words that qualify an option instead of adding the next one.
+const QUALIFIES = /^[\s,;]*(?:unless|except|only|but|or)\b/i;
+
+// What words heard since the choice say about it: true if the same menu is still playing,
+// false if its key now does something else, undefined if they don't tell.
+export function stillOffered(menu, quote, key, added) {
+  if (!added.trim()) return undefined;
+  if (startsOver(menu, added)) return true;
+  if (QUALIFIES.test(added)) return undefined;
+  if (menuText(added).includes(menuText(quote))) return true;
+  const keys = announcedKeys(added);
+  if (keys.includes(key)) return false;
+  return keys.length > 0 || undefined;
 }
