@@ -8,10 +8,19 @@ export function phoneKeypadRoute(job) {
   return option === undefined && prompt === undefined && digit === undefined ? null : { option, prompt, digit };
 }
 
+// Callers have one mode, auto, and one option, recordings_only. The others are test tools or
+// older names. navigate is the engine behind recordings_only, and inquiry the one that stays
+// silent until it can say "Sorry, wrong number".
+export function phoneMenuMode(job) {
+  const { phone_menu_mode: mode, phone_menu_exit: exit, recordings_only: recordingsOnly } = job.scenario_details ?? {};
+  if (recordingsOnly === true) return "navigate";
+  if (mode === undefined || mode === "auto" || mode === "inquiry") return exit === "wrong_number" ? "inquiry" : "auto";
+  return mode;
+}
+
 export function outboundMenuMode(job) {
-  const mode = job.scenario_details?.phone_menu_mode;
-  if (mode === "off" || phoneKeypadRoute(job)?.prompt) return null;
-  return mode ?? (job.scenario_details?.phone_menu_option ? "inquiry" : "auto");
+  const mode = phoneMenuMode(job);
+  return mode === "off" || phoneKeypadRoute(job)?.prompt ? null : mode;
 }
 
 // Legacy, explicitly pinned inspections only. Never classify autonomous routes here.

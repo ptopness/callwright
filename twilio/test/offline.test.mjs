@@ -13,6 +13,8 @@ import {
   callbackContextInstruction, callbackGreetingInstruction,
 } from "../src/inbound.mjs";
 
+// Every scenario detail is also printed by name.
+const unnamed = lines => lines.filter(line => !/^(Constraints|Details):/.test(line));
 const job = JSON.parse(readFileSync(new URL("../jobs/01-simple-inquiry.json", import.meta.url), "utf8"));
 
 test("brief fills every {{var}} from composeCall", () => {
@@ -151,8 +153,8 @@ test("only auto invites spoken routing without overriding hold or voicemail", ()
     assert.doesNotMatch(instructions, /Recordings cannot hear you|Never say a digit|Remain silent during recorded menus|Stay silent through keypad menus|ringing, hold and menus|press_digit/);
     assert.match(readback(input).join("\n"), /speech when invited/);
   }
-  for (const mode of ["off", "inquiry", "inspect", "navigate"]) {
-    const { instructions } = buildBrief({ ...job, scenario_details: { phone_menu_mode: mode } });
+  for (const details of [{ phone_menu_mode: "off" }, { phone_menu_mode: "inspect" }, { phone_menu_mode: "navigate" }, { recordings_only: true }, { phone_menu_exit: "wrong_number" }]) {
+    const { instructions } = buildBrief({ ...job, scenario_details: details });
     assert.doesNotMatch(instructions, /say just the requested word or number|two to five words/);
     assert.match(instructions, /routing need once in one short sentence/);
     assert.match(instructions, /Never say a digit aloud/);
@@ -165,12 +167,17 @@ test("automatic routing is previewed by default and respects explicit overrides"
     assert.equal(validate(input).ok, true);
     assert.match(readback(input).join("\n"), /Phone menus: automatic routing.*call goal/);
   }
-  for (const mode of ["inquiry", "inspect", "navigate"]) {
+  for (const mode of ["inspect", "navigate"]) {
     const menu = { ...job, scenario_details: { phone_menu_mode: mode } };
     assert.equal(outboundMenuMode(menu), mode);
     assert.doesNotMatch(readback(menu).join("\n"), /automatic menu navigation is off/);
   }
-  assert.equal(outboundMenuMode({ scenario_details: { phone_menu_option: "Parts" } }), "inquiry");
+  // The older silent mode is another name for automatic. It stays only for the wrong-number test.
+  assert.equal(outboundMenuMode({ scenario_details: { phone_menu_option: "Parts" } }), "auto");
+  assert.equal(outboundMenuMode({ scenario_details: { phone_menu_mode: "inquiry" } }), "auto");
+  assert.equal(outboundMenuMode({ scenario_details: { phone_menu_exit: "wrong_number" } }), "inquiry");
+  const alias = { ...job, scenario_details: { phone_menu_mode: "inquiry" } };
+  assert.deepEqual(unnamed(readback(alias)), unnamed(readback(job)));
   const optedOut = { ...job, scenario_details: { phone_menu_mode: "off" } };
   assert.equal(outboundMenuMode(optedOut), null);
   assert.equal(validate(optedOut).ok, true);
@@ -192,7 +199,27 @@ test("the one-call apology opts out of the normal conversational opening", () =>
   assert.equal(validate(testJob).ok, true);
   assert.match(readback(testJob).join("\n"), /say only "Sorry, wrong number" and hang up/);
   assert.doesNotMatch(readback(testJob).join("\n"), /Disclosure:/);
-  assert.equal(validate({ ...job, scenario_details: { phone_menu_exit: "wrong_number" } }).ok, false);
+  assert.equal(validate({ ...job, scenario_details: { phone_menu_exit: "wrong_number" } }).ok, true);
+  for (const phone_menu_mode of ["navigate", "inspect", "off"]) {
+    assert.equal(validate({ ...job, scenario_details: { phone_menu_mode, phone_menu_exit: "wrong_number" } }).ok, false);
+  }
+});
+
+test("recordings_only is the plain name for a call that never talks to anyone", () => {
+  const only = more => ({ ...job, scenario_details: { recordings_only: true, ...more } });
+  assert.equal(outboundMenuMode(only()), "navigate");
+  assert.equal(validate(only()).ok, true);
+  assert.match(readback(only()).join("\n"), /silent listening for recorded information\. Hangs up if a person answers/);
+  assert.deepEqual(unnamed(readback(only())), unnamed(readback({ ...job, scenario_details: { phone_menu_mode: "navigate" } })));
+  assert.equal(validate(only({ phone_menu_sequence: "1234" })).ok, true);
+  assert.equal(validate({ ...job, scenario_details: { phone_menu_sequence: "1234" } }).ok, false);
+  assert.equal(outboundMenuMode({ ...job, scenario_details: { recordings_only: false } }), "auto");
+  assert.equal(validate({ ...job, scenario_details: { recordings_only: false } }).ok, true);
+  for (const more of [{ phone_menu_option: "Parts" }, { phone_menu_exit: "wrong_number" }, { phone_menu_mode: "off" },
+    { phone_menu_mode: "inquiry" }, { recordings_only: "yes" }]) {
+    assert.equal(validate(only(more)).ok, false, JSON.stringify(more));
+  }
+  assert.equal(validate({ ...only(), request: { ...job.request, goal_type: "message" } }).ok, false);
 });
 
 test("the keypad test prompt and digit must be approved together", () => {
