@@ -88,6 +88,36 @@ test("a greeting after our own words or a key is new, even if one came there bef
   }
 });
 
+test("a voice assistant that keeps asking the same ends the call, though we answer each time", async t => {
+  const prompt = " Sorry, I did not understand that. Please tell me in a few words what you are calling about.".split(/(?= )/);
+  for (const [seconds, answer] of [[8, 2000], [11, 1000], [20, 3000]]) {
+    let ask;
+    const { progress, tick } = setup([() => new Promise(resolve => { ask = resolve; })]);
+    let ended, due;
+    for (let ms = 500; ms < 15 * MINUTE && !ended; ms += 500) {
+      const at = ms % (seconds * 1000) / 500;
+      if (at < 9) progress.hear(prompt.slice(at * 2, at * 2 + 2).join(""), ms);
+      if (at === 11) progress.say("The hotel gym.", ms);
+      const reason = await tick(ms);
+      if (ask && due === undefined) due = ms + answer;
+      if (ms >= due) { ask("stuck"); ask = due = undefined; await new Promise(setImmediate); }
+      if (reason) ended = ms;
+    }
+    assert.ok(ended, `never ended with a prompt every ${seconds} s`);
+  }
+});
+
+test("a person whose first words start like the recording is not cut off", async () => {
+  const { progress, tick } = setup(["stuck", "stuck", "person"]);
+  progress.hear(" Hello, you have reached the front desk. Please say what you need.", 1000);
+  progress.say("The hotel gym.", 50000);
+  await tick(3 * MINUTE);
+  await tick(4 * MINUTE);
+  await tick(4 * MINUTE + 500);
+  progress.hear(" Hello", 4 * MINUTE + 1000);
+  for (let s = 2; s < 60; s++) assert.equal(await tick(4 * MINUTE + s * 1000), null);
+});
+
 test("our own new answer is judged before the call ends", async () => {
   const { progress, asked, tick } = setup(["stuck"]);
   progress.hear("Sorry, how can I help?", 1000);

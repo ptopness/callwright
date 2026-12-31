@@ -12,6 +12,10 @@ const RETRY_MS = 10000;
 export const DEAD_LINE_MS = 600000;
 // Someone may have started to answer as the deciding check ran. Their words take a moment to arrive.
 const VERDICT_GRACE_MS = 2500;
+// How long to wait for a few words to turn out a repeat or not.
+const MAYBE_MS = 8000;
+// A bot that never understands gets an answer from us each time. This many put off the end.
+const ANSWERS_HEARD = 2;
 const LOG_CHARS = 8000;
 const GAP_MS = 10000;
 
@@ -27,12 +31,21 @@ const POLICY = [
 
 const plain = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
 
-// The new words only carry on a recording heard before: they follow the same words as last time.
-// Matching them anywhere would take "Hi" for part of "this".
-function replays(before, added) {
-  if (!plain(added)) return true;
-  const known = plain(before), all = plain(before + added);
-  return all.startsWith(known) && known.length > 30 && known.includes(all.slice(known.length - 30));
+const LONG = 30;
+// Are the words since the last check a recording heard before? They must follow the same
+// words as last time, or start one of their turns the same way. Matching them anywhere
+// would take "Hi" for part of "this". Turns end when we speak or press a key.
+// The first few words of a known turn may still be a person: "maybe".
+function compare(known, turns) {
+  let result = "same";
+  for (const { before, added } of turns) {
+    if (!plain(added)) continue;
+    const base = plain(before), all = plain(before + added);
+    if (base.length > LONG && all.startsWith(base) && known.some(turn => turn.includes(all.slice(base.length - LONG)))) continue;
+    if (!known.some(turn => turn.startsWith(all))) return "new";
+    if (all.length <= LONG) result = "maybe";
+  }
+  return result;
 }
 
 export async function judgeProgress({ log, secondsConnected, secondsSinceWords, secondsSinceSound, loop }, { apiKey, model, fetchImpl = fetch }) {
@@ -60,11 +73,15 @@ export async function judgeProgress({ log, secondsConnected, secondsSinceWords, 
 }
 
 export function createCallProgress({ connectedAt, judge, onCheck = () => {} }) {
-  let log = "", heard = "", keys = 0, speaker, lastWords = connectedAt, lastSound = connectedAt, lastFrame = -Infinity;
+  let log = "", keys = 0, speaker, lastWords = connectedAt, lastSound = connectedAt, lastFrame = -Infinity;
   let nextCheck = connectedAt + FIRST_CHECK_MS, lastLoop = -Infinity;
-  let strikes = 0, pending = false, verdict = null, verdictAt, loopCleared = false;
-  // The words the latest check had, and what came after them.
-  let before = "", added = "", spoke = false;
+  let strikes = 0, answers = 0, pending = false, verdict = null, verdictAt, loopCleared = false;
+  // What the other end said between our words and keys: up to the latest check, and since.
+  let turns = [{ before: "", added: "" }], known = [], spoke = false;
+
+  function endTurn() {
+    if (turns.at(-1).before || turns.at(-1).added) turns.push({ before: "", added: "" });
+  }
 
   function write(who, text, now) {
     if (now - lastWords >= GAP_MS) {
@@ -80,8 +97,10 @@ export function createCallProgress({ connectedAt, judge, onCheck = () => {} }) {
 
   async function check(now, loop) {
     pending = true;
-    before = heard;
-    added = "";
+    let room = LOG_CHARS;
+    turns = turns.map(turn => ({ before: (turn.before + turn.added).slice(-LOG_CHARS), added: "" }))
+      .reverse().filter((turn, i) => !i || (room -= turn.before.length) > 0).reverse();
+    known = turns.map(turn => plain(turn.before));
     spoke = false;
     const asked = log, sent = keys;
     let state = "failed";
@@ -92,18 +111,21 @@ export function createCallProgress({ connectedAt, judge, onCheck = () => {} }) {
     pending = false;
     // Whatever was judged is out of date after a key, an answer of ours or new words.
     // More of the same recording changes nothing.
-    const pressed = keys !== sent, newWords = !replays(before, added);
-    const changed = pressed || spoke || newWords;
+    const pressed = keys !== sent, words = compare(known, turns), newWords = words === "new";
+    const answered = spoke && answers < ANSWERS_HEARD;
+    const changed = pressed || answered || newWords;
     onCheck({ atMs: now - connectedAt, state, ...(loop && { loop }), ...(state === "stuck" && changed && { changed }) });
     if (loop && (state !== "stuck" || changed)) loopCleared = true;
     if (state === "failed" || (state === "stuck" && changed)) {
       // Our own answer alone does not undo an earlier stuck check, but it earns a new look.
-      if (state === "failed" || pressed || newWords) strikes = 0;
+      if (state === "failed" || pressed || newWords) strikes = answers = 0;
+      else answers++;
       if (loop) lastLoop = now + RETRY_MS - INTERVAL_MS;
       else if (!pressed) nextCheck = now + RETRY_MS;
       return;
     }
     strikes = state === "stuck" ? strikes + 1 : 0;
+    if (!strikes) answers = 0;
     if (state === "stuck" && (loop || strikes > 1)) {
       verdict = loop ? "hangup.phone_menu_loop" : "hangup.no_progress";
       verdictAt = undefined;
@@ -121,20 +143,21 @@ export function createCallProgress({ connectedAt, judge, onCheck = () => {} }) {
   return {
     hear(text, now) {
       if (!text) return;
-      if (pending || verdict) added += text;
-      if (verdict && !replays(before, added)) {
-        strikes = 0;
+      const turn = turns.at(-1);
+      turn.added = (turn.added + text).slice(-LOG_CHARS);
+      if (verdict && compare(known, turns) === "new") {
+        strikes = answers = 0;
         reconsider(now);
       }
-      heard = (heard + text).slice(-LOG_CHARS);
       if (text.trim()) write("OTHER", text, now);
       else if (speaker === "OTHER") log += text;
     },
     say(text, now) {
       if (text?.trim()) {
         spoke = true;
-        heard = "";   // A reply to us is new, even if it resembles what played before.
-        if (verdict) {
+        endTurn();
+        if (verdict && answers < ANSWERS_HEARD) {
+          answers++;
           strikes = Math.min(strikes, 1);
           reconsider(now);
         }
@@ -145,9 +168,9 @@ export function createCallProgress({ connectedAt, judge, onCheck = () => {} }) {
     key(digit, now) {
       log = (log + `\n[we pressed ${digit ?? "a key"}]`).slice(-LOG_CHARS);
       speaker = undefined;
-      heard = "";
+      endTurn();
       keys++;
-      strikes = 0;
+      strikes = answers = 0;
       verdict = null;
       nextCheck = Math.max(nextCheck, now + INTERVAL_MS);
     },
@@ -167,7 +190,17 @@ export function createCallProgress({ connectedAt, judge, onCheck = () => {} }) {
       if (now - lastFrame < GAP_MS && now - lastSound >= DEAD_LINE_MS) return "hangup.dead_line";
       // A key on its way out may be what gets the call moving.
       if (verdict && pressing) return null;
-      if (verdict) return now - (verdictAt ??= now) >= VERDICT_GRACE_MS ? verdict : null;
+      if (verdict) {
+        const waited = now - (verdictAt ??= now);
+        if (waited < VERDICT_GRACE_MS) return null;
+        if (compare(known, turns) === "same") return verdict;
+        // The start of the same recording, or of a person's answer.
+        if (waited >= MAYBE_MS) {
+          strikes = Math.min(strikes, 1);
+          reconsider(now);
+        }
+        return null;
+      }
       if (pending) return null;
       if (loop && now - lastLoop >= INTERVAL_MS) {
         lastLoop = now;
