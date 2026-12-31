@@ -8,10 +8,19 @@ export function phoneKeypadRoute(job) {
   return option === undefined && prompt === undefined && digit === undefined ? null : { option, prompt, digit };
 }
 
+// Callers have one mode, auto, and one option, recordings_only. The others are test tools or
+// older names. navigate is the engine behind recordings_only, and inquiry the one that stays
+// silent until it can say "Sorry, wrong number".
+export function phoneMenuMode(job) {
+  const { phone_menu_mode: mode, phone_menu_exit: exit, recordings_only: recordingsOnly } = job.scenario_details ?? {};
+  if (recordingsOnly === true) return "navigate";
+  if (mode === undefined || mode === "auto" || mode === "inquiry") return exit === "wrong_number" ? "inquiry" : "auto";
+  return mode;
+}
+
 export function outboundMenuMode(job) {
-  const mode = job.scenario_details?.phone_menu_mode;
-  if (mode === "off" || phoneKeypadRoute(job)?.prompt) return null;
-  return mode ?? (job.scenario_details?.phone_menu_option ? "inquiry" : "auto");
+  const mode = phoneMenuMode(job);
+  return mode === "off" || phoneKeypadRoute(job)?.prompt ? null : mode;
 }
 
 // Legacy, explicitly pinned inspections only. Never classify autonomous routes here.
@@ -400,7 +409,8 @@ export function newToMenu(previous, menu, added) {
 
 // What words heard since the choice say about it: true if the same menu is still playing,
 // false if its key now does something else, undefined if they don't tell. Only complete options
-// worded like the earlier ones, or words the menu already said, show that it is still playing.
+// worded like the earlier ones or numbered next, or words the menu already said, show that it is
+// still playing.
 export function stillOffered(menu, quote, key, added) {
   if (!menuText(added)) return undefined;
   const text = menu + added;
@@ -417,9 +427,21 @@ export function stillOffered(menu, quote, key, added) {
   // Words that only the chosen option has. A new option with all of them may correct it.
   const others = new Set(known.filter(option => option.key !== key).flatMap(option => optionText(option).split(" ")));
   const own = pinText(quote).split(" ").filter(word => word.length > 3 && !others.has(word));
+  const corrects = part => {
+    const words = pinText(part).split(" ");
+    return own.length > 0 && own.every(word => words.includes(word));
+  };
   const like = (part, starts) => {
     const words = menuText(part).split(" ");
-    return contains(said, pinText(part)) || (words.length <= OPTION_WORDS && starts.has(words[0]) && !(own.length && own.every(word => words.includes(word))));
+    return contains(said, pinText(part)) || (words.length <= OPTION_WORDS && starts.has(words[0]) && !corrects(part));
+  };
+  // Menus count up, so an option with the next number belongs to this one however it is worded. It
+  // must be a sentence of its own: "press one, unless you are a dealer, then press two" is a condition.
+  const all = [...known, ...heard];
+  const countsUp = i => {
+    const option = heard[i], previous = all[known.length + i - 1];
+    return previous && !option.rest.includes(",") && Number(option.key) === Number(previous.key) + 1 &&
+      /^\s*(?:[.!?。！？]|\p{Lu})/u.test(text.slice(previous.end)) && !corrects(optionText(option));
   };
   const starts = new Set(known.map(({ sentences }) => menuText(sentences.at(-1)).split(" ")[0]));
   const restStarts = new Set(known.filter(option => option.keyFirst).map(({ rest }) => menuText(rest).split(" ")[0]));
@@ -427,9 +449,9 @@ export function stillOffered(menu, quote, key, added) {
   const latest = known.at(-1);
   if (latest?.keyFirst && menuText(text.slice(menu.length, latest.end)) && (latest.key === key || !restLike(latest))) return undefined;
   for (const [i, { sentences, keyFirst, ...option }] of heard.entries()) {
-    if (!like(sentences.at(-1), starts) || !sentences.slice(0, -1).every(part => contains(said, pinText(part)))) return undefined;
+    if (!(like(sentences.at(-1), starts) || countsUp(i)) || !sentences.slice(0, -1).every(part => contains(said, pinText(part)))) return undefined;
     // The last one must have ended.
-    if (keyFirst && !(restLike(option) && (i < heard.length - 1 || option.end < text.length))) return undefined;
+    if (keyFirst && !((restLike(option) || countsUp(i)) && (i < heard.length - 1 || option.end < text.length))) return undefined;
   }
   // Nothing may follow the latest option. Even the menu's own first words could be a person.
   return !menuText(text.slice(heard.at(-1).end)) || undefined;

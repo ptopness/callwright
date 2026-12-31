@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { describeGoal, parseGoalRequest, planCallGoals, validateGoalPlan } from "./goals.mjs";
 import { voicemailScript } from "./amd.mjs";
 import { ON_REQUEST_IDENTITY } from "./disclosure.mjs";
-import { outboundMenuMode, KEYPAD_TEST_NUMBER, validInspectionRoute, inspectionPin, phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
+import { outboundMenuMode, phoneMenuMode, KEYPAD_TEST_NUMBER, validInspectionRoute, inspectionPin, phoneKeypadRoute, validKeypadPrompt, validPhoneMenuOption } from "./phone-menu.mjs";
 
 const require = createRequire(import.meta.url);
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -232,7 +232,7 @@ function englishOnlyFlow(job, hybrid) {
   const details = job.scenario_details ?? {};
   return hybrid ? "connect_on_human"
     : details.phone_menu_exit === "wrong_number" ? "phone_menu_exit wrong_number"
-      : details.phone_menu_mode === "inspect" && !inspectionPin(job) ? "phone_menu_mode inspect" : null;
+      : phoneMenuMode(job) === "inspect" && !inspectionPin(job) ? "phone_menu_mode inspect" : null;
 }
 
 const COUNTRY_LANGUAGES = { "+49": "de", "+39": "it", "+33": "fr", "+34": "es" };
@@ -273,6 +273,9 @@ export function languageNote(speak) {
     `These instructions are in English, but the call is in ${L.name}. Say EVERYTHING in natural, polite`,
     `${L.name} (use the formal "${L.formal}"), from your first word to your goodbye. Translate your question, follow-ups`,
     `and read-backs; never switch to English unless they ask for it.`,
+    // Hilton Berlin, 2026-12-31: it said "two" to "For English press two" on a call held in German.
+    `- If an automated system offers a choice of languages, the only right one is ${L.name}. Never say the word or`,
+    `  number for another language, English included. If the choice is made by pressing a key, say nothing: Callwright presses it.`,
     `- Start with "${L.disclosureGreeting}" and end the sentence with the opening ask, translated into ${L.name}.`,
     `- The AI disclosure in ${L.name} is "${L.disclosure}". Say it exactly once, up front.`,
     `- ${L.dates}`,
@@ -354,7 +357,7 @@ export function outboundDisclosureMode(job, { lang, speak, mode = process.env.CA
   if (requested !== undefined && requested !== "on_request") {
     throw new Error("opening_disclosure must be on_request when supplied.");
   }
-  const phoneMenu = job.scenario_details?.phone_menu_mode;
+  const phoneMenu = phoneMenuMode(job);
   if (lang !== "en" || speak || phoneMenu === "inspect" || phoneMenu === "navigate" || phoneKeypadRoute(job)?.prompt) {
     if (requested === undefined) return "short";
     throw new Error("opening_disclosure=on_request is only available for English conversational calls.");
@@ -377,8 +380,8 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
       composed.piiKeys = composed.piiKeys.filter(key => key !== "name");
     }
     const lines = core.buildReadback(job, composed, { testTo, agentId: "GPT-Live (instructions sent per call)" });
-    const navigate = job.scenario_details?.phone_menu_mode === "navigate";
-    const inspect = navigate || job.scenario_details?.phone_menu_mode === "inspect";
+    const navigate = phoneMenuMode(job) === "navigate";
+    const inspect = navigate || phoneMenuMode(job) === "inspect";
     const wrongNumber = job.scenario_details?.phone_menu_exit === "wrong_number";
     const onRequest = disclosureMode === "on_request";
     const short = disclosureMode === "short";
@@ -393,7 +396,7 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
         // The shared phrase file previews the long disclosure; show what this agent actually says.
         if (l.startsWith("Opens with:")) {
           if (listenOnly) return "Opens with:  silent listening for the approved test prompt";
-          if (navigate) return "Opens with:  silent listening for recorded information; end on any live transfer.";
+          if (navigate) return "Opens with:  silent listening for recorded information. Hangs up if a person answers.";
           if (inspect && inspectionPin(job)) return "Opens with:  silent throughout. No speech or voicemail.";
           if (inspect) return "Opens with:  silent listening. If a person answers, disclose AI, say sorry to bother you, and hang up.";
           if (wrongNumber) return 'Opens with:  silent listening. If a person answers, say only "Sorry, wrong number" and hang up.';
@@ -409,8 +412,6 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
         }
         return l;
       })
-      .map((line) => line.startsWith("Opens with:") && outboundMenuMode(job) === "inquiry" && !wrongNumber
-        ? line.replace(/^Opens with:\s+/, "Opens with:  silent listening. When a person answers: ") : line)
       .concat(plan.goals.length ? ["Success means:", ...plan.goals.map((goal) => `  - ${describeGoal(goal)}`)] : [])
       .concat(plan.legacy && job.must_confirm?.length ? [`Must confirm: ${job.must_confirm.join("; ")}`] : [])
       .concat(spoken && !listenOnly ? [`Language:    ${spoken.name} (spoken) — experimental`] : [])
@@ -433,23 +434,23 @@ export function canFinishOnRecording(job, plan) {
 }
 
 function keypadReadback(job, listenOnly, plan) {
-  // Only the current silent engine can finish on a recorded answer.
-  const finish = process.env.CALLWRIGHT_SILENT_IVR_V2 === "1" && canFinishOnRecording(job, plan)
+  const finish = canFinishOnRecording(job, plan)
     ? ", finish if a recording gives the answer" : "";
   const pin = inspectionPin(job);
   if (pin) return 'press only ' + pin.key + ' once after matching "' + pin.prompt + '" at the end of the menu, listen to the next announcement, then hang up silently';
-  if (job.scenario_details?.phone_menu_mode === "navigate") return "follow the recorded options for the request, entering any approved sequence only when prompted";
-  if (job.scenario_details?.phone_menu_mode === "inspect") return "choose at most one announced key based on the request, capture the next announcement, then hang up";
-  if (job.scenario_details?.phone_menu_mode === "inquiry") return `follow applicable recorded options toward the call goal${finish}, then continue when a person answers`;
+  const mode = phoneMenuMode(job);
+  if (mode === "navigate") return "follow the recorded options for the request, entering any approved sequence only when prompted";
+  if (mode === "inspect") return "choose at most one announced key based on the request, capture the next announcement, then hang up";
+  if (mode === "inquiry") return `follow applicable recorded options toward the call goal${finish}, then continue when a person answers`;
   const route = phoneKeypadRoute(job);
   if (route?.option) return `follow recorded options toward "${route.option}"${finish}, then continue when a person answers`;
   if (route?.prompt) {
     const wait = listenOnly ? "waiting four seconds after the rest of the announcement" : "waiting four seconds";
     return `press ${route.digit} once after hearing "${route.prompt}" and ${wait}`;
   }
-  return job.scenario_details?.phone_menu_mode === "off"
+  return mode === "off"
     ? "automatic menu navigation is off"
-    : "automatic routing for announced options that match the call goal (speech when invited, otherwise one digit per menu)";
+    : `automatic routing for announced options that match the call goal (speech when invited, otherwise one digit per menu)${finish}`;
 }
 
 export function validate(job, { lang = "en" } = {}) {
@@ -477,8 +478,13 @@ export function validate(job, { lang = "en" } = {}) {
     errors.push("phone_menu_key and phone_menu_prompt require inspect mode and one matching, safe, announced digit and destination.");
   }
   const menuExit = job.scenario_details?.phone_menu_exit;
-  if (menuExit !== undefined && (menuExit !== "wrong_number" || !(mode === "inquiry" || route?.option) || plan.type === "booking")) {
+  if (menuExit !== undefined && (menuExit !== "wrong_number" || phoneMenuMode(job) !== "inquiry" || route?.prompt || plan.type === "booking")) {
     errors.push("/scenario_details/phone_menu_exit=wrong_number requires an outbound conversational menu test without a booking goal.");
+  }
+  const recordingsOnly = job.scenario_details?.recordings_only;
+  if (recordingsOnly !== undefined && (typeof recordingsOnly !== "boolean" ||
+      (recordingsOnly && (route || menuExit !== undefined || !canFinishOnRecording(job, plan) || !["auto", "navigate", undefined].includes(mode))))) {
+    errors.push("/scenario_details/recordings_only must be true or false. It is for information calls and cannot be combined with another phone menu setting.");
   }
   if (mode !== undefined && (!["auto", "inspect", "navigate", "inquiry", "off"].includes(mode) || route)) {
     errors.push("/scenario_details/phone_menu_mode must be auto, inspect, navigate, inquiry, or off and cannot be combined with phone_menu_option or an exact keypad prompt.");
@@ -486,11 +492,11 @@ export function validate(job, { lang = "en" } = {}) {
   const sequence = job.scenario_details?.phone_menu_sequence;
   const type = job.scenario_details?.phone_menu_sequence_type;
   const validSequence = type === "phone_number" ? /^\d{7,15}#?$/ : /^\d{2,12}$/;
-  if (sequence !== undefined && (mode !== "navigate" || typeof sequence !== "string" || !validSequence.test(sequence))) {
-    errors.push("/scenario_details/phone_menu_sequence must be an approved ID of 2–12 digits or, for phone_number, 7–15 digits with an optional trailing #. It requires navigate mode.");
+  if (sequence !== undefined && (phoneMenuMode(job) !== "navigate" || typeof sequence !== "string" || !validSequence.test(sequence))) {
+    errors.push("/scenario_details/phone_menu_sequence must be an approved ID of 2–12 digits or, for phone_number, 7–15 digits with an optional trailing #. It requires recordings_only.");
   }
-  if (type !== undefined && (type !== "phone_number" || sequence === undefined || mode !== "navigate")) {
-    errors.push("/scenario_details/phone_menu_sequence_type may be phone_number when the user authorizes a specific phone number in navigate mode.");
+  if (type !== undefined && (type !== "phone_number" || sequence === undefined || phoneMenuMode(job) !== "navigate")) {
+    errors.push("/scenario_details/phone_menu_sequence_type may be phone_number when the user authorizes a specific phone number with recordings_only.");
   }
   if (route?.option !== undefined && !validPhoneMenuOption(route.option)) {
     errors.push("/scenario_details/phone_menu_option must be a nonblank approved destination label of up to 80 characters.");

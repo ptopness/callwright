@@ -4,7 +4,7 @@
 import twilio from "twilio";
 import { randomUUID } from "node:crypto";
 import {
-  CALLER_HOLD_PATH, callerBridgeLine, callerHoldTwiml, containsSay, ownerConnectingLine, fallbackSayTwiml,
+  CALLER_HOLD_PATH, callerBridgeLine, callerHoldTwiml, conferenceName, conferenceTwiml, containsSay, ownerConnectingLine, fallbackSayTwiml,
   handoffLineSpoken, handoffSnapshot, initialHandoffState, reduceHandoff, suppressInboundIdle,
 } from "./handoff.mjs";
 import { ownerBrief, ownerScreenTwiml, pressKeyLine } from "./handoff-brief.mjs";
@@ -50,6 +50,11 @@ export function createHandoffController({
   onOwnerDial,
   onConnected = null,
   canTranscribe = () => false,
+  // Resolves once nobody would be cut off by moving the other person.
+  untilPause = null,
+  // The assistant's own place in the conference: bring(call, conferenceSid) moves it
+  // there, or resolves to null. event() gets every conference callback.
+  assistant = null,
   onChange = null,
   screenFirst = false,
   timing = {},
@@ -65,7 +70,8 @@ export function createHandoffController({
         !room.legs.has(ownerSid) || !room.legs.has(state.callSid)) return;
     room.connected = true;
     // If Twilio could not get the recorded notice, the other person did not hear it.
-    onConnected?.(callRef, ownerSid, { transcribe: transcribe && voice.fetched(callerBridgeXml) });
+    onConnected?.(callRef, ownerSid, { transcribe: transcribe && voice.fetched(callerBridgeXml),
+      ...(room.seat && { seat: room.seat, ownerName: callRef?.ownerName }) });
   }
   let callRef = null;
   let resumedAtMs = 0;
@@ -276,11 +282,10 @@ export function createHandoffController({
     acceptedTwiml = "";
     transcribe = false;
     transcribeOffered = Boolean(canTranscribe(callRef));
-    const brief = ownerBrief({
-      source: state.source, screening, evidence: state.rule?.evidence,
-      label: callRef?.hybrid ? callRef.job?.business_name : state.rule?.label,
-    });
-    voice.prepare(brief, pressKeyLine(transcribeOffered), [false, ...(transcribeOffered ? [true] : [])]
+    // The owner asked for a hybrid call, so it needs no brief and no key.
+    const direct = state.source === "hybrid";
+    const brief = direct ? "" : ownerBrief({ screening, evidence: state.rule?.evidence, label: state.rule?.label });
+    voice.prepare(...(direct ? [] : [brief, pressKeyLine(transcribeOffered)]), [false, ...(transcribeOffered ? [true] : [])]
       .flatMap((withTranscript) => [ownerConnectingLine(withTranscript), callerBridgeLine(state.principalName, withTranscript)]));
     ownerTwiml = ownerScreenTwiml({
       brief,
@@ -298,8 +303,9 @@ export function createHandoffController({
         to: ownerNumber,
         from,
         // The recording may be ready only once they answer, so Twilio asks for the prompt then.
-        ...(voice.enabled ? { url: `https://${publicDomain}/handoff/owner-prompt?attempt=${encodeURIComponent(attemptId)}` } : { twiml: ownerTwiml }),
-        timeout: 40,
+        ...(direct || voice.enabled ? { url: `https://${publicDomain}/handoff/owner-prompt?attempt=${encodeURIComponent(attemptId)}` } : { twiml: ownerTwiml }),
+        // With no key to press, only this keeps the owner's voicemail out of the call.
+        ...(direct ? { timeout: 22, machineDetection: "Enable", machineDetectionTimeout: 8 } : { timeout: 40 }),
         statusCallback: ownerStatusUrl(attemptId),
         statusCallbackMethod: "POST",
         statusCallbackEvent: onOwnerDial ? ["initiated", "answered", "completed"] : ["answered", "completed"],
@@ -341,7 +347,7 @@ export function createHandoffController({
     room = null;
     ownerSid = null;
     state = initialHandoffState({
-      attemptId, callSid: call.callSid, principalName: call.hybrid && call.anonymous ? "the person I'm calling for" : principalName, source, ruleId,
+      attemptId, callSid: call.callSid, principalName: call.hybrid ? call.ownerName || "the person I'm calling for" : principalName, source, ruleId,
       rule: call.handoffRule || null, realtimeAlive: true, holdUrl, timing,
     });
     apply(step({ type: "start", now: Date.now(), alreadySpoken, hybridOpening: call.hybridOpening }).commands);
@@ -437,6 +443,22 @@ export function createHandoffController({
       acceptedTwiml = commands.find((cmd) => cmd.type === "owner_twiml").twiml;
       return acceptedTwiml;
     },
+    // A hybrid call: the owner's phone was picked up. A person joins at once.
+    async onOwnerPickup(params = {}) {
+      const hangup = "<Response><Hangup/></Response>";
+      const attemptId = state?.attemptId;
+      if (/^(machine|fax)/.test(params.AnsweredBy || "")) {
+        log("handoff.owner_voicemail", { attemptId: state?.attemptId || null });
+        apply(step({ type: "owner_voicemail", now: Date.now() }).commands);
+        return hangup;
+      }
+      // The call is being hung up. If Twilio refuses that, the owner can still join.
+      if (callRef?.hangingUp) await callRef.hangingUp;
+      if (callRef?.refuseOwner || state?.attemptId !== attemptId) return hangup;
+      // Someone who picks up without speaking and a slow voicemail look the same to
+      // Twilio ("unknown"), so only then is there a key to press.
+      return this.onOwnerKey(params.AnsweredBy === "human" ? "1" : "", params.CallSid);
+    },
     onOwnerConferenceJoin(params = {}, attemptId = "") {
       if (attemptId !== state?.attemptId || !["bridging", "bridged"].includes(state.phase)) return;
       if (params.StatusCallbackEvent === "participant-join" && params.ConferenceSid &&
@@ -454,11 +476,27 @@ export function createHandoffController({
       pendingCallerBridge = null;
       step({ type: "owner_joined", now: Date.now() });
       const { ownerLeg, caller, callerCmd } = pending;
+      const joinedAt = Date.now();
       void (async () => {
+        const waiting = () => state?.attemptId === attemptId && state.phase === "bridging";
+        let seat = null;
+        if (assistant && caller?.hybrid && params.ConferenceSid) seat = await assistant.bring(caller, params.ConferenceSid).catch(() => null);
+        if (untilPause && waiting()) await untilPause(caller, joinedAt);
+        if (!waiting()) {
+          seat?.leave();
+          await abandonUnbridgedCaller(ownerLeg, caller, false, attemptId);
+          return;
+        }
+        // From here the assistant speaks into the conference, so Twilio need not announce anyone.
+        if (seat?.take()) {
+          room.seat = seat;
+          callerCmd.twiml = conferenceTwiml(conferenceName(attemptId));
+        } else seat = null;
         const callerResult = callerCmd && caller ? await applyTelephony(callerCmd, caller.callSid) : false;
         const callerOk = callerResult === true;
         const callerMoved = callerOk || callerResult === "ambiguous";
-        if (state?.attemptId !== attemptId || state?.phase !== "bridging") {
+        if (seat && (!callerOk || !waiting())) seat.leave({ callerMoved });
+        if (!waiting()) {
           await abandonUnbridgedCaller(ownerLeg, caller, callerMoved, attemptId);
           return;
         }
@@ -545,6 +583,7 @@ export function createHandoffController({
           return reply.code(403).type("text/plain").send("Forbidden");
         }
         const waiting = attemptId && attemptId === state?.attemptId && inProgress();
+        if (waiting && state.source === "hybrid") return reply.type("text/xml").send(voice.render(await this.onOwnerPickup(req.body || {})));
         return reply.type("text/xml").send(waiting ? voice.render(ownerTwiml) : "<Response><Hangup/></Response>");
       });
       fastify.post("/handoff/owner-digit", async (req, reply) => {
@@ -565,6 +604,7 @@ export function createHandoffController({
         const valid = typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params);
         if (!valid || !attemptId || attemptId !== state?.attemptId) return reply.code(403).type("text/plain").send("Forbidden");
         this.onOwnerConferenceJoin(params, attemptId);
+        assistant?.event(params);
         return reply.code(204).send();
       });
       fastify.post(OWNER_STATUS_PATH, async (req, reply) => {

@@ -56,9 +56,9 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   destination. Multiple printed numbers or one that conflicts with the key block dispatch.
   Sound or words that arrive during selection do not cancel the choice by themselves. The key
   is sent when the new words end with a complete option and hold nothing but options worded like
-  the earlier ones or words the menu already said. It is dropped if they give its key to something
+  the earlier ones, options with the next number, or words the menu already said. It is dropped if they give its key to something
   else or return to an earlier menu. Otherwise the choice is `held`: sound that gets no words within
-  1.5 to 2.5 seconds is ignored, and other words wait for the next option or the next check. The
+  1.5 to 2.5 seconds is ignored, and other words wait for the next option or for the next check's answer, whichever comes first. The
   later result has source `held`.
   The last option of a menu needs no period or following words, but it must show its key.
   Automatic routing uses a single selector to recognize restricted actions. Explicit
@@ -98,10 +98,10 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   When a menu offers "any other key", Callwright presses the lowest unassigned digit from 2 to 9,
   after a pause or once the menu starts over, so a later option cannot claim that digit.
   Set `scenario_details.phone_menu_mode: off` to disable it.
-  For a line that may answer with a recording, a person or both, set
-  `scenario_details.phone_menu_mode: inquiry`, or supply
-  `scenario_details.phone_menu_option: parts` for an approved destination. See
-  [one mode for recordings and people](#one-mode-for-recordings-and-people). In auto and inquiry modes,
+  Calls need no menu setting. To stay silent and hang up if a person answers, set
+  `scenario_details.recordings_only: true`. To limit menus to one approved destination, supply
+  `scenario_details.phone_menu_option: parts`. See
+  [one mode for recordings and people](#one-mode-for-recordings-and-people). In automatic calls,
   voicemail requires both a recorded invitation and the carrier's end-of-greeting signal.
   With `overrides.on_voicemail: hang_up`, 3 seconds of quiet after the invitation
   also counts, or 6 seconds if there was further sound, such as an unreported beep.
@@ -123,27 +123,25 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   prompt to check whether the phone system accepted the key.
 - **Silent navigation V2** is enabled on `callwright-gptlive` by `twilio/fly.toml`.
   Set `CALLWRIGHT_SILENT_IVR_V2=1` before starting the provider to select V2 for
-  goal-only `scenario_details.phone_menu_mode: navigate` and for every `inquiry`. Unset it or use `0` for V1.
+  `scenario_details.recordings_only` without a sequence (also accepted as `phone_menu_mode: navigate`) and for
+  the "Sorry, wrong number" test. Unset it or use `0` for V1.
   Automatic and hybrid conversations, inspections, PINs, sequences and explicit keypad
   prompts stay on their existing paths.
   <a id="one-mode-for-recordings-and-people"></a>
-  **One mode for recordings and people.** With V2 on, `inquiry` listens silently and presses keys. It then:
-  - hangs up without speaking once a recording has given the whole answer, as `navigate` does. The result
-    has `analysis.recorded_answer` and the scored `goals`. If scoring disagrees, the answer is kept and the
-    result is `partial` or `answered_unverified`. The answer must cover every `success_when` and `must_confirm`
-    item that applies. Booking and message calls never finish on a recording.
-  - starts talking under the usual call brief once two checks agree that a person answered. If more words arrive
-    during the second check, a third reads those too. On a direct pickup,
-    one check is enough if the carrier also reports a person. The person hears silence until then. If a second
-    check never succeeds, it hangs up without speaking.
-  - leaves a voicemail only once two checks agree and the carrier has signaled recording since the last key.
-    First the model checks that nothing in the request or constraints rules out a message. If something does,
-    or the check fails, it hangs up. It keeps listening while it waits, so a person or a new menu can still take over.
-    Without that signal it hangs up after 8 seconds. With `on_voicemail: hang_up` it ends at once.
+  **One mode for recordings and people.** Every outbound call is automatic. It listens to menus, presses keys,
+  talks to people and to systems that take speech, and hangs up early once a recording has given the whole answer:
+  - Two reads in a row must agree that the recording answers every `success_when` and `must_confirm` item that
+    applies. The second needs new words or 1.2 seconds of quiet. Reads run at most every 3 seconds, or at a pause,
+    up to 100 per call, and skip words already heard. They never press keys, and they stop while a person or
+    voicemail has the call.
+  - The result has `analysis.recorded_answer` and the scored `goals`. If scoring disagrees, the answer is kept
+    and the result is `partial` or `answered_unverified`.
+  - Booking and message calls, and calls that connect the owner to a person, never finish on a recording.
 
-  Until something answers it follows the V2 limits below, including 300 seconds. After that the ordinary
-  10-minute cap applies. Unlike `navigate`, it may choose a staffed department, key 0, "any other key" or,
-  as a last resort, an operator. A digit the menu never told callers to press is sent only after a pause, or while the menu repeats itself. It does not talk to voice assistants that take only speech. Use `auto` for those.
+  `phone_menu_mode: inquiry`, the older listen-first mode, now means automatic. Its silent engine runs only with
+  `phone_menu_exit: wrong_number`, which says "Sorry, wrong number" to a person and hangs up. On that test
+  a person needs two agreeing checks, or one if the carrier also reports a person on a direct pickup.
+
   `get_call_outcome` lists each key in `navigation_digits` and why Callwright hung up in `end_reason`.
   A hang-up that failed is not listed there. `voice_connection_lost` means the connection to OpenAI
   closed during the call, which ends it. With no `end_reason`, the other side or the carrier ended the call.
@@ -368,11 +366,24 @@ through a tunnel or proxy is refused.
 All connected assistants share one call history, the one-call-at-a-time limit and the hourly dial
 cap. Each must still show you `place_call`'s dry run and get your yes before `confirm: true`.
 
+## Call types
+
+| | Who talks | How you join |
+|---|---|---|
+| Incoming, handled | The assistant takes the call | You don't |
+| Incoming, handed to you | The assistant answers and screens, or a saved rule matches | You hear who it is and why, then press 1, 2 or 3 |
+| Outgoing, handled (`place_call`) | The assistant makes the call | You don't |
+| Outgoing, notetaker (`start_notetaker`) | You | It rings you first, then the other side |
+| Outgoing, handoff (`place_call` with `connect_on_human`) | The assistant until a person answers, then you | It rings you. Say hello and you are in, with no key to press |
+
+On a screened incoming call and on an outgoing handoff, the assistant stays on until you join, introduces
+you both and leaves. Both use the same [live introduction](#warm-handoff).
+
 ## Warm handoff
 
 For an answered call, Callwright keeps talking to the caller while the owner's phone rings.
 As soon as the owner answers, Twilio privately tells them who it is and why, using the details from caller screening or the saved rule. Without either, it says only that a caller is waiting. They can press **1** to accept or **2** to decline.
-Incoming and outgoing calls share this prompt and the optional text alert. The caller hears one short Twilio line as they join.
+An outgoing call you asked for has no prompt (see [Notetaker calls](#notetaker-calls)), but shares the optional text alert. The caller hears one short Twilio line as they join.
 The [incoming callback handoff](#incoming-callback-handoff) section covers caller screening and saved rules.
 
 To enable a live three-way introduction, set up a dedicated TwiML application with this Voice Request URL and the POST method:
@@ -385,7 +396,10 @@ The Twilio account needs capacity for four concurrent Voice call legs. The calle
 each use one leg, and the TwiML application uses two. The AI joins the conference before the
 caller speaks, so after the owner joins it can introduce both people in the same live OpenAI
 session, answer a short question, and exit after confirming its goodbye played. The two
-phones stay connected. Saved exact-number rules still ring before answer and use their
+phones stay connected. On an outgoing `connect_on_human` call the assistant talks to the other person on
+their own line until you answer. It then moves into the conference with the same OpenAI session, so it
+still knows what was said, and introduces you. If it cannot get in within about five seconds, a short
+recorded line tells the other person that you are on, and you are connected without the introduction. Saved exact-number rules still ring before answer and use their
 immediate bridge. If the AI conference cannot start, the caller falls back to ordinary
 message-taking.
 
@@ -418,9 +432,15 @@ For a **hybrid outbound** call, ask the assistant to navigate to a person and
 connect you. Use `place_call` with `connect_on_human: true`, automatic routing
 and the usual read-back and confirmation. The phone menu classifier must
 identify a live person and ground the latest greeting before the owner rings.
-When you answer, you hear who was reached right away. Press 1 to accept with a
-transcript (see [Joining with a transcript](#joining-with-a-transcript)), 3 to accept
-without one, or press 2 or hang up to decline. One owner attempt, no redial.
+When you answer, say hello. You hear "Connecting you now" and join, with no brief and normally no key to
+press. To decline, don't answer. Your phone rings for about 22 seconds. Twilio checks whether
+a person or a voicemail answered, which takes a few seconds. If you don't speak it can't tell, and
+you are asked to press 1 (3 joins without a transcript). Voicemail is
+not joined to the call: the other person is told you could not join.
+The assistant keeps talking to them meanwhile, and they are moved only at a pause (or six seconds
+after you join), so it is not cut off mid-sentence. With the live introduction set up, it then tells them
+you are on the line, tells you who they are, and leaves. The call is transcribed
+from then on (see [Joining with a transcript](#joining-with-a-transcript)). One owner attempt, no redial.
 With handoff text alerts on, a text naming the business arrives while your phone rings.
 A goal to connect you counts as met only if you joined the call.
 The preview includes the named hold request. It uses the public outbound name
@@ -452,22 +472,23 @@ outside Callwright are accessible.
 
 ### Joining with a transcript
 
-When Callwright rings you to join a call, 1 connects you with a transcript of your
+When Callwright rings you to join an incoming call, 1 connects you with a transcript of your
 conversation, 2 declines, and 3 connects you without a transcript. With 1, the other person hears "This call is
-being transcribed" before transcription starts. On an outgoing call they hear it
-just before you are joined. A caller with a saved callback rule, who rings you
+being transcribed" before transcription starts. On an outgoing call there is normally no key: the
+transcript is on unless you turned it off when placing the call, and the assistant says the notice as it
+leaves. A caller with a saved callback rule, who rings you
 directly, also hears it just before joining. They hear ringing for a moment longer
 than with key 3 while Callwright moves both phones into a conference. If Twilio
 refuses that move, you are connected as with key 3, without a transcript. On a
-screened incoming call the assistant says it to both of you at the end of its
+screened incoming call, too, the assistant says it to both of you at the end of its
 introduction, and transcription starts once the assistant has left. If it was cut
 off or did not say the whole sentence, Twilio says it instead. In that case, if
 Twilio does not confirm that the notice played, nothing is transcribed and the
 call continues.
 
 To turn the transcript off when you set up an outgoing call, use `with_transcript: false`
-with `connect_on_human: true`. The preview shows it, the prompt on your phone offers
-only 1 and 2, and 1 connects you without a transcript.
+with `connect_on_human: true`. The preview shows it. You cannot turn it off
+as you answer, but Stop & Discard works during the call.
 
 The transcript is the same as one from **Start Notes**: no audio recording, and
 Stop & Discard works. Ask your assistant for the call's result afterwards.
@@ -476,8 +497,8 @@ in `before_handoff`. An outgoing call's transcript can be read by the assistant
 that placed it. An incoming call's can be read by every client in
 `CALLWRIGHT_NOTES_CLIENTS`. If that list is empty, incoming calls
 have no transcript: the prompt offers only 1 and 2, and 1 connects you without one.
-The same goes for a call placed in German, because transcription is English only, and
-while another call is using the transcript, because there is one at a time. If another
+A call placed in German has none either, because transcription is English only, nor does any call
+while another is using the transcript, because there is one at a time. If another
 call takes it while your phone rings, 1 connects you without one and no notice plays.
 
 ### The voice you hear at pickup
@@ -836,7 +857,7 @@ The invocation cases expect exactly one tool request and one frame after an expl
 
 The evaluator can request a structured response after each scripted audio segment. A passing run verifies the model-to-handler path and frame construction in the simulator. To opt in to a live one-key inspection, set `scenario_details.phone_menu_mode` to `inspect` and give the caller’s goal in `request.summary`. The call listens for an applicable menu option, presses at most one key, captures the next announcement, and hangs up. If a person answers, the agent discloses that it is AI, apologizes briefly, and ends the call. Testing tone playback on the phone network is a separate step. Run `node --env-file=.env twilio/eval/menu-decisions.mjs` to replay the anonymized Kia prompts and Spanish menu against the deployed decision model without making phone calls.
 
-In `navigate` mode without an approved sequence, Callwright starts interpreting a
+With `recordings_only` and no approved sequence, Callwright starts interpreting a
 stable transcript while incoming audio continues. It allows up to two early checks
 per menu and eight per call, reserving the second check for a short audio gap.
 Changed transcripts cancel pending early presses. On continuously speaking
@@ -857,7 +878,7 @@ lists queued single-digit choices by tone number. Each `playback_ms` is the time
 until Twilio returned that tone's mark, or null if unconfirmed. Multi-digit inputs
 are excluded. Playback alone does not prove the destination accepted the choice.
 
-For a controlled multi-step test of a recorded information line, use `phone_menu_mode: navigate`. If the menu may ask for an approved public ID such as a transit stop ID, supply it as `phone_menu_sequence`. Callwright stays silent, waits for a fresh prompt before each choice, blocks standalone operator shortcuts, and ends the call after it captures the recorded answer. Run `node --env-file=.env twilio/eval/keypad-live.mjs navigation` to exercise the same controller with six simulated steps before dialing.
+For a controlled multi-step test of a recorded information line, use `recordings_only: true`. If the menu may ask for an approved public ID such as a transit stop ID, supply it as `phone_menu_sequence`. Callwright stays silent, waits for a fresh prompt before each choice, blocks standalone operator shortcuts, and ends the call after it captures the recorded answer. Run `node --env-file=.env twilio/eval/keypad-live.mjs navigation` to exercise the same controller with six simulated steps before dialing.
 
 For a phone-number entry, set `phone_menu_sequence_type` to `phone_number` and supply the exact digits in `phone_menu_sequence`. Include a trailing # only when the caller approved it and the menu requires it. The model quotes the current prompt asking for the number before Callwright submits the entire sequence in one action. The read-back redacts the sequence. For menu navigation that needs no ID, omit `phone_menu_sequence`. Run `node --env-file=.env twilio/eval/keypad-live.mjs phone_number` to test the flow with synthetic audio.
 

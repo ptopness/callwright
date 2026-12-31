@@ -10,7 +10,7 @@ import {
   conferenceTwiml, connectingLine, containsSay, fallbackSayTwiml,
   handoffIdleAnchor, handoffLineSpoken, handoffSnapshot, initialHandoffState, reduceHandoff,
   shouldAnchorActivity, hybridHoldLine,
-  suppressInboundIdle,
+  suppressInboundIdle, pausedForMove,
 } from "../src/handoff.mjs";
 import { ownerBrief, ownerScreenTwiml } from "../src/handoff-brief.mjs";
 import { createHandoffRules } from "../src/handoff-rules.mjs";
@@ -79,14 +79,12 @@ function callerTwiml(commands) {
 }
 
 test("the owner hears who is waiting and both keys as soon as they answer", () => {
-  assert.equal(ownerBrief({ source: "hybrid", label: "Grand Hotel" }), "Callwright reached a person at Grand Hotel.");
-  assert.equal(ownerBrief({ source: "hybrid" }), "Callwright reached a person for you.");
-  assert.equal(ownerBrief({ source: "screened_caller", screening: { name: "Sam", reason: "a brake estimate" } }),
+  assert.equal(ownerBrief({ screening: { name: "Sam", reason: "a brake estimate" } }),
     "The caller says their name is Sam. Reason for the call: a brake estimate.");
   assert.equal(ownerBrief({ label: "Kia service", evidence: "Matched your voicemail." }), "Callwright is connecting Kia service. Matched your voicemail.");
   assert.equal(ownerBrief(), "Callwright is connecting an incoming caller.");
-  const twiml = ownerScreenTwiml({ brief: ownerBrief({ source: "hybrid", label: "A & B" }), action: "https://voice.example.test/key?a=1", timeout: 10 });
-  assert.match(twiml, /<Response><Gather [^>]*timeout="10"[^>]*><Say>Callwright reached a person at A &amp; B\.<\/Say><Say>Press one to accept, or two to decline\.<\/Say><\/Gather><Hangup\/><\/Response>$/);
+  const twiml = ownerScreenTwiml({ brief: ownerBrief({ label: "A & B" }), action: "https://voice.example.test/key?a=1", timeout: 10 });
+  assert.match(twiml, /<Response><Gather [^>]*timeout="10"[^>]*><Say>Callwright is connecting A &amp; B\.<\/Say><Say>Press one to accept, or two to decline\.<\/Say><\/Gather><Hangup\/><\/Response>$/);
   const room = conferenceTwiml("handoff-attempt-1");
   assert.equal(containsSay(room), false);
   assert.match(room, /waitUrl=""/);
@@ -249,7 +247,6 @@ test("one accepted bridge consumes the whole callback rule", () => {
 
 test("the controller briefs the owner in the dial itself and bridges on press 1", async () => {
   const cases = [
-    [{ direction: "outbound", hybrid: true, job: { business_name: "Grand Hotel" } }, { source: "hybrid" }, /reached a person at Grand Hotel\.<\/Say><Say>Press one to accept/],
     [{ direction: "inbound" }, { source: "screened_caller", screening: { name: "John", reason: "EV9 recall" } }, /name is John\. Reason for the call: EV9 recall\.<\/Say><Say>Press one/],
     [{ direction: "inbound", handoffRule: { label: "Kia", evidence: "Recall" } }, { source: "callback_rule", ruleId: "rule-1" }, /connecting Kia\. Recall\.<\/Say><Say>Press one/],
   ];
@@ -763,7 +760,7 @@ test("press 1 tells the other person first and asks for a transcript, press 3 jo
         async hangup() {},
       },
     });
-    const attempt = controller.begin({ callSid: "CAcaller", direction: "outbound", hybrid: true }, { source: "hybrid" }).attempt_id;
+    const attempt = controller.begin({ callSid: "CAcaller", direction: "inbound" }, { source: "screened_caller" }).attempt_id;
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(/Press one to accept with a transcript, two to decline, or three to accept without one\./.test(dials[0].twiml), offered);
     if (digit === "1" && !transcribe) free = false;   // another call took the transcript meanwhile
@@ -784,4 +781,42 @@ test("press 1 tells the other person first and asks for a transcript, press 3 jo
     join("CAcaller");
     assert.deepEqual(joins, [{ transcribe }]);
   }
+});
+
+test("a call the owner asked for connects them on pickup, asks for a key when unsure, and never joins voicemail", async () => {
+  for (const [AnsweredBy, joins] of [["human", true], ["unknown", true], [undefined, true], ["machine_start", false], ["fax", false]]) {
+    const dials = [], hungup = [], said = [];
+    const controller = createHandoffController({
+      enabled: true, principalName: "Phil", ownerNumber: "+15550001111", fromNumber: "+15550009999",
+      publicDomain: "voice.example.test", timing, canTranscribe: () => true, modelSend: (_id, text) => said.push(text),
+      telephony: { async dial(params) { dials.push(params); return "CAowner"; }, async update() {}, async hangup(sid) { hungup.push(sid); } },
+    });
+    const attempt = controller.begin({ callSid: "CAcaller", direction: "outbound", hybrid: true }, { source: "hybrid" }).attempt_id;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(dials[0].twiml, undefined);
+    assert.match(dials[0].url, /owner-prompt/);
+    assert.equal(dials[0].machineDetection, "Enable");
+    controller.onOwnerStatus({ CallStatus: "answered", CallSid: "CAowner" }, attempt);
+    let answer = await controller.onOwnerPickup({ AnsweredBy, CallSid: "CAowner" });
+    if (joins && AnsweredBy !== "human") {
+      assert.match(answer, /<Gather[^>]*><Say>Press/, "a silent person and a slow voicemail look alike");
+      assert.equal(controller.snapshot().phase, "screening");
+      answer = controller.onOwnerKey("1", "CAowner");
+    }
+    assert.doesNotMatch(answer, /Press|<Gather/);
+    assert.equal(/<Say>Connecting you now, with a transcript\.<\/Say><Dial><Conference/.test(answer), joins, AnsweredBy);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(controller.snapshot().outcome, joins ? null : "no_answer");
+    assert.deepEqual(hungup, joins ? [] : ["CAowner"]);
+    assert.equal(said.some((text) => /could not join the call/.test(text)), !joins);
+  }
+});
+
+test("the other person is moved only at a pause, with a limit", () => {
+  const since = 100_000;
+  assert.equal(pausedForMove(since, { since }), true);
+  assert.equal(pausedForMove(since + 500, { since, lastAgentAt: since }), false, "the assistant is talking");
+  assert.equal(pausedForMove(since + 1000, { since, lastCallerAt: since }), false, "an answer may be coming");
+  assert.equal(pausedForMove(since + 1500, { since, lastCallerAt: since }), true);
+  assert.equal(pausedForMove(since + 6000, { since, lastAgentAt: since + 5900 }), true);
 });

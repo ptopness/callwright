@@ -13,7 +13,7 @@ export function createWarmHandoff({
   const name = principalName?.trim() || "the person you asked for";
   const path = (attempt, step) => "/handoff/" + attempt.token + "/warm-" + step;
   const url = (attempt, step) => "https://" + domain + path(attempt, step);
-  const briefFor = (attempt) => ownerBrief({ source: attempt.source, label: attempt.label, screening: attempt.screening });
+  const briefFor = (attempt) => ownerBrief({ label: attempt.label, screening: attempt.screening });
   const hangup = () => {
     const xml = new twilio.twiml.VoiceResponse();
     xml.hangup();

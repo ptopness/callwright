@@ -361,7 +361,7 @@ export async function analyzeCall({
             `Business: ${vars.business_name}\nObjective: ${vars.objective}\n${context}\n` +
             (keypadTones === undefined ? "" : `Telephony log: ${keypadTones} keypad tone(s) queued. A spoken digit is speech. Report a keypress only when the log shows a queued tone, and report acceptance only if the phone system responds to it.\n`) +
             (ownerJoined === undefined ? "" : `Telephony log: this call was placed to put the user on the line with a person. The user ${ownerJoined ? "accepted and joined the call" : "never joined the call"}. A goal to connect the user is met only if the user joined.\n` +
-              (ownerJoined ? "This log is conclusive. The transcript stops around the time the user joined and never shows them joining, so do not treat that as missing evidence, and say in the summary that they joined. " +
+              (ownerJoined ? "This log is conclusive. The transcript stops around the time the user joined. It may include the introduction, or never show them joining, so do not treat that as missing evidence, and say in the summary that they joined. " +
                 "If the goal names a department or role and someone else answered or did not say where they work, that part is unverified, not missed, because they may have transferred the user afterwards. Give reasons only for the part that is not established.\n" : "")) +
             `Transcript:\n${text}`,
         },
