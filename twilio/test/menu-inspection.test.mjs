@@ -3781,7 +3781,8 @@ test("a held key follows separators, longer keys and returns to an earlier menu"
     [". Please hold while we transfer you. To return to the main menu, press 9", undefined],
     [". Please hold while we transfer you. For billing press 9", undefined],
     [" unless this is an emergency, then press 9", undefined],
-    [" Hello, parts desk", undefined],
+    [" Hello, parts desk", undefined], [" For sales press 4. Hello, parts desk", undefined],
+    [" For parts press 3. Hello, parts desk", undefined], [" For sales press 4. For", true],
   ]) assert.equal(stillOffered(menu, quote, "3", added), expected, added);
   const keyFirst = "Press 1 for service. Press 3 for parts.";
   assert.equal(stillOffered(keyFirst, "Press 3 for parts", "3", " Press 4 for sales."), true);
@@ -3835,4 +3836,22 @@ for (const information of [true, false]) test("going back to the earlier menu dr
   answer.resolve({ action: "press", keys: "3", quote: "For brakes, press 3", destination: "brakes", inputMode: "keypad", route: "direct" });
   for (let ms = 5500; ms <= 15000; ms += 500) await r.tick(ms);
   assert.deepEqual(r.frames, ["2"]);
+});
+
+for (const [name, words, pressed] of [["a greeting", " Hilton Berlin, guten Tag", false], ["no words", "", true]]) test("sound after another option of the menu gets time for its words: " + name, async t => {
+  const r = await chosenDuringPause(t, berlin, berlinChoice);
+  r.hear(" Für das Restaurant wählen Sie die Vier.", 3800);
+  r.menu.audio(4500);
+  await r.tick(4600);
+  assert.deepEqual(r.frames, []);
+  if (words) r.hear(words, 5200);
+  for (let ms = 5500; ms <= 15000; ms += 500) await r.tick(ms);
+  assert.deepEqual(r.frames, pressed ? ["3"] : []);
+});
+
+test("a period on its own doesn't block a held key", async t => {
+  const r = await chosenDuringPause(t, berlin, berlinChoice);
+  r.hear(".", 3700);
+  for (let ms = 4000; ms <= 6500; ms += 200) await r.tick(ms);
+  assert.deepEqual(r.frames, ["3"]);
 });

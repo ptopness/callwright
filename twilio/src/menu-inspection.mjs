@@ -571,7 +571,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       heldPress = undefined;
       return;
     }
-    if (!offered && (added.trim() || now < wordsDue(at))) return;
+    // Sound after the last words may be a person, even when those words were another option.
+    if ((!offered || soundAt > latestText) && now < wordsDue(at)) return;
+    if (!offered && menuText(added)) return;
     heldPress = undefined;
     pending = (async () => {
       let reason = "classifier_error";
@@ -1568,7 +1570,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
               return;
             }
             const now = Date.now();
-            if (offered || (same && (now >= wordsDue(now) || (requestedRevision === revision && !last)))) {
+            const settled = now >= wordsDue(now);
+            if ((offered && (settled || soundAt <= latestText)) || (same && (settled || (requestedRevision === revision && !last)))) {
               reason = await automaticPress(inputText);
               return;
             }
