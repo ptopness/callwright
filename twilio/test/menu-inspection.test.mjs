@@ -3726,6 +3726,7 @@ for (const [name, words, pressed] of [
   ["the menu goes on with another option", " Für den Concierge wählen Sie die Vier.", true],
   ["a person answers", " Hilton Berlin, guten Tag", false],
   ["the call is transferred", " Bitte warten Sie, Sie werden verbunden", false],
+  ["a transfer reaches another menu", " Bitte warten Sie. Für Zimmerreservierungen wählen Sie die Eins.", false],
   ["the key now does something else", " Für das Restaurant wählen Sie die Drei.", false],
 ]) test("words that arrive while a choice is being made: " + name, async t => {
   const answer = Promise.withResolvers();

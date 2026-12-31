@@ -347,5 +347,7 @@ export function stillOffered(menu, quote, key, added) {
   if (menuText(added).includes(menuText(quote))) return true;
   const keys = announcedKeys(added);
   if (keys.includes(key)) return false;
-  return keys.length > 0 || undefined;
+  // "Please hold. For billing, press one." may already be the next menu.
+  const next = added.match(/[^.!?。！？]*\p{L}[^.!?。！？]*/u)?.[0] ?? "";
+  return announcedKeys(next).length > 0 || undefined;
 }
