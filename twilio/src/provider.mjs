@@ -547,12 +547,14 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     // that recording finish before delivering the single authorized key.
     const digits = `WWWW${digit}`;
     const report = (error) => {
+      call.keypadSocket = undefined;
       if (call !== active || call.finished) return;
       note(error ? "phone_menu.tone_failed" : "phone_menu.tone_queued", { callSid: call.callSid });
       if (error) return;
       call.progress?.key(route.digit, Date.now());
       trackKeypadPlayback(socket, streamSid, call);
     };
+    call.keypadSocket = socket;
     try { sendKeypadFrame(socket, streamSid, digits, report); } catch (error) { report(error); }
   }
 
@@ -700,7 +702,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     const loop = Boolean(active.connectedAt) && active.menuObserver?.tick(now) === "hangup.phone_menu_loop";
     // Silent modes end themselves until a person answers. Voicemail has its own limit.
     if (active.progress && !active.voicemailAt && (!active.menuInspection || active.menuInspection.continueConversation)) {
-      const stuck = active.progress.tick(now, { loop });
+      const pressing = (active.menuObserver ?? active.menuInspection)?.pressing || active.keypadSocket?.readyState === 1;
+      const stuck = active.progress.tick(now, { loop, pressing });
       if (stuck) return endActive(stuck);
       if (active.progress.takeLoopCleared()) active.menuObserver?.dismissLoop();
     }

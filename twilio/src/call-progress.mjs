@@ -161,8 +161,10 @@ export function createCallProgress({ connectedAt, judge, onCheck = () => {} }) {
       return cleared;
     },
     // Returns why the call should end, or null.
-    tick(now, { loop = false } = {}) {
+    tick(now, { loop = false, pressing = false } = {}) {
       if (now - lastFrame < GAP_MS && now - lastSound >= DEAD_LINE_MS) return "hangup.dead_line";
+      // A key on its way out may be what gets the call moving.
+      if (verdict && pressing) return null;
       if (verdict) return now - (verdictAt ??= now) >= VERDICT_GRACE_MS ? verdict : null;
       if (pending) return null;
       if (loop && now - lastLoop >= INTERVAL_MS) {

@@ -121,6 +121,19 @@ test("a key starts the count over", async () => {
   assert.equal(await tick(5 * MINUTE), null);
 });
 
+test("a key on its way out holds the hang-up until it is sent or fails", async () => {
+  for (const sent of [true, false]) {
+    const { progress, tick } = setup(["stuck"]);
+    progress.hear(hold, 1000);
+    await tick(3 * MINUTE);
+    await tick(4 * MINUTE);
+    assert.equal(await tick(4 * MINUTE + 500), null);
+    assert.equal(await tick(4 * MINUTE + 3500, { pressing: true }), null);
+    if (sent) progress.key("3", 4 * MINUTE + 3600);
+    assert.equal(await tick(4 * MINUTE + 4000), sent ? null : "hangup.no_progress");
+  }
+});
+
 test("failed checks never end a call and are retried", async () => {
   const { progress, checks, tick } = setup([() => { throw Error("offline"); }]);
   progress.hear(hold, 1000);

@@ -3722,8 +3722,10 @@ async function chosenDuringPause(t, menu, choice, { sound = true, ...options } =
 test("Hilton Berlin: sound without words does not undo a choice", async t => {
   const r = await chosenDuringPause(t, berlin, berlinChoice);
   assert.deepEqual(r.frames, [], "the sound may still turn out to be a person");
+  assert.equal(r.menu.pressing, true);
   for (let ms = 4100; ms <= 6500; ms += 200) { r.menu.audio(ms); await r.tick(ms); }
   assert.deepEqual(r.frames, ["3"]);
+  assert.equal(r.menu.pressing, false);
 });
 
 for (const [name, words, pressed] of [
