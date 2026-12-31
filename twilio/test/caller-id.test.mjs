@@ -755,7 +755,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
   });
 
-  for (const greeting of ["Hello, how may I help you?", "Hola"]) await t.test("Fireline: a goodbye said to the menu does not end the call, and a live greeting gets the opening: " + greeting, async (st) => {
+  for (const greeting of ["Hello, how may I help you?", "Hola"]) for (const early of [false, true]) await t.test("Fireline: a goodbye said to the menu does not end the call, and a live greeting gets the opening: " + greeting + ", before the menu is recognized=" + early, async (st) => {
     const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
@@ -772,13 +772,17 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const emit = (type, delta) => voice.dispatchModelEvent(call_id, session, { type, delta });
       await emit("session.started");
       await emit("session.input_transcript.delta", replayedMenu);
-      t.mock.timers.tick(1000);
-      await new Promise(setImmediate);
+      const recognize = async () => {
+        t.mock.timers.tick(1000);
+        await new Promise(setImmediate);
+      };
+      if (!early) await recognize();
       for (const phrase of ["Thank you so much, have a great day.", "Mm-hmm."]) {
         await emit("session.output_transcript.delta", phrase);
         await emit("session.output_audio.delta", "AAAAAA==");
         await new Promise(setImmediate);
       }
+      if (early) await recognize();
       assert.equal(send.mock.callCount(), 2);
       t.mock.timers.tick(5000);
       await new Promise(setImmediate);

@@ -476,7 +476,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       replySuppressed = false;
       prepared = false;
       spokeOnMenu = false;
-      speechStart = lastSpeechChars = undefined;
+      lastSpeechChars = undefined;
       pendingPress = undefined;
       voiceOffered = false;
       speechBoundary = undefined;

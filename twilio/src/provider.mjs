@@ -681,6 +681,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     }
     // Nothing Callwright says to a menu or a hold ends the call.
     if (active.menuObserver?.onMachine) {
+      hangup.forget(); // It may have been said before the menu was recognized.
       if (now - active.startedMs >= maxCallMs(active)) return endActive("hangup.max_duration", { maxMs: maxCallMs(active) });
       return;
     }

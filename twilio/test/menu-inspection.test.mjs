@@ -1069,6 +1069,25 @@ test("a person who picks up during our very first words still gets the full open
   assert.equal(pickups[0].replyStarted, false);
 });
 
+test("a person who picks up while we finish a sentence begun before the key still gets the full opening", async t => {
+  const pickups = [];
+  const greeting = "Front desk, hello?";
+  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "this-call", onHuman: x => pickups.push(x) },
+    decide: x => x.transcript.includes(greeting) ? { action: "human", quote: greeting, livePerson: true }
+      : { action: "press", keys: "1", quote: "For the front desk, press one.", destination: "front desk", inputMode: "keypad" } });
+  r.hear("For the front desk, press one.");
+  t.mock.timers.setTime(1900);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  assert.deepEqual(r.frames, ["1"]);
+  r.hear(greeting, 2200);
+  t.mock.timers.setTime(2400);
+  r.menu.agentAudio(false); // The same sentence goes on.
+  for (let ms = 2900; ms <= 8000; ms += 250) await r.tick(ms);
+  assert.equal(pickups.length, 1);
+  assert.equal(pickups[0].replyStarted, false);
+});
+
 for (const inputMode of ["both", "voice", "unknown", undefined, "unexpected"]) {
   test("auto after speech first waits for the menu to react, " + inputMode, async t => {
     const quote = "For the pool, press or say four.";
