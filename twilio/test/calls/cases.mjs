@@ -113,7 +113,6 @@ export const cases = [
       desk: { kind: "person", say: "Hyatt Regency, le atiende Lucía, ¿en qué le puedo ayudar", again: "¿Hola", patience: 8,
         replies: [{ to: /inteligencia artificial.*Peloton/, say: "Sí, tenemos una", agent: "Perfecto, muchas gracias. Adiós." }] },
     },
-    late: { 1: 19 },
     expect: { keys: ["1"], openingWithin: 6, ends: "goodbye" },
   },
   {
@@ -148,7 +147,6 @@ export const cases = [
       desk: { kind: "person", say: "Thank you for calling the Fairmont San Francisco, this is Jordan. How can I assist", again: "Hello", patience: 12,
         replies: [{ to: /AI assistant.*Peloton/, say: "No", agent: THANKS }] },
     },
-    late: { 9: 35 },
     expect: { keys: ["1", "9"], openingWithin: 6, ends: "goodbye", holds: 480 },
   },
   {
@@ -162,7 +160,6 @@ export const cases = [
       desk: { kind: "person", say: [ringing(5), "Thank you. Happy holidays from the Hilton San Francisco Union Square. This is Robin. How may I direct your call"], again: "Hello", patience: 12,
         replies: [{ to: /AI assistant.*Peloton/, say: "Yes", agent: THANKS }] },
     },
-    late: { 0: 28 },
     expect: { keys: ["0"], openingWithin: 6, ends: "goodbye" },
   },
   {
@@ -188,7 +185,6 @@ export const cases = [
       desk: { kind: "person", say: [ringing(4), "MGM Grand concierge, this is Taylor, how can I help"], again: "Hello", patience: 12,
         replies: [{ to: /AI assistant.*Peloton/, say: "No, we don't have those", agent: THANKS }] },
     },
-    late: { 2: 21 },
     expect: { keys: ["2", "3"], openingWithin: 6, ends: "goodbye" },
   },
   {
