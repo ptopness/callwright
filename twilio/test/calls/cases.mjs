@@ -113,7 +113,7 @@ export const cases = [
       desk: { kind: "person", say: "Hyatt Regency, le atiende Lucía, ¿en qué le puedo ayudar", again: "¿Hola", patience: 8,
         replies: [{ to: /inteligencia artificial.*Peloton/, say: "Sí, tenemos una", agent: "Perfecto, muchas gracias. Adiós." }] },
     },
-    late: { 1: 20 },
+    late: { 1: 19 },
     expect: { keys: ["1"], openingWithin: 6, ends: "goodbye" },
   },
   {
@@ -148,7 +148,7 @@ export const cases = [
       desk: { kind: "person", say: "Thank you for calling the Fairmont San Francisco, this is Jordan. How can I assist", again: "Hello", patience: 12,
         replies: [{ to: /AI assistant.*Peloton/, say: "No", agent: THANKS }] },
     },
-    late: { 1: 20, 9: 35 },
+    late: { 9: 35 },
     expect: { keys: ["1", "9"], openingWithin: 6, ends: "goodbye", holds: 480 },
   },
   {
@@ -162,7 +162,7 @@ export const cases = [
       desk: { kind: "person", say: [ringing(5), "Thank you. Happy holidays from the Hilton San Francisco Union Square. This is Robin. How may I direct your call"], again: "Hello", patience: 12,
         replies: [{ to: /AI assistant.*Peloton/, say: "Yes", agent: THANKS }] },
     },
-    late: { 0: 35 },
+    late: { 0: 28 },
     expect: { keys: ["0"], openingWithin: 6, ends: "goodbye" },
   },
   {
@@ -217,7 +217,6 @@ export const cases = [
       hold: { kind: "hold", say: ["Please hold for the next available agent.", ringing(12)], then: "desk" },
       desk: { kind: "person", say: "Consumer Lending Department, how may I help you", again: "Hello", patience: 70, replies: [] },
     },
-    late: { 1: 32 },
     expect: { keys: ["1"], rings: 6, speaksWithin: 6 },
   },
   {
@@ -311,7 +310,7 @@ const REQUESTS = {
 
 // The one place that turns what a caller wanted into Callwright's settings. When
 // the settings change, change this and keep every expected outcome.
-const MODES = { "talk": undefined, "quiet until needed": "inquiry", "never talk": "navigate" };
+const MODES = { "talk": {}, "quiet until needed": { phone_menu_mode: "inquiry" }, "never talk": { recordings_only: true } };
 
 export function jobFor(script) {
   const { objective: _, ...request } = REQUESTS[script.asks];
@@ -324,7 +323,7 @@ export function jobFor(script) {
     constraints: silent || exit
       ? ["Supply no personal details.", "Leave no message.", "Make no actual request for records or services."]
       : ["No booking.", "No callback.", "No voicemail.", "Do not offer personal details.", "Answer honestly if asked about AI."],
-    scenario_details: { ...(MODES[script.mode] && { phone_menu_mode: MODES[script.mode] }), ...(exit && { phone_menu_exit: exit }) },
+    scenario_details: { ...MODES[script.mode], ...(exit && { phone_menu_exit: exit }) },
     ...(script.onVoicemail && { overrides: { on_voicemail: script.onVoicemail } }),
   };
 }

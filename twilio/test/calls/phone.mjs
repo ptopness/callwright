@@ -1,7 +1,7 @@
 // Runs one saved call through the real provider: same prompts, timers, menu code
 // and Twilio messages as a live call. Only the phone line, the voice model and
 // the text model are stand-ins, and time is pretend. Nothing touches the network.
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -50,6 +50,13 @@ function blockNetwork() {
     process.nextTick(() => this.destroy(reached));
     return this;
   };
+}
+
+// Code from before #131 knows recordings_only as a menu mode.
+function forThisCode(job) {
+  const { recordings_only, ...details } = job.scenario_details;
+  if (!recordings_only || readFileSync(new URL(src("brief.mjs")), "utf8").includes("recordings_only")) return job;
+  return { ...job, scenario_details: { ...details, phone_menu_mode: "navigate" } };
 }
 
 let loaded;
@@ -115,7 +122,7 @@ export async function replay(script, job, take = 0) {
     });
     if (script.connect) await provider.realtimeHandoff.attach(provider.fastify);
 
-    await provider.placeCall({ job, dialTo: BUSINESS, placedBy: "saved-calls", ...(script.speak && { speak: script.speak }), ...(script.connect && { hybrid: true }) });
+    await provider.placeCall({ job: forThisCode(job), dialTo: BUSINESS, placedBy: "saved-calls", ...(script.speak && { speak: script.speak }), ...(script.connect && { hybrid: true }) });
     const { twiml, timeLimit } = dials[0].params;
     voice = createVoice({ script, clock, log: instructions });
     line = createLine({
