@@ -133,6 +133,7 @@ export function createCallProgress({ connectedAt, judge, onCheck = () => {} }) {
     say(text, now) {
       if (text?.trim()) {
         spoke = true;
+        heard = "";   // A reply to us is new, even if it resembles what played before.
         if (verdict) {
           strikes = Math.min(strikes, 1);
           reconsider(now);
@@ -144,6 +145,7 @@ export function createCallProgress({ connectedAt, judge, onCheck = () => {} }) {
     key(digit, now) {
       log = (log + `\n[we pressed ${digit ?? "a key"}]`).slice(-LOG_CHARS);
       speaker = undefined;
+      heard = "";
       keys++;
       strikes = 0;
       verdict = null;

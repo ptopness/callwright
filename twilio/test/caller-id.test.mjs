@@ -77,15 +77,18 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   const dial = t.mock.method(VoiceChannel.prototype, "initiateOutboundConversation");
   // Twilio must not hang up before the call's own time limit. Other modes keep their caps.
   const navigation = { ...job, request: { ...job.request, summary: objective, opening_ask: objective }, scenario_details: { phone_menu_mode: "navigate" } };
-  for (const [silentIvrV2, callJob, timeLimit] of [
+  for (const [silentIvrV2, callJob, timeLimit, cap = "70000"] of [
     [true, navigation, 315],
     [false, navigation, 225],
     [true, { ...navigation, scenario_details: { phone_menu_mode: "navigate", phone_menu_sequence: "1234" } }, 225],
-    [true, inquiry, 14400],
-    [true, job, 14400],
+    [true, inquiry, 85],
+    [true, job, 85],
+    [true, job, 14400, null],
   ]) {
     const provider = await createGptLiveProvider({ ...config, silentIvrV2, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
+    if (cap === null) delete process.env.CALLWRIGHT_MAX_CALL_MS;
     const { call_id } = await provider.placeCall({ job: callJob, dialTo: callJob.target.phone_number });
+    process.env.CALLWRIGHT_MAX_CALL_MS = "70000";
     assert.equal(dial.mock.calls.at(-1).arguments[0].callOptions.timeLimit, timeLimit);
     assert.equal(createCall.mock.calls.at(-1).arguments[0].timeLimit, timeLimit);
     await reportStatus({ callSid: call_id, callStatus: "no-answer" });
@@ -1008,7 +1011,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     const provider = await createGptLiveProvider({ ...config, silentIvrV2: true, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const { call_id } = await provider.placeCall({ job: { ...inquiry, scenario_details: { phone_menu_mode: "inquiry" } }, dialTo: job.target.phone_number });
-      assert.equal(dial.mock.calls.at(-1).arguments[0].callOptions.timeLimit, 14400);
+      assert.equal(dial.mock.calls.at(-1).arguments[0].callOptions.timeLimit, 85);
       const voice = channel.provider;
       const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send(_, cb) { cb?.(); } });
       st.mock.method(voice, "getWebSocket", () => socket);

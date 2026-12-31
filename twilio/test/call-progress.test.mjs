@@ -73,6 +73,21 @@ test("new words just before the hang-up cancel it", async () => {
   for (let s = 3; s < 60; s++) assert.equal(await tick(4 * MINUTE + s * 1000), null);
 });
 
+test("a greeting after our own words or a key is new, even if one came there before", async () => {
+  const line = " Please wait while I connect you to the front desk of the hotel.", greeting = " Hello, front desk.";
+  for (const act of [p => p.say("One moment.", 50000), p => p.key("3", 50000)]) {
+    const { progress, tick } = setup(["stuck", "stuck", "person"]);
+    progress.hear(line, 1000);
+    act(progress);
+    progress.hear(greeting + line, 51000);
+    await tick(3 * MINUTE);
+    await tick(4 * MINUTE);
+    await tick(4 * MINUTE + 500);
+    progress.hear(greeting, 4 * MINUTE + 1000);
+    assert.equal(await tick(4 * MINUTE + 4000), null);
+  }
+});
+
 test("our own new answer is judged before the call ends", async () => {
   const { progress, asked, tick } = setup(["stuck"]);
   progress.hear("Sorry, how can I help?", 1000);

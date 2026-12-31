@@ -1512,13 +1512,14 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       });
       // Twilio's cap is a backstop. Leave 15 seconds for our own hangup first.
       const navigateLimit = silentV2 ? SILENT_NAVIGATION_TIMEOUT_MS / 1000 + 15 : 225;
+      const callLimit = Math.min(MAX_HOLD_CALL_MS / 1000, Math.ceil(maxCallMs({ direction: "outbound", hybrid }) / 1000) + 15);
       const request = {
         to: dialTo,
         from,
         sessionConfig: voiceConfig,
         // DetectMessageEnd: Twilio reports a machine only after the greeting/beep, so
         // the voicemail message is left at the right moment (not over the greeting).
-        callOptions: { machineDetection: "DetectMessageEnd", asyncAmd: true, timeLimit: navigate ? navigateLimit : listenOnly || inspect ? 75 : MAX_HOLD_CALL_MS / 1000, timeout: 30 },
+        callOptions: { machineDetection: "DetectMessageEnd", asyncAmd: true, timeLimit: navigate ? navigateLimit : listenOnly || inspect ? 75 : callLimit, timeout: 30 },
       };
       let callSid;
       dialing = true;
