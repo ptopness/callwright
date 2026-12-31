@@ -676,12 +676,19 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       return;
     }
     // The voice never started, so nothing below can end this call. End it at Twilio itself.
-    if (active.direction === "outbound" && !active.connectedAt && !active.ended && !active.ending && now - active.startedMs >= MAX_CALL_MS) {
+    if (active.direction === "outbound" && !active.hybrid && !active.connectedAt && !active.ended && !active.ending &&
+        now - active.startedMs >= MAX_CALL_MS && now >= (active.voicelessRetryAt ?? 0)) {
       const call = active;
       call.ending = true;
       note("hangup.max_duration", { callSid: call.callSid, maxMs: MAX_CALL_MS }, call);
       Promise.resolve().then(() => phone().calls(call.callSid).update({ status: "completed" }))
-        .catch(() => note("hangup.request_failed", { callSid: call.callSid }, call));
+        // Twilio sends no callback for a call canceled before it was dialed.
+        .then(result => result?.status === "canceled" ? handleCallStatus({ callSid: call.callSid, status: result.status }) : undefined)
+        .catch(() => {
+          note("hangup.request_failed", { callSid: call.callSid }, call);
+          call.ending = false;
+          call.voicelessRetryAt = Date.now() + 30000;
+        });
       return;
     }
     if (active.ended && !realtime.holding()) return;

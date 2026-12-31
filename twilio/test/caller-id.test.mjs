@@ -1295,10 +1295,17 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       t.mock.timers.tick(69000);
       await new Promise(setImmediate);
       assert.equal(updateCall.mock.callCount(), 0);
+      updateCall.mock.mockImplementationOnce(async () => { throw new Error("Twilio is unavailable"); });
       t.mock.timers.tick(5000);
       await new Promise(setImmediate);
-      assert.deepEqual(updateCall.mock.calls.map(c => c.arguments), [[call_id, { status: "completed" }]]);
-      await finishCall({ callSid: call_id });
+      assert.equal(updateCall.mock.callCount(), 1);
+      updateCall.mock.mockImplementationOnce(async () => ({ status: "canceled" }));
+      t.mock.timers.tick(31000);
+      await new Promise(setImmediate);
+      // Tried again, and a call canceled before it was dialed frees the line without a callback.
+      assert.deepEqual(updateCall.mock.calls.map(c => c.arguments), Array(2).fill([call_id, { status: "completed" }]));
+      for (let i = 0; i < 20 && !provider.getOutcome(call_id).ready; i++) await new Promise(setImmediate);
+      assert.equal(provider.getOutcome(call_id).ready, true);
       assert.ok(provider.getOutcome(call_id).record.events.some(e => e.evt === "hangup.max_duration"));
     } finally {
       await provider.fastify.close();
