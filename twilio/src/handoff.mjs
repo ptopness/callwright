@@ -11,6 +11,10 @@ import { TRANSCRIPTION_NOTICE } from "./handoff-brief.mjs";
 // Twilio speaks the owner's private brief and takes their key (see
 // handoff-brief.mjs). After they press 1, both legs move into a silent
 // conference and the assistant leaves the call.
+//
+// On a hybrid call the owner asked for the call, so there is no brief and no key.
+// A live pickup is enough. Where live-conference.mjs is set up, the assistant moves
+// into the conference too, introduces both people and then leaves.
 
 // On a hybrid call the assistant is the caller, and it has already reached the
 // person it asked for. Inbound wording here made it ask for them all over again.
@@ -31,6 +35,13 @@ function stayWithCaller(principalName) {
 export const CALLER_HOLD_PATH = "/handoff/caller-hold";
 
 export const HANDOFF_WAIT_MS = 6000;
+
+// Moving someone to the conference cuts off whoever is talking. Wait for a pause
+// long enough that the assistant has finished and is not about to answer.
+export const MOVE_WAIT_MS = 6000;
+export function pausedForMove(now, { since, lastAgentAt = 0, lastCallerAt = 0 }) {
+  return now - since >= MOVE_WAIT_MS || (now - (lastAgentAt || 0) >= 800 && now - (lastCallerAt || 0) >= 1500);
+}
 
 export function handoffWaitLine(name, index) {
   const who = String(name || "").trim() || "the person you asked for";
@@ -103,7 +114,7 @@ export function conferenceName(attemptId) {
 function conferenceAttrs({ statusCallback } = {}) {
   const attrs = [`beep="false"`, `startConferenceOnEnter="true"`, `endConferenceOnExit="true"`, `waitUrl=""`];
   if (statusCallback) {
-    attrs.push(`statusCallback="${xmlEscape(statusCallback)}"`, `statusCallbackEvent="join"`, `statusCallbackMethod="POST"`);
+    attrs.push(`statusCallback="${xmlEscape(statusCallback)}"`, `statusCallbackEvent="join leave end announcement"`, `statusCallbackMethod="POST"`);
   }
   return attrs.join(" ");
 }
@@ -257,7 +268,7 @@ export function handoffSnapshot(state, now = Date.now()) {
     status: state.phase === "bridged" ? "bridged" : state.phase === "resumed" ? "resumed" : state.phase === "failed" ? "failed" : "in_progress",
     call_id: state.callSid,
     attempt_id: state.attemptId,
-    // "answered" matches a bridged live call: Phil pressed 1 and joined.
+    // "answered" matches a bridged live call: the owner accepted and joined.
     phase: state.phase === "bridged" ? "answered" : state.phase === "resumed" ? "message" : state.phase,
     source: state.source,
     outcome,
@@ -358,6 +369,11 @@ export function reduceHandoff(state, event) {
     if (event.digit === "2") return resume(state, now, "declined", "is unavailable");
     // Any other key replays the prompt, so its deadline starts over.
     return { state: state.phase === "screening" ? { ...state, screeningStartedAt: now } : state, commands: [] };
+  }
+
+  if (event.type === "owner_voicemail") {
+    if (state.phase !== "ringing" && state.phase !== "screening") return { state, commands: [] };
+    return resume(state, now, "no_answer", "didn't pick up");
   }
 
   if (event.type === "owner_joined") {

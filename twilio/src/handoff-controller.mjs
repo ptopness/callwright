@@ -4,7 +4,7 @@
 import twilio from "twilio";
 import { randomUUID } from "node:crypto";
 import {
-  CALLER_HOLD_PATH, callerBridgeLine, callerHoldTwiml, containsSay, ownerConnectingLine, fallbackSayTwiml,
+  CALLER_HOLD_PATH, callerBridgeLine, callerHoldTwiml, conferenceName, conferenceTwiml, containsSay, ownerConnectingLine, fallbackSayTwiml,
   handoffLineSpoken, handoffSnapshot, initialHandoffState, reduceHandoff, suppressInboundIdle,
 } from "./handoff.mjs";
 import { ownerBrief, ownerScreenTwiml, pressKeyLine } from "./handoff-brief.mjs";
@@ -50,6 +50,11 @@ export function createHandoffController({
   onOwnerDial,
   onConnected = null,
   canTranscribe = () => false,
+  // Resolves once nobody would be cut off by moving the other person.
+  untilPause = null,
+  // The assistant's own place in the conference: bring(call, conferenceSid) moves it
+  // there, or resolves to null. event() gets every conference callback.
+  assistant = null,
   onChange = null,
   screenFirst = false,
   timing = {},
@@ -65,7 +70,8 @@ export function createHandoffController({
         !room.legs.has(ownerSid) || !room.legs.has(state.callSid)) return;
     room.connected = true;
     // If Twilio could not get the recorded notice, the other person did not hear it.
-    onConnected?.(callRef, ownerSid, { transcribe: transcribe && voice.fetched(callerBridgeXml) });
+    onConnected?.(callRef, ownerSid, { transcribe: transcribe && voice.fetched(callerBridgeXml),
+      ...(room.seat && { seat: room.seat, ownerName: state.principalName }) });
   }
   let callRef = null;
   let resumedAtMs = 0;
@@ -276,13 +282,12 @@ export function createHandoffController({
     acceptedTwiml = "";
     transcribe = false;
     transcribeOffered = Boolean(canTranscribe(callRef));
-    const brief = ownerBrief({
-      source: state.source, screening, evidence: state.rule?.evidence,
-      label: callRef?.hybrid ? callRef.job?.business_name : state.rule?.label,
-    });
-    voice.prepare(brief, pressKeyLine(transcribeOffered), [false, ...(transcribeOffered ? [true] : [])]
+    // The owner asked for a hybrid call, so it needs no brief and no key.
+    const direct = state.source === "hybrid";
+    const brief = direct ? "" : ownerBrief({ screening, evidence: state.rule?.evidence, label: state.rule?.label });
+    voice.prepare(...(direct ? [] : [brief, pressKeyLine(transcribeOffered)]), [false, ...(transcribeOffered ? [true] : [])]
       .flatMap((withTranscript) => [ownerConnectingLine(withTranscript), callerBridgeLine(state.principalName, withTranscript)]));
-    ownerTwiml = ownerScreenTwiml({
+    ownerTwiml = direct ? "" : ownerScreenTwiml({
       brief,
       action: `https://${publicDomain}/handoff/owner-digit?attempt=${encodeURIComponent(attemptId)}`,
       timeout: 10,
@@ -298,8 +303,9 @@ export function createHandoffController({
         to: ownerNumber,
         from,
         // The recording may be ready only once they answer, so Twilio asks for the prompt then.
-        ...(voice.enabled ? { url: `https://${publicDomain}/handoff/owner-prompt?attempt=${encodeURIComponent(attemptId)}` } : { twiml: ownerTwiml }),
-        timeout: 40,
+        ...(direct || voice.enabled ? { url: `https://${publicDomain}/handoff/owner-prompt?attempt=${encodeURIComponent(attemptId)}` } : { twiml: ownerTwiml }),
+        // With no key to press, only this keeps the owner's voicemail out of the call.
+        ...(direct ? { timeout: 22, machineDetection: "Enable", machineDetectionTimeout: 8 } : { timeout: 40 }),
         statusCallback: ownerStatusUrl(attemptId),
         statusCallbackMethod: "POST",
         statusCallbackEvent: onOwnerDial ? ["initiated", "answered", "completed"] : ["answered", "completed"],
@@ -437,6 +443,18 @@ export function createHandoffController({
       acceptedTwiml = commands.find((cmd) => cmd.type === "owner_twiml").twiml;
       return acceptedTwiml;
     },
+    // A hybrid call: the owner's phone was picked up. A person joins at once.
+    onOwnerPickup(params = {}) {
+      const hangup = "<Response><Hangup/></Response>";
+      // Twilio says "unknown" for someone who picks up without speaking.
+      if (/^(machine|fax)/.test(params.AnsweredBy || "")) {
+        log("handoff.owner_voicemail", { attemptId: state?.attemptId || null });
+        apply(step({ type: "owner_voicemail", now: Date.now() }).commands);
+        return hangup;
+      }
+      if (callRef?.refuseOwner) return hangup;   // the call is being hung up
+      return this.onOwnerKey("1", params.CallSid);
+    },
     onOwnerConferenceJoin(params = {}, attemptId = "") {
       if (attemptId !== state?.attemptId || !["bridging", "bridged"].includes(state.phase)) return;
       if (params.StatusCallbackEvent === "participant-join" && params.ConferenceSid &&
@@ -455,9 +473,24 @@ export function createHandoffController({
       step({ type: "owner_joined", now: Date.now() });
       const { ownerLeg, caller, callerCmd } = pending;
       void (async () => {
+        const waiting = () => state?.attemptId === attemptId && state.phase === "bridging";
+        let seat = null;
+        if (assistant && caller?.hybrid && params.ConferenceSid) seat = await assistant.bring(caller, params.ConferenceSid).catch(() => null);
+        if (untilPause && waiting()) await untilPause(caller);
+        if (!waiting()) {
+          seat?.leave();
+          await abandonUnbridgedCaller(ownerLeg, caller, false, attemptId);
+          return;
+        }
+        // From here the assistant speaks into the conference, so Twilio need not announce anyone.
+        if (seat?.take()) {
+          room.seat = seat;
+          callerCmd.twiml = conferenceTwiml(conferenceName(attemptId));
+        } else seat = null;
         const callerResult = callerCmd && caller ? await applyTelephony(callerCmd, caller.callSid) : false;
         const callerOk = callerResult === true;
         const callerMoved = callerOk || callerResult === "ambiguous";
+        if (seat && !callerOk) seat.leave({ callerMoved });
         if (state?.attemptId !== attemptId || state?.phase !== "bridging") {
           await abandonUnbridgedCaller(ownerLeg, caller, callerMoved, attemptId);
           return;
@@ -545,6 +578,7 @@ export function createHandoffController({
           return reply.code(403).type("text/plain").send("Forbidden");
         }
         const waiting = attemptId && attemptId === state?.attemptId && inProgress();
+        if (waiting && state.source === "hybrid") return reply.type("text/xml").send(voice.render(this.onOwnerPickup(req.body || {})));
         return reply.type("text/xml").send(waiting ? voice.render(ownerTwiml) : "<Response><Hangup/></Response>");
       });
       fastify.post("/handoff/owner-digit", async (req, reply) => {
@@ -565,6 +599,7 @@ export function createHandoffController({
         const valid = typeof signature === "string" && twilio.validateRequest(authToken, signature, url, params);
         if (!valid || !attemptId || attemptId !== state?.attemptId) return reply.code(403).type("text/plain").send("Forbidden");
         this.onOwnerConferenceJoin(params, attemptId);
+        assistant?.event(params);
         return reply.code(204).send();
       });
       fastify.post(OWNER_STATUS_PATH, async (req, reply) => {

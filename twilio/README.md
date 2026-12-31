@@ -368,11 +368,24 @@ through a tunnel or proxy is refused.
 All connected assistants share one call history, the one-call-at-a-time limit and the hourly dial
 cap. Each must still show you `place_call`'s dry run and get your yes before `confirm: true`.
 
+## Call types
+
+| | Who talks | How you join |
+|---|---|---|
+| Incoming, handled | The assistant takes the call | You don't |
+| Incoming, handed to you | The assistant answers and screens, or a saved rule matches | You hear who it is and why, then press 1, 2 or 3 |
+| Outgoing, handled (`place_call`) | The assistant makes the call | You don't |
+| Outgoing, notetaker (`start_notetaker`) | You | It rings you first, then the other side |
+| Outgoing, handoff (`place_call` with `connect_on_human`) | The assistant until a person answers, then you | It rings you. Say hello and you are in, with no key to press |
+
+On a screened incoming call and on an outgoing handoff, the assistant stays on until you join, introduces
+you both and leaves. Both use the same [live introduction](#warm-handoff).
+
 ## Warm handoff
 
 For an answered call, Callwright keeps talking to the caller while the owner's phone rings.
 As soon as the owner answers, Twilio privately tells them who it is and why, using the details from caller screening or the saved rule. Without either, it says only that a caller is waiting. They can press **1** to accept or **2** to decline.
-Incoming and outgoing calls share this prompt and the optional text alert. The caller hears one short Twilio line as they join.
+An outgoing call you asked for has no prompt (see [Notetaker calls](#notetaker-calls)), but shares the optional text alert. The caller hears one short Twilio line as they join.
 The [incoming callback handoff](#incoming-callback-handoff) section covers caller screening and saved rules.
 
 To enable a live three-way introduction, set up a dedicated TwiML application with this Voice Request URL and the POST method:
@@ -385,7 +398,10 @@ The Twilio account needs capacity for four concurrent Voice call legs. The calle
 each use one leg, and the TwiML application uses two. The AI joins the conference before the
 caller speaks, so after the owner joins it can introduce both people in the same live OpenAI
 session, answer a short question, and exit after confirming its goodbye played. The two
-phones stay connected. Saved exact-number rules still ring before answer and use their
+phones stay connected. On an outgoing `connect_on_human` call the assistant talks to the other person on
+their own line until you answer. It then moves into the conference with the same OpenAI session, so it
+still knows what was said, and introduces you. If it cannot get in within about five seconds, a short
+recorded line tells the other person that you are on, and you are connected without the introduction. Saved exact-number rules still ring before answer and use their
 immediate bridge. If the AI conference cannot start, the caller falls back to ordinary
 message-taking.
 
@@ -418,9 +434,14 @@ For a **hybrid outbound** call, ask the assistant to navigate to a person and
 connect you. Use `place_call` with `connect_on_human: true`, automatic routing
 and the usual read-back and confirmation. The phone menu classifier must
 identify a live person and ground the latest greeting before the owner rings.
-When you answer, you hear who was reached right away. Press 1 to accept with a
-transcript (see [Joining with a transcript](#joining-with-a-transcript)), 3 to accept
-without one, or press 2 or hang up to decline. One owner attempt, no redial.
+When you answer, say hello. You hear "Connecting you now" and join, with no brief and no key to
+press. To decline, don't answer. Your phone rings for about 22 seconds. Twilio checks whether
+a person or a voicemail answered, which takes a few seconds, longer if you don't speak. Voicemail is
+not joined to the call: the other person is told you could not join.
+The assistant keeps talking to them meanwhile, and they are moved only at a pause (or after six
+seconds), so it is not cut off mid-sentence. With the live introduction set up, it then tells them
+you are on the line, tells you who they are, and leaves. The call is transcribed
+from then on (see [Joining with a transcript](#joining-with-a-transcript)). One owner attempt, no redial.
 With handoff text alerts on, a text naming the business arrives while your phone rings.
 A goal to connect you counts as met only if you joined the call.
 The preview includes the named hold request. It uses the public outbound name
@@ -452,22 +473,23 @@ outside Callwright are accessible.
 
 ### Joining with a transcript
 
-When Callwright rings you to join a call, 1 connects you with a transcript of your
+When Callwright rings you to join an incoming call, 1 connects you with a transcript of your
 conversation, 2 declines, and 3 connects you without a transcript. With 1, the other person hears "This call is
-being transcribed" before transcription starts. On an outgoing call they hear it
-just before you are joined. A caller with a saved callback rule, who rings you
+being transcribed" before transcription starts. On an outgoing call there is no key: the
+transcript is on unless you turned it off when placing the call, and the assistant says the notice as it
+leaves. A caller with a saved callback rule, who rings you
 directly, also hears it just before joining. They hear ringing for a moment longer
 than with key 3 while Callwright moves both phones into a conference. If Twilio
 refuses that move, you are connected as with key 3, without a transcript. On a
-screened incoming call the assistant says it to both of you at the end of its
+screened incoming call, too, the assistant says it to both of you at the end of its
 introduction, and transcription starts once the assistant has left. If it was cut
 off or did not say the whole sentence, Twilio says it instead. In that case, if
 Twilio does not confirm that the notice played, nothing is transcribed and the
 call continues.
 
 To turn the transcript off when you set up an outgoing call, use `with_transcript: false`
-with `connect_on_human: true`. The preview shows it, the prompt on your phone offers
-only 1 and 2, and 1 connects you without a transcript.
+with `connect_on_human: true`. The preview shows it. You cannot turn it off
+as you answer, but Stop & Discard works during the call.
 
 The transcript is the same as one from **Start Notes**: no audio recording, and
 Stop & Discard works. Ask your assistant for the call's result afterwards.
@@ -476,8 +498,8 @@ in `before_handoff`. An outgoing call's transcript can be read by the assistant
 that placed it. An incoming call's can be read by every client in
 `CALLWRIGHT_NOTES_CLIENTS`. If that list is empty, incoming calls
 have no transcript: the prompt offers only 1 and 2, and 1 connects you without one.
-The same goes for a call placed in German, because transcription is English only, and
-while another call is using the transcript, because there is one at a time. If another
+A call placed in German has none either, because transcription is English only, nor does any call
+while another is using the transcript, because there is one at a time. If another
 call takes it while your phone rings, 1 connects you without one and no notice plays.
 
 ### The voice you hear at pickup
