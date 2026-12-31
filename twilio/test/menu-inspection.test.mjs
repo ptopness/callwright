@@ -34,7 +34,7 @@ for (const continuous of [true, false]) test("Hyatt operator is a direct hybrid 
   }
 });
 
-test("a second spoken selection on a mixed menu still blocks the repeated digit", async t => {
+test("a mixed menu that offers the digit again after we spoke gets the key", async t => {
   const quote = "For the operator press zero.";
   const mixed = "You can speak or use the keypad. " + quote;
   const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel", onHuman: assert.fail },
@@ -49,7 +49,7 @@ test("a second spoken selection on a mixed menu still blocks the repeated digit"
   r.menu.agentAudio(false);
   r.hear(quote, 6000);
   await r.tick(8000);
-  assert.deepEqual(r.frames, []);
+  assert.deepEqual(r.frames, ["0"]);
   assert.ok(r.requests.at(-1).beforeSpeech.endsWith(mixed));
 });
 
@@ -69,8 +69,11 @@ for (const newSubmenu of [true, false]) test("Hyatt voice, hold, keypad and over
   r.menu.agentAudio(false); // "Hotel operator, please" before the decision arrives.
   answer.resolve({ action: "press", keys: "0", quote, destination: "hotel operator", inputMode: "keypad", newSubmenu });
   await r.tick(42500);
-  await r.tick(44000);
   assert.deepEqual(r.frames, newSubmenu ? ["0"] : []);
+  // Nothing answered our words, so the menu is still waiting for a key.
+  await r.tick(46500);
+  await r.tick(47000);
+  assert.deepEqual(r.frames, ["0"]);
 });
 
 for (const [name, human, hybrid] of [["bot only", false, true], ["synthetic pickup", true, true], ["ordinary", true, false]]) {
@@ -110,16 +113,16 @@ for (const inputMode of ["voice", "both"]) test("Grand Hyatt hybrid can answer t
     transcript === keypad ? { action: "menu", quote: keypad, inputMode: "keypad" } : { action: "wait" } });
   r.hear(opening);
   await r.tick(2000);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   r.menu.agentAudio(false);
   r.menu.audio(4000);
   r.hear(followUp, 4200);
-  assert.equal(r.menu.speechAllowed, true, "the follow-up must not mute the reply while classification runs");
+  assert.equal(r.menu.onMachine, false, "the follow-up must not mute the reply while classification runs");
   await r.tick(6000);
-  assert.equal(r.menu.speechAllowed, true, "wait is not a command to silence an ongoing conversation");
+  assert.equal(r.menu.onMachine, false, "wait is not a command to silence an ongoing conversation");
   r.hear(keypad, 6600);
   await r.tick(8800);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   assert.deepEqual(r.frames, []);
 });
 
@@ -137,10 +140,10 @@ test("hybrid voice continuation stays audible across streaming menu then settled
   await r.tick(8900);
   assert.equal(r.requests.filter(x => !x.humanOnly).length, 2);
   assert.equal(r.requests.filter(x => x.humanOnly).length, 1);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   await r.tick(10500);
   assert.equal(r.events.at(-1).reason, "wait");
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
 });
 
 for (const repeat of [false, true]) test("hybrid speech during keypad classification, repeat=" + repeat, async t => {
@@ -157,7 +160,7 @@ for (const repeat of [false, true]) test("hybrid speech during keypad classifica
   r.menu.agentAudio(false);
   next.resolve({ action: "press", keys: "4", quote, destination: "pool", inputMode: "keypad", newSubmenu: true });
   await r.tick(5100);
-  assert.deepEqual(r.frames, repeat ? [] : ["4"]);
+  assert.deepEqual(r.frames, ["4"]);
   assert.equal(r.requests.at(-1).beforeSpeech, intro);
 });
 
@@ -169,7 +172,7 @@ test("Grand Hyatt hybrid reply can precede the settled voice classification", as
   r.menu.agentAudio(false);
   await r.tick(2000);
   r.hear("Before I connect you, is there anything I can help you with?", 3000);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
 });
 
 // Costco member services, 2026-12-27. The reply was cut off at the first
@@ -179,30 +182,19 @@ const costco = [
   "I am sorry, I did not catch that. I can help you with membership renewals and more. So, how can I help you today",
   "Do you have a membership with Costco",
 ];
-const freshReply = /could not hear any earlier reply/;
 
-for (const hybrid of [true, false]) test("Costco: one voice prompt misread as a keypad menu does not silence later answers, hybrid=" + hybrid, async t => {
+for (const hybrid of [true, false]) test("Costco: one voice prompt misread as a keypad menu does not silence any answer, hybrid=" + hybrid, async t => {
   const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", ...(hybrid && { onHuman: assert.fail }) },
     decide: x => x.humanOnly ? { action: "wait" }
       : { action: "menu", quote: x.transcript.trim(), inputMode: x.transcript.includes("Hello") ? "keypad" : "voice" } });
-  r.hear(costco[0]);
-  r.menu.agentAudio(false);
-  await r.tick(2000);
-  assert.equal(r.menu.speechAllowed, false, "the misread cuts off the reply");
-  r.hear(costco[1], 9000);
-  r.menu.agentAudio(true); // The voice answers at once, but nobody hears it.
-  await r.tick(11000);
-  await r.tick(11100);
-  assert.equal(r.menu.speechAllowed, true);
-  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
-  r.menu.agentAudio(false);
-  // After a long gap the next prompt is checked before the voice is heard.
-  r.hear(costco[2], 20000);
-  r.menu.agentAudio(true);
-  await r.tick(22000);
-  await r.tick(22100);
-  assert.equal(r.menu.speechAllowed, true);
-  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 2);
+  for (const [i, prompt] of costco.entries()) {
+    r.hear(prompt, 1 + i * 9000);
+    await r.tick(2000 + i * 9000);
+    assert.equal(r.menu.speechAllowed, true, prompt);
+    // Until the misread is corrected, a goodbye does not end the call either.
+    assert.equal(r.menu.onMachine, i === 0, prompt);
+    r.menu.agentAudio(false);
+  }
   assert.deepEqual(r.frames, []);
 });
 
@@ -215,12 +207,12 @@ test("Costco: a prompt with an unclear input mode never mutes a call that must r
     r.hear(prompt, ms);
     r.menu.agentAudio(false);
     await r.tick(ms + 2000);
-    assert.equal(r.menu.speechAllowed, true, prompt);
+    assert.equal(r.menu.onMachine, false, prompt);
     ms += 7000;
   }
   r.hear(longMenu[0], ms);
   await r.tick(ms + 2000);
-  assert.equal(r.menu.speechAllowed, false, "a clear keypad menu still mutes");
+  assert.equal(r.menu.onMachine, true, "a clear keypad menu is a machine");
 });
 
 test("an unclear check does not end a spoken exchange already under way", async t => {
@@ -235,77 +227,7 @@ test("an unclear check does not end a spoken exchange already under way", async 
   r.menu.agentAudio(false);
   await r.tick(7000);
   assert.ok(r.requests.some(x => !x.humanOnly && x.transcript.includes(next)), "the unclear check ran");
-  assert.equal(r.menu.speechAllowed, true);
-});
-
-// The first prompt is misread, then the second is recognized as taking speech.
-async function owedReply(t) {
-  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", onHuman: assert.fail },
-    decide: x => x.humanOnly ? { action: "wait" }
-      : { action: "menu", quote: x.transcript.trim(), inputMode: x.transcript.includes("Hello") ? "keypad" : "voice" } });
-  r.hear(costco[0]);
-  await r.tick(2000);
-  r.hear(costco[1], 5000);
-  t.mock.timers.setTime(6900);
-  r.menu.agentAudio(true);
-  await r.tick(7000);
-  assert.equal(r.speech.length, 0, "the muted reply is still draining");
-  return r;
-}
-
-test("a long muted reply is never heard while its replacement waits", async t => {
-  const r = await owedReply(t);
-  for (let ms = 7100; ms < 24000; ms += 500) {
-    t.mock.timers.setTime(ms);
-    assert.equal(r.menu.speechAllowed, false, String(ms));
-    r.menu.agentAudio(true);
-    await r.tick(ms);
-  }
-  await r.tick(25000);
-  assert.equal(r.menu.speechAllowed, true);
-  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
-});
-
-test("a late word does not lose the reply that is still owed", async t => {
-  const r = await owedReply(t);
-  r.hear(" please", 7200);
-  await r.tick(7700);
-  await r.tick(9000);
-  await r.tick(9100);
-  assert.equal(r.menu.speechAllowed, true);
-  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
-  // Once the fresh reply is heard, nothing more is owed.
-  r.menu.agentAudio(false);
-  r.hear(costco[2], 12000);
-  await r.tick(14000);
-  await r.tick(14100);
-  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
-});
-
-test("a quiet gap does not lose the reply that is still owed", async t => {
-  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "costco", onHuman: assert.fail },
-    decide: x => x.humanOnly ? { action: "wait" }
-      : { action: "menu", quote: x.transcript.trim(), inputMode: x.transcript.includes("Hello") ? "keypad" : "voice" } });
-  r.hear(costco[0]);
-  await r.tick(2000);
-  r.menu.agentAudio(true); // Lost, and the voice then waits for an answer.
-  r.hear(costco[1], 12000);
-  await r.tick(14000);
-  await r.tick(14100);
-  assert.equal(r.menu.speechAllowed, true);
-  assert.equal(r.speech.filter(x => freshReply.test(x)).length, 1);
-});
-
-test("new words after a quiet gap do not let the old muted reply be heard", async t => {
-  const r = await owedReply(t);
-  for (let ms = 7100; ms < 30000; ms += 500) {
-    t.mock.timers.setTime(ms);
-    if (ms === 14100) r.hear(costco[2], ms);
-    assert.equal(r.menu.speechAllowed, false, String(ms));
-    r.menu.agentAudio(true);
-    if (ms > 14000) r.menu.audio(ms); // Sound keeps every later check waiting.
-    await r.tick(ms);
-  }
+  assert.equal(r.menu.onMachine, false);
 });
 
 const longMenu = ["For hotel information and valet, press one.", " For dining, press two.", " For billing, press three.",
@@ -327,11 +249,11 @@ async function hearMenu(t, result, call) {
 }
 const operator = { action: "press", keys: "1", quote: longMenu[0], destination: "hotel information", inputMode: "keypad" };
 
-test("Fairmont: a keypad menu that outruns every check still keeps the voice silent", async t => {
+test("Fairmont: a keypad menu that outruns every check is still known to be a machine", async t => {
   for (const result of [operator, { action: "menu", quote: longMenu[0], inputMode: "keypad" }]) {
     const r = await hearMenu(t, result);
     assert.ok(r.events.some(e => e.reason === "stale"), "a check was outrun");
-    assert.equal(r.menu.speechAllowed, false);
+    assert.equal(r.menu.onMachine, true);
     t.mock.timers.reset();
   }
 });
@@ -339,114 +261,28 @@ test("Fairmont: a keypad menu that outruns every check still keeps the voice sil
 test("a person who answers after an outrun keypad menu still gets a reply", async t => {
   const result = { ...operator };
   const r = await hearMenu(t, result);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   Object.assign(result, { action: "human", quote: "Front desk, this is Dana.", livePerson: true });
   r.hear(" Front desk, this is Dana.", 20000);
   for (let ms = 21000; ms < 30000; ms += 500) { await r.tick(ms); r.answer(); }
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   assert.ok(r.events.some(e => e.action === "human"));
 });
 
-for (const talking of [true, false]) test("a menu that turns out to take speech gets a fresh reply, muted reply still running=" + talking, async t => {
-  const first = "For billing, press three.", more = " You may also say billing.";
-  const pending = Promise.withResolvers();
-  let r;
-  r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel" }, decide: () => r.requests.length === 1
-    ? pending.promise : { action: "menu", quote: more.trim(), inputMode: "both" } });
-  r.hear(first);
-  await r.tick(2000);
-  r.hear(more, 2100);
-  pending.resolve({ action: "menu", quote: first, inputMode: "keypad" });
-  await r.tick(2200);
-  assert.equal(r.menu.speechAllowed, false);
-  t.mock.timers.setTime(talking ? 3700 : 2300);
-  r.menu.agentAudio(true);
-  await r.tick(3900);
-  await r.tick(4000);
-  assert.equal(r.menu.speechAllowed, !talking);
-  await r.tick(4600);
-  assert.equal(r.menu.speechAllowed, true);
-  assert.equal(r.speech.filter(x => /could not hear any earlier reply/.test(x)).length, 1);
-});
-
-// A keypad-only check comes back after the menu has gone on to accept speech.
-async function lateSpeechMenu(t, more, later = () => ({ action: "menu", quote: "You may also say billing.", inputMode: "both" })) {
-  const first = "For billing, press three.";
-  const pending = Promise.withResolvers();
-  const r = replay(t, { mode: "auto", call: { connectedAt: 1, callSid: "hotel" },
-    decide: x => x.transcript === first ? pending.promise : later(x) });
-  r.hear(first);
-  await r.tick(2000);
-  r.hear(more, 2100);
-  pending.resolve({ action: "menu", quote: first, inputMode: "keypad" });
-  await r.tick(2200);
-  assert.equal(r.menu.speechAllowed, false);
-  r.menu.agentAudio(true);
-  return r;
-}
-
-test("a menu confirmed before it settles still gets its fresh reply", async t => {
-  const more = " You may also say billing." + " We are open every day of the week for your convenience.".repeat(2);
-  const r = await lateSpeechMenu(t, more, x => x.preview || x.continuous
-    ? { action: "menu", quote: "You may also say billing.", inputMode: "unknown" }
-    : { action: "menu", quote: "You may also say billing.", inputMode: "both" });
-  r.menu.audio(3000);
-  await r.tick(3100);
-  assert.equal(r.requests.length, 2);
-  assert.ok(r.requests[1].preview || r.requests[1].continuous, "confirmed while still playing");
-  r.hear(" Go ahead.", 3300);
-  await r.tick(5100);
-  await r.tick(5200);
-  assert.equal(r.menu.speechAllowed, true);
-  assert.equal(r.speech.length, 1);
-});
-
-test("sound during a muted reply rechecks the menu instead of dropping the fresh reply", async t => {
-  const r = await lateSpeechMenu(t, " You may also say billing.");
-  t.mock.timers.setTime(3850);
-  r.menu.agentAudio(true);
-  await r.tick(3900);
-  r.menu.audio(4000);
-  await r.tick(4700);
-  assert.equal(r.menu.speechAllowed, false);
-  assert.equal(r.requests.length, 2);
-  await r.tick(5800);
-  await r.tick(5900);
-  assert.equal(r.requests.length, 3);
-  assert.equal(r.menu.speechAllowed, true);
-  assert.equal(r.speech.length, 1);
-});
-
-test("new words while a fresh reply is queued do not lose it", async t => {
-  const r = await lateSpeechMenu(t, " You may also say billing.", x => ({ action: "menu",
-    quote: x.transcript.includes("Go ahead") ? "Go ahead." : "You may also say billing.", inputMode: "both" }));
-  t.mock.timers.setTime(3850);
-  r.menu.agentAudio(true);
-  await r.tick(3900);
-  assert.equal(r.speech.length, 0, "the muted reply is still draining");
-  r.hear(" Go ahead.", 4000);
-  await r.tick(4700);
-  assert.equal(r.menu.speechAllowed, false);
-  await r.tick(5800);
-  await r.tick(5900);
-  assert.equal(r.menu.speechAllowed, true);
-  assert.equal(r.speech.length, 1);
-});
-
-test("a keypad menu after a speech menu and a long hold is still muted when it outruns its checks", async t => {
+test("a keypad menu after a speech menu and a long hold is still a machine when it outruns its checks", async t => {
   let answer;
   const r = replay(t, { mode: "auto", decide: x => x.transcript.includes("press one")
     ? new Promise(resolve => { answer = () => resolve(operator); }) : { action: "menu", quote: "How can I help?", inputMode: "voice" } });
   r.hear("How can I help?");
   await r.tick(2000);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   r.hear(longMenu[0], 40000);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   await r.tick(42000);
   r.hear(longMenu[1], 42100);
   answer();
   await r.tick(42200);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
 });
 
 test("an outdated keypad check never cuts off a reply that is already playing", async t => {
@@ -463,14 +299,13 @@ test("an outdated keypad check never cuts off a reply that is already playing", 
   assert.equal(r.menu.speechAllowed, true);
   await r.tick(4000);
   assert.equal(r.menu.speechAllowed, true);
-  assert.equal(r.events.some(e => e.evt === "phone_menu.speech_paused"), false);
+  assert.equal(r.menu.onMachine, false);
 });
 
 test("a menu that outruns its checks stays answerable by voice when it takes speech or is unclear", async t => {
   for (const inputMode of ["voice", "both", "unknown", undefined]) {
     const r = await hearMenu(t, { action: "menu", quote: longMenu[0], inputMode });
-    assert.equal(r.events.some(e => e.evt === "phone_menu.speech_paused"), false, String(inputMode));
-    assert.equal(r.menu.speechAllowed, true);
+    assert.equal(r.menu.onMachine, false);
     t.mock.timers.reset();
   }
 });
@@ -484,7 +319,7 @@ test("hybrid voice replies stop at voicemail", async t => {
   await r.tick(2000);
   r.menu.agentAudio(false);
   r.menu.markRecordingReady("machine_end_beep");
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
 });
 
 for (const timing of ["earlier", "during", "pending", "muted"]) test("Hyatt pickup counts only audible speech during the greeting: " + timing, async t => {
@@ -494,16 +329,16 @@ for (const timing of ["earlier", "during", "pending", "muted"]) test("Hyatt pick
     decide: () => decision.promise });
   r.hear("Please wait for the next available agent, or press ");
   r.menu.agentAudio(false);
-  r.hear("Front desk, good", 300);
+  r.hear("Front desk, good", 900);
   if (timing === "during") r.menu.agentAudio(false);
-  r.hear(" afternoon", 500);
-  await r.tick(2500);
+  r.hear(" afternoon", 1100);
+  await r.tick(2900);
   if (timing === "pending" || timing === "muted") r.menu.agentAudio(timing === "muted");
-  if (timing === "during") r.hear(" ".repeat(20), 2550); // whitespace doesn't invalidate the pending decision
+  if (timing === "during") r.hear(" ".repeat(20), 2950); // whitespace doesn't invalidate the pending decision
   assert.equal(pickups.length, 0);
   decision.resolve({ action: "human", livePerson: true, quote: "Front desk, good afternoon" });
-  await r.tick(2600);
-  await r.tick(3500);
+  await r.tick(3000);
+  await r.tick(3900);
   assert.deepEqual(pickups, [{ replyStarted: timing === "during" || timing === "pending", greeting: "Front desk, good afternoon" }]);
 });
 
@@ -519,11 +354,11 @@ test("hybrid pickup after a muted menu leaves the opening to the handoff", async
   r.menu.agentAudio(true);
   await r.tick(4500);
   assert.equal(rings, 0);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   r.menu.agentAudio(true);
   await r.tick(5300);
   assert.equal(rings, 1);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   assert.equal(r.speech.length, 1);
   assert.match(r.speech[0], /Stop the muted draft/);
 });
@@ -573,7 +408,7 @@ test("early hybrid pickup follows hold after 250 ms quiet, without muting or rep
   await r.tick(3350);
   assert.equal(r.requests.at(-1).humanOnly, true);
   assert.equal(r.requests.at(-1).transcript, pickup);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   r.menu.agentAudio(false);
   early.resolve(confirmedPickup);
   await r.tick(3500);
@@ -661,7 +496,7 @@ test("early hybrid pickup cannot act on ungrounded, nonhuman or non-pickup respo
     assert.equal(r.rings.length, 0);
   }
   assert.deepEqual(r.frames, []);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   await r.tick(5000);
   assert.equal(r.rings.length, 1);
 });
@@ -757,7 +592,7 @@ async function pressedInParis(t, humanOnly, { onHuman, ...options } = {}) {
   await r.tick(2100);
   assert.deepEqual(r.frames, ["4"]);
   call.playedTone = 1;
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   return r;
 }
 
@@ -771,7 +606,7 @@ for (const noisy of [false, true]) test("a person who answers during the mute af
     if (ms % 500 === 0) await r.tick(ms);
   }
   assert.equal(r.menu.answered, true);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   assert.equal(r.speech.filter(x => /live person answered after a menu/.test(x)).length, 1);
   assert.equal(r.events.filter(e => e.source === "early_pickup" && e.reason === "human").length, 1);
   assert.deepEqual(r.frames, ["4"]);
@@ -787,7 +622,7 @@ for (const noisy of [false, true]) test("a call that must reach a person rings t
     if (ms % 500 === 0) await r.tick(ms);
   }
   assert.deepEqual(rings, [{ replyStarted: false, greeting: parisGreeting }]);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
 });
 
 test("a recording after a keypress stays muted and keeps its own menu check", async t => {
@@ -795,11 +630,11 @@ test("a recording after a keypress stays muted and keeps its own menu check", as
   r.hear("Please hold while we connect you.", 5000);
   await r.tick(5500);
   assert.equal(r.requests.at(-1).humanOnly, true);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   await r.tick(7000);
   assert.ok(!r.requests.at(-1).humanOnly);
   assert.equal(r.menu.answered, false);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
 });
 
 for (const change of ["more words", "earlier quote", "failed check"]) test("no reply after a keypress on " + change, async t => {
@@ -812,7 +647,7 @@ for (const change of ["more words", "earlier quote", "failed check"]) test("no r
   else check.resolve({ action: "human", quote: change === "earlier quote" ? "Bonj" : "Bonjour." });
   await r.tick(5700);
   assert.equal(r.menu.answered, false);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
 });
 
 const noise = (t, r, from, to) => { for (let ms = from; ms <= to; ms += 100) { t.mock.timers.setTime(ms); r.menu.audio(ms); } };
@@ -828,7 +663,7 @@ test("a greeting from before a transfer never completes it", async t => {
   check.resolve({ action: "human", quote: parisGreeting });
   await r.tick(5600);
   assert.equal(r.menu.answered, false);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   assert.ok(!r.events.some(e => e.evt === "inquiry.transfer_completed"));
 });
 
@@ -843,7 +678,7 @@ test("a person who cuts into the menu after a keypress is answered on a noisy li
   r.hear(greeting, 7100);
   for (let ms = 7200; ms <= 9000; ms += 100) { noise(t, r, ms, ms); if (ms % 500 === 0) await r.tick(ms); }
   assert.equal(r.menu.answered, true);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
 });
 
 test("a failed person check is tried again, at most twice for the same words", async t => {
@@ -854,12 +689,12 @@ test("a failed person check is tried again, at most twice for the same words", a
   r.hear("Allô ?", 5000);
   await wait(5100, 10000);
   assert.equal(checks, 3);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   broken = false;
   r.hear(" Allô ?", 10100);
   await wait(10200, 11500);
   assert.equal(checks, 4);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
 });
 
 for (const resumed of ["a recording", "a noise"]) test("sound that starts during the person check is looked at again: " + resumed, async t => {
@@ -894,7 +729,7 @@ test("sound that resumes after half a second discards the greeting before it", a
   r.hear(" Tapez 1 pour les chambres.", 6000);
   await r.tick(6500);
   assert.equal(r.menu.answered, false);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
 });
 
 test("speech that has no words yet delays the person check, but endless noise does not stop it", async t => {
@@ -925,7 +760,7 @@ test("a person is still found when both the fast and the ordinary check fail onc
   for (let ms = 5500; ms <= 8000; ms += 500) await r.tick(ms);
   assert.equal(fails, 3);
   assert.equal(r.menu.answered, true);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
 });
 
 test("a retry left over from before a transfer never completes it", async t => {
@@ -952,174 +787,95 @@ test("sound that resumes after a short gap waits for its words before the person
   r.hear(" Tapez 1 pour les chambres.", 6100);
   await r.tick(6500);
   assert.equal(r.menu.answered, false);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
 });
 
-// Hyatt Regency Hesperia Madrid, 2026-12-31: the opening was spoken behind the mute and thrown
-// away. The person said "Hola" again, waited about 8 s and heard only the end of the question.
+// Hyatt Regency Hesperia Madrid, 2026-12-31: a receptionist said "Hola" twice and heard half a question.
 const madridGreeting = "Hyatt Regency, le atiende Raquel, ¿en qué le puedo ayudar";
-const say = (r, heard, words) => { for (const word of words) { r.menu.agentAudio(true); r.menu.holdReply(() => heard.push(word), true, true); } };
 
-for (const again of ["with words", "without words", "not at all"]) test("a person who greets again hears the whole held opening at once: " + again, async t => {
-  const check = Promise.withResolvers();
-  const r = await pressedInParis(t, () => check.promise);
-  const heard = [];
-  r.menu.audio(5000);
-  r.hear("Por favor, espere a ser atendido.", 5000);
-  say(r, heard, ["menu chatter"]);
-  r.menu.audio(8900);
-  r.hear(madridGreeting, 9000);
-  await r.tick(9300);
-  t.mock.timers.setTime(9700);
-  say(r, heard, ["Hola, soy un asistente", " de inteligencia artificial."]);
-  if (again !== "not at all") noise(t, r, 9900, 10000);
-  if (again === "with words") r.hear(" ¿Hola", 10050);
-  t.mock.timers.setTime(10200);
-  check.resolve({ action: "human", quote: madridGreeting });
-  await r.tick(10200);
-  for (let ms = 10300; ms <= 11300 && !r.menu.answered; ms += 100) { t.mock.timers.setTime(ms); say(r, heard, [" ¿Tienen"]); await r.tick(ms); }
+for (const again of ["with words", "without words", "not at all"]) {
+  test("the voice is free after a keypress, and the person gets the full opening: greets again " + again, async t => {
+    const check = Promise.withResolvers();
+    const r = await pressedInParis(t, () => check.promise);
+    r.menu.audio(8900);
+    r.hear(madridGreeting, 9000);
+    await r.tick(9300);
+    assert.equal(r.menu.speechAllowed, true);
+    r.menu.agentAudio(false);
+    if (again !== "not at all") noise(t, r, 9900, 10000);
+    if (again === "with words") r.hear(" ¿Hola", 10050);
+    t.mock.timers.setTime(10200);
+    check.resolve({ action: "human", quote: madridGreeting });
+    for (let ms = 10200; ms <= 11300; ms += 100) await r.tick(ms);
+    assert.equal(r.menu.answered, true);
+    assert.equal(r.menu.speechAllowed, true);
+    assert.equal(r.speech.filter(x => /has not included your full opening/.test(x)).length, 1);
+  });
+}
+
+test("a person who answers directly is not told to hear the opening twice", async t => {
+  const quote = "Front desk, how can I help?";
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "human", quote }) });
+  r.hear(quote);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
   assert.equal(r.menu.answered, true);
-  assert.equal(r.menu.speechAllowed, true);
-  assert.deepEqual(heard.slice(0, 2), ["Hola, soy un asistente", " de inteligencia artificial."]);
-  assert.ok(Date.now() <= (again === "without words" ? 11300 : again === "with words" ? 10400 : 10200), "answered at " + Date.now());
   assert.deepEqual(r.speech, []);
-  assert.equal(r.requests.filter(x => x.humanOnly).length, 1);
 });
 
-test("an opening with a pause in it is still held whole, and a later reply follows it", async t => {
-  const check = Promise.withResolvers();
-  const r = await pressedInParis(t, () => check.promise);
-  const heard = [];
-  r.menu.audio(8900);
-  r.hear(madridGreeting, 9000);
-  await r.tick(9300);
-  t.mock.timers.setTime(9400);
-  say(r, heard, ["opening,"]);
-  t.mock.timers.setTime(10400);
-  say(r, heard, [" question?"]);
-  t.mock.timers.setTime(10500);
-  check.resolve({ action: "human", quote: madridGreeting });
-  await r.tick(10500);
-  assert.deepEqual(heard, ["opening,", " question?"]);
+test("a menu that acts on our words gets no key meant for the menu before it", async t => {
+  const mixed = "For the pool, press or say four.", next = "Pool. For opening times, press one.";
+  const r = replay(t, { mode: "auto", decide: x => x.transcript.includes("opening times")
+    ? { action: "press", keys: "1", quote: "For opening times, press one.", destination: "opening times", inputMode: "keypad" }
+    : { action: "press", keys: "4", quote: mixed, destination: "pool", inputMode: "both" } });
+  r.hear(mixed);
+  t.mock.timers.setTime(1500);
+  r.menu.agentAudio(false); // "Pool, please."
+  await r.tick(2000);
+  assert.deepEqual(r.frames, []);
+  r.menu.audio(4900);
+  r.hear(next, 5000);
+  await r.tick(7000);
+  await r.tick(12000);
+  assert.deepEqual(r.frames, ["1"]);
 });
 
-test("a reply that began before the person spoke is not played, and the opening is asked for again", async t => {
-  const r = await pressedInParis(t, x => ({ action: "human", quote: x.transcript.trim().endsWith(parisGreeting) ? parisGreeting : "" }));
-  const heard = [];
-  r.menu.audio(5000);
-  r.hear("Please hold. ", 5000);
-  say(r, heard, ["Reception, please"]);
-  r.menu.audio(5500);
-  r.hear(parisGreeting, 5600);
-  t.mock.timers.setTime(5900);
-  say(r, heard, ["more"]);
-  await r.tick(6000);
-  // The old reply runs on for a while. None of it is heard.
-  for (let ms = 6100; ms <= 10500; ms += 100) {
-    t.mock.timers.setTime(ms);
-    if (ms <= 9500) { assert.equal(r.menu.speechAllowed, false); say(r, heard, ["more"]); }
-    if (ms % 500 === 0) await r.tick(ms);
-  }
-  assert.deepEqual(heard, []);
-  assert.equal(r.menu.speechAllowed, true);
-  assert.match(r.speech.at(-1), /They heard nothing you said before.*full opening/);
-});
-
-for (const gap of [1800, 3000]) test("speech resuming " + gap + " ms after an earlier reply is played only if it must be a new one", async t => {
-  const check = Promise.withResolvers();
-  const r = await pressedInParis(t, () => check.promise);
-  const heard = [];
-  r.menu.audio(5000);
-  r.hear("Please hold.", 5000);
-  t.mock.timers.setTime(9200 - gap);
-  say(r, heard, ["Reception,"]);
-  r.menu.audio(8000);
-  r.hear(" " + madridGreeting, 8500);
-  t.mock.timers.setTime(9100);
-  r.menu.holdReply(() => heard.push("(text)"), false, false);
-  t.mock.timers.setTime(9200);
-  say(r, heard, ["opening"]);
-  await r.tick(9300);
-  check.resolve({ action: "human", quote: madridGreeting });
-  for (let ms = 9400; ms <= 10500; ms += 100) await r.tick(ms);
-  assert.equal(r.menu.answered, true);
-  assert.deepEqual(heard, gap === 3000 ? ["(text)", "opening"] : []);
-  assert.equal(r.speech.filter(x => /full opening/.test(x)).length, gap === 3000 ? 0 : 1);
-});
-
-for (const onset of [false, true]) test("after a new route only a reply heard from its start is played, onset=" + onset, async t => {
-  const check = Promise.withResolvers();
-  const r = await pressedInParis(t, () => check.promise);
-  const heard = [];
-  r.menu.audio(3000);
-  r.hear("Please hold.", 3000);
-  say(r, heard, ["old"]);
-  t.mock.timers.setTime(4000);
-  r.menu.holdReply(() => heard.push("(old text)"), false, false);
-  assert.equal(r.menu.transfer("confirmed"), "listen");
-  // The voice talks on before anyone is heard on the new route.
-  if (!onset) for (let ms = 7000; ms < 9000; ms += 100) { t.mock.timers.setTime(ms); say(r, heard, ["start"]); }
-  r.menu.audio(8950);
-  r.hear(madridGreeting, 9000);
-  t.mock.timers.setTime(9050);
-  say(r, heard, ["next"]);
-  await r.tick(9300);
-  check.resolve({ action: "human", quote: madridGreeting });
-  for (let ms = 9400; ms <= 10500; ms += 100) await r.tick(ms);
-  assert.equal(r.menu.answered, true);
-  assert.deepEqual(heard, onset ? ["next"] : []);
-});
-
-test("the opening between two identical greetings is still played", async t => {
-  const check = Promise.withResolvers();
-  const r = await pressedInParis(t, () => check.promise);
-  const heard = [];
-  r.menu.audio(8900);
-  r.hear("Hello?", 9000);
-  await r.tick(9300);
-  t.mock.timers.setTime(9500);
-  say(r, heard, ["opening"]);
-  noise(t, r, 9800, 9900);
-  r.hear(" Hello?", 9950);
-  check.resolve({ action: "human", quote: "Hello?" });
-  for (let ms = 10000; ms <= 10500; ms += 100) await r.tick(ms);
-  assert.deepEqual(heard, ["opening"]);
-});
-
-test("a recording that carries on is never taken for the person its greeting sounded like", async t => {
-  const check = Promise.withResolvers();
-  const r = await pressedInParis(t, x => /press/.test(x.transcript) ? { action: "wait" } : check.promise);
-  const heard = [];
-  r.menu.audio(8900);
-  r.hear(madridGreeting, 9000);
-  await r.tick(9300);
-  t.mock.timers.setTime(9500);
-  say(r, heard, ["opening"]);
-  check.resolve({ action: "human", quote: madridGreeting });
-  for (let ms = 9600; ms <= 11500; ms += 100) { t.mock.timers.setTime(ms); r.menu.audio(ms); await r.tick(ms); }
-  assert.equal(r.menu.answered, false);
-  r.hear(" For reservations, please press one now.", 11600);
-  await r.tick(11700);
-  assert.equal(r.menu.answered, false);
-  assert.deepEqual(heard, []);
-});
-
-test("a person who joins without any keypress is answered during the mute too", async t => {
-  const r = replay(t, { mode: "auto", decide: x => x.humanOnly
-    ? x.transcript.includes("Raquel") ? { action: "human", quote: madridGreeting } : { action: "wait" }
-    : { action: "menu", quote: "Para comercial, pulse dos.", inputMode: "keypad" } });
-  const heard = [];
-  r.menu.audio(500);
-  r.hear("Para comercial, pulse dos. Para otro departamento, espere.", 1000);
-  await r.tick(3000);
+for (const answeredBy of ["machine_end_silence", "machine_end_beep"]) test("a recording signal on a menu holds the voice until the menu is recognized: " + answeredBy, async t => {
+  const quote = "For office hours, press two.";
+  const r = replay(t, { mode: "auto", allowVoicemail: true, decide: () => ({ action: "menu", quote, inputMode: "keypad" }) });
+  r.hear(quote);
+  r.menu.markRecordingReady(answeredBy);
   assert.equal(r.menu.speechAllowed, false);
-  r.menu.audio(7900);
-  r.hear(madridGreeting, 8000);
-  t.mock.timers.setTime(8100);
-  say(r, heard, ["opening"]);
-  await r.tick(8500);
-  assert.deepEqual(heard, ["opening"]);
-  assert.equal(r.menu.speechAllowed, true);
+  await r.tick(2000);
+  // After a beep it could still be a mailbox with options.
+  assert.equal(r.menu.speechAllowed, answeredBy === "machine_end_silence");
+});
+
+test("a menu that starts sounding again keeps the held key waiting for its words", async t => {
+  const mixed = "For the pool, press or say four.";
+  const r = replay(t, { mode: "auto", decide: () => ({ action: "press", keys: "4", quote: mixed, destination: "pool", inputMode: "both" }) });
+  r.hear(mixed);
+  t.mock.timers.setTime(1500);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  for (let ms = 5000; ms <= 6500; ms += 100) { t.mock.timers.setTime(ms); r.menu.audio(ms); if (ms % 500 === 0) await r.tick(ms); }
+  assert.deepEqual(r.frames, []);
+});
+
+for (const order of ["person", "hangup", "voicemail"]) test("a held key is dropped once the call moves on: " + order, async t => {
+  const mixed = "For the pool, press or say four.";
+  const r = replay(t, { mode: "auto", allowVoicemail: true, information: true, decide: x => /Dana/.test(x.transcript)
+    ? { action: "human", quote: "This is Dana." } : /tone/.test(x.transcript) ? { action: "voicemail", quote: "Leave a message after the tone." }
+      : { action: "press", keys: "4", quote: mixed, destination: "pool", inputMode: "both", route: "direct" } });
+  r.hear(mixed);
+  t.mock.timers.setTime(1500);
+  r.menu.agentAudio(false);
+  await r.tick(2000);
+  if (order === "person") r.hear("This is Dana.", 3000);
+  if (order === "voicemail") r.hear("Leave a message after the tone.", 3000);
+  if (order === "hangup") r.deactivate();
+  for (let ms = 3500; ms <= 12000; ms += 500) await r.tick(ms);
+  assert.deepEqual(r.frames, []);
 });
 
 test("a muted reply still playing is stopped before the person is answered", async t => {
@@ -1131,9 +887,9 @@ test("a muted reply still playing is stopped before the person is answered", asy
   r.menu.agentAudio(true);
   check.resolve({ action: "human", quote: parisGreeting });
   await r.tick(9700);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   await r.tick(10500);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   assert.equal(r.speech.filter(x => /live person answered after a menu/.test(x)).length, 1);
 });
 
@@ -1150,7 +906,8 @@ function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective,
   const speech = [];
   const events = [];
   const socket = { OPEN: 1, readyState: 1, send(frame, cb) { frames.push(JSON.parse(frame).dtmf.digits); sendDone(cb); } };
-  const provider = { getWebSocket: () => socket, modelSend: (_id, event) => speech.push(event.content) };
+  const provider = { getWebSocket: () => socket, modelSend: (_id, event) => speech.push(event.content),
+    twilioSend: (_id, frame) => events.push({ evt: "sent", ...frame }) };
   let active = true;
   let proposed;
   const menu = createMenuInspection({
@@ -1182,7 +939,7 @@ function replay(t, { call = { connectedAt: 1, callSid: "this-call" }, objective,
 }
 
 for (const inputMode of ["both", "voice", "unknown", undefined, "unexpected"]) {
-  test("auto after speech blocks a second selection for " + inputMode, async t => {
+  test("auto after speech first waits for the menu to react, " + inputMode, async t => {
     const quote = "For the pool, press or say four.";
     const result = Promise.withResolvers();
     const r = replay(t, { mode: "auto", decide: () => result.promise });
@@ -1193,8 +950,17 @@ for (const inputMode of ["both", "voice", "unknown", undefined, "unexpected"]) {
     await r.tick(2200);
     assert.deepEqual(r.frames, []);
     const decision = r.events.findLast(e => e.evt === "phone_menu.decision_result");
-    assert.equal(decision.reason, "speech_conflict");
+    assert.equal(decision.reason, "speech_pending");
     assert.equal(decision.proposal.inputMode, ["both", "voice", "unknown"].includes(inputMode) ? inputMode : undefined);
+    await r.tick(5500);
+    assert.deepEqual(r.frames, []);
+    // The voice keeps talking to a silent menu. That can't hold the key back forever.
+    r.menu.agentAudio(false);
+    await r.tick(6100);
+    assert.deepEqual(r.frames, ["4"]);
+    assert.deepEqual(r.events.filter(e => e.event === "clear").length, 1);
+    await r.tick(12000);
+    assert.deepEqual(r.frames, ["4"]);
   });
 }
 
@@ -1213,7 +979,7 @@ test("auto after speech allows one keypad-only digit and resets for the next men
   assert.equal(r.requests.length, 2);
 });
 
-for (const action of ["menu", "wait"]) test("a quiet pause after " + action + " cannot erase a spoken option", async t => {
+for (const action of ["menu", "wait"]) test("a quiet pause after " + action + " then the option itself, gets the key", async t => {
   const intro = "You may speak or use the keypad.";
   const quote = "For the pool, press four.";
   const r = replay(t, { mode: "auto", decide: x => x.transcript === intro
@@ -1225,11 +991,10 @@ for (const action of ["menu", "wait"]) test("a quiet pause after " + action + " 
   r.hear(quote, 3000);
   await r.tick(5000);
   assert.equal(r.requests.at(-1).transcript, quote);
-  assert.deepEqual(r.frames, []);
-  assert.equal(r.events.at(-1).reason, "speech_conflict");
+  assert.deepEqual(r.frames, ["4"]);
 });
 
-test("continuous auto selection respects speech before preview even on repeated offers", async t => {
+test("continuous auto selection waits when we spoke after the option", async t => {
   const quote = "For the pool, press or say four.";
   const r = replay(t, { mode: "auto", decide: x => x.preview ? { action: "menu", quote }
     : { action: "press", keys: "4", quote, destination: "pool", inputMode: "both" } });
@@ -1241,10 +1006,10 @@ test("continuous auto selection respects speech before preview even on repeated 
   await r.tick(5601);
   assert.equal(r.requests.at(-1).continuous, true);
   assert.deepEqual(r.frames, []);
-  assert.equal(r.events.at(-1).reason, "speech_conflict");
+  assert.equal(r.events.at(-1).reason, "speech_pending");
 });
 
-test("a late voice invitation still restricts a subsequent keypad option", async t => {
+test("a late voice invitation does not hold back an option offered after we spoke", async t => {
   const intro = "You may speak or use the keypad.";
   const quote = "For the pool, press four.";
   const first = Promise.withResolvers();
@@ -1257,11 +1022,10 @@ test("a late voice invitation still restricts a subsequent keypad option", async
   first.resolve({ action: "wait", inputMode: "both" });
   await r.tick(3050);
   await r.tick(5000);
-  assert.deepEqual(r.frames, []);
-  assert.equal(r.events.at(-1).reason, "speech_conflict");
+  assert.deepEqual(r.frames, ["4"]);
 });
 
-for (const repeat of [false, true]) test("spoken routing requires a new submenu option, repeat=" + repeat, async t => {
+for (const repeat of [false, true]) test("a menu that offers the option after our spoken selection gets the key, repeat=" + repeat, async t => {
   const quote = "For the pool, press four.";
   const intro = "For recreation, press or say one." + (repeat ? " " + quote : "");
   const r = replay(t, { mode: "auto", decide: x => x.transcript === intro
@@ -1272,7 +1036,7 @@ for (const repeat of [false, true]) test("spoken routing requires a new submenu 
   await r.tick(2000);
   r.hear("Welcome to recreation. " + quote, 3000);
   await r.tick(5000);
-  assert.deepEqual(r.frames, repeat ? [] : ["4"]);
+  assert.deepEqual(r.frames, ["4"]);
   assert.equal(r.requests.at(-1).beforeSpeech, intro);
 });
 
@@ -1281,10 +1045,10 @@ for (const inputMode of ["voice", "both"]) test("a confirmed " + inputMode + " m
   const r = replay(t, { mode: "auto", decide: () => ({ action: "menu", quote, inputMode }) });
   r.hear(quote);
   await r.tick(2000);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   r.menu.agentAudio(false);
   r.hear("Please hold.", 3000);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   assert.deepEqual(r.frames, []);
 });
 
@@ -1326,7 +1090,7 @@ test("Fireline inspection sends only the approved 2, stays silent and waits for 
   r.hear("For billing, press three. For sales, press four.", 4500);
   assert.equal(await r.tick(6500), "hangup.menu_inspection_complete");
   assert.deepEqual(r.frames, ["2"]);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   assert.deepEqual(r.speech, []);
 });
 
@@ -1337,7 +1101,7 @@ test("pinned inspection fails closed on changed routes, emergency, voicemail or 
     "Hello, how can I help?", "Please leave a message after the tone."]) {
     r.hear(text, now);
     await r.tick(now += 2000);
-    assert.equal(r.menu.speechAllowed, false);
+    assert.equal(r.menu.onMachine, true);
   }
   assert.deepEqual(r.frames, []);
   assert.deepEqual(r.requests, []);
@@ -1375,7 +1139,7 @@ for (const { name, intro, menu: pass, quote, keys, destination } of hotels) {
     }
     assert.deepEqual(r.frames, [keys]);
     assert.equal(r.checks.length, 0);
-    assert.equal(r.menu.speechAllowed, false);
+    assert.equal(r.menu.onMachine, true);
   });
 
   test(name + " auto considers continuing options on the first pass then releases a human", async t => {
@@ -1388,7 +1152,7 @@ for (const { name, intro, menu: pass, quote, keys, destination } of hotels) {
     r.hear(start);
     r.menu.audio(490);
     await r.tick(501);
-    assert.equal(r.menu.speechAllowed, false);
+    assert.equal(r.menu.onMachine, true);
     r.menu.audio(5600);
     await r.tick(5601);
     assert.equal(r.requests.filter(x => !x.humanOnly).length, 2);
@@ -1405,7 +1169,7 @@ for (const { name, intro, menu: pass, quote, keys, destination } of hotels) {
     r.menu.agentAudio(true);
     r.hear("Guest services, hello?", 9000);
     await r.tick(11000);
-    assert.equal(r.menu.speechAllowed, true);
+    assert.equal(r.menu.onMachine, false);
     assert.equal(r.speech.length, 1);
     assert.deepEqual(r.frames, [keys]);
   });
@@ -1439,7 +1203,7 @@ for (const { name, intro, menu: pass, quote, keys, destination } of hotels) {
     r.hear(" " + greeting, 7200);
     assert.equal(await r.tick(7500), null);
     assert.equal(await r.tick(9200), null);
-    assert.equal(r.menu.speechAllowed, true);
+    assert.equal(r.menu.onMachine, false);
     assert.deepEqual(r.frames, []);
   });
 
@@ -1453,7 +1217,7 @@ for (const { name, intro, menu: pass, quote, keys, destination } of hotels) {
     assert.equal(await r.tick(11001), null);
     r.menu.audio(18000);
     await r.tick(18001);
-    assert.equal(r.menu.speechAllowed, false);
+    assert.equal(r.menu.onMachine, true);
     r.hear(pass.slice(70), 20000);
     assert.equal(await r.tick(20001), "hangup.phone_menu_loop");
     assert.deepEqual(r.frames, []);
@@ -1575,7 +1339,7 @@ test("exhaustion releases the speech gate even with continuing hold audio", asyn
   }
   assert.equal(r.requests.length, 120);
   r.hear("Hello, can you hear me?", 303000);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   await r.tick(305000);
   assert.equal(r.requests.length, 120);
 });
@@ -1610,7 +1374,7 @@ for (const transferred of [true, false]) test("loop hangup waits for fresh audio
   if (transferred) r.hear(" " + greeting, 7900);
   else r.menu.audio(8500);
   assert.equal(await r.tick(10000), transferred ? null : "hangup.phone_menu_loop");
-  if (transferred) assert.equal(r.menu.speechAllowed, true);
+  if (transferred) assert.equal(r.menu.onMachine, false);
 });
 
 for (const streaming of [false, true]) test("grounded choice mutes on dispatch, streaming " + streaming, async t => {
@@ -1627,7 +1391,7 @@ for (const streaming of [false, true]) test("grounded choice mutes on dispatch, 
   propose({ action: "press", destination: hotels[0].destination, quote, keys });
   await new Promise(setImmediate);
   assert.equal(r.checks.length, 0);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   assert.deepEqual(r.frames, [keys]);
 });
 
@@ -1640,11 +1404,11 @@ test("MGM pauses speech for a grounded choice while more options arrive", async 
   await r.tick(501);
   r.hear(concierge.slice(110), 6000);
   await r.tick(6001);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   r.hear(" Additional options.", 6400);
   await r.tick(6500);
   assert.deepEqual(r.frames, ["3"]);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
 });
 
 test("a delayed wait on a confirmed two-pass loop ends despite further known speech", async t => {
@@ -1691,7 +1455,7 @@ for (const alternate of [true, false]) test("Fairmont returns from parking with 
   await r.tick(3500);
   r.hear(" " + returnedMenu, 9000);
   await r.tick(9001);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   assert.deepEqual(r.requests.at(-1).attemptedOptions, [first]);
   assert.deepEqual(r.frames, alternate ? ["1", "9"] : ["1"]);
   if (!alternate) {
@@ -1741,7 +1505,7 @@ test("auto sends a non-Latin route without a second request", async t => {
   await r.tick(2000);
   assert.deepEqual(r.frames, ["2"]);
   assert.equal(r.checks.length, 0);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
 });
 
 test("a reply delivered after the pause needs no recovery", async t => {
@@ -1752,7 +1516,7 @@ test("a reply delivered after the pause needs no recovery", async t => {
   r.hear("Hello?", 16500);
   r.menu.agentAudio(true);
   await r.tick(17100);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   r.menu.agentAudio(false);
   await r.tick(19000);
   assert.deepEqual(r.speech, []);
@@ -1766,7 +1530,7 @@ test("ongoing audio alone does not cancel a menu preview", async t => {
   r.menu.audio(700);
   resolve({ action: "menu", quote: option });
   await r.tick(800);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   assert.deepEqual(r.frames, []);
 });
 
@@ -1819,7 +1583,7 @@ test("stale preview cannot suppress a new greeting", async t => {
   r.hear(" Hello, how may I help you?", 700);
   resolve({ action: "menu", quote: option });
   await r.tick(800);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
 });
 
 test("agreement cannot override a conflicting or multi-digit numeric option", async t => {
@@ -1840,15 +1604,15 @@ test("auto resumes after a fragmented transfer greeting and stops observing", as
   }) });
   r.hear(menu);
   await r.tick(2100);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   r.hear("Service desk, how can", 2300);
   r.hear(" I help you?", 2500);
   await r.tick(4500);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   r.hear(menu, 4700);
   await r.tick(20000);
   assert.equal(r.requests.length, 2);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
 });
 
 test("a repeated announcement is ignored before reaching voicemail", async (t) => {
@@ -1905,7 +1669,7 @@ test("a recording starting with Hello stays muted on repeat", async (t) => {
   r.hear(repeated);
   await r.tick(2000);
   r.hear(repeated, 2100);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
 });
 
 test("a quick transfer releases speech without waiting for a menu decision", async (t) => {
@@ -1913,7 +1677,7 @@ test("a quick transfer releases speech without waiting for a menu decision", asy
   r.hear(menu);
   r.hear(" Service desk, how can", 200);
   r.hear(" I help you?", 400);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   await r.tick(2600);
   assert.equal(r.requests.length, 1);
 });
@@ -1949,7 +1713,7 @@ test("auto stops observing after one grounded human greeting", async (t) => {
   }
   assert.equal(await r.tick(220000), null);
   assert.equal(r.requests.length, 1);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
 });
 
 test("auto routes each fresh submenu once, including fragmented Spanish prompts", async (t) => {
@@ -2087,10 +1851,10 @@ test("auto ignores an isolated machine signal on a silent line and resumes for a
   const r = replay(t, { mode: "auto", allowVoicemail: true, decide: () => ({ action: "human", quote }) });
   r.menu.markRecordingReady();
   await r.tick(4001);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   r.hear(quote);
   await r.tick(6000);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   assert.deepEqual(r.speech, []);
 });
 
@@ -2107,14 +1871,14 @@ test("hybrid pickup drains a muted voicemail draft before the single handoff", a
   r.menu.markRecordingReady();
   r.hear(pickup, 2100);
   await r.tick(3000);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   r.menu.agentAudio(true);
   await r.tick(3500);
   assert.equal(rings, 0);
   await r.tick(4100);
   await r.tick(5000);
   assert.equal(rings, 1);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   assert.ok(!r.speech.some(line => line.includes("original call brief")));
 });
 
@@ -2127,12 +1891,12 @@ test("a live pickup while a voicemail draft drains cancels the stale instruction
   await r.tick(2000);
   r.menu.agentAudio(true);
   r.menu.markRecordingReady();
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   r.hear(human, 2100);
   await r.tick(3000);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   await r.tick(4100);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   assert.match(r.speech.at(-1), /live person/);
   assert.ok(!r.speech.includes("confirmed voicemail"));
 });
@@ -2150,13 +1914,13 @@ test("a stale invitation can prepare silence, never speech, and the beep recheck
   r.hear(" When you have finished recording, you may hang up", 3200);
   check.resolve({ action: "voicemail", quote });
   await r.tick(3500);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   assert.equal(r.speech.length, 1);
   assert.match(r.speech[0], /silently/);
   r.hear(human, 4500);
   r.menu.markRecordingReady();
   await new Promise(setImmediate);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   assert.ok(!r.speech.includes("confirmed voicemail"));
   assert.match(r.speech.at(-1), /live person/);
 });
@@ -2178,7 +1942,7 @@ for (const interruption of ["new turn", "silence only", "disconnect", "quick pic
     r.hear(" When done", 3300);
     check.resolve({ action: "voicemail", quote });
     await r.tick(3400);
-    assert.equal(r.menu.speechAllowed, false);
+    assert.equal(r.menu.onMachine, true);
     if (interruption === "disconnect") r.deactivate();
     if (interruption === "quick pickup") {
       r.menu.audio(3500);
@@ -2187,7 +1951,7 @@ for (const interruption of ["new turn", "silence only", "disconnect", "quick pic
     if (interruption === "late beep") {
       r.hear(" still speaking", 19000);
       await r.tick(19200);
-      assert.equal(r.menu.speechAllowed, false);
+      assert.equal(r.menu.onMachine, true);
       return;
     }
     if (interruption === "new turn") {
@@ -2211,10 +1975,10 @@ for (const interruption of ["new turn", "silence only", "disconnect", "quick pic
       r.menu.agentAudio(true);
       r.menu.holdDraft(() => assert.fail("a person must not hear voicemail"), true, true);
       await r.tick(4000);
-      assert.equal(r.menu.speechAllowed, false);
+      assert.equal(r.menu.onMachine, true);
       r.menu.agentAudio(true);
       await r.tick(5000);
-      assert.equal(r.menu.speechAllowed, true);
+      assert.equal(r.menu.onMachine, false);
       assert.match(r.speech.at(-1), /live person/);
     }
     assert.ok(!r.speech.includes("confirmed voicemail"));
@@ -2255,13 +2019,13 @@ test("auto requires an actual voicemail invitation and carrier signal", async (t
   await r.tick(2000);
   assert.match(r.speech.shift(), /Prepare .*silently/);
   assert.deepEqual(r.speech, []);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   await r.tick(20000);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   r.menu.markRecordingReady();
   r.menu.markRecordingReady();
   assert.deepEqual(r.speech, ["confirmed voicemail"]);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
 });
 
 test("auto deduplicates the same option across changing announcements", async (t) => {
@@ -2318,10 +2082,10 @@ test("inquiry waits for a grounded greeting, then releases speech under the usua
   }) });
   r.hear("Gracias por llamar.");
   await r.tick(2000);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   r.hear(" ¿Hola?");
   await r.tick(4000);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   assert.match(r.speech[0], /original call objective/);
   assert.equal(await r.tick(50000), null);
 });
@@ -2330,7 +2094,7 @@ test("inspection authorizes only a courtesy reply on a grounded live greeting", 
   const r = replay(t, { decide: () => ({ action: "human", quote: "Hello?" }) });
   r.hear("Hello?");
   await r.tick(2000);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   assert.match(r.speech[0], /Sorry to bother you/);
   assert.equal(await r.tick(11000), "hangup.menu_inspection_human");
 });
@@ -2339,7 +2103,7 @@ test("a one-call menu test says only the requested apology and then ends", async
   const r = replay(t, { mode: "inquiry", wrongNumber: true, decide: () => ({ action: "human", quote: "Parts, hello?" }) });
   r.hear("Parts, hello?");
   await r.tick(2000);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   assert.equal(r.menu.continueConversation, false);
   assert.deepEqual(r.speech, ["A person answered. Say exactly: Sorry, wrong number. Then call end_call."]);
   assert.equal(await r.tick(11000), "hangup.phone_menu_inquiry_human");
@@ -2350,10 +2114,10 @@ test("ordinary calls require both a grounded greeting and a carrier recording si
   const r = replay(t, { mode: "inquiry", allowVoicemail: true, decide: () => ({ action: "voicemail", quote: text }) });
   r.hear(text);
   await r.tick(2000);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   assert.equal(r.requests[0].allowVoicemail, true);
   r.menu.markRecordingReady();
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   assert.equal(r.menu.continueConversation, true);
   r.menu.markRecordingReady();
   assert.deepEqual(r.speech, ["confirmed voicemail"]);
@@ -2364,7 +2128,7 @@ test("the carrier recording signal on its own cannot permit speech", async (t) =
   r.menu.markRecordingReady();
   r.hear("For repairs, press four.");
   await r.tick(2000);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   assert.deepEqual(r.speech, []);
 });
 
@@ -3042,7 +2806,7 @@ test("Tucson starts interpreting during audio and sends once before the recorded
   assert.deepEqual(r.frames, ["2"]);
   await r.tick(4000);
   assert.equal(r.requests.length, 1);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
 });
 
 for (const change of ["correction", "disconnect"]) test("early decision invalidated by " + change, async t => {
@@ -3223,15 +2987,15 @@ test("Seattle referral stays unresolved and only confirmed transfer rearms liste
   r.hear(seattle[3], 3000);
   assert.equal(r.menu.transfer("request"), "ask");
   assert.equal(r.menu.transfer("request"), "exhausted");
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   assert.equal(r.requests.length, 1);
   assert.equal(r.menu.transfer("confirmed"), "listen");
   assert.equal(r.menu.transfer("confirmed"), "exhausted");
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   r.hear("Front desk speaking.", 4000);
   await r.tick(6000);
   assert.equal(r.requests.at(-1).transcript, "Front desk speaking.");
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   assert.equal(r.events.filter(e => e.evt === "inquiry.transfer_completed").length, 1);
 });
 
@@ -3320,11 +3084,11 @@ for (const streaming of [false, true]) test("Kia queues once and keeps listening
   }
   await r.tick(streaming ? 6001 : 2000);
   assert.deepEqual(r.frames, ["3"]);
-  assert.equal(r.menu.speechAllowed, false);
+  assert.equal(r.menu.onMachine, true);
   assert.equal(r.checks.length, 0);
   r.hear("Hello, parts.", 7100);
   await r.tick(9200);
-  assert.equal(r.menu.speechAllowed, true);
+  assert.equal(r.menu.onMachine, false);
   const result = r.events.find(e => e.evt === "phone_menu.decision_result" && e.action === "press");
   assert.equal(result.proposal.digit, "3");
   assert.equal(kiaMenu.slice(...result.proposal.option_span), kiaSentence);
@@ -3382,7 +3146,7 @@ for (const [quote, destination] of [
   assert.deepEqual(r.checks, []);
 });
 
-for (const race of ["missing mark", "new audio", "new text", "voicemail", "hangup", "invalid quote", "late reply", "unrelated audio"]) {
+for (const race of ["missing mark", "new audio", "new text", "voicemail", "hangup", "invalid quote", "late reply"]) {
   test("Hilton fallback protects the current handoff: " + race, async t => {
     const greeting = "Hello, front desk speaking.";
     const check = Promise.withResolvers();
@@ -3392,13 +3156,7 @@ for (const race of ["missing mark", "new audio", "new text", "voicemail", "hangu
     r.hear(kiaMenu);
     await r.tick(2000);
     if (race !== "missing mark") call.playedTone = 1;
-    let played = 0;
-    if (race === "unrelated audio") {
-      r.hear("Press one to", 2100);
-      r.menu.holdReply(() => played++, true, true);
-    }
     r.hear("For reservations " + greeting, 2400);
-    if (race !== "unrelated audio") r.menu.holdReply(() => played++, true, true);
     await r.tick(4400);
     assert.equal(r.requests.filter(x => x.humanOnly).length, race === "missing mark" ? 0 : 1);
     if (race === "new audio") r.menu.audio(4500);
@@ -3408,53 +3166,11 @@ for (const race of ["missing mark", "new audio", "new text", "voicemail", "hangu
     if (race === "late reply") await r.tick(9000);
     check.resolve({ action: "human", quote: race === "invalid quote" ? "Hello" : greeting });
     await new Promise(setImmediate);
-    assert.equal(played, 0);
     assert.deepEqual(r.frames, ["3"]);
-    assert.equal(r.menu.speechAllowed, ["late reply", "unrelated audio"].includes(race));
+    assert.equal(r.menu.answered, race === "late reply");
+    assert.equal(r.speech.some(x => /live person/.test(x)), race === "late reply");
   });
 }
-
-test("Hilton silence before a reply does not age its opening or release it mid-check", async t => {
-  const call = { connectedAt: 1, callSid: "this-call" };
-  const check = Promise.withResolvers();
-  const r = replay(t, { mode: "auto", call, decide: input =>
-    input.humanOnly ? check.promise : input.afterKeypress ? { action: "incomplete" } : kiaChoice });
-  r.hear(kiaMenu);
-  await r.tick(2000);
-  call.playedTone = 1;
-  const tail = "Bonjour, comment puis-je vous aider ?";
-  r.hear("Pour les réservations " + tail, 2400);
-  const audio = [];
-  for (let i = 0; i < 300; ++i) r.menu.holdReply(() => audio.push("quiet"), false, true);
-  t.mock.timers.setTime(7400);
-  r.menu.holdReply(() => audio.push("opening"), true, true);
-  await r.tick(7401);
-  await r.tick(9500);
-  assert.equal(r.menu.speechAllowed, false);
-  check.resolve({ action: "human", quote: tail });
-  await new Promise(setImmediate);
-  assert.deepEqual(audio, ["quiet", "quiet", "opening"]);
-  assert.equal(r.menu.speechAllowed, true);
-  assert.deepEqual(r.speech, []);
-});
-
-test("Hilton holds the opening before the playback mark but only releases after confirmation", async t => {
-  const call = { connectedAt: 1, callSid: "this-call" };
-  const quote = "Hello, how may I help you?";
-  const r = replay(t, { mode: "auto", call, decide: input => input.humanOnly
-    ? { action: "human", quote } : input.afterKeypress ? { action: "incomplete" } : kiaChoice });
-  r.hear(kiaMenu);
-  await r.tick(2000);
-  r.hear("To reserve between one and " + quote, 2200);
-  const audio = [];
-  r.menu.holdReply(() => audio.push("opening"), true, true);
-  assert.deepEqual(audio, []);
-  call.playedTone = 1;
-  r.menu.holdReply(() => audio.push("tail"), true, true);
-  await r.tick(4200);
-  assert.deepEqual(audio, ["opening", "tail"]);
-  assert.deepEqual(r.speech, []);
-});
 
 test("a menu option completed during the handoff check retains its entire mapping", async t => {
   const call = { connectedAt: 1, callSid: "this-call" };
