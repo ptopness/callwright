@@ -33,13 +33,13 @@ export function problems(script, { line, ended, outcome: { outcome, analysis }, 
   if ((expect.openingWithin || expect.speaksWithin || expect.personHears || expect.rings) && !person) found.push("never reached a person");
   if (person) {
     const greeted = person.at + person.greetedAt;
-    const words = wordsTo(person), text = words.map(w => w.text).join(" ");
+    const words = wordsTo(person), whole = words.filter(w => w.whole), text = whole.map(w => w.text).join(" ");
     if (expect.openingWithin) {
       const [first] = person.step.replies;
       if (!first.to.test(text)) found.push(`the person never heard the whole opening. They heard: "${text}"`);
       else {
-        const start = words.findIndex((_, i) => first.to.test(words.slice(i).map(w => w.text).join(" ")) && !first.to.test(words.slice(i + 1).map(w => w.text).join(" ")));
-        if (words[start].at - greeted > expect.openingWithin * 1000) found.push(`the person waited ${s(words[start].at - greeted)} for the opening, more than ${expect.openingWithin} s`);
+        const start = whole.findIndex((_, i) => first.to.test(whole.slice(i).map(w => w.text).join(" ")) && !first.to.test(whole.slice(i + 1).map(w => w.text).join(" ")));
+        if (whole[start].at - greeted > expect.openingWithin * 1000) found.push(`the person waited ${s(whole[start].at - greeted)} for the opening, more than ${expect.openingWithin} s`);
       }
     }
     if (expect.speaksWithin) {
@@ -66,7 +66,7 @@ export function problems(script, { line, ended, outcome: { outcome, analysis }, 
     if (ended.by !== "callwright") found.push(`the ${ended.by} ended the call, not Callwright after its goodbye`);
     // Its last words have to reach the person before it hangs up.
     const last = people.at(-1), goodbye = last?.step.replies.at(-1)?.agent;
-    const text = last ? wordsTo(last).map(w => w.text).join(" ") : "";
+    const text = last ? wordsTo(last).filter(w => w.whole).map(w => w.text).join(" ") : "";
     if (goodbye && !text.endsWith(goodbye)) found.push(`the person never heard the whole goodbye. They heard: "${text}"`);
   }
   if (expect.holds && ended.at - line.startedAt < expect.holds * 1000) found.push(`the call ended after ${at(ended.at)}, before the hold was over`);

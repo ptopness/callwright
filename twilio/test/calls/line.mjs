@@ -33,11 +33,11 @@ export class FakeSocket extends EventEmitter {
 }
 
 // `onWords(delta)` gets each transcript piece. `onTurn` gets each finished utterance.
-export function createLine({ script, clock, callSid, customParameters, timeLimit, onWords, onTurn, onStep, wordText, onEnd, pickupMs = 0 }) {
+export function createLine({ script, clock, callSid, customParameters, timeLimit, onWords, onTurn, onStep, word, onEnd, pickupMs = 0 }) {
   const streamSid = "MZ" + callSid.slice(2);
   const startedAt = clock.now();
   const visits = [];     // every step played, in order
-  const heard = [];      // agent words that reached the line: { at, id, visit }
+  const heard = [];      // agent words that began to play on the line: { at, id, visit, text, whole }
   const presses = [];    // keys that reached the line: { at, key, visit }
   const words = [];      // transcript pieces delivered: { text, visit }
   const timers = new Set();
@@ -78,7 +78,10 @@ export function createLine({ script, clock, callSid, customParameters, timeLimit
   });
 
   function hear(id, at, ms) {
-    if (heard.at(-1)?.id !== id) heard.push({ id, at, visit, text: wordText(id) });
+    if (heard.at(-1)?.id !== id) heard.push({ id, at, visit, text: word(id).text, left: word(id).ms, whole: false });
+    // Cut off partway, by Callwright or by the end of the call, it was never understood.
+    const playing = heard.at(-1);
+    later(ms, () => { playing.whole = (playing.left -= ms) <= 0; }).drop = true;
     visit.agentAt ??= at;
     visit.agentUntil = at + ms;
   }
@@ -127,7 +130,7 @@ export function createLine({ script, clock, callSid, customParameters, timeLimit
     const spokenTo = visit.agentUntil !== undefined && visit.agentUntil - visit.at > (visit.answeredAt ?? 0);
     const reply = replies[visit.replies ?? 0];
     if (spokenTo && reply) {
-      const text = heard.filter(w => w.visit === visit && w.at - visit.at > (visit.answeredAt ?? 0)).map(w => w.text).join(" ");
+      const text = heard.filter(w => w.whole && w.visit === visit && w.at - visit.at > (visit.answeredAt ?? 0)).map(w => w.text).join(" ");
       if (reply.to.test(text)) {
         visit.replies = (visit.replies ?? 0) + 1;
         visit.answeredAt = now;
@@ -153,7 +156,7 @@ export function createLine({ script, clock, callSid, customParameters, timeLimit
   // more, then gives up.
   function moveOn() {
     const { step, name, pass } = visit;
-    const text = heard.filter(w => w.visit === visit).map(w => w.text).join(" ");
+    const text = heard.filter(w => w.whole && w.visit === visit).map(w => w.text).join(" ");
     if (!step.hears || step.hears.test(text)) return enter(step.then);
     if (pass > 1) return end("line");
     enter(name);

@@ -32,7 +32,7 @@ export function createVoice({ script, clock, log }) {
     const word = queue.shift();
     if (!word) return socket.receive({ type: "session.output_audio.delta", delta: SILENCE });
     const ms = Math.max(TICK_MS, Math.round((word.length + 1) / CHARS_PER_SECOND * 1000));
-    const id = said.push({ text: word, at: clock.now() }) - 1;
+    const id = said.push({ text: word, at: clock.now(), ms }) - 1;
     busyUntil = clock.now() + ms;
     socket.receive({ type: "session.output_audio.delta", delta: wordAudio(id, ms) });
     socket.receive({ type: "session.output_transcript.delta", delta: " " + word });
@@ -70,7 +70,7 @@ export function createVoice({ script, clock, log }) {
 
   return {
     socket, said,
-    wordText: id => said[id]?.text,
+    word: id => said[id],
     // The other side finished saying something.
     onTurn({ visit, reply }) {
       if (closed) return;

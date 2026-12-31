@@ -119,7 +119,7 @@ export async function replay(script, job, take = 0) {
     const { twiml, timeLimit } = dials[0].params;
     voice = createVoice({ script, clock, log: instructions });
     line = createLine({
-      script, clock, callSid, timeLimit, pickupMs: take * TAKE_MS, wordText: id => voice.wordText(id),
+      script, clock, callSid, timeLimit, pickupMs: take * TAKE_MS, word: id => voice.word(id),
       customParameters: Object.fromEntries([...twiml.matchAll(/<Parameter name="([^"]+)" value="([^"]*)"/g)].map(m => [m[1], m[2]])),
       onWords: delta => voice.socket.receive({ type: "session.input_transcript.delta", delta }),
       onTurn: turn => voice.onTurn(turn),
