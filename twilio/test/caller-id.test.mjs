@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { TACConfig, VoiceChannel } from "twilio-agent-connect";
 import { callerIdConfig } from "../src/caller-id.mjs";
-import { toOutcome } from "../src/mcp.mjs";
 import { KEYPAD_TEST_NUMBER } from "../src/phone-menu.mjs";
 import { option, replayedMenu, retestMenu, retestVoicemail } from "./fixtures/fireline.mjs";
 import { mgm } from "./fixtures/hotels.mjs";
@@ -39,6 +38,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
 
   const { config } = await import("../src/config.mjs");
   const { createGptLiveProvider } = await import("../src/provider.mjs");
+  const { toOutcome } = await import("../src/mcp.mjs");
   const job = JSON.parse(readFileSync(new URL("../jobs/01-simple-inquiry.json", import.meta.url), "utf8"));
   const inquiry = { ...job, request: {
     goal_type: "information", summary: "Ask whether they are open today.",
