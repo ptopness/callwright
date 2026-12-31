@@ -405,6 +405,17 @@ const REPLAY_WORDS = 12;
 // What may follow the chosen option before that, without a key of its own.
 const END_WORDS = 6;
 
+// Whether a sentence holds only options, or ends the option before it when it may (`ends`). What
+// follows a key goes on in the same sentence: "Please hold" with a capital is a new one.
+function onlyOptions(part, ends = false) {
+  if (!menuText(part)) return true;
+  const latest = menuOptions(part).at(-1);
+  if (!latest && !ends) return false;
+  const rest = latest ? part.slice(latest.to) : part, words = menuText(rest).split(" ").length;
+  if (/^\P{L}*\p{Lu}/u.test(rest)) return false;
+  return latest?.keyFirst ? words <= OPTION_WORDS && !rest.includes(",") : words <= END_WORDS;
+}
+
 // The menu's opening, before its first option, is playing again after the chosen option, so the
 // choice will be offered again. `text` starts after the last key, so this holds even if an earlier
 // menu begins with the same words. Repeated words elsewhere could be a condition ("only if you
@@ -412,7 +423,9 @@ const END_WORDS = 6;
 export function playsAgain(text, quote) {
   const chosen = text.lastIndexOf(quote), first = menuOptions(text)[0];
   if (!quote || chosen < 0 || !first) return false;
-  const opening = sentencesOf(text.slice(0, first.at)).slice(0, first.keyFirst ? undefined : -1);
+  // The last sentence belongs to the first option, unless a transcript without periods has only one.
+  const lead = sentencesOf(text.slice(0, first.at));
+  const opening = first.keyFirst || lead.length < 2 ? lead : lead.slice(0, -1);
   const starts = opening.map((_, i) => menuText(opening.slice(i).join(" ")) + " ");
   const heard = text.slice(chosen + quote.length);
   return [...heard.matchAll(/(?<![\p{L}\p{Nd}])[\p{L}\p{Nd}]/gu)].some(({ index }) => {
@@ -420,8 +433,7 @@ export function playsAgain(text, quote) {
     if (again.split(" ").length < REPLAY_WORDS || !starts.some(start => start.startsWith(again + " "))) return false;
     // The end of the chosen option may come first ("or stay on the line"), and other options.
     const [end, ...between] = (/[.!?。！？]\s*$/u.test(quote) ? "." : "").concat(heard.slice(0, index)).split(/[.!?。！？]/u);
-    return (menuText(end).split(" ").length <= END_WORDS || announcedKeys(end).length > 0) &&
-      between.every(part => !menuText(part) || announcedKeys(part).length > 0);
+    return onlyOptions(end, true) && between.every(part => onlyOptions(part));
   });
 }
 
