@@ -3846,3 +3846,70 @@ test("an option that the earlier menu has too doesn't send a held key", async t 
   for (let ms = 7000; ms <= 15000; ms += 500) await r.tick(ms);
   assert.deepEqual(r.frames, ["2"]);
 });
+
+// CFCU, 2026-12-31: key 1 was chosen on the first pass and held until the menu started over, because
+// the other options are long and begin with "If".
+for (const delay of [1500, 2200, 2600, 3300]) for (const pace of [270, 330, 400]) test(`CFCU: the next numbered option sends a held key on the first pass, check ${delay} ms, word ${pace} ms`, async t => {
+  const quote = "To speak to a lending specialist about a loan application in process or to apply for a loan, please press one";
+  const menu = "Thank you for calling the Credit Union. You have reached the Consumer Lending Department. " + quote + ". If you have a loan in process of funding and need to speak with a loan processor, press two. If you have an existing loan and need to speak with a loan servicing specialist, press three. Please note that all calls are recorded";
+  // The menu reader took 1.5 to 3.3 seconds on the call.
+  const waiting = [];
+  const r = replay(t, { mode: "auto", decide: x => new Promise(resolve => waiting.push({ due: Date.now() + delay, resolve,
+    result: x.humanOnly ? { action: "wait" } : x.preview ? { action: "menu", quote, inputMode: "keypad" }
+      : x.transcript.includes(quote) ? { action: "press", keys: "1", quote, destination: "lending specialist about a loan application in process", inputMode: "keypad" }
+        : { action: "incomplete" } })) });
+  let now = 0, heard = "";
+  for (const word of (menu + " " + menu).match(/\s*\S+/g)) {
+    r.menu.audio(now += pace);
+    r.hear(word, now);
+    heard += word;
+    await r.tick(now);
+    for (const w of waiting.splice(0)) w.due <= now ? w.resolve(w.result) : waiting.push(w);
+    await r.tick(now);
+    if (r.frames.length) break;
+  }
+  assert.deepEqual(r.frames, ["1"]);
+  assert.ok(heard.length < menu.length, "pressed at: " + heard.slice(-60) + " (" + heard.length + " of " + menu.length + ")");
+});
+
+test("a held key that goes out during the next check makes that check's answer stale", async t => {
+  const answers = [];
+  const r = replay(t, { mode: "auto", decide: x => x.humanOnly ? { action: "wait" } : new Promise(resolve => answers.push(resolve)) });
+  r.hear(berlin);
+  await r.tick(2000);
+  r.menu.audio(3500);
+  r.hear(" Für das Restaurant", 3600);
+  answers[0](berlinChoice);
+  await r.tick(3700);
+  assert.deepEqual(r.frames, []);
+  await r.tick(8800);
+  r.menu.audio(8850);
+  await r.tick(8900);
+  assert.equal(answers.length, 2, "the next check is under way");
+  r.hear(" wählen Sie die Vier.", 9000);
+  await r.tick(9100);
+  assert.deepEqual(r.frames, ["3"]);
+  answers[1]({ action: "press", keys: "4", quote: "Für das Restaurant wählen Sie die Vier.", destination: "Restaurant", inputMode: "keypad" });
+  for (let ms = 9200; ms <= 14000; ms += 400) await r.tick(ms);
+  assert.deepEqual(r.frames, ["3"]);
+});
+
+test("an option with the next number shows that the menu is still playing, unless it qualifies or replaces the choice", async () => {
+  const { stillOffered } = await import("../src/phone-menu.mjs");
+  const quote = "To reach the parts desk press 1", menu = "Welcome. " + quote;
+  for (const [added, expected] of [
+    [". If you have an existing order and would like to know when it will be ready for you to collect, press 2.", true],
+    [" If you have an order press two", true],
+    [". If you have an order press 2. If you need a tow truck press 3.", true],
+    [". If you have an order press 3.", undefined],
+    [", unless you are a dealer, then press 2.", undefined], [" unless you are a dealer then press 2.", undefined],
+    [". Correction, to reach the parts desk press 2.", undefined], [". Correction, to reach the parts desk dial 2.", undefined],
+    [". Please hold while we transfer you. If you have an order press 2.", undefined],
+    [". If you have an order press 2. Hello, this is Sam", undefined],
+    [". If you have an order press 1.", false],
+    [". Press 2 for orders.", true], [". Press 2 for orders", undefined], [". Press 3 for orders.", undefined],
+    [". Press 2 if you have an existing order and would like to know when it will be ready for you to collect.", true],
+    [". Press 2 for orders, please hold while we transfer you.", undefined],
+    [". Press 2 to reach the parts desk.", undefined], [". Press 2 for orders. Hello, this is Sam", undefined],
+  ]) assert.equal(stillOffered(menu, quote, "1", added), expected, added);
+});
