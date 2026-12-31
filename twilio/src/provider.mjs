@@ -398,8 +398,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const menu = call.menuObserver ?? call.menuInspection;
       if (menu?.frame) menu.frame(t, isSpeech(msg.media?.payload, SOUND_RMS));
       if (menu && isSpeech(msg.media?.payload)) menu.audio(t);
-      // Quiet media frames give hybrid pickup finer timing than the 500 ms poll.
-      else if (call.hybrid) menu?.checkPickup(t);
+      // Quiet media frames time a pickup more finely than the 500 ms poll.
+      else menu?.checkPickup?.(t);
       if (call.callerRecorder) call.callerRecorder.add(msg.media?.payload, t);
     };
     ws.on("message", onMessage);

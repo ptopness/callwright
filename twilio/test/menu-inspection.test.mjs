@@ -955,6 +955,88 @@ test("sound that resumes after a short gap waits for its words before the person
   assert.equal(r.menu.speechAllowed, false);
 });
 
+// Hyatt Regency Hesperia Madrid, 2026-12-31: the opening was spoken behind the mute and thrown
+// away. The person said "Hola" again, waited about 8 s and heard only the end of the question.
+const madridGreeting = "Hyatt Regency, le atiende Raquel, ¿en qué le puedo ayudar";
+const say = (r, heard, words) => { for (const word of words) { r.menu.agentAudio(true); r.menu.holdReply(() => heard.push(word), true, true); } };
+
+for (const again of ["with words", "without words", "not at all"]) test("a person who greets again hears the whole held opening at once: " + again, async t => {
+  const check = Promise.withResolvers();
+  const r = await pressedInParis(t, () => check.promise);
+  const heard = [];
+  r.menu.audio(5000);
+  r.hear("Por favor, espere a ser atendido.", 5000);
+  say(r, heard, ["menu chatter"]);
+  r.menu.audio(8900);
+  r.hear(madridGreeting, 9000);
+  await r.tick(9300);
+  t.mock.timers.setTime(9700);
+  say(r, heard, ["Hola, soy un asistente", " de inteligencia artificial."]);
+  if (again !== "not at all") noise(t, r, 9900, 10000);
+  if (again === "with words") r.hear(" ¿Hola", 10050);
+  t.mock.timers.setTime(10200);
+  check.resolve({ action: "human", quote: madridGreeting });
+  await r.tick(10200);
+  for (let ms = 10300; ms <= 11300 && !r.menu.answered; ms += 100) { t.mock.timers.setTime(ms); say(r, heard, [" ¿Tienen"]); await r.tick(ms); }
+  assert.equal(r.menu.answered, true);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.deepEqual(heard.slice(0, 2), ["Hola, soy un asistente", " de inteligencia artificial."]);
+  assert.ok(Date.now() <= (again === "without words" ? 11300 : again === "with words" ? 10400 : 10200), "answered at " + Date.now());
+  assert.deepEqual(r.speech, []);
+  assert.equal(r.requests.filter(x => x.humanOnly).length, 1);
+});
+
+test("an opening with a pause in it is still held whole, and a later reply follows it", async t => {
+  const check = Promise.withResolvers();
+  const r = await pressedInParis(t, () => check.promise);
+  const heard = [];
+  r.menu.audio(8900);
+  r.hear(madridGreeting, 9000);
+  await r.tick(9300);
+  t.mock.timers.setTime(9400);
+  say(r, heard, ["opening,"]);
+  t.mock.timers.setTime(10400);
+  say(r, heard, [" question?"]);
+  t.mock.timers.setTime(10500);
+  check.resolve({ action: "human", quote: madridGreeting });
+  await r.tick(10500);
+  assert.deepEqual(heard, ["opening,", " question?"]);
+});
+
+test("a reply that began before the person spoke is not played, and the opening is asked for again", async t => {
+  const r = await pressedInParis(t, x => ({ action: "human", quote: x.transcript.trim().endsWith(parisGreeting) ? parisGreeting : "" }));
+  const heard = [];
+  r.menu.audio(5000);
+  r.hear("Please hold. ", 5000);
+  say(r, heard, ["Reception, please"]);
+  r.menu.audio(5500);
+  r.hear(parisGreeting, 5600);
+  await r.tick(6000);
+  // It never stops talking, so waiting for a gap is bounded.
+  for (let ms = 6100; ms <= 9500; ms += 100) { t.mock.timers.setTime(ms); if (!r.menu.speechAllowed) say(r, heard, ["more"]); if (ms % 500 === 0) await r.tick(ms); }
+  assert.deepEqual(heard, []);
+  assert.equal(r.menu.speechAllowed, true);
+  assert.match(r.speech.at(-1), /They heard nothing you said before.*full opening/);
+});
+
+test("a person who joins without any keypress is answered during the mute too", async t => {
+  const r = replay(t, { mode: "auto", decide: x => x.humanOnly
+    ? x.transcript.includes("Raquel") ? { action: "human", quote: madridGreeting } : { action: "wait" }
+    : { action: "menu", quote: "Para comercial, pulse dos.", inputMode: "keypad" } });
+  const heard = [];
+  r.menu.audio(500);
+  r.hear("Para comercial, pulse dos. Para otro departamento, espere.", 1000);
+  await r.tick(3000);
+  assert.equal(r.menu.speechAllowed, false);
+  r.menu.audio(7900);
+  r.hear(madridGreeting, 8000);
+  t.mock.timers.setTime(8100);
+  say(r, heard, ["opening"]);
+  await r.tick(8500);
+  assert.deepEqual(heard, ["opening"]);
+  assert.equal(r.menu.speechAllowed, true);
+});
+
 test("a muted reply still playing is stopped before the person is answered", async t => {
   const check = Promise.withResolvers();
   const r = await pressedInParis(t, () => check.promise);
@@ -1224,7 +1306,7 @@ for (const { name, intro, menu: pass, quote, keys, destination } of hotels) {
     assert.equal(r.menu.speechAllowed, false);
     r.menu.audio(5600);
     await r.tick(5601);
-    assert.equal(r.requests.length, 2);
+    assert.equal(r.requests.filter(x => !x.humanOnly).length, 2);
     r.hear(rest, 6000);
     resolve(proposal);
     await r.tick(6550);
