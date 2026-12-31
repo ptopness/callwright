@@ -18,14 +18,14 @@ const until = async (check, what) => {
   assert.fail("timed out: " + what);
 };
 
-for (const scenario of ["introduced", "assistant unavailable", "assistant late", "move refused", "owner leaves", "voicemail", "assistant drops"]) test("the owner joins an outgoing call: " + scenario, { timeout: 20_000 }, async (t) => {
+for (const scenario of ["introduced", "assistant unavailable", "assistant late", "move refused", "owner leaves", "voicemail", "assistant drops", "assistant drops early"]) test("the owner joins an outgoing call: " + scenario, { timeout: 20_000 }, async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-outgoing-live-"));
   const owner = "+12025550111", business = "+12025550112", from = "+12025550113";
   Object.assign(process.env, { CALLWRIGHT_RESULTS_DIR: dir, CALLWRIGHT_ALLOWED_NUMBERS: [owner, business].join(","), OPENAI_API_KEY: "offline" });
   const { createGptLiveProvider } = await import("../src/provider.mjs");
   const secret = "test-auth", domain = "voice.example.test";
   // Saved calls outlive each run, so each scenario has its own call.
-  const callSid = sid("CA", { introduced: "a", "assistant unavailable": "b", "move refused": "c", "assistant late": "d", "owner leaves": "e", voicemail: "f", "assistant drops": "9" }[scenario]);
+  const callSid = sid("CA", { introduced: "a", "assistant unavailable": "b", "move refused": "c", "assistant late": "d", "owner leaves": "e", voicemail: "f", "assistant drops": "9", "assistant drops early": "0" }[scenario]);
   const ownerSid = sid("CA", "2"), agent = sid("CA", "3"), participantSid = sid("CA", "8"), conference = sid("CF", "4");
   const firstStream = sid("MZ", "5"), roomStream = sid("MZ", "6"), key = "7".repeat(32);
   const dials = [], moves = [], participants = [], said = [], heard = [], transcriptions = [];
@@ -118,11 +118,12 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
     second = await connect(new URL(answer.match(/<Stream url="([^"]+)"/)[1]).pathname);
     frame(second, roomStream, "start", { start: { callSid: agent, streamSid: roomStream } });
   };
-  const hears = !["assistant unavailable", "assistant late", "voicemail"].includes(scenario);
+  const hears = !["assistant unavailable", "assistant late", "voicemail", "assistant drops early"].includes(scenario);
   if (scenario !== "assistant late") {   // the assistant is invited while Twilio checks who picked up
     await post(dials[0].statusCallback, { CallSid: ownerSid, CallStatus: "in-progress" });
     await until(() => participants.length, "the early invitation");
-    if (hears) { await arrive(); await sleep(50); }
+    if (hears || scenario === "assistant drops early") { await arrive(); await sleep(50); }
+    if (scenario === "assistant drops early") { second.close(); await sleep(50); }
   }
   if (scenario === "voicemail") {
     assert.match((await post(dials[0].url, { CallSid: ownerSid, AnsweredBy: "machine_start" })).body, /<Hangup/);
@@ -145,8 +146,9 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
   assert.equal(participants[0].conferenceStatusCallback, roomUrl, "whoever joins first sets the callback for everyone");
   const callerMoves = () => moves.filter(({ id }) => id === callSid);
 
-  if (scenario === "assistant drops") {   // its phone line ends while its stream is still open
-    await room("participant-leave", agent, "agent");
+  if (scenario.startsWith("assistant drops")) {
+    // Its phone line ends while its stream is still open, or its stream closed before that.
+    if (scenario === "assistant drops") await room("participant-leave", agent, "agent");
     await until(() => callerMoves().length, "the plain connection");
     assert.match(callerMoves()[0].twiml, /<Say>Thanks for holding/);
     return;

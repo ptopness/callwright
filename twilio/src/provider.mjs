@@ -1201,12 +1201,13 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const metadata = voiceChannel.getConversationSession(call.callSid)?.metadata;
       const before = { socket: call.media.socket, streamSid: metadata?.streamSid };
       let taken = false, moved = false;
+      const usable = () => !room.finished && !room.agentGone && media.readyState === media.OPEN;
       call.listenIn.start(media, room.streamSid);
       return {
-        room,
+        room, usable,
         take(conferenceSid) {
           room.sid = conferenceSid;
-          if (!metadata || room.finished || room.agentGone || media.readyState !== media.OPEN || before.socket.readyState !== before.socket.OPEN) {
+          if (!metadata || !usable() || before.socket.readyState !== before.socket.OPEN) {
             call.listenIn.pause();
             liveConference.finish(room, Date.now());
             return false;
