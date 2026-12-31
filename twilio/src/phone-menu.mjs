@@ -86,8 +86,13 @@ export function matchesInspectionPin(text, pin) {
 const UNSAFE_ROUTE = /\b(?:emergenc(?:y|ies)|911|dispatch|on[- ]call|pay|payments?|purchase|authorize|confirm|consent|accept|agree|pin|password|passcode|verification code|account number|emergencias?|pago|pagar|notruf|zahlung)\b/i;
 const MULTIPLE_KEYS = /\b(?:or|and|then|o|luego|oder|dann)\s+(?:\d|zero|one|two|three|four|five|six|seven|eight|nine|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)\b|\d\s*[\d#*]/i;
 
+// The words above don't cover French or Italian, and an inspection sends its key without a
+// second check. Only automatic routing takes those languages.
+const UNCHECKED_CUE = /\b(?:tapez|appuyez|composez|faites|premere|prema|premi|digiti|digitare)\b/i;
+
 // Validate the complete prompt supplied in an explicit inspection brief.
 export function validInspectionRoute(quote, key) {
+  if (UNCHECKED_CUE.test(quote)) return false;
   const keys = announcedKeys(quote);
   if (keys.length !== 1 || keys[0] !== key) return false;
   if (/\p{Nd}\s*[\p{Nd}*#]/u.test(quote)) return null;
