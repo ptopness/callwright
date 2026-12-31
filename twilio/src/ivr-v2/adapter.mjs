@@ -3,14 +3,21 @@ import { createStopRules } from "./stop-rules.mjs";
 
 const OVERLAP_MS = 2000;
 
-// Only the silent, goal-only path enters here. The inspection wrapper owns
-// muting, transport identity, request accounting and provider lifecycle.
+// Silent listening for a recorded answer. The inspection wrapper owns muting,
+// transport identity, request accounting and provider lifecycle.
+// With `onAnswered`, a confirmed person is handed over instead of ending the
+// call, and `voicemail` reports a confirmed voicemail while listening goes on.
+// `recordedAnswers: false` means no recording can finish it.
 export function createSilentNavigation({
   call, objective, isActive, ask, keypad, onDecision, timeout, requestLimit, actionLimit, clock = Date.now, readEnding, overlapReads = true,
+  onAnswered, recordedAnswers = true, mode = "navigate", hangups = {
+    complete: "hangup.menu_navigation_complete", stopped: "hangup.menu_inspection_stopped", timeout: "hangup.menu_inspection_timeout",
+  },
 }) {
+  const pickup = Boolean(onAnswered);
   const state = navigation(objective, { requestLimit, actionLimit,
     // Saved response tapes turn both off, to keep their original read order.
-    overlapMs: overlapReads ? OVERLAP_MS : undefined, confirmStop: overlapReads, reread: overlapReads });
+    overlapMs: overlapReads ? OVERLAP_MS : undefined, confirmStop: overlapReads, reread: overlapReads, pickup });
   const live = new AbortController();
   const heard = [];
   let rules;
@@ -29,6 +36,18 @@ export function createSilentNavigation({
   const snapshots = new Map();
   let readyAt, pressing, finished;
   let whitespace = "";
+  let handedOver = false;
+
+  // The menu is over. Returns the hang-up reason, unless a person was confirmed.
+  function stopped() {
+    if (!pickup || state.ended !== "person" || !state.answered) return hangups.stopped;
+    if (!handedOver) {
+      handedOver = true;
+      live.abort();
+      onAnswered();
+    }
+    return null;
+  }
 
   function transcript(delta, now) {
     // The provider sets ending before the stream delivers its last deltas.
@@ -54,11 +73,11 @@ export function createSilentNavigation({
     const snapshot = { ...(Number.isFinite(call.connectedAt) && { atMs: q.at - call.connectedAt }),
       heardChars: q.segments.reduce((sum, { text }) => sum + text.length, 0) };
     snapshots.set(q.id, snapshot);
-    const meta = { request: q.id, mode: "navigate", source, ...snapshot };
+    const meta = { request: q.id, mode, source, ...snapshot };
     onDecision("phone_menu.decision_requested", meta);
     let d;
     try {
-      d = await ask({ mode: "navigate", silentNavigation: q, signal: final ? undefined : AbortSignal.any([live.signal, read.signal]) });
+      d = await ask({ mode: "navigate", silentNavigation: pickup ? { ...q, pickup, recordedAnswers } : q, signal: final ? undefined : AbortSignal.any([live.signal, read.signal]) });
     } catch {
       if (!final && live.signal.aborted && !read.signal.aborted) return;
       if (final || state.awaiting(q.id)) onDecision("phone_menu.decision_failed", meta);
@@ -72,6 +91,7 @@ export function createSilentNavigation({
       return;
     }
     if (!final && (state.ended || !isActive() || now - call.connectedAt >= timeout)) return;
+    if (d?.progress === "complete" && !recordedAnswers) d = { ...d, progress: "missing", answer: "", evidence: 0 };
     const intent = state.resolve(q.id, d, now);
     for (const [id, other] of running) if (id !== q.id && !state.awaiting(id)) other.read.abort();
     if (!final) observe(r => r.decided(d, now, { through: q.segments.length,
@@ -102,35 +122,36 @@ export function createSilentNavigation({
         onDecision("phone_menu.tone_failed", { reason });
       }
     }
-    if (reason === "stop" && state.ended === "person") onDecision("phone_menu.human_answered");
-    const proposal = typeof d?.key === "string" && /^[1-9]$/.test(d.key) && d.action === "press"
+    if (reason === "stop" && state.ended === "person" && !pickup) onDecision("phone_menu.human_answered");
+    const proposal = typeof d?.key === "string" && (pickup ? /^[0-9]$/ : /^[1-9]$/).test(d.key) && d.action === "press"
       ? { digit: d.key } : undefined;
     onDecision("phone_menu.decision_result", {
-      ...meta, reason, elapsedMs, ...(reason === "stop" && { scene: state.ended }), ...(reason === "stop_unconfirmed" && { scene: d.scene }),
+      ...meta, reason, elapsedMs, ...(reason === "stop" && { scene: state.ended }), ...(["stop_unconfirmed", "voicemail_confirmed"].includes(reason) && { scene: d.scene }),
       action: proposal ? "press" : d?.progress === "complete" || reason === "reread_answered" || ["none","corrected"].includes(d?.change) ? "found" : "wait",
       ...(proposal && { proposal }),
     });
+    if (reason === "stop" && pickup) stopped();
   }
 
   function tick(now, transport) {
     if (!isActive()) return null;
-    if (state.commitGoal()) return "hangup.menu_navigation_complete";
-    if (state.ended && state.ended !== "timeout") return "hangup.menu_inspection_stopped";
+    if (state.commitGoal()) return hangups.complete;
+    if (state.ended && state.ended !== "timeout") return stopped();
     if (now - call.connectedAt >= timeout) {
       state.end("timeout");
       live.abort();
-      return "hangup.menu_inspection_timeout";
+      return hangups.timeout;
     }
     if (!state.ended) observe(r => r.tick(now));
     if (!transport || now < readyAt) return null;
-    const q = state.request(now, { quiet: true });
+    const q = state.request(now, { quiet: true, human: pickup && call.answeredBy === "human" });
     // Quiet, or a spent request budget, settled an earlier suspicion.
     if (state.ended) {
-      if (state.ended === "person") onDecision("phone_menu.human_answered");
-      onDecision("phone_menu.decision_result", { request: state.lastRequest, mode: "navigate", source: "navigation_v2",
+      if (state.ended === "person" && !pickup) onDecision("phone_menu.human_answered");
+      onDecision("phone_menu.decision_result", { request: state.lastRequest, mode, source: "navigation_v2",
         ...snapshots.get(state.lastRequest),
         reason: "stop", scene: state.ended, elapsedMs: 0, action: "wait" });
-      return "hangup.menu_inspection_stopped";
+      return stopped();
     }
     if (q) {
       readyAt = undefined;
@@ -164,9 +185,10 @@ export function createSilentNavigation({
     state.end("disconnect");
     live.abort();
     if (keypad.disconnect()) await running.get(pressing)?.done;
-    const q = state.ended === "transport" ? null : state.finalRequest(clock());
+    const q = state.ended === "transport" || !recordedAnswers ? null : state.finalRequest(clock());
     // An answer already in hand needs no reason for the call to have failed.
-    const [ending] = await Promise.all([recording && q && !q.accepted ? findEnding() : undefined, q && evaluate(q)]);
+    const unanswered = recordedAnswers ? q && !q.accepted : state.ended !== "transport";
+    const [ending] = await Promise.all([recording && unanswered ? findEnding() : undefined, q && evaluate(q)]);
     const again = state.rereadRequest(clock());
     if (again) await evaluate(again);
     // A disconnected write may have no queued event. Compare every intent
@@ -191,5 +213,6 @@ export function createSilentNavigation({
   return {
     audio: state.audio, frame(at, audible) { if (audible) state.sound(at); observe(r => r.frame(at, audible)); }, playback: state.mark, transcript, tick,
     finish: () => finished ??= reconcile(),
+    get voicemail() { return state.voicemail; },
   };
 }

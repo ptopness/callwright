@@ -16,6 +16,8 @@ primary_region = 'iad'   # pick a region near you / your callers
   CALLWRIGHT_RECORD_STOP_RULES = '1'
   CALLWRIGHT_NOTES_CLIENTS = 'default,grok'
   CALLWRIGHT_OWNER_OBJECT_PRONOUN = 'him'
+  # Italy, France, Spain and Germany, on top of the CALLWRIGHT_DIAL_COUNTRIES secret.
+  CALLWRIGHT_DIAL_COUNTRIES_EXTRA = '+39,+33,+34,+49'
   # Agent's own voice only (never the other party), to /data/results/audio/<call_id>.wav.
   CALLWRIGHT_RECORD_AGENT_AUDIO = '1'
   # Registered campaign name that starts every outbound text. CHANGE this to your own.

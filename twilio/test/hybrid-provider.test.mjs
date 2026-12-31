@@ -6,7 +6,7 @@ import path from "node:path";
 import { GPTLiveProvider, TACConfig, VoiceChannel } from "twilio-agent-connect";
 import { hyatt } from "./fixtures/hyatt.mjs";
 
-for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "owner only"], [false, "after losing the stream"]]) test("hybrid rings once and asks to hold after Hyatt pickup, early reply=" + earlyReply + (joins ? ", joined: " + joins : ""), {timeout: 20000}, async t => {
+for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "both, with a transcript"], [false, "owner only"], [false, "after losing the stream"]]) test("hybrid rings once and asks to hold after Hyatt pickup, early reply=" + earlyReply + (joins ? ", joined: " + joins : ""), {timeout: 20000}, async t => {
   const greeting = "This is Maria, good afternoon";
   const owner = "+12025550111", hotel = "+12025550112", from = "+12025550113";
   process.env.CALLWRIGHT_RESULTS_DIR = mkdtempSync(path.join(tmpdir(), "hybrid-"));
@@ -20,7 +20,9 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
   const callSid = "CA" + "4".repeat(32), ownerSid = "CA" + "5".repeat(32);
   const session = { metadata: { streamSid: "stream", transcript: [] } };
   let model, config, request, carrier = () => {};
-  const dials = [], messages = [], texts = [];
+  const dials = [], messages = [], texts = [], moves = [], transcriptions = [];
+  const withTranscript = joins === "both, with a transcript";
+  const optedOut = joins === "after losing the stream";   // asked for no transcript when placing the call
   t.mock.method(TACConfig, "fromEnv", () => new TACConfig({
     accountSid: "AC" + "a".repeat(32), authToken: secret, apiKey: "SK" + "b".repeat(32),
     apiSecret: "offline", phoneNumber: from, phoneNumbers: [from], voicePublicDomain: domain,
@@ -29,7 +31,10 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
     model = this.provider; config = args; return { callSid };
   });
   t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({
-    calls: Object.assign(() => ({ update: async (change) => carrier(change) }), {
+    calls: Object.assign((sid) => ({
+      update: async (change) => { moves.push(change); return carrier(change); },
+      transcriptions: { create: async () => { transcriptions.push(sid); return { sid: "GTtest" }; } },
+    }), {
       async create(options) { dials.push(options); return { sid: ownerSid }; },
     }),
     messages: { async create(options) { texts.push(options); return { sid: "SMtest" }; } },
@@ -54,12 +59,15 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
     handoffSms: true, outboundSms: true, smsFrom: from, smsAllowlist: [],
     smsConsentFile: path.join(process.env.CALLWRIGHT_RESULTS_DIR, "consent.json"),
     twilio: { authToken: secret, publicDomain: domain, callerIdOptions: [from], callFrom: from },
-  }, { log() {} });
+  }, { log() {}, checkVoice: async () => {} });
   t.after(() => provider.fastify.close());
   const job = { call_type: "general_inquiry", target: { business_name: "Hotel", phone_number: hotel },
     scenario_details: { opening_disclosure: "on_request" },
     principal: { name: "Alex Example" }, request: { summary: "Connect me with reception.", opening_ask: "May I speak with reception?" } };
-  await provider.placeCall({ job, dialTo: hotel, placedBy: "grok", hybrid: true });
+  await provider.placeCall({ job, dialTo: hotel, placedBy: "grok", hybrid: true, ...(optedOut && { withTranscript: false }) });
+  const taken = joins === "both";   // another call is using the one transcript
+  if (taken) provider.notetaker.attach({ callSid: "CA" + "6".repeat(32), ownerSid: "CA" + "7".repeat(32), party: "Other", direction: "outbound", client: "grok" });
+  const notOffered = optedOut || taken;
   assert.equal(config.callOptions.timeLimit, 14400);
   assert.match(config.sessionConfig.instructions, /live person/);
   assert.match(config.sessionConfig.instructions, /still does not understand your short retry, ask for a representative/);
@@ -91,7 +99,8 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
   assert.doesNotMatch(messages.join(" "), /Connecting you to/);
   assert.doesNotMatch(config.sessionConfig.instructions, /ask them to stay on while you connect/);
   // The owner's text needs no general allowlist entry, and arrives while the phone rings.
-  assert.match(dials[0].twiml, /<Say>Callwright reached a person at Hotel\. Press one to accept, or two to decline\./);
+  assert.match(dials[0].twiml, notOffered ? /<Say>Callwright reached a person at Hotel\.<\/Say><Say>Press one to accept, or two to decline\./
+    : /<Say>Callwright reached a person at Hotel\.<\/Say><Say>Press one to accept with a transcript, two to decline, or three to accept without one\./);
   provider.realtimeHandoff.onOwnerStatus({ CallSid: ownerSid, CallStatus: "initiated", To: owner }, provider.realtimeHandoff.snapshot().attempt_id);
   await wait(20);
   assert.deepEqual(texts.map(({ to, from }) => [to, from]), [[owner, from]]);
@@ -108,7 +117,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
     refuse(rejected);
     assert.deepEqual(await hangingUp, { status: "failed" });
     carrier = () => {};
-    assert.match(realtimeHandoff.onOwnerKey("1", ownerSid), /<Conference/);
+    assert.match(realtimeHandoff.onOwnerKey(withTranscript || notOffered ? "1" : "3", ownerSid), /<Conference/);
     // Accepting is enough: from here on the call belongs to the owner.
     const refused = { status: "owner_connected" };
     assert.deepEqual(await provider.hangUp(callSid, "grok"), refused);
@@ -127,6 +136,14 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "ow
     assert.deepEqual(await provider.hangUp(callSid, "grok"), refused);
     // The caller can still hang up during the announcement, before they join.
     if (joins !== "owner only") join(callSid);
+    await wait(20);
+    // The person hears the notice before joining, and only then does it start.
+    assert.equal(moves.some(({ twiml }) => /This call is being transcribed\.<\/Say><Dial>/.test(twiml || "")), withTranscript);
+    assert.deepEqual(transcriptions, withTranscript ? [ownerSid] : []);
+    if (withTranscript) {
+      assert.equal(provider.notetaker.read(callSid, "grok").transcription, "active");
+      assert.equal(provider.notetaker.read(callSid, "other"), null);
+    }
     if (!lost) await callEnded(session);
     realtimeHandoff.onCallerStatus({ CallSid: callSid, CallStatus: "completed" }, attempt);
     await wait(50);

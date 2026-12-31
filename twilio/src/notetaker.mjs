@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import twilio from "twilio";
-import { privateNote, pendingNote, saveCall } from "./store.mjs";
+import { judgeNumbers, readNumbers } from "./redact.mjs";
+import { mayReadNote, privateNote, pendingNote, saveCall } from "./store.mjs";
 import { isCanonicalE164 } from "./sms-allowlist.mjs";
 
 const LIMIT = 600;
@@ -30,7 +31,7 @@ function receive(session, event) {
   const final = String(event.Final) === "true";
   if (!final && seq <= previous) return;
   const line = {
-    seq, at: Number.isFinite(at) ? at : Date.now(),
+    seq, at: Number.isFinite(at) ? at : Date.now(), mine: track === "inbound_track",
     speaker: track === "inbound_track" ? session.ownerLabel : session.record.party,
     text: data.transcript.trim(),
   };
@@ -42,22 +43,30 @@ function receive(session, event) {
   if (final && line.text) session.finals.set(seq, line);
 }
 
-function lines(session, live) {
-  return [...session.finals.values(), ...(live ? session.partial.values() : [])]
-    .sort((a, b) => a.at - b.at || a.seq - b.seq)
-    .map(({ speaker, text }) => ({ speaker, text }));
+function ordered(session, live) {
+  return [...[...session.finals.values()].map(line => ({ ...line, key: line.seq })), ...(live ? session.partial.values() : [])]
+    .sort((a, b) => a.at - b.at || a.seq - b.seq);
+}
+
+// Everything saved or shown comes from here, so a number that is not cleared
+// exists only in memory during the call.
+function lines(session, live, decisions = session.decisions) {
+  const all = ordered(session, live);
+  const { texts } = readNumbers(all, decisions);
+  return all.map(({ speaker }, i) => ({ speaker, text: texts[i] }));
 }
 
 function snapshot(r, transcript = r.transcript) {
   return {
     call_id: r.callSid, notetaker: true, party: r.party, status: r.finalStatus,
     ...(r.attached && { attached: true, can_start: !r.placedBy && !r.endedAt }),
+    ...(r.numberCheck && { number_check: r.numberCheck }),
     transcription: r.transcription, discarded: r.discarded, interrupted: r.interrupted,
     transcript: r.discarded ? [] : transcript,
   };
 }
 
-export function createNotetaker({ app, config, getClient, busy }) {
+export function createNotetaker({ app, config, getClient, busy, judge = judgeNumbers, retryMs = [2000, 8000] }) {
   const { authToken, publicDomain, callerIdOptions = [] } = config.twilio;
   const owner = config.handoffTarget;
   if (!authToken || !publicDomain || !isCanonicalE164(owner) || callerIdOptions.includes(owner)) return null;
@@ -69,7 +78,7 @@ export function createNotetaker({ app, config, getClient, busy }) {
   function session(record) {
     return {
       record, token: record.route, bound: Promise.withResolvers(),
-      ownerLabel: config.principalName || "Owner", finals: new Map(), partial: new Map(), latest: new Map(),
+      ownerLabel: config.principalName || "Owner", finals: new Map(), partial: new Map(), latest: new Map(), decisions: new Map(),
     };
   }
 
@@ -112,16 +121,72 @@ export function createNotetaker({ app, config, getClient, busy }) {
     else end(current);
   }
 
+  // While someone reads the transcript, let the model clear numbers as the call
+  // goes on. Later words can change what a number is, so each check judges all of
+  // them again. The full conversation is sent, so checks get rarer as it grows.
+  function checkLive(s) {
+    if (s !== current || s.checking || s.record.discarded || Date.now() < (s.nextCheck || 0)) return;
+    const all = ordered(s, false);
+    if (all.length === s.checkedLines || !readNumbers(all).undecided.length) return;
+    s.checking = true;
+    judge(all, { live: true, model: config.models?.analysis }).then(decided => {
+      if (s.finishing) return;
+      s.decisions = decided;
+      s.checkedLines = all.length;
+    }, () => { /* Numbers stay as they were. The next read tries again. */ }).finally(() => {
+      s.checking = false;
+      s.nextCheck = Date.now() + Math.max(5000, all.length * 100);
+    });
+  }
+
+  // The whole call is judged once more at the end. What the live view cleared
+  // does not count, because the end of the call can change what a number was.
+  async function checkAll(s) {
+    const all = ordered(s, false);
+    for (let attempt = 0; !s.record.discarded; attempt++) {
+      try {
+        s.decisions = await judge(all, { model: config.models?.analysis });
+        return "done";
+      } catch {
+        if (attempt >= retryMs.length) break;
+        await new Promise(resolve => setTimeout(resolve, retryMs[attempt]).unref());
+      }
+    }
+    s.decisions = new Map();
+    return "failed";
+  }
+
   function finish(s) {
+    if (s.finishing) return;
+    s.finishing = true;
     clearTimeout(s.timer);
-    closing.delete(s.token);
     const r = s.record;
-    r.finalStatus = "ended";
-    delete r.route;
-    delete r.transcriptionSid;
-    if (r.transcription !== "failed") r.transcription = "stopped";
-    r.transcript = r.discarded ? [] : lines(s, false);
-    saveCall(r);
+    const complete = () => {
+      closing.delete(s.token);
+      r.finalStatus = "ended";
+      delete r.route;
+      delete r.transcriptionSid;
+      if (r.transcription !== "failed") r.transcription = "stopped";
+      r.transcript = r.discarded ? [] : lines(s, false);
+      saveCall(r);
+      s.finals.clear();
+    };
+    s.partial.clear();
+    if (r.discarded || !readNumbers(ordered(s, false)).undecided.length) return complete();
+    closing.set(s.token, s);
+    r.finalStatus = "wrapping_up";
+    saveSafe(s);
+    void checkAll(s).then(result => {
+      if (!r.discarded) r.numberCheck = result;
+      complete();
+    }).catch(() => console.log("[callwright] notes could not be saved"));
+  }
+
+  // A restart before the final check ends leaves this copy, with every number hidden.
+  function saveSafe(s) {
+    const transcript = lines(s, false, new Map());
+    saveCall({ ...s.record, finalStatus: "ended", transcription: "stopped", transcript,
+      ...(readNumbers(ordered(s, false)).undecided.length && { numberCheck: "failed" }) });
   }
 
   function end(s) {
@@ -133,7 +198,7 @@ export function createNotetaker({ app, config, getClient, busy }) {
     // The parent completion webhook can beat the last sentence.
     closing.set(s.token, s);
     s.record.finalStatus = "wrapping_up";
-    saveCall({ ...s.record, finalStatus: "ended", transcription: "stopped", transcript: lines(s, false) });
+    saveSafe(s);
     s.timer = setTimeout(() => finish(s), 5000).unref();
   }
 
@@ -189,7 +254,7 @@ export function createNotetaker({ app, config, getClient, busy }) {
 
   function speech(s, body) {
     const r = s.record;
-    if (!s.started || s.stopped || (s.tid && body.TranscriptionSid !== s.tid)) return;
+    if (!s.started || s.stopped || s.finishing || (s.tid && body.TranscriptionSid !== s.tid)) return;
     const learnedSid = !s.tid && body.TranscriptionSid;
     if (learnedSid) {
       s.tid = r.transcriptionSid = body.TranscriptionSid;
@@ -247,7 +312,7 @@ export function createNotetaker({ app, config, getClient, busy }) {
     const s = !id || id === current?.record.callSid ? current :
       [...closing.values()].find(item => item.record.callSid === id);
     if (!s || !client) return null;
-    return (s.record.placedBy ? s.record.placedBy === client : s.eligible?.includes(client)) ? s : null;
+    return (s.record.placedBy ? mayReadNote(s.record, client) : s.eligible?.includes(client)) ? s : null;
   }
 
   return {
@@ -273,6 +338,15 @@ export function createNotetaker({ app, config, getClient, busy }) {
       s.bound.resolve();
     },
     detach,
+    // The owner chose a transcript by pressing 3. No assistant asked for it, so
+    // every assistant that could have started these notes may read them.
+    async startForOwner(id) {
+      const s = current;
+      if (!s?.record.attached || s.record.callSid !== id || s.started || s.record.discarded) return;
+      s.record.placedBy = s.eligible[0];
+      s.record.readers = s.eligible;
+      await startStream(s);
+    },
     async activate(id, client) {
       const s = id && lookup(id, client);
       if (!s || s !== current || !s.record.attached || s.record.discarded) throw Error("No eligible handoff");
@@ -306,9 +380,13 @@ export function createNotetaker({ app, config, getClient, busy }) {
         throw err;
       } finally { s.bound.resolve(); }
     },
-    read(id, client) {
+    // `watching` means that someone gets the transcript, not only the status.
+    read(id, client, { watching = false } = {}) {
       const s = lookup(id, client);
-      if (s) return snapshot(s.record, lines(s, true));
+      if (s) {
+        if (watching) checkLive(s);
+        return snapshot(s.record, lines(s, true));
+      }
       const r = id && privateNote(id, client);
       return r?.notetaker ? snapshot(r) : null;
     },

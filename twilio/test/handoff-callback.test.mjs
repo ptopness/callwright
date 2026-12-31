@@ -244,3 +244,135 @@ test("screen-first mode lets saved rules ring before screening and does not ring
   assert.equal(controller.connectScreened(known.callId, { name: "Cathy", reason: "an appointment" }).status, "duplicate");
   assert.equal(controller.list().rules.length, 1);
 });
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+function transcribing(options = {}) {
+  const updates = [], events = [], fail = {};
+  const parts = setup({
+    publicDomain: "voice.example.test", moveDelayMs: 0, canTranscribe: () => true,
+    client: () => ({ calls: (sid) => ({ async update(change) { if (fail[sid]) throw fail[sid]; updates.push({ sid, ...change }); } }) }),
+    onAccepted: () => events.push("accepted"), onTranscribe: (call, sid) => events.push(["transcribe", call.callId, sid]),
+    onCallerEnded: () => events.push("caller ended"), ...options,
+  });
+  parts.controller.arm({ caller, destination: target, label: "Kia" });
+  const { token } = parts.controller.begin(inbound(1));
+  const join = (n, room = "CF1") => parts.controller.roomEvent(token, { StatusCallbackEvent: "participant-join", ConferenceSid: room, CallSid: callId(n), Timestamp: "2026-12-29T15:00:00Z" });
+  return { ...parts, updates, events, fail, token, join };
+}
+
+test("key 1 on a direct ring tells the caller first, then transcribes once both have joined", async () => {
+  const { controller, finished, updates, events, token, join } = transcribing();
+  assert.match(controller.screen(token), /one to accept with a transcript, .* or three to accept without one/);
+  const held = controller.accept(token, "1", callId(2));
+  assert.match(held, /<Pause length="5"\/>/);
+  assert.equal(controller.accept(token, "1", callId(2)), held);
+  await tick();
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].sid, callId(2));
+  assert.match(updates[0].twiml, /with a transcript\.<\/Say><Dial><Conference/);
+  const moved = await controller.done(token, callId(1), "completed", false);
+  assert.match(moved, /^.*<Response><Say>This call is being transcribed\.<\/Say><Dial action="[^"]*\/room-done"><Conference/);
+  assert.equal(moved.match(/>(callwright-direct-[^<]+)</)[1], updates[0].twiml.match(/>(callwright-direct-[^<]+)</)[1]);
+  join(2);
+  assert.deepEqual(events, []);
+  join(1); join(1);
+  assert.deepEqual(events, [["transcribe", callId(1), callId(2)]]);
+  assert.equal(controller.connecting(), true, "a deploy must wait for this call");
+  // The caller hung up: Twilio may skip the Dial action, so the conference event finishes the call.
+  controller.roomEvent(token, { StatusCallbackEvent: "conference-end", ConferenceSid: "CF1", Timestamp: "2026-12-29T15:00:30Z" });
+  assert.deepEqual([finished.length, finished[0].outcome, finished[0].duration_seconds], [1, "bridged", 30]);
+  assert.match(controller.roomDone(token, callId(1)), /<Hangup/);
+  assert.equal(finished.length, 1);
+  assert.equal(controller.connecting(), false);
+  assert.deepEqual(controller.list().rules, [], "the one-time rule is used up");
+});
+
+test("a direct ring connects without a transcript when the caller could not hear the notice", async () => {
+  for (const heard of [true, false]) {
+    const voice = { prepare() {}, render: (xml) => xml.replace(/<Say>.*?<\/Say>/g, "<Play>clip</Play>"), fetched: () => heard };
+    const { controller, events, token, join } = transcribing({ voice });
+    controller.screen(token);
+    controller.accept(token, "1", callId(2));
+    assert.match(await controller.done(token, callId(1), "completed", false), /<Play>clip<\/Play><Dial/);
+    join(2); join(1);
+    assert.deepEqual(events, [heard ? ["transcribe", callId(1), callId(2)] : "accepted"]);
+  }
+});
+
+test("key 3 on a direct ring never moves either phone", async () => {
+  const { controller, finished, updates, events, token } = transcribing();
+  controller.screen(token);
+  assert.doesNotMatch(controller.accept(token, "3", callId(2)), /Pause|Hangup/);
+  await tick();
+  assert.deepEqual([updates, events], [[], ["accepted"]]);
+  assert.match(controller.done(token, callId(1), "completed", true, 9), /<Hangup/);
+  assert.equal(finished[0].duration_seconds, 9);
+  const off = transcribing({ canTranscribe: () => false });
+  assert.doesNotMatch(off.controller.screen(off.token), /three/);
+  assert.match(off.controller.accept(off.token, "3", callId(2)), /<Gather/);
+});
+
+test("a direct ring connects without a transcript when another call took it while the phone rang", async () => {
+  let free = true;
+  const { controller, updates, events, token } = transcribing({ canTranscribe: () => free });
+  assert.match(controller.screen(token), /three/);
+  free = false;
+  assert.doesNotMatch(controller.accept(token, "1", callId(2)), /Pause|Hangup|Gather/);
+  await tick();
+  assert.deepEqual([updates, events], [[], ["accepted"]]);
+});
+
+test("a refused move connects the two as key 3 would", async () => {
+  const { controller, finished, events, fail, token } = transcribing();
+  fail[callId(2)] = Object.assign(Error("refused"), { status: 400 });
+  controller.screen(token);
+  controller.accept(token, "1", callId(2));
+  await tick();
+  assert.deepEqual(events, ["accepted"]);
+  assert.match(controller.done(token, callId(1), "completed", true, 12), /<Hangup/);
+  assert.equal(finished[0].outcome, "bridged");
+});
+
+test("an owner who leaves during the move sends the caller to message-taking and keeps the rule", async () => {
+  for (const when of ["before the caller moves", "after the caller moves"]) {
+    const { controller, finished, updates, events, token, join } = transcribing();
+    controller.screen(token);
+    controller.accept(token, "1", callId(2));
+    await tick();
+    join(2);
+    if (when.startsWith("before")) {
+      controller.legEnded(token, callId(1), "completed");
+      assert.match(await controller.done(token, callId(1), "completed", false), /handoff_fallback=1/);
+      assert.equal(updates.length, 1);
+    } else {
+      await controller.done(token, callId(1), "completed", false);
+      controller.legEnded(token, callId(1), "completed");
+      await tick();
+      assert.match(updates[1].url, /\/twiml\?handoff_fallback=1$/);
+      assert.equal(updates[1].sid, callId(1));
+      join(1, "CF2");   // a late join must not look like a connection
+    }
+    assert.equal(controller.missed(callId(1)).outcome, "target_unconfirmed");
+    assert.deepEqual([finished, events], [[], []]);
+    assert.equal(controller.list().rules.length, 1);
+    assert.equal(controller.ready(callId(1)), true);
+  }
+});
+
+test("a caller who hangs up during the notice releases the owner", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+  const { controller, updates, events, fail, token, join } = transcribing();
+  controller.screen(token);
+  controller.accept(token, "1", callId(2));
+  t.mock.timers.tick(1);
+  await settle();
+  await controller.done(token, callId(1), "completed", false);
+  join(2);
+  fail[callId(1)] = Object.assign(Error("not in progress"), { status: 400 });
+  t.mock.timers.tick(15_000);
+  await settle();
+  assert.deepEqual(events, ["caller ended"]);
+  assert.deepEqual(updates.at(-1), { sid: callId(2), status: "completed" });
+  assert.equal(controller.connecting(), false);
+});

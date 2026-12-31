@@ -3,12 +3,16 @@ import { randomUUID } from "node:crypto";
 import websocket from "@fastify/websocket";
 import twilio from "twilio";
 import { isSpeech } from "./audio.mjs";
+import { TRANSCRIPTION_NOTICE } from "./handoff-brief.mjs";
+import { twilioVoice } from "./voice-clips.mjs";
 import { HANDOFF_WAIT_MS, handoffWaitLine } from "./handoff.mjs";
 
 const CALL_SID = /^CA[0-9a-f]{32}$/i;
 const CONF_SID = /^CF[0-9a-f]{32}$/i;
 const APP_SID = /^AP[0-9a-f]{32}$/i;
 const TERMINAL_QUIET_MS = 700;
+// The whole notice, then the goodbye. A notice that was cut short does not match.
+const NOTICE_THEN_GOODBYE = /\bthis call is being transcribed\b.*\b(?:i['’]ll|i will) let you two talk[.!]?\s*$/i;
 
 export function liveConferenceSettings(appSid, routeKey) {
   return APP_SID.test(appSid || "") && /^[0-9a-f]{32}$/i.test(routeKey || "") ? { appSid, routeKey } : null;
@@ -47,7 +51,7 @@ function mediaAsCaller(socket, room, onClose, onMark) {
 }
 
 export function createLiveConference({
-  settings, domain, authToken, principalName, client, connectMedia, instruct, ownerJoined, ended, onFallback, onAgentDeparture, onConnected, log,
+  settings, domain, authToken, principalName, client, connectMedia, instruct, ownerJoined, ended, onFallback, onAgentDeparture, onConnected, onTranscriptionNotice, log, voice = twilioVoice,
 }) {
   let current;
   const path = "/handoff/live";
@@ -65,7 +69,7 @@ export function createLiveConference({
     xml.dial(role === "caller" ? { action: base + "/done/" + room.id } : {}).conference({
       beep: "false", waitUrl: "", participantLabel: role, endConferenceOnExit: true,
       startConferenceOnEnter: true, maxParticipants: 3, statusCallback: base + "/events/" + room.id,
-      statusCallbackMethod: "POST", statusCallbackEvent: ["join", "leave", "end"],
+      statusCallbackMethod: "POST", statusCallbackEvent: ["join", "leave", "end", "announcement"],
     }, room.name);
     xml.hangup();
     return xml.toString();
@@ -126,13 +130,15 @@ export function createLiveConference({
     if (!attempt || attempt.outcome || !attempt.warm.accepted ||
         attempt.warm.targetSid !== params.CallSid || room.ownerJoinedAt) return;
     room.ownerJoinedAt = at;
+    if (attempt.warm.transcribe) voice.prepare(TRANSCRIPTION_NOTICE);
     note("owner_joined", room);
     room.finalSpeech = "";
     room.lastSpeech = Date.now();
     ownerJoined(room, at);
     room.departureTimeout = setTimeout(() => detach(room, false), 35_000).unref();
     if (room.socket?.readyState === room.socket?.OPEN && room.streamSid) {
-      instruct(room.parent, "Call control: the owner has joined and both people can hear you. Introduce the caller to the owner once, in one short sentence, using facts the caller actually shared. Include one useful, non-sensitive detail if they gave one. Keep sensitive details private, and respect anything the caller asked to keep private. A hello or greeting is not a request to repeat the introduction. Answer a brief direct follow-up if asked; otherwise finish the introduction and hand the conversation over in the same turn. Say exactly: I'll let you two talk. Then stay silent.");
+      instruct(room.parent, "Call control: the owner has joined and both people can hear you. Introduce the caller to the owner once, in one short sentence, using facts the caller actually shared. Include one useful, non-sensitive detail if they gave one. Keep sensitive details private, and respect anything the caller asked to keep private. A hello or greeting is not a request to repeat the introduction. Answer a brief direct follow-up if asked; otherwise finish the introduction and hand the conversation over in the same turn. Say exactly: " +
+        (attempt.warm.transcribe ? TRANSCRIPTION_NOTICE + " " : "") + "I'll let you two talk. Then stay silent.");
     }
   }
 
@@ -140,11 +146,26 @@ export function createLiveConference({
     if (room.finished || room.agentDetached) return;
     room.agentDetached = true;
     clearTimeout(room.departureTimeout);
-    note("agent_departed", room, { goodbye_played: played });
+    // The mark comes back only after everything the assistant said has played.
+    room.noticeSpoken = Boolean(played && room.attempt?.warm.transcribe &&
+      NOTICE_THEN_GOODBYE.test(room.finalSpeech.replace(/\s+/g, " ")));
+    note("agent_departed", room, { goodbye_played: played, notice_spoken: room.noticeSpoken });
     onAgentDeparture?.(room);
     // Only the agent's app leg gets Hangup. Its conference participant has
     // endConferenceOnExit=false, so the two phones stay connected.
     room.socket?.close();
+  }
+
+  // The assistant left without telling them. Twilio does, and transcription starts
+  // when it reports that the notice ended.
+  async function announceTranscription(room) {
+    room.noticeUrl = base + "/notice/" + room.id;
+    try {
+      await client().conferences(room.sid).update({ announceUrl: room.noticeUrl, announceMethod: "POST" });
+    } catch (error) {
+      // The two people stay connected, without a transcript.
+      note("transcription_notice_failed", room, { status: error.status, code: error.code });
+    }
   }
 
   function mark(room, name) {
@@ -235,6 +256,12 @@ export function createLiveConference({
         finish(room, Date.now());
         return reply.type("text/xml").send("<Response><Hangup/></Response>");
       }
+      if (req.params.step === "notice" && room.noticeUrl && !room.finished) {
+        const xml = new twilio.twiml.VoiceResponse();
+        xml.say(TRANSCRIPTION_NOTICE);
+        room.notice = room.noticeRetried ? xml.toString() : voice.render(xml.toString());
+        return reply.type("text/xml").send(room.notice);
+      }
       if (req.params.step !== "events") return reply.code(404).send();
       const timestamp = Date.parse(body.Timestamp) || Date.now();
       if (room.finished || room.fallingBack || !CONF_SID.test(body.ConferenceSid || "") ||
@@ -251,6 +278,21 @@ export function createLiveConference({
         // The conference participant and the TwiML app's stream are different legs.
         room.agentLeft = true;
         onConnected?.(room, room.attempt.warm.targetSid);
+        if (room.noticeSpoken) onTranscriptionNotice?.(room);
+        else if (room.attempt.warm.transcribe) void announceTranscription(room);
+      } else if (body.StatusCallbackEvent === "announcement-end" && room.noticeUrl && !room.noticePlayed) {
+        if (!room.notice || !voice.fetched(room.notice)) {   // Twilio never got it, so nobody heard it
+          note("transcription_notice_unheard", room, { retrying: !room.noticeRetried });
+          if (!room.noticeRetried) {
+            room.noticeRetried = true;
+            void announceTranscription(room);
+          }
+          return reply.code(204).send();
+        }
+        room.noticePlayed = true;
+        onTranscriptionNotice?.(room);
+      } else if (body.StatusCallbackEvent === "announcement-fail" && room.noticeUrl) {
+        note("transcription_notice_failed", room, { reason: body.ReasonAnnouncementFailed });
       } else if (body.StatusCallbackEvent === "conference-end" && room.sid) {
         finish(room, timestamp);
       }

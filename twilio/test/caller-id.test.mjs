@@ -38,6 +38,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
 
   const { config } = await import("../src/config.mjs");
   const { createGptLiveProvider } = await import("../src/provider.mjs");
+  const { toOutcome } = await import("../src/mcp.mjs");
   const job = JSON.parse(readFileSync(new URL("../jobs/01-simple-inquiry.json", import.meta.url), "utf8"));
   const inquiry = { ...job, request: {
     goal_type: "information", summary: "Ask whether they are open today.",
@@ -82,7 +83,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     [true, { ...navigation, scenario_details: { phone_menu_mode: "navigate", phone_menu_sequence: "1234" } }, 225],
     [true, inquiry, 600],
   ]) {
-    const provider = await createGptLiveProvider({ ...config, silentIvrV2, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, silentIvrV2, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     const { call_id } = await provider.placeCall({ job: callJob, dialTo: callJob.target.phone_number });
     assert.equal(dial.mock.calls.at(-1).arguments[0].callOptions.timeLimit, timeLimit);
     assert.equal(createCall.mock.calls.at(-1).arguments[0].timeLimit, timeLimit);
@@ -95,7 +96,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     [tollFree, primary, primary, inquiry],
   ]) {
     const twilio = callerIdConfig({ ...numberEnv, TWILIO_CALL_FROM: defaultFrom });
-    const provider = await createGptLiveProvider({ ...config, twilio }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio }, { log: () => {}, checkVoice: async () => {} });
     try {
       const { call_id } = await provider.placeCall({ job: callJob, dialTo: callJob.target.phone_number, fromNumber });
       const [options] = dial.mock.calls.at(-1).arguments;
@@ -151,7 +152,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   }
 
   await t.test("only the assistant that placed a call can hang it up, and a failed hang-up can be retried", async () => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const before = updateCall.mock.callCount(), sdkHangups = endCall.mock.callCount();
       const requests = () => updateCall.mock.calls.slice(before).map((c) => c.arguments);
@@ -176,7 +177,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   });
 
   await t.test("hanging up before Twilio dials frees the line, though no callback follows", async () => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const { call_id } = await provider.placeCall({ job: inquiry, dialTo: job.target.phone_number, placedBy: "claude" });
       // A client that throws at once must not leave the failed attempt in place.
@@ -191,7 +192,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   });
 
   await t.test("an answered call that drops before media frees the line", async () => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const { call_id } = await provider.placeCall({ job: inquiry, dialTo: job.target.phone_number });
       await reportStatus({ callSid: call_id, callStatus: "completed" });
@@ -202,7 +203,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   });
 
   await t.test("the transcript is on disk before analysis returns, and the call still reads as in progress", async st => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const { getCall } = await import("../src/store.mjs");
       const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
@@ -228,7 +229,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     ["when no carrier signal arrives", undefined, undefined],
     ["when the caller also rules out a message", "Do not leave a voicemail.", "machine_end_beep"],
   ]) await t.test("on_voicemail hang_up with menu listening ends silently " + label, async st => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     let callId;
     try {
       const declined = { ...inquiry, overrides: { on_voicemail: "hang_up" }, ...(constraint && { constraints: [constraint] }) };
@@ -267,8 +268,67 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     assert.ok(record.events.some(e => e.evt === "hangup.voicemail_declined"));
   });
 
+  // Rome, 2026-12-31: the carrier reported a voicemail beep on a call where two people had answered.
+  for (const when of ["before the person is recognised", "after the person is recognised", "after a transfer"]) await t.test("on_voicemail hang_up ignores a false voicemail signal " + when, async st => {
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
+    let callId;
+    try {
+      const { call_id } = await provider.placeCall({ job: { ...inquiry, overrides: { on_voicemail: "hang_up" } }, dialTo: job.target.phone_number });
+      callId = call_id;
+      const voice = channel.provider;
+      st.mock.method(voice, "twilioSend", () => {});
+      const model = st.mock.method(voice, "modelSend", () => {});
+      const quote = "Buongiorno, sono Silvia, posso esserle utile?";
+      st.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ output_text: JSON.stringify({ action: "human", quote }) }) }));
+      const session = { metadata: { streamSid: "MZrome" } };
+      const emit = (type, delta) => voice.dispatchModelEvent(call_id, session, { type, delta });
+      const advance = async ms => { for (let i = 0; i < ms; i += 500) { t.mock.timers.tick(500); await new Promise(setImmediate); } };
+      const beep = () => reportAmd({ callSid: call_id, answeredBy: "machine_end_beep", isMachine: true });
+      const before = endCall.mock.callCount();
+      await emit("session.started");
+      await emit("session.input_transcript.delta", quote);
+      await emit("session.output_audio.delta", "AAAAAA==");
+      await emit("session.output_transcript.delta", "Salve! Sono un assistente di intelligenza artificiale. Avete una Peloton?");
+      if (when.startsWith("before")) await beep();
+      await advance(3000);
+      if (when === "after the person is recognised") await beep();
+      await advance(8000);
+      await emit("session.input_transcript.delta", "Guest Relations, Stefania, come posso aiutarla?");
+      if (when === "after a transfer") await beep();
+      await emit("session.output_audio.delta", "AAAAAA==");
+      await emit("session.output_transcript.delta", "Salve! Avete una Peloton?");
+      await advance(20000);
+      assert.equal(endCall.mock.callCount(), before);
+      assert.equal(provider.isBusy(), true);
+      assert.ok(!model.mock.calls.some(c => /voicemail|answered after a menu/i.test(c.arguments[1]?.content || "")));
+    } finally {
+      if (callId) await finishCall({ callSid: callId });
+      await provider.fastify.close();
+    }
+    const { record } = provider.getOutcome(callId);
+    assert.ok(!record.events.some(e => e.evt.startsWith("hangup.")));
+    assert.equal(toOutcome(record).end_reason, undefined);
+  });
+
+  await t.test("a lost voice connection is recorded as the reason the call ended", async () => {
+    for (const [closing, expected] of [[false, "voice_connection_lost"], [true, undefined]]) {
+      const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
+      try {
+        const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
+        const voice = channel.provider;
+        let closed = 0;
+        voice.calls.set(call_id, { twilioWs: { close: () => closed++ }, modelWs: null });
+        if (closing) voice.closingCalls.add(call_id);   // the phone side went first
+        voice.endCallFromModel(call_id);
+        assert.equal(closed, 1);
+        await finishCall({ callSid: call_id });
+        assert.equal(toOutcome(provider.getOutcome(call_id).record).end_reason, expected);
+      } finally { await provider.fastify.close(); }
+    }
+  });
+
   for (const [kind, base] of [["goal-scored", inquiry], ["legacy", job]]) await t.test("on_voicemail hang_up ends the call without a message: " + kind, async st => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const declined = { ...base, overrides: { on_voicemail: "hang_up" }, scenario_details: { ...job.scenario_details, phone_menu_mode: "off" } };
       const { call_id } = await provider.placeCall({ job: declined, dialTo: job.target.phone_number });
@@ -291,7 +351,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   });
 
   await t.test("a goodbye in a finished call does not hang up the next call", async st => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const first = await provider.placeCall({ job, dialTo: job.target.phone_number });
       const voice = channel.provider;
@@ -320,7 +380,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   });
 
   await t.test("an inbound call while an outbound call is being dialed gets the busy reply", async st => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       let answer;
       dial.mock.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
@@ -342,7 +402,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   });
 
   await t.test("SF end_call suppresses a new spoken summary while the closing audio drains", async st => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
       const voice = channel.provider;
@@ -381,11 +441,13 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.equal(endCall.mock.callCount(), 2);
       endCall.mock.resetCalls();
       await finishCall({ callSid: call_id });
+      assert.deepEqual(provider.getOutcome(call_id).record.events.map(e => e.evt).filter(e => /^hangup\.(end|request)/.test(e)),
+        ["hangup.end_call", "hangup.request_failed", "hangup.end_call"]);
     } finally { await provider.fastify.close(); }
   });
 
   for (const mode of ["auto", "inquiry"]) await t.test("Palace music suppresses Hello and respects the shorter call cap in " + mode, async () => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const job = { ...inquiry, scenario_details: { phone_menu_mode: mode } };
       const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
@@ -394,6 +456,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       const sent = [];
       voice.calls.set(call_id, { twilioWs: ws, modelWs: { readyState: 1, send: data => sent.push(JSON.parse(data)) } });
       await voice.dispatchModelEvent(call_id, { metadata: { streamSid: "MZhold" } }, { type: "session.started" });
+      endCall.mock.mockImplementationOnce(async () => false);
       const frame = JSON.stringify({ event: "media", media: { track: "inbound", payload: Buffer.alloc(160, 52).toString("base64") } });
       for (let elapsed = 0; elapsed < 70000; elapsed += 20) {
         ws.emit("message", frame);
@@ -404,7 +467,8 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       assert.ok(!events.some(e => e.evt === "outbound.hello_nudged"));
       assert.equal(events.filter(e => e.evt === "outbound.sustained_audio").length, 1);
       assert.ok(!sent.some(e => e.content?.includes("Hello?")));
-      assert.equal(events.find(e => e.evt.startsWith("hangup."))?.evt, "hangup.max_duration");
+      // A refused automatic hang-up is recorded too.
+      assert.deepEqual(events.map(e => e.evt).filter(e => e.startsWith("hangup.")), ["hangup.max_duration", "hangup.request_failed"]);
     } finally { endCall.mock.resetCalls(); await provider.fastify.close(); }
   });
 
@@ -412,7 +476,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   for (const [hybrid, capMs] of [[false, 70000], [true, 4 * 3600000]]) await t.test("a quiet hold ends at its cap, hybrid " + hybrid, async st => {
     st.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ output_text: JSON.stringify({ action: "wait", quote: "" }) }) }));
     const provider = await createGptLiveProvider({ ...config, handoffTarget: "+12025550111", handoffScreenFirst: true,
-      twilio: { ...callerIdConfig(numberEnv), authToken: "test-auth-placeholder", publicDomain: "voice.example.test" } }, { log: () => {} });
+      twilio: { ...callerIdConfig(numberEnv), authToken: "test-auth-placeholder", publicDomain: "voice.example.test" } }, { log: () => {}, checkVoice: async () => {} });
     try {
       const startedAt = Date.now();
       const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number, placedBy: "default", hybrid });
@@ -430,7 +494,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   });
 
   await t.test("Palace timeout distinguishes incoming media and attempted model writes from text", async st => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const { call_id } = await provider.placeCall({ job: inquiry, dialTo: job.target.phone_number });
       const voice = channel.provider;
@@ -464,7 +528,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     { preview: -4827, decisionMs: 1243, lastText: 305, voiceMs: 775, oldFirst: 5451, spans: [[0,2340],[2760,4400],[5160,6160]] },
     { preview: -4399, decisionMs: 995, lastText: 331, voiceMs: 860, oldFirst: 5467, spans: [[0,2680],[3260,4800],[5320,6440]], pickup: true },
   ]) await t.test(`voicemail replay from +${sample.oldFirst}ms: intact greeting under two seconds`, async st => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     let callId;
     try {
       const { call_id } = await provider.placeCall({ job: inquiry, dialTo: job.target.phone_number });
@@ -565,7 +629,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   });
 
   await t.test("Kia: the post-menu pause cannot expire into a partial voicemail", async st => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const named = { ...inquiry, principal: { ...inquiry.principal, name: "Alex Example" },
         scenario_details: { ...inquiry.scenario_details, opening_disclosure: "on_request" } };
@@ -632,7 +696,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     ["continued IVR", "For more information, press two.", false],
     ["voicemail", "Hi, this is Anna. Please leave a message after the tone. Press pound to finish.", false],
   ]) await t.test("Hilton interrupted menu: " + label, async st => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const { call_id } = await provider.placeCall({ job: inquiry, dialTo: job.target.phone_number });
       const voice = channel.provider;
@@ -691,7 +755,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   });
 
   await t.test("Fireline auto suppresses IVR chatter and resumes on a live greeting", async (st) => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
       const voice = channel.provider;
@@ -734,7 +798,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   });
 
   await t.test("the first receptionist reply reaches Twilio immediately, even with automatic routing available", async (st) => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
       const voice = channel.provider;
@@ -816,7 +880,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   });
 
   await t.test("explicit inquiry uses the menu model and resumes the call brief after a live greeting", async (st) => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const menuJob = { ...job, scenario_details: { phone_menu_mode: "inquiry" } };
       const { call_id } = await provider.placeCall({ job: menuJob, dialTo: job.target.phone_number });
@@ -937,8 +1001,54 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     }
   });
 
+  for (const ending of ["recording", "person"]) await t.test("inquiry on the silent engine ends with a " + ending, async st => {
+    endCall.mock.resetCalls();
+    const provider = await createGptLiveProvider({ ...config, silentIvrV2: true, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
+    try {
+      const { call_id } = await provider.placeCall({ job: { ...inquiry, scenario_details: { phone_menu_mode: "inquiry" } }, dialTo: job.target.phone_number });
+      assert.equal(dial.mock.calls.at(-1).arguments[0].callOptions.timeLimit, 600);
+      const voice = channel.provider;
+      const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send(_, cb) { cb?.(); } });
+      st.mock.method(voice, "getWebSocket", () => socket);
+      const said = st.mock.method(voice, "modelSend", () => {});
+      let scorings = 0;
+      const none = { action: "wait", key: "", route: "", access: "none", transition: "unclear", offer: 0, evidence: 0, progress: "missing", answer: "" };
+      st.mock.method(globalThis, "fetch", async (_, opts) => {
+        const body = JSON.parse(opts.body);
+        let d;
+        if (body.text.format.name === "call_analysis") {
+          scorings++;
+          const goals = JSON.parse(body.input[1].content.match(/^Goals: (.*)$/m)[1]);
+          d = { goals: goals.map(({ key, capture }) => ({ key, status: "met", value: capture === "boolean" ? true : capture ? ["19:00"] : null, reason: "Heard." })),
+            follow_up: false, voicemail: false, call_summary: "Heard it.", booked_date: null, booked_time: null, confirmation_ref: null };
+        } else d = ending === "person" ? { ...none, scene: "person" }
+          : { ...none, scene: "recording", progress: "complete", answer: "Yes, tables are free.",
+            evidence: JSON.parse(body.input[1].content).segments.at(-1).id };
+        return { ok: true, json: async () => ({ output_text: JSON.stringify(d) }) };
+      });
+      const session = { metadata: { streamSid: "MZone" } };
+      voice.calls.set(call_id, { twilioWs: socket });
+      const emit = (type, delta) => voice.dispatchModelEvent(call_id, session, { type, delta });
+      const pass = async (ticks) => { for (let i = 0; i < ticks; i++) { t.mock.timers.tick(500); await new Promise(setImmediate); } };
+      await emit("session.started");
+      await emit("session.input_transcript.delta", ending === "person" ? "Hello, this is Sam." : "We have tables free tonight.");
+      await pass(3);
+      if (ending === "recording") await emit("session.input_transcript.delta", " Please come by.");
+      await pass(8);
+      assert.equal(endCall.mock.callCount(), ending === "recording" ? 1 : 0);
+      assert.equal(said.mock.calls.some(c => /live person appears to have answered/.test(c.arguments[1].content)), ending === "person");
+      await finishCall({ callSid: call_id, metadata: session.metadata });
+      const { record } = provider.getOutcome(call_id);
+      assert.equal(scorings, 1);
+      assert.equal(record.analysis.outcome.successful, true);
+      assert.ok(record.analysis.goals.length && record.analysis.goals.every(g => g.status === "met"));
+      assert.equal(record.analysis.custom_analysis_data.recorded_answer, ending === "recording" ? "Yes, tables are free." : undefined);
+      assert.equal(record.analysis.outcome.status, ending === "recording" ? "completed" : "info_gathered");
+    } finally { endCall.mock.resetCalls(); await provider.fastify.close(); }
+  });
+
   await t.test("silent V2 saves an answer that a later check drops in the private record only", async st => {
-    const provider = await createGptLiveProvider({ ...config, silentIvrV2: true, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, silentIvrV2: true, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const nav = { ...job, request: { ...job.request, summary: objective, opening_ask: objective }, scenario_details: { phone_menu_mode: "navigate" } };
       const { call_id } = await provider.placeCall({ job: nav, dialTo: job.target.phone_number });
@@ -971,7 +1081,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   });
 
   await t.test("silent V2 observes playback, stays muted and saves a final answer after disconnect", async st => {
-    const provider = await createGptLiveProvider({ ...config, silentIvrV2: true, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, silentIvrV2: true, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const nav = { ...job, request: { ...job.request, summary: objective, opening_ask: objective }, scenario_details: { phone_menu_mode: "navigate" } };
       const { call_id } = await provider.placeCall({ job: nav, dialTo: job.target.phone_number });
@@ -1041,7 +1151,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   });
 
   await t.test("Tucson queues a public menu digit and correlates the mark", async st => {
-    const provider = await createGptLiveProvider({ ...config, silentIvrV2: false, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, silentIvrV2: false, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const nav = { ...job, request: { ...job.request, summary: objective, opening_ask: objective }, scenario_details: { phone_menu_mode: "navigate" } };
       const { call_id } = await provider.placeCall({ job: nav, dialTo: job.target.phone_number });
@@ -1087,7 +1197,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
     ["second menu", replayedMenu, "For sales press three. For billing press four."],
     ["voicemail", retestMenu, retestVoicemail],
   ]) await t.test(`silent inspection reaches ${destination} after one confirmed keypress`, async (st) => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const inspection = { ...job, scenario_details: { phone_menu_mode: "inspect", phone_menu_key: "2", phone_menu_prompt: option } };
       const { call_id } = await provider.placeCall({ job: inspection, dialTo: job.target.phone_number });
@@ -1141,7 +1251,7 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
   });
 
   await t.test("auto ends the call once after two confirmed MGM passes", async st => {
-    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {} });
+    const provider = await createGptLiveProvider({ ...config, twilio: callerIdConfig(numberEnv) }, { log: () => {}, checkVoice: async () => {} });
     try {
       const { call_id } = await provider.placeCall({ job, dialTo: job.target.phone_number });
       const session = { metadata: { streamSid: "MZloop" } };

@@ -35,11 +35,11 @@ function fakeProvider() {
   };
 }
 
-async function connect({ smsReadEnabled = false, callFrom, outboundName, notes } = {}) {
+async function connect({ smsReadEnabled = false, callFrom, outboundName, notes, silentIvrV2 } = {}) {
   const provider = fakeProvider();
   if (notes) provider.notetaker = notes;
   const twilio = callerIdConfig({ ...numberEnv, TWILIO_CALL_FROM: callFrom });
-  const server = buildMcpServer({ provider, config: { principalName: "Alex", outboundName, timezone: "America/New_York", smsReadEnabled, twilio } });
+  const server = buildMcpServer({ provider, config: { principalName: "Alex", outboundName, timezone: "America/New_York", smsReadEnabled, silentIvrV2, twilio } });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -175,6 +175,18 @@ test("hybrid readback and confirmation are explicit, Start Notes needs prior con
   assert.equal(provider.placed.length, 0);
   assert.equal(parse(await place(true)).placed, true);
   assert.equal(provider.placed[0].hybrid, true);
+  assert.equal(provider.placed[0].withTranscript, undefined);
+  assert.match(parse(await place(false)).read_back, /Press 1 to accept with a transcript \(the other person is told\), 2 to decline, or 3 to accept without one/);
+  const asked = (extra) => client.callTool({ name: "place_call", arguments: { ...args, with_transcript: false, ...extra } });
+  assert.match(parse(await asked()).read_back, /Press 1 to accept or 2 to decline\. No transcript, as requested/);
+  assert.match(parse(await asked({ with_transcript: undefined, speak: "de" })).read_back, /Press 1 to accept or 2 to decline\. No transcript, because it works only in English/);
+  const italian = await asked({ with_transcript: undefined, speak: "it" });
+  assert.equal(italian.isError, true);
+  assert.match(italian.content[0].text, /connect_on_human isn't available on a call in Italian/);
+  assert.match(parse(await asked({ with_transcript: undefined, connect_on_human: undefined, speak: "it" })).read_back, /Language:\s+Italian/);
+  assert.ok((await asked({ connect_on_human: false })).isError);
+  assert.equal(parse(await asked({ confirm: true })).placed, true);
+  assert.equal(provider.placed[1].withTranscript, false);
   const start = consent => client.callTool({ name: "start_notes", arguments: { call_id: "CAx", all_parties_consented: consent } });
   assert.ok((await start(false)).isError);
   assert.equal(parse(await start(true)).transcription, "active");
@@ -687,4 +699,54 @@ test("a long hold returns the first and last menu decisions and counts the rest"
   assert.equal(result.menu_decisions[99].request, 100);
   assert.equal(result.menu_decisions[100].request, 4901);
   assert.equal(result.menu_decisions_omitted, 4800);
+});
+
+test("place_call promises a recorded finish only on the engine that has one", async () => {
+  for (const silentIvrV2 of [true, false]) {
+    const { client } = await connect({ silentIvrV2 });
+    const tool = (await client.listTools()).tools.find(({ name }) => name === "place_call");
+    assert.equal(/finishes if a recording gives/.test(tool.description), silentIvrV2);
+    assert.equal(/For silent recorded information, set/.test(tool.description), !silentIvrV2);
+    assert.equal(/finish on a recorded answer/.test(tool.inputSchema.properties.scenario_details.description), silentIvrV2);
+  }
+});
+
+test("a finished handoff transcript keeps the assistant's own result beside it", async () => {
+  let note = { call_id: "CAx", status: "connected", attached: true, transcript: [{ speaker: "Hotel", text: "Friday." }] };
+  const { client, provider } = await connect({ notes: { read: () => note } });
+  provider.getOutcome = () => ({ ready: true, record: { callSid: "CAx", direction: "outbound", finalStatus: "completed", transcript: [], handoff: { outcome: "bridged" } } });
+  const outcome = async () => parse(await client.callTool({ name: "get_call_outcome", arguments: { call_id: "CAx" } }));
+  assert.equal((await outcome()).before_handoff, undefined);
+  note = { ...note, status: "ended" };
+  const done = await outcome();
+  assert.equal(done.transcript[0].text, "Friday.");
+  assert.equal(done.before_handoff.handoff.outcome, "bridged");
+});
+
+test("the call language follows the country code, the preview says so, and English can be asked for", async (t) => {
+  const previous = process.env.CALLWRIGHT_ALLOWED_NUMBERS;
+  t.after(() => { process.env.CALLWRIGHT_ALLOWED_NUMBERS = previous; });
+  const { client, provider } = await connect({ notes: { owner: "+15550004444" } });
+  const numbers = { "+390612345678": ["it", "Italian", "+39"], "+33142345678": ["fr", "French", "+33"], "+34912345678": ["es", "Spanish", "+34"], "+493012345678": ["de", "German", "+49"] };
+  process.env.CALLWRIGHT_ALLOWED_NUMBERS = [previous, "+15550004444", "+442071234567", ...Object.keys(numbers)].join(",");
+  const call = (phone_number, extra = {}) => client.callTool({ name: "place_call", arguments: { ...job, target: { ...job.target, phone_number }, ...extra } });
+  for (const [phone, [code, name, prefix]] of Object.entries(numbers)) {
+    const preview = parse(await call(phone)).read_back;
+    assert.match(preview, new RegExp(`Language:\\s+${name}`));
+    assert.ok(preview.includes(`Language chosen from the ${prefix} number: ${name}.`), preview);
+    assert.equal(parse(await call(phone, { confirm: true })).placed, true);
+    assert.equal(provider.placed.at(-1).speak, code);
+    const english = parse(await call(phone, { speak: "en" })).read_back;
+    assert.doesNotMatch(english, /Language/);
+    // What only works in English keeps the call in English, and the preview says why.
+    const wrongNumber = parse(await call(phone, { scenario_details: { phone_menu_mode: "inquiry", phone_menu_exit: "wrong_number" } })).read_back;
+    assert.ok(wrongNumber.includes(`English, not ${name}, because phone_menu_exit wrong_number works only in English`), wrongNumber);
+  }
+  const hybrid = parse(await call("+390612345678", { connect_on_human: true })).read_back;
+  assert.match(hybrid, /English, not Italian, because connect_on_human works only in English/);
+  assert.match(hybrid, /Press 1 to accept with a transcript/);
+  assert.equal(parse(await call("+390612345678", { speak: "en", confirm: true })).placed, true);
+  assert.equal(provider.placed.at(-1).speak, null);
+  assert.match(parse(await call("+390612345678", { speak: "fr" })).read_back, /Language:\s+French/);
+  for (const other of ["+442071234567", "+15550004444"]) assert.doesNotMatch(parse(await call(other)).read_back, /Language/);
 });

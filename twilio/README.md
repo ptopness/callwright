@@ -87,8 +87,10 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   When a menu offers "any other key", Callwright presses the lowest unassigned digit from 2 to 9,
   after a pause or once the menu starts over, so a later option cannot claim that digit.
   Set `scenario_details.phone_menu_mode: off` to disable it.
-  For menu-first listening, set `scenario_details.phone_menu_mode: inquiry` or supply
-  `scenario_details.phone_menu_option: parts` for an approved destination. In auto and inquiry modes,
+  For a line that may answer with a recording, a person or both, set
+  `scenario_details.phone_menu_mode: inquiry`, or supply
+  `scenario_details.phone_menu_option: parts` for an approved destination. See
+  [one mode for recordings and people](#one-mode-for-recordings-and-people). In auto and inquiry modes,
   voicemail requires both a recorded invitation and the carrier's end-of-greeting signal.
   With `overrides.on_voicemail: hang_up`, 3 seconds of quiet after the invitation
   also counts, or 6 seconds if there was further sound, such as an unreported beep.
@@ -110,9 +112,31 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   prompt to check whether the phone system accepted the key.
 - **Silent navigation V2** is enabled on `callwright-gptlive` by `twilio/fly.toml`.
   Set `CALLWRIGHT_SILENT_IVR_V2=1` before starting the provider to select V2 for
-  goal-only `scenario_details.phone_menu_mode: navigate`. Unset it or use `0` for V1.
-  Automatic and hybrid conversations, inquiries, inspections, supplied options, PINs,
-  sequences and explicit keypad prompts stay on their existing paths.
+  goal-only `scenario_details.phone_menu_mode: navigate` and for every `inquiry`. Unset it or use `0` for V1.
+  Automatic and hybrid conversations, inspections, PINs, sequences and explicit keypad
+  prompts stay on their existing paths.
+  <a id="one-mode-for-recordings-and-people"></a>
+  **One mode for recordings and people.** With V2 on, `inquiry` listens silently and presses keys. It then:
+  - hangs up without speaking once a recording has given the whole answer, as `navigate` does. The result
+    has `analysis.recorded_answer` and the scored `goals`. If scoring disagrees, the answer is kept and the
+    result is `partial` or `answered_unverified`. The answer must cover every `success_when` and `must_confirm`
+    item that applies. Booking and message calls never finish on a recording.
+  - starts talking under the usual call brief once two checks agree that a person answered. If more words arrive
+    during the second check, a third reads those too. On a direct pickup,
+    one check is enough if the carrier also reports a person. The person hears silence until then. If a second
+    check never succeeds, it hangs up without speaking.
+  - leaves a voicemail only once two checks agree and the carrier has signaled recording since the last key.
+    First the model checks that nothing in the request or constraints rules out a message. If something does,
+    or the check fails, it hangs up. It keeps listening while it waits, so a person or a new menu can still take over.
+    Without that signal it hangs up after 8 seconds. With `on_voicemail: hang_up` it ends at once.
+
+  Until something answers it follows the V2 limits below, including 300 seconds. After that the ordinary
+  10-minute cap applies. Unlike `navigate`, it may choose a staffed department, key 0, "any other key" or,
+  as a last resort, an operator. A digit the menu never told callers to press is sent only after a pause, or while the menu repeats itself. It does not talk to voice assistants that take only speech. Use `auto` for those.
+  `get_call_outcome` lists each key in `navigation_digits` and why Callwright hung up in `end_reason`.
+  A hang-up that failed is not listed there. `voice_connection_lost` means the connection to OpenAI
+  closed during the call, which ends it. With no `end_reason`, the other side or the carrier ended the call.
+
   V2 uses the configured delegate model, the existing DTMF sender and matching playback
   marks. Each call has 300 seconds, 12 keys and 180 model requests, with a warning at 144.
   After the first key, a read with newer words can start 2 seconds after a slow one, up to 3 at once.
@@ -149,7 +173,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   `successful: false`. `analysis.callback_note` holds what the notice said about calling back, if anything.
 - **Silent navigation replays.** See the [controlled replay tests](eval/ivr-v2/README.md) for results and limitations.
 - **One call at a time.**
-- **Spoken conversations** are supported in English, with experimental German. Menu recognition has separate multilingual transcript replays. Japanese is untested; the Retell server handles it.
+- **Spoken conversations** are supported in English, with experimental German, Italian, French and Spanish. Menu recognition has separate multilingual transcript replays. Japanese is untested; the Retell server handles it.
 - **Outbound texts are off** until `CALLWRIGHT_ENABLE_OUTBOUND_SMS=1` and either `TWILIO_SMS_FROM` or a Messaging Service SID is set. Recipients are on the allowlist (the env list or `add_sms_allowlist`) or inside the reply window. `CALLWRIGHT_SMS_POLICY=confirm` can text other numbers in `CALLWRIGHT_SMS_COUNTRIES` after a dry run. The carrier still has to approve the campaign before a real send succeeds.
 - **No automatic retry** on no-answer.
 - Call endings are enforced by the server, not the model:
@@ -374,8 +398,9 @@ For a **hybrid outbound** call, ask the assistant to navigate to a person and
 connect you. Use `place_call` with `connect_on_human: true`, automatic routing
 and the usual read-back and confirmation. The phone menu classifier must
 identify a live person and ground the latest greeting before the owner rings.
-When you answer, Twilio says who was reached right away. Press 1 to accept, or
-press 2 or hang up to decline. One owner attempt, no redial.
+When you answer, you hear who was reached right away. Press 1 to accept with a
+transcript (see [Joining with a transcript](#joining-with-a-transcript)), 3 to accept
+without one, or press 2 or hang up to decline. One owner attempt, no redial.
 With handoff text alerts on, a text naming the business arrives while your phone rings.
 A goal to connect you counts as met only if you joined the call.
 The preview includes the named hold request. It uses the public outbound name
@@ -405,6 +430,75 @@ notes. Outbound notes are limited to the placing connection. The same
 completion and discard tools work after starting. No personal phone calls
 outside Callwright are accessible.
 
+### Joining with a transcript
+
+When Callwright rings you to join a call, 1 connects you with a transcript of your
+conversation, 2 declines, and 3 connects you without a transcript. With 1, the other person hears "This call is
+being transcribed" before transcription starts. On an outgoing call they hear it
+just before you are joined. A caller with a saved callback rule, who rings you
+directly, also hears it just before joining. They hear ringing for a moment longer
+than with key 3 while Callwright moves both phones into a conference. If Twilio
+refuses that move, you are connected as with key 3, without a transcript. On a
+screened incoming call the assistant says it to both of you at the end of its
+introduction, and transcription starts once the assistant has left. If it was cut
+off or did not say the whole sentence, Twilio says it instead. In that case, if
+Twilio does not confirm that the notice played, nothing is transcribed and the
+call continues.
+
+To turn the transcript off when you set up an outgoing call, use `with_transcript: false`
+with `connect_on_human: true`. The preview shows it, the prompt on your phone offers
+only 1 and 2, and 1 connects you without a transcript.
+
+The transcript is the same as one from **Start Notes**: no audio recording, and
+Stop & Discard works. Ask your assistant for the call's result afterwards.
+`get_call_outcome` returns the transcript, with the assistant's part of the call
+in `before_handoff`. An outgoing call's transcript can be read by the assistant
+that placed it. An incoming call's can be read by every client in
+`CALLWRIGHT_NOTES_CLIENTS`. If that list is empty, incoming calls
+have no transcript: the prompt offers only 1 and 2, and 1 connects you without one.
+The same goes for a call placed in German, because transcription is English only, and
+while another call is using the transcript, because there is one at a time. If another
+call takes it while your phone rings, 1 connects you without one and no notice plays.
+
+### The voice you hear at pickup
+
+The fixed lines around a pickup are spoken in the assistant's voice
+(`CALLWRIGHT_VOICE`), not Twilio's: the prompt when your phone rings, "Connecting
+you now", the transcription notice, the line telling the other person you are on,
+and the message for a caller who rings during another call. Callwright records each
+line with OpenAI (`CALLWRIGHT_SPEECH_MODEL`, default `gpt-audio-1.5`), at startup or
+while the phone rings, and keeps it in memory only. It uses a recording only if OpenAI's transcript of
+it matches the script word for word. If a recording is not ready in time, Twilio's
+voice says the line, so nothing waits. Transcription still starts only after the
+notice: if Twilio could not fetch the recorded notice, it says the notice itself on a
+screened incoming call, and on other calls you are connected without a transcript.
+Set `CALLWRIGHT_HANDOFF_VOICE=twilio` to keep Twilio's voice for all of these.
+
+### Your private numbers
+
+In these transcripts, private numbers that you say are replaced with
+`[number hidden]`. An OpenAI model (`CALLWRIGHT_ANALYSIS_MODEL`) decides which
+they are from the meaning of the conversation: anything someone could use to
+pass as you, get into an account or take money, such as a code, a PIN, or a card,
+account or license number. It also hides them when the other person repeats them.
+Prices, dates, phone numbers, addresses and order numbers stay, and so do numbers
+that the other person gave first.
+
+The model gets the words of the conversation with every digit replaced by a
+placeholder, such as `[N3: ###-####]`. Number words count as digits. It also gets
+which numbers match each other. The request asks OpenAI not to store it.
+
+Until the model has decided, every number you say is hidden, and only then do the
+others appear. The whole call is judged after it ends, usually within about ten
+seconds. While someone reads the transcript during the call, for example on the
+live card, numbers are judged then too. If that last check fails three times, all your numbers are hidden, also ones the live card showed, and
+`number_check` is `failed`. Undecided numbers are never written to disk.
+
+The model can be wrong, and a misheard number can get through. Letters outside a
+number, such as a prefix read out before it, stay. Press 3 when nothing should be
+written down. The assistant's own part of the call, and notes saved earlier, are
+not changed. `twilio/eval/number-privacy.mjs` tries made-up calls on the real model.
+
 ### Direct calls with prior consent
 
 Tell Grok “Connect me with the repair shop and take notes.” Give the number and
@@ -429,7 +523,8 @@ Both numbers must pass the same outbound policy as other calls. The owner leg
 has a ten-minute limit including connection time. When the destination answers,
 including an IVR or voicemail, Callwright starts Twilio real-time English
 transcription on both tracks. No audio recording, GPT-Live conversation or
-post-call model analysis is started. Phone labels identify connections, so
+post-call scoring is started. A model checks which of
+[your private numbers](#your-private-numbers) to hide. Phone labels identify connections, so
 use separate rooms or headphones. Use the live card to confirm transcription
 started. The opening words can be missed during setup.
 
@@ -515,11 +610,12 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `TWILIO_CALL_FROM` | `TWILIO_PHONE_NUMBER` | default outbound caller ID (E.164). Must be a served number. An invalid setting stops startup |
 | `TWILIO_EXTRA_NUMBERS` | none | comma-separated E.164 numbers (such as a toll-free line) answered on the same `/twiml` and `/sms` webhooks and eligible as outbound caller IDs |
 | `TWILIO_VOICE_PUBLIC_DOMAIN` | — | public host Twilio reaches, no scheme |
-| `OPENAI_API_KEY` | — | needs `gpt-live-1` access and credit |
+| `OPENAI_API_KEY` | — | needs `gpt-live-1` access and credit. Before dialing, Callwright opens a voice connection to OpenAI and closes it (free). If OpenAI refuses it, the call isn't placed and `place_call` says why |
 | `CALLWRIGHT_MCP_TOKENS` | none (local only) | `name:token,…`, one per assistant |
 | `CALLWRIGHT_DIAL_POLICY` | `allowlist` | `allowlist` or `confirm` |
 | `CALLWRIGHT_ALLOWED_NUMBERS` | none | numbers always allowed; the only ones under `allowlist` |
 | `CALLWRIGHT_DIAL_COUNTRIES` | `+1` | calling codes allowed under `confirm`, comma-separated (e.g. `+1,+44`). Twilio's Voice Geo Permissions must allow the country too |
+| `CALLWRIGHT_DIAL_COUNTRIES_EXTRA` | — | calling codes added to `CALLWRIGHT_DIAL_COUNTRIES`, e.g. `+39`. Lets a deployment keep the base list in a secret and add countries in `fly.toml` |
 | `CALLWRIGHT_MAX_CALLS_PER_HOUR` | `10` | hourly cap |
 | `CALLWRIGHT_SAME_NUMBER_COOLDOWN_MIN` | `10` | minutes before redialing the same number |
 | `CALLWRIGHT_OUTBOUND_NAME` | `CALLWRIGHT_PRINCIPAL_NAME` | Full name for English `on_request` MCP calls when the principal object is omitted. An explicit principal takes precedence. |
@@ -543,8 +639,10 @@ All settings are environment variables: `.env` locally, secrets on Fly.
 | `CALLWRIGHT_RESULTS_DIR` | `<CALLWRIGHT_DATA_DIR>/results`, else `./results` | where call and text records go (`/data/results` on Fly) |
 | `CALLWRIGHT_LIVE_MODEL` | `gpt-live-1` | GPT-Live model |
 | `CALLWRIGHT_DELEGATE_MODEL`, `CALLWRIGHT_ANALYSIS_MODEL` | `gpt-5.6-terra` | delegated reasoning; post-call analysis |
-| `CALLWRIGHT_VOICE` | `marin` | GPT-Live voice |
-| (`place_call` `speak: "de"`) | — | Experimental: the agent holds the call in German (prompt stays English; fixed German AI disclosure "Ich bin ein KI-Assistent"; German goodbyes and disclosure are detected) |
+| `CALLWRIGHT_VOICE` | `marin` | GPT-Live voice, also used for the fixed pickup lines |
+| `CALLWRIGHT_SPEECH_MODEL` | `gpt-audio-1.5` | OpenAI model that records the fixed pickup lines |
+| `CALLWRIGHT_HANDOFF_VOICE` | `assistant` | `twilio` keeps Twilio's voice for those lines |
+| (`place_call` `speak`: `"en"`, `"de"`, `"it"`, `"fr"` or `"es"`) | from the number | Omitted, it is German for +49, Italian for +39, French for +33, Spanish for +34 and English elsewhere, and the preview says which was chosen and why. `"en"` forces English. Calls that need `connect_on_human`, the wrong-number exit, `inspect` or the on-request opening stay in English. Languages other than English are experimental: the agent holds the call in German, Italian, French or Spanish. The prompt stays English, the AI disclosure is fixed ("Ich bin ein KI-Assistent", "Sono un assistente di intelligenza artificiale", "Je suis un assistant IA", "Soy un asistente de inteligencia artificial"), and goodbyes and the disclosure are detected in that language. All but German are refused with `connect_on_human`, the wrong-number exit and `inspect`, which say fixed English lines |
 | `CALLWRIGHT_LOCAL_ACCENT` | off | `1` asks for a light British English accent on +44 calls (prompt only; GPT-Live has no locale voices). Experimental |
 | `CALLWRIGHT_DISCLOSURE` | `short`, `on_request` on `callwright-gptlive` | `short` discloses AI up front, `original` uses the original prompt wording, and `on_request` says “Hi, I'm calling on behalf of [full name].” before the question. Anonymous or unnamed calls open with “Hi,” followed by the question. Both disclose AI if asked. Set `principal.anonymous: true` to omit the configured name. Other languages and dedicated silent menu modes retain their existing behavior. For an eligible call, `scenario_details.opening_disclosure: "on_request"` opts in per call. |
 | `CALLWRIGHT_HANGUP_SILENCE_MS` | `3000` | quiet after a goodbye before hanging up |
@@ -757,7 +855,7 @@ These opt-in texts can contain personal information and may appear on a lock scr
 
 Set `CALLWRIGHT_HANDOFF_TARGET` to the owner's mobile in E.164, separate from Callwright's served numbers. An agent can assemble a group of exact caller numbers and pass them in `caller_numbers` to `arm_callback_handoff`. Use label and evidence for the private announcement, such as "Kia service. Matched from your December 3 voicemail." The original singular `caller_number` field still works.
 
-Callwright checks the saved rules before answering. With a match, it rings the owner immediately and requires key 1 before bridging. Key 2 explicitly declines. A miss leaves the rule armed. Acceptance consumes the entire one-time rule, including all alternate numbers. Rules expire after 24 hours by default. `list_callback_handoffs` returns active rules, and `cancel_callback_handoff` removes a rule by ID.
+Callwright checks the saved rules before answering. With a match, it rings the owner immediately and requires key 1 (or 3, for no transcript) before bridging. Key 2 explicitly declines. A miss leaves the rule armed. Acceptance consumes the entire one-time rule, including all alternate numbers. Rules expire after 24 hours by default. `list_callback_handoffs` returns active rules, and `cancel_callback_handoff` removes a rule by ID.
 
 For unmatched calls, Callwright answers and starts taking a message. Set `CALLWRIGHT_HANDOFF_WEBHOOK_URL` to receive signed `call.inbound.message_taking` events after the caller starts speaking. The event includes `call_id`, from, to and phase. Use `get_live_transcript` or `watch_call` with that call ID to determine whether the caller matches the owner's instructions. Webhooks use `CALLWRIGHT_WEBHOOK_SECRET` and the existing t=…,v1=… signature format.
 

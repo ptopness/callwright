@@ -1,5 +1,6 @@
 import { createKeypadSender } from "./keypad-action.mjs";
 import { createSilentNavigation } from "./ivr-v2/adapter.mjs";
+import { describeGoal } from "./goals.mjs";
 import { MENU_INPUT_MODES } from "./menu-decision.mjs";
 import { quotesKey, menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
@@ -33,9 +34,11 @@ const SILENT_REQUEST_LIMIT = 180;
 // Two missed transfer offers cost two keys each on the way to a five-key route.
 const SILENT_ACTION_LIMIT = 12;
 
-// Shared with the dialer, which must give these calls a longer carrier limit.
+// Shared with the dialer, which must give silent calls a longer carrier limit.
+// Inquiry runs on the same engine and talks once a person answers.
 export function usesSilentV2({ silentIvrV2, mode, option, sequence, pin, phoneNumber, wrongNumber }) {
-  return Boolean(silentIvrV2 && mode === "navigate" && !option && !sequence && !pin && !phoneNumber && !wrongNumber);
+  if (!silentIvrV2 || sequence || pin || phoneNumber) return false;
+  return mode === "inquiry" || (mode === "navigate" && !option && !wrongNumber);
 }
 const AUTO_INTERVAL_MS = 5000;
 const SPEECH_GAP_MS = 700;
@@ -43,12 +46,21 @@ const SPEECH_GAP_MS = 700;
 const VOICEMAIL_QUIET_MS = 3000;
 // Later sound may be a beep or a person whose words are not transcribed yet. Allow time for the text.
 const VOICEMAIL_SOUND_QUIET_MS = 6000;
+// How long a confirmed voicemail may wait for the carrier to say it is recording.
+const VOICEMAIL_SIGNAL_MS = 8000;
+// Sound after a confirmed voicemail may be a person whose words are not
+// transcribed yet. Wait this long after it stops, but not forever: a beep or a
+// noisy line never gets a transcript.
+const UNHEARD_QUIET_MS = 1700;
+const UNHEARD_LIMIT_MS = 5000;
+// The longest a person waits for a muted reply to stop.
+const PERSON_DRAIN_MS = 3000;
 
 // Only public, single-digit routes. Use the same allowlist at event
 // creation and when reading persisted calls. Never copy model text into logs.
 export function menuProposal({ mode, action, proposal: p }) {
   if (action !== "press" || !p) return;
-  if (mode === "navigate") {
+  if (mode === "navigate" || mode === "inquiry") {
     if (typeof p.digit !== "string" || !/^[0-9]$/.test(p.digit)) return;
     const safe = { digit: p.digit };
     if (p.monitor === true) {
@@ -92,17 +104,23 @@ function evidenceSpan(text, fragment, end) {
   return [start, start + fragment.length];
 }
 
-export function menuObjectives({request, constraints}) {
+// `plan`: a recording may finish this conversational call, so it has to cover
+// every goal the call is scored on. Post-call scoring cannot ask what was missed.
+export function menuObjectives({request, constraints, must_confirm}, plan) {
   const questions = [request.summary, request.opening_ask].filter(Boolean);
   const limits = (constraints ?? []).filter(Boolean);
-  const goal = [...new Set(questions)].join("\n");
+  const required = !plan ? [] : plan.legacy ? must_confirm ?? []
+    : plan.goals.filter(g => !g.constraint && (g.when || !questions.includes(g.criterion))).map(describeGoal);
+  const goal = [...new Set(questions),
+    ...(required.length ? ["The answer must cover every item below, except one whose condition is ruled out:", ...required.map(item => "- " + item)] : []),
+  ].join("\n");
   return {
     objective: [...questions, ...limits].join("\n"),
     silentObjective: limits.length ? {goal, caller_constraints: limits} : goal,
   };
 }
 
-export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, silentObjective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, hangUpOnVoicemail = false, onDraft, stateful = false, silentIvrV2 = false, recordStopRules = false, overlapReads = true, clock }) {
+export function createMenuInspection({ call, information = false, isActive, onTone, onDecision, decide, objective, silentObjective, option, sequence, phoneNumber = false, mode = "inspect", pin, wrongNumber = false, onVoicemail, hangUpOnVoicemail = false, onDraft, stateful = false, silentIvrV2 = false, recordStopRules = false, recordedAnswers = true, overlapReads = true, clock }) {
   const inquiry = mode === "inquiry";
   const auto = mode === "auto";
   const navigate = mode === "navigate";
@@ -208,6 +226,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     } : undefined,
     onQueued(socket, streamSid, keys) {
       if (navigate && !sequence) toneQueued = true;
+      // A recording signal from an earlier menu says nothing about a later voicemail.
+      if (v2) recordingReady = false;
       onTone(socket, streamSid, keys);
     },
   });
@@ -227,9 +247,86 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     return decide(input);
   }
 
+  // A muted reply may still be playing out. Stop it first, so the person never
+  // hears its tail, but don't leave them in silence if it runs on.
+  let personSince;
+  function answerPerson() {
+    const now = Date.now();
+    if (personSince === undefined) {
+      personSince = now;
+      if (now - lastMutedSpeech < SPEECH_GAP_MS) transport.provider.modelSend(call.callSid, {
+        type: "session.commentary.append", delegation_id: null,
+        content: "Stop speaking immediately. Your reply was muted. Wait silently for the next instruction.",
+      });
+    }
+    if (now - lastMutedSpeech >= SPEECH_GAP_MS || now - personSince >= PERSON_DRAIN_MS) speakToPerson();
+  }
+
+  function speakToPerson() {
+    humanAt = Date.now();
+    draining = false;
+    transport.provider.modelSend(call.callSid, {
+      type: "session.commentary.append", delegation_id: null,
+      content: wrongNumber ? "A person answered. Say exactly: Sorry, wrong number. Then call end_call." : inquiry
+        ? "A live person appears to have answered. Respond now and continue the original call objective using the call brief."
+        : "A live person answered. Say only: Hi, I’m an AI assistant. Sorry to bother you. Then call end_call.",
+    });
+    onDecision("phone_menu.human_answered");
+  }
+
+  // Two checks agreed on voicemail. Leave a message only once the carrier has
+  // said it is recording, as on every other call. Later words are checked first,
+  // so a person or a new menu that takes over cancels it.
+  let voicemailSince, unheardSince;
+  // Unset until the model has read the caller's own limits. A failed check is
+  // asked again until the wait runs out, and never counts as permission.
+  let messageAllowed, askingPermission = false;
+  function checkPermission() {
+    if (askingPermission || messageAllowed !== undefined) return;
+    askingPermission = true;
+    (async () => ask({ mode: "navigate", silentNavigation: { phase: "permission", goal, segments: [], tones: [] } }))()
+      .then(d => {
+        if (typeof d?.allowed !== "boolean") return;
+        messageAllowed = d.allowed;
+        if (!d.allowed) onDecision("voicemail.message_ruled_out");
+      }, () => {}).finally(() => { askingPermission = false; });
+  }
+
+  function answerVoicemail(now) {
+    if (!v2.voicemail) voicemailSince = undefined;
+    else voicemailSince ??= now;
+    const current = v2.voicemail === "current";
+    voicemailVersion = current ? transcriptVersion : undefined;
+    if (!current) {
+      draining = false;
+      unheardSince = undefined;
+      return null;
+    }
+    if (!hangUpOnVoicemail && onVoicemail) checkPermission();
+    if (latestAudio <= latestText || now - latestAudio >= UNHEARD_QUIET_MS) unheardSince = undefined;
+    else if (now - (unheardSince ??= now) < UNHEARD_LIMIT_MS) return null;
+    if (!onVoicemail) return endReason("voicemail");
+    if (hangUpOnVoicemail) recordingReady = true;
+    if (messageAllowed === false) return endReason("voicemail");
+    if (hangUpOnVoicemail || messageAllowed) speakToVoicemail();
+    return !voicemail && !draining && now - voicemailSince >= VOICEMAIL_SIGNAL_MS ? endReason("voicemail") : null;
+  }
+
+  const goal = silentObjective ?? objective;
   const v2 = silentV2
     ? createSilentNavigation({
-        call, objective: silentObjective ?? objective, isActive, ask, keypad, onDecision, clock, overlapReads,
+        call, isActive,
+        // An approved destination limits the route, not the question.
+        objective: !option ? goal : {
+          goal: goal.goal ?? goal,
+          caller_constraints: [...(goal.caller_constraints ?? []), 'In a phone menu, only choose the option for "' + option + '".'],
+        },
+        ...(inquiry && {
+          mode, recordedAnswers,
+          hangups: { complete: endReason("complete"), stopped: endReason("stopped"), timeout: endReason("timeout") },
+          onAnswered: answerPerson,
+        }),
+        ask, keypad, onDecision, clock, overlapReads,
         timeout: SILENT_NAVIGATION_TIMEOUT_MS, requestLimit, actionLimit: SILENT_ACTION_LIMIT,
         // Outside ask(), so recording never spends the call's own requests.
         readEnding: recordStopRules ? decide : undefined,
@@ -518,14 +615,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       case "human":
         if (!quote || navigate) return;
-        humanAt = Date.now();
-        transport.provider.modelSend(call.callSid, {
-          type: "session.commentary.append", delegation_id: null,
-          content: wrongNumber ? "A person answered. Say exactly: Sorry, wrong number. Then call end_call." : inquiry
-            ? "A live person appears to have answered. Respond now and continue the original call objective using the call brief."
-            : "A live person answered. Say only: Hi, I’m an AI assistant. Sorry to bother you. Then call end_call.",
-        });
-        onDecision("phone_menu.human_answered");
+        speakToPerson();
         break;
       case "voicemail":
         if (!onVoicemail || !quote) return;
@@ -738,6 +828,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       onDecision("inquiry.transfer_confirmed");
       return "listen";
     },
+    // The menu gave way to someone, or something, that Callwright answered.
+    get answered() { return voicemail || humanAt !== 0; },
     get continueConversation() { return voicemail || (inquiry && !wrongNumber && humanAt !== 0); },
     resumeAfterVoicemail() {
       if (!voicemail) return;
@@ -758,6 +850,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (recordingReady || humanAt || voicemail || ended || !onVoicemail || !isActive()) return;
       heldReply = undefined;
       recordingReady = true;
+      if (v2) {
+        answerVoicemail(Date.now());
+        return;
+      }
       if (answeredBy === "machine_end_beep") beepVersion = transcriptVersion;
       const recordingAt = Date.now();
       // A beep during an invitation can start generation, never playback.
@@ -842,8 +938,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     // Every incoming frame, including quiet ones.
     ...(v2 && { frame: v2.frame }),
     audio(now) {
-      if (v2) return v2.audio(now);
       if (humanAt || voicemail) return;
+      if (v2) {
+        latestAudio = now;
+        return v2.audio(now);
+      }
       if (now - latestAudio >= SPEECH_GAP_MS) {
         audioTurn++;
         // Silence can no longer finalize a single answer once speech resumes.
@@ -858,6 +957,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       if (v2) {
         transport = { provider, streamSid, socket: provider.getWebSocket(call.callSid) };
         keypad.checkTransport();
+        if (humanAt || voicemail) return;
+        // A separator on its own says nothing about the speech being waited for.
+        if (delta.trim()) latestText = now;
         return v2.transcript(delta, now);
       }
       if (auto) incomingChars += delta.length;
@@ -906,7 +1008,13 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     },
     tick(now, lastAgentAudioAt = 0) {
       keypad.checkTransport();
-      if (v2) return v2.tick(now, transport);
+      if (v2 && !humanAt) {
+        if (personSince !== undefined) {
+          if (isActive()) answerPerson();
+          return null;
+        }
+        return v2.tick(now, transport) ?? (inquiry && !humanAt && isActive() ? answerVoicemail(now) : null);
+      }
       if (ended) return ended;
       if (resumeHuman && now - lastMutedSpeech >= SPEECH_GAP_MS && isActive()) resumeLiveReply();
       if (restartReply !== undefined && now - lastMutedSpeech >= SPEECH_GAP_MS) restartMenuReply();
@@ -1488,7 +1596,7 @@ export function menuInspectionOutcome(events) {
       : "Sent one menu key, confirmed its playback, captured the next announcement, and ended the call."
     : routeReached ? "Captured a later announcement and ended the call. Twilio did not confirm tone playback."
       : has("phone_menu.human_answered") ? "A live person answered. No automated route was verified."
-        : has("hangup.menu_inspection_timeout") && queued
+        : (has("hangup.menu_inspection_timeout") || has("hangup.phone_menu_inquiry_timeout")) && queued
           ? "The call timed out after " + queued + " keypad actions without capturing the requested answer."
           : lost ? lost.reason === "error" ? "Heard a possible answer, but the check to confirm it failed."
             : "Heard a possible answer, but a later check did not support it."
@@ -1498,6 +1606,29 @@ export function menuInspectionOutcome(events) {
     outcome: { status, successful: unverified ? null : verified, source: "menu_inspection", reason: callSummary },
     custom_analysis_data: { status, call_summary: callSummary, recorded_answer: answer, ...(closed?.message && { callback_note: closed.message }) },
   };
+}
+
+// An inquiry that ended on a recording. The scored goals come from a separate
+// reading of the transcript. They can hold the result back, but never delete an
+// answer that the call itself confirmed.
+export function recordedInquiryAnalysis(events, scored) {
+  const heard = menuInspectionOutcome(events);
+  if (!scored?.outcome) return { ...heard, ...scored };
+  const { status } = heard.outcome;
+  const source = "menu_inspection";
+  let outcome = heard.outcome;
+  // A closed notice can itself be the answer, such as when asking for the hours.
+  if (status === "closed" && scored.outcome.successful) outcome = { ...scored.outcome, source };
+  else if (status === "completed" && !scored.outcome.successful) {
+    outcome = scored.outcome.status === "partial" ? { ...scored.outcome, source } : {
+      status: "answered_unverified", successful: null, source,
+      reason: "A recording gave an answer, but a second reading of the transcript did not find that it met the call goals.",
+    };
+  }
+  return { ...scored, outcome, call_successful: outcome.successful, custom_analysis_data: {
+    ...scored.custom_analysis_data, ...heard.custom_analysis_data, status: outcome.status,
+    call_summary: scored.custom_analysis_data?.call_summary || outcome.reason,
+  } };
 }
 
 export function inspectionAwareAnalysis(record) {

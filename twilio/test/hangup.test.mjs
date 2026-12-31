@@ -53,3 +53,59 @@ test("take care of something is not a goodbye, even when it arrives in pieces", 
   w.onAgentText(" of that. One moment.", 200);
   assert.equal(w.shouldHangUp(20000), false);
 });
+
+// From the made-up German calls of 2026-12-30: the hotel's reply kept the line open until the time limit.
+test("German sign-offs end the call; German corrections keep it open", () => {
+  for (const reply of [
+    "Alles klar. Kein Problem. Auf Wiederhören. Schönen Tag noch", "In Ordnung. Danke Ihnen, auf Wiederhören",
+    "Gerne, schönen Abend noch", "Vielen Dank, das wünsche ich Ihnen auch", "Keine Ursache, bis dann!",
+    "Ist gut. Ihnen auch einen schönen Tag noch, tschüss",
+  ]) assert.ok(!isSubstantive(reply), reply);
+  for (const reply of [
+    "Moment, da ist noch was", "Kein Zimmer mehr frei", "Nein, das geht nicht", "Nicht gut", "Das ist nicht in Ordnung",
+    "Soll ich Ihnen das reservieren?", "Schönen Tag noch. Ach, wir haben doch geschlossen", "Noch eine Frage",
+  ]) assert.ok(isSubstantive(reply), reply);
+  const w = createHangupWatcher({ silenceMs: 5000 });
+  w.onAgentAudio(0); w.onAgentText("Vielen Dank für Ihre Hilfe. Auf Wiederhören.", 0);
+  w.onUserText("Alles klar. Kein Problem. ", 1000);
+  w.onUserText("Auf Wiederhören. Schönen Tag noch", 2500);
+  assert.equal(w.shouldHangUp(7000), false);
+  assert.equal(w.shouldHangUp(7500), true);
+});
+
+test("an 'excellent day' is a goodbye in Spanish and French", () => {
+  assert.ok(isGoodbye("Perfecto, muchas gracias. Que tenga un excelente día."));
+  assert.ok(isGoodbye("Merci beaucoup, excellente journée !"));
+});
+
+test("French, Spanish and Italian: courtesies end the call, refusals and corrections don't", () => {
+  for (const bye of ["Merci beaucoup, bon après-midi !", "Merci, bonne fin d'après-midi.", "Muchas gracias, buenas noches.", "Gracias. Muy buenas tardes."]) assert.ok(isGoodbye(bye), bye);
+  for (const open of ["Buenas noches", "Bonjour", "Gracias, buenas tardes. ¿Tienen mesa?"]) assert.ok(!isGoodbye(open), open);
+  for (const reply of [
+    "Merci à vous, au revoir", "No es nada, adiós", "Non merci, au revoir", "Non, c'est tout, merci", "C'est moi qui vous remercie, au revoir",
+    "Merci, c'est moi.", "Non, bonne soirée madame", "No, gracias", "No worries, bye", "Non c'è di che, buona serata", "Nein, danke",
+    "Non c'è problema, arrivederci", "Bon après-midi", "No hay de qué, buenas noches",
+    "Je vous souhaite une bonne journée", "Pas de soucis, au revoir", "Avec plaisir, bonne soirée", "No pasa nada, adiós", "No se preocupe, hasta luego",
+  ]) assert.ok(!isSubstantive(reply), reply);
+  for (const reply of [
+    "Non, demain", "No, mañana", "Nein, morgen", "Non, domani", "C'est moi, Marie", "Non autorizzo", "Non rientra", "Non va bene",
+    "No está bien", "C'est pas bon", "Non, 21", "No me va bien", "No nos va", "Non, je ne vous souhaite pas ça",
+  ]) assert.ok(isSubstantive(reply), reply);
+  for (const [bye, refusal] of [["Grazie, arrivederci.", "Non autorizzo"], ["Merci, au revoir.", "Non, demain"], ["Gracias, adiós.", "No, mañana"], ["Gracias, adiós.", "No me va bien"]]) {
+    const w = createHangupWatcher({ silenceMs: 5000 });
+    w.onAgentAudio(0); w.onAgentText(bye, 0); w.onUserText(refusal, 1000);
+    assert.equal(w.shouldHangUp(30000), false, refusal);
+  }
+});
+
+test("closings count only as whole clauses, and a 'no' keeps its courtesies in every language", () => {
+  for (const reply of [
+    "No, you're welcome", "No, that's all, bye", "No. No worries, bye", "Non, rien, merci", "Nein, nichts, danke", "No, nada, gracias",
+    "È tutto, grazie", "Das ist alles, danke", "Das ist in Ordnung, danke", "C'est bon, merci", "C'est tout merci au revoir", "Eso es todo, gracias",
+    "De acuerdo, gracias a usted, adiós", "In Ordnung. Danke Ihnen, auf Wiederhören", "No, no, gracias", "Non non, merci",
+  ]) assert.ok(!isSubstantive(reply), reply);
+  for (const reply of [
+    "No, you're wrong", "No, tomorrow", "No, no, mañana", "Non, non, demain", "No, no mañana", "Non è tutto", "Das ist alles falsch", "No estoy de acuerdo",
+    "Das ist nicht in Ordnung", "C'est bon pour demain", "No es todo",
+  ]) assert.ok(isSubstantive(reply), reply);
+});

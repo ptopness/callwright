@@ -49,7 +49,7 @@ You (chat) --> Host LLM --gathers context from other MCPs--> shapes a place_call
 | Inbound calls to your number | ✅ message-taking agent, uses caller ID | — |
 | Callbacks from businesses you called | ✅ recognised; answers attach to the original call | — |
 | Inbound texts | ✅ stored, linked to calls; opt-in `wait_for_code` | — |
-| Languages | English (German experimental) | English, Japanese, add your own |
+| Languages | English (German, Italian, French and Spanish experimental) | English, Japanese, add your own |
 | Learning from calls, auto retry | — | ✅ |
 | Concurrent calls | one at a time | many |
 | Accounts you need | Twilio (upgraded) + OpenAI with GPT-Live access | Retell |

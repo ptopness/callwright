@@ -135,6 +135,8 @@ const platformNote = (information, auto) => `
 ## One request per turn
 Ask one question or make one request, then stop. Wait for their answer before making another request.
 If they interrupt, listen and use their answer. Ask only for what is still missing.
+A pause after your question usually means they're checking or transferring you. Say nothing until someone speaks.
+Never answer or explain your own question, talk about the call, or say that you're waiting.
 
 ## Before you say goodbye: is the objective fully answered?
 Your objective is: {{objective}}{{must_confirm_line}}
@@ -179,6 +181,11 @@ export function platformNoteVars(vars) {
 const COUNTRY_ZONES = {
   "+44": "Europe/London", "+353": "Europe/Dublin", "+64": "Pacific/Auckland",
   "+49": "Europe/Berlin", "+43": "Europe/Vienna", "+41": "Europe/Zurich", "+33": "Europe/Paris",
+  "+39": "Europe/Rome",
+  // The Canary Islands first: they are an hour behind the rest of Spain.
+  "+34822": "Atlantic/Canary", "+34828": "Atlantic/Canary", "+34922": "Atlantic/Canary", "+34928": "Atlantic/Canary",
+  // Then mainland landlines. Mobile and freephone numbers don't say which side they're on, so no guess.
+  ...Object.fromEntries(["8", "9"].flatMap((p) => [1, 2, 3, 4, 5, 6, 7, 8].map((d) => [`+34${p}${d}`, "Europe/Madrid"]))),
 };
 
 // ---- spoken language (experiment, maintainer 2026-11-30) ----
@@ -187,11 +194,69 @@ const COUNTRY_ZONES = {
 export const CALL_LANGUAGES = {
   de: {
     name: "German",
+    formal: "Sie",
     disclosureGreeting: "Hallo! Ich bin ein KI-Assistent",
     disclosure: "Ich bin ein KI-Assistent",
     dates: "Say dates and times the German way: \"Sonntag, den 6. Dezember\", \"um 14 Uhr\", \"halb elf\".",
   },
+  it: {
+    name: "Italian",
+    formal: "Lei",
+    disclosureGreeting: "Salve! Sono un assistente di intelligenza artificiale",
+    disclosure: "Sono un assistente di intelligenza artificiale",
+    dates: "Say dates and times the Italian way: \"sabato 6 giugno\", \"il primo maggio\", \"alle 14 e 30\", \"alle due e mezza\".",
+    // These flows say fixed English lines, so they are refused rather than started in English.
+    refuseEnglishLines: true,
+  },
+  fr: {
+    name: "French",
+    formal: "vous",
+    disclosureGreeting: "Bonjour ! Je suis un assistant IA",
+    disclosure: "Je suis un assistant IA",
+    dates: "Say dates and times the French way: \"samedi 6 juin\", \"le premier mai\", \"à 14 heures 30\", \"à deux heures et demie\".",
+    refuseEnglishLines: true,
+  },
+  es: {
+    name: "Spanish",
+    formal: "usted",
+    disclosureGreeting: "¡Hola! Soy un asistente de inteligencia artificial",
+    disclosure: "Soy un asistente de inteligencia artificial",
+    dates: "Say dates and times the Spanish way: \"el sábado 6 de junio\", \"el uno de mayo\", \"a las 14:30\", \"a las dos y media\". Use the vocabulary and accent of the country you are calling.",
+    refuseEnglishLines: true,
+  },
 };
+
+// Throws when a call in this language would have to say one of Callwright's fixed English lines.
+// What on this call says fixed English lines to a person, if anything.
+function englishOnlyFlow(job, hybrid) {
+  const details = job.scenario_details ?? {};
+  return hybrid ? "connect_on_human"
+    : details.phone_menu_exit === "wrong_number" ? "phone_menu_exit wrong_number"
+      : details.phone_menu_mode === "inspect" && !inspectionPin(job) ? "phone_menu_mode inspect" : null;
+}
+
+const COUNTRY_LANGUAGES = { "+49": "de", "+39": "it", "+33": "fr", "+34": "es" };
+
+// The language a call is held in when place_call doesn't name one (Phil, 2026-12-30): the
+// country's own. A flow that only works in English keeps the call in English. The note goes in
+// the preview, so nobody is surprised by the choice.
+export function callLanguage(job, speak, { hybrid = false } = {}) {
+  if (speak) return { speak: speak === "en" ? null : speak, note: null };
+  const code = Object.keys(COUNTRY_LANGUAGES).find((c) => String(job.target?.phone_number || "").startsWith(c));
+  if (!code) return { speak: null, note: null };
+  const inferred = COUNTRY_LANGUAGES[code];
+  const { name } = CALL_LANGUAGES[inferred];
+  const flow = englishOnlyFlow(job, hybrid) || (job.scenario_details?.opening_disclosure === "on_request" ? "opening_disclosure on_request" : null);
+  if (flow) return { speak: null, note: `Language:    English, not ${name}, because ${flow} works only in English` };
+  return { speak: inferred, note: `Language chosen from the ${code} number: ${name}. English is available instead if you ask for it.` };
+}
+
+export function assertLanguageSupported(job, speak, { hybrid = false } = {}) {
+  const L = CALL_LANGUAGES[speak];
+  if (!L?.refuseEnglishLines) return;
+  const flow = englishOnlyFlow(job, hybrid);
+  if (flow) throw new Error(`${flow} isn't available on a call in ${L.name}: what it says to the person is in English.`);
+}
 
 export function languageNote(speak) {
   const L = CALL_LANGUAGES[speak];
@@ -200,12 +265,15 @@ export function languageNote(speak) {
     "",
     `## Language: speak ${L.name} for the whole call`,
     `These instructions are in English, but the call is in ${L.name}. Say EVERYTHING in natural, polite`,
-    `${L.name} (use the formal "Sie"), from your first word to your goodbye. Translate your question, follow-ups`,
+    `${L.name} (use the formal "${L.formal}"), from your first word to your goodbye. Translate your question, follow-ups`,
     `and read-backs; never switch to English unless they ask for it.`,
     `- Start with "${L.disclosureGreeting}" and end the sentence with the opening ask, translated into ${L.name}.`,
     `- The AI disclosure in ${L.name} is "${L.disclosure}". Say it exactly once, up front.`,
     `- ${L.dates}`,
     `- Names, numbers and amounts: say them in ${L.name}.`,
+    // On a made-up Italian call, asked for a number it didn't have, the agent promised a callback.
+    `- If they ask for a phone number, name or other detail you weren't given, say politely that you can't give one.`,
+    `  Never say that you will check, follow up or call back. This overrides any earlier instruction to offer that.`,
   ].join("\n");
 }
 
@@ -293,6 +361,7 @@ export function outboundDisclosureMode(job, { lang, speak, mode = process.env.CA
 export function readback(job, { lang = "en", testTo = null, mode, speak = null } = {}) {
   return withRepoCwd(() => {
     job = withoutAnonymousName(job);
+    assertLanguageSupported(job, speak);
     const disclosureMode = outboundDisclosureMode(job, { lang, speak, mode });
     const plan = callGoalPlan(job, lang);
     const composed = core.composeCall(JSON.parse(JSON.stringify(job)), { lang, scheduling: plan.scheduling });
@@ -334,6 +403,8 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
         }
         return l;
       })
+      .map((line) => line.startsWith("Opens with:") && outboundMenuMode(job) === "inquiry" && !wrongNumber
+        ? line.replace(/^Opens with:\s+/, "Opens with:  silent listening. When a person answers: ") : line)
       .concat(plan.goals.length ? ["Success means:", ...plan.goals.map((goal) => `  - ${describeGoal(goal)}`)] : [])
       .concat(plan.legacy && job.must_confirm?.length ? [`Must confirm: ${job.must_confirm.join("; ")}`] : [])
       .concat(spoken && !listenOnly ? [`Language:    ${spoken.name} (spoken) — experimental`] : [])
@@ -343,18 +414,29 @@ export function readback(job, { lang = "en", testTo = null, mode, speak = null }
           ? `Disclosure:  "I'm an AI assistant" up front, question last; enforced if someone talks over it`
           : "Disclosure:  original prompt wording; enforced if someone talks over it",
       ])
-      .concat(`Phone menus: ${keypadReadback(job, listenOnly)}`);
+      .concat(`Phone menus: ${keypadReadback(job, listenOnly, plan)}`);
   });
 }
 
-function keypadReadback(job, listenOnly) {
+// Only a person can take a booking or a message. A wrong-number call can still
+// learn its answer from a recording: the exit only says what a person would hear.
+// Older clients had to send a preferred time even with a factual question.
+export function canFinishOnRecording(job, plan) {
+  return plan.type !== "message" &&
+    (!plan.scheduling || (plan.legacy && job.call_type === "general_inquiry"));
+}
+
+function keypadReadback(job, listenOnly, plan) {
+  // Only the current silent engine can finish on a recorded answer.
+  const finish = process.env.CALLWRIGHT_SILENT_IVR_V2 === "1" && canFinishOnRecording(job, plan)
+    ? ", finish if a recording gives the answer" : "";
   const pin = inspectionPin(job);
   if (pin) return 'press only ' + pin.key + ' once after matching "' + pin.prompt + '" at the end of the menu, listen to the next announcement, then hang up silently';
   if (job.scenario_details?.phone_menu_mode === "navigate") return "follow the recorded options for the request, entering any approved sequence only when prompted";
   if (job.scenario_details?.phone_menu_mode === "inspect") return "choose at most one announced key based on the request, capture the next announcement, then hang up";
-  if (job.scenario_details?.phone_menu_mode === "inquiry") return "follow applicable recorded options toward the call goal, then continue when a person answers";
+  if (job.scenario_details?.phone_menu_mode === "inquiry") return `follow applicable recorded options toward the call goal${finish}, then continue when a person answers`;
   const route = phoneKeypadRoute(job);
-  if (route?.option) return `follow recorded options toward "${route.option}", then continue when a person answers`;
+  if (route?.option) return `follow recorded options toward "${route.option}"${finish}, then continue when a person answers`;
   if (route?.prompt) {
     const wait = listenOnly ? "waiting four seconds after the rest of the announcement" : "waiting four seconds";
     return `press ${route.digit} once after hearing "${route.prompt}" and ${wait}`;
@@ -469,6 +551,7 @@ function callTemplate(lang, plan, disclosureMode, vars, menuMode, hangUpOnVoicem
 export function buildBrief(job, { lang = "en", now = new Date(), speak = null } = {}) {
   return withRepoCwd(() => {
     job = withoutAnonymousName(job);
+    assertLanguageSupported(job, speak);
     const validation = validate(job, { lang });
     if (validation && validation.ok === false) {
       const err = new Error(`Invalid job: ${JSON.stringify(validation.errors)}`);
@@ -520,6 +603,7 @@ export function buildBrief(job, { lang = "en", now = new Date(), speak = null } 
       hangUpOnVoicemail,
       vars: composed.vars,
       plan,
+      recordedAnswers: canFinishOnRecording(job, plan),
       booking,
       lang: composed.lang,
       missingRecommended: composed.missingRecommended,

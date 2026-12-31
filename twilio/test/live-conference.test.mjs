@@ -50,7 +50,9 @@ test("screened wait updates follow quiet audio and stop when the ring resolves",
   assert.equal(messages.length, 4, "no further updates after a timeout");
 });
 
-test("screening rings the owner in parallel and the original AI session leaves both phones connected", { timeout: 8000 }, async (t) => {
+const NOTICE = " This call is being transcribed.";
+for (const [digit, spoken] of [["3", ""], ["1", NOTICE], ["1", " This call is being"]]) test(`screening rings the owner in parallel and the original AI session leaves both phones connected, key ${digit}, notice "${spoken}"`, { timeout: 8000 }, async (t) => {
+  if (digit === "1") await new Promise((resolve) => setTimeout(resolve, 1500));   // the shared text rate limit
   const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-live-conference-"));
   process.env.CALLWRIGHT_RESULTS_DIR = dir;
   process.env.OPENAI_API_KEY = "test-openai-placeholder";
@@ -60,7 +62,7 @@ test("screening rings the owner in parallel and the original AI session leaves b
   const callerNumber = "+12025550112";
   const calledNumber = "+12025550113";
   const ownerNumber = "+12025550111";
-  const caller = "CA" + "1".repeat(32);
+  const caller = "CA" + (spoken === NOTICE ? "a" : spoken ? "b" : "1").repeat(32);   // saved calls outlive each run
   const agent = "CA" + "2".repeat(32);
   const owner = "CA" + "3".repeat(32);
   const conference = "CF" + "4".repeat(32);
@@ -72,6 +74,7 @@ test("screening rings the owner in parallel and the original AI session leaves b
   const participants = [];
   const updates = [];
   const modelEvents = [];
+  const notices = [], transcriptions = [];
   const started = Promise.withResolvers();
   const saved = Promise.withResolvers();
 
@@ -82,12 +85,15 @@ test("screening rings the owner in parallel and the original AI session leaves b
   }));
   t.mock.method(VoiceChannel.prototype, "getTwilioClientInternal", () => ({
     messages: { async create(options) { messages.push(options); throw Error("SMS unavailable"); } },
-    calls: Object.assign((sid) => ({ async update(options) { updates.push({ sid, ...options }); } }), {
+    calls: Object.assign((sid) => ({
+      async update(options) { updates.push({ sid, ...options }); },
+      transcriptions: { async create() { transcriptions.push(sid); return { sid: "GTtest" }; } },
+    }), {
       async create(options) { dials.push(options); return { sid: owner }; },
     }),
     conferences(sid) {
       assert.equal(sid, conference);
-      return { participants: { async create(options) { participants.push(options); } } };
+      return { async update(options) { notices.push(options); }, participants: { async create(options) { participants.push(options); } } };
     },
   }));
   t.mock.method(GPTLiveProvider.prototype, "connectModel", async function (id) {
@@ -162,11 +168,11 @@ test("screening rings the owner in parallel and the original AI session leaves b
   assert.equal(updates.length, 0, "screening must keep the caller's live audio in place");
   assert.equal(socket.readyState, socket.OPEN);
   const screen = new URL(dials[0].url).pathname;
-  assert.match((await post(screen, { CallSid: owner })).body, /name is Cathy.*an appointment/);
+  assert.match((await post(screen, { CallSid: owner })).body, /name is Cathy.*an appointment.*or three to accept without one/);
   await event("participant-join", "owner", owner);
   const introCount = () => modelEvents.filter(({ content }) => content?.includes("the owner has joined")).length;
   assert.equal(introCount(), 0, "joining must be confirmed after the owner presses 1");
-  const accept = await post(screen.replace(/screen$/, "accept"), { CallSid: owner, Digits: "1" });
+  const accept = await post(screen.replace(/screen$/, "accept"), { CallSid: owner, Digits: digit });
   assert.match(accept.body, /participantLabel="owner"/);
   const joinedAt = new Date();
   await event("participant-join", "owner", owner, joinedAt);
@@ -174,6 +180,7 @@ test("screening rings the owner in parallel and the original AI session leaves b
   assert.equal(introCount(), 1);
   const intro = modelEvents.find(({ content }) => content?.includes("the owner has joined"));
   assert.match(intro.content, /Introduce the caller to the owner once/);
+  assert.equal(intro.content.includes("Say exactly: This call is being transcribed. I'll let you two talk."), digit === "1");
   assert.match(intro.content, /A hello or greeting is not a request to repeat the introduction/);
   assert.equal(updates.length, 0, "neither call leg should be redirected after joining");
 
@@ -184,7 +191,7 @@ test("screening rings the owner in parallel and the original AI session leaves b
   });
   await model.provider.dispatchModelEvent(caller, model.session, { type: "session.output_audio.delta", delta: Buffer.alloc(160).toString("base64") });
   await model.provider.dispatchModelEvent(caller, model.session, {
-    type: "session.output_transcript.delta", delta: "Alex, this is Cathy calling about an appointment. I'll let you two talk.",
+    type: "session.output_transcript.delta", delta: `Alex, this is Cathy calling about an appointment.${spoken} I'll let you two talk.`,
   });
   const mark = await marked.promise;
   assert.equal(socket.readyState, socket.OPEN);
@@ -194,9 +201,25 @@ test("screening rings the owner in parallel and the original AI session leaves b
   assert.equal(appProvider.isBusy(), true, "the original call remains active after the AI departs");
   assert.equal(appProvider.getOutcome(caller).ready, false);
   assert.equal(appProvider.notetaker.read(caller, "grok"), null);
+  assert.deepEqual(transcriptions, [], "nothing is transcribed while the assistant is on the call");
   await event("participant-leave", "agent", agent);
-  assert.equal(appProvider.notetaker.read(caller, "grok")?.can_start, true);
+  assert.equal(appProvider.notetaker.read(caller, "grok")?.can_start, spoken !== NOTICE);
   assert.equal(appProvider.notetaker.read(caller, "other"), null);
+
+  if (spoken === NOTICE) await new Promise(setImmediate);
+  if (digit === "3" || spoken === NOTICE) assert.deepEqual(notices, [], "Twilio does not repeat the assistant");
+  else {
+    const notice = new URL(notices[0].announceUrl).pathname;
+    assert.equal((await post(notice, {}, false)).statusCode, 403);
+    assert.match((await post(notice, { ConferenceSid: conference })).body, /<Say>This call is being transcribed\.<\/Say>/);
+    assert.deepEqual(transcriptions, [], "nothing is transcribed until the notice has played");
+    await event("announcement-end");
+    await event("announcement-end");
+    await new Promise(setImmediate);
+    assert.equal(appProvider.notetaker.read(caller, "grok").transcription, "active");
+    assert.equal(notices.length, 1);
+  }
+  assert.deepEqual(transcriptions, digit === "1" ? [owner] : []);
 
   await event("conference-end", null, null, new Date(joinedAt.getTime() + 8000));
   const record = await saved.promise;
@@ -207,4 +230,27 @@ test("screening rings the owner in parallel and the original AI session leaves b
   assert.match(record.transcript.map(({ text }) => text).join(" "), /Cathy.*appointment/i);
   assert.match(record.transcript.at(-1)?.text, /I'll let you two talk/);
   assert.equal(appProvider.isBusy(), false);
+  if (spoken !== NOTICE) return;
+
+  // A saved rule rings the owner directly, with no assistant on the call.
+  const direct = "CA" + "8".repeat(32), room = "CF" + "9".repeat(32), saver = "+12025550119";
+  assert.equal(appProvider.handoff.arm({ caller: saver, destination: ownerNumber, label: "Kia" }).status, "armed");
+  const ring = await post("/twiml", { CallSid: direct, To: calledNumber, From: saver });
+  const step = (name) => ring.body.match(/url="([^"]+)\/screen"/)[1] + "/" + name;
+  assert.match((await post(step("screen"), { CallSid: owner })).body, /or three to accept without one/);
+  assert.match((await post(step("accept"), { CallSid: owner, Digits: "1" })).body, /<Pause/);
+  const caller3 = await post(step("done"), { CallSid: direct, DialCallStatus: "completed", DialBridged: "false" });
+  assert.match(updates.at(-1).twiml, /<Conference/);
+  assert.match(caller3.body, /<Say>This call is being transcribed\.<\/Say><Dial/);
+  transcriptions.length = 0;
+  for (const CallSid of [owner, direct]) {
+    assert.deepEqual(transcriptions, []);
+    await post(step("room"), { StatusCallbackEvent: "participant-join", ConferenceSid: room, CallSid });
+  }
+  await new Promise(setImmediate);
+  assert.deepEqual(transcriptions, [owner]);
+  assert.equal(appProvider.notetaker.read(direct, "grok").transcription, "active");
+  assert.match((await post(step("room-done"), { CallSid: direct })).body, /<Hangup/);
+  assert.equal(appProvider.notetaker.busy(), false);
+  assert.equal(appProvider.getOutcome(direct).record.handoff.outcome, "bridged");
 });

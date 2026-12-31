@@ -86,7 +86,7 @@ test("the owner hears who is waiting and both keys as soon as they answer", () =
   assert.equal(ownerBrief({ label: "Kia service", evidence: "Matched your voicemail." }), "Callwright is connecting Kia service. Matched your voicemail.");
   assert.equal(ownerBrief(), "Callwright is connecting an incoming caller.");
   const twiml = ownerScreenTwiml({ brief: ownerBrief({ source: "hybrid", label: "A & B" }), action: "https://voice.example.test/key?a=1", timeout: 10 });
-  assert.match(twiml, /<Response><Gather [^>]*timeout="10"[^>]*><Say>Callwright reached a person at A &amp; B\. Press one to accept, or two to decline\.<\/Say><\/Gather><Hangup\/><\/Response>$/);
+  assert.match(twiml, /<Response><Gather [^>]*timeout="10"[^>]*><Say>Callwright reached a person at A &amp; B\.<\/Say><Say>Press one to accept, or two to decline\.<\/Say><\/Gather><Hangup\/><\/Response>$/);
   const room = conferenceTwiml("handoff-attempt-1");
   assert.equal(containsSay(room), false);
   assert.match(room, /waitUrl=""/);
@@ -249,9 +249,9 @@ test("one accepted bridge consumes the whole callback rule", () => {
 
 test("the controller briefs the owner in the dial itself and bridges on press 1", async () => {
   const cases = [
-    [{ direction: "outbound", hybrid: true, job: { business_name: "Grand Hotel" } }, { source: "hybrid" }, /reached a person at Grand Hotel\. Press one to accept/],
-    [{ direction: "inbound" }, { source: "screened_caller", screening: { name: "John", reason: "EV9 recall" } }, /name is John\. Reason for the call: EV9 recall\. Press one/],
-    [{ direction: "inbound", handoffRule: { label: "Kia", evidence: "Recall" } }, { source: "callback_rule", ruleId: "rule-1" }, /connecting Kia\. Recall\. Press one/],
+    [{ direction: "outbound", hybrid: true, job: { business_name: "Grand Hotel" } }, { source: "hybrid" }, /reached a person at Grand Hotel\.<\/Say><Say>Press one to accept/],
+    [{ direction: "inbound" }, { source: "screened_caller", screening: { name: "John", reason: "EV9 recall" } }, /name is John\. Reason for the call: EV9 recall\.<\/Say><Say>Press one/],
+    [{ direction: "inbound", handoffRule: { label: "Kia", evidence: "Recall" } }, { source: "callback_rule", ruleId: "rule-1" }, /connecting Kia\. Recall\.<\/Say><Say>Press one/],
   ];
   for (const [details, options, brief] of cases) {
     const updates = [], dials = [], joins = [];
@@ -747,4 +747,41 @@ test("inbound prompt asks the realtime voice to connect, and stays a message-tak
   const off = inboundInstructions("Phil");
   assert.match(off, /Follow any per-call handoff instructions/);
   assert.doesNotMatch(off, /Connecting you to Phil now/);
+});
+
+test("press 1 tells the other person first and asks for a transcript, press 3 joins without one", async () => {
+  for (const [offered, digit, transcribe] of [[true, "1", true], [true, "3", false], [false, "1", false], [false, "3", false], [true, "1", false]]) {
+    const updates = [], dials = [], joins = [];
+    let free = offered;
+    const controller = createHandoffController({
+      enabled: true, principalName: "Phil", ownerNumber: "+15550001111", fromNumber: "+15550009999",
+      publicDomain: "voice.example.test", timing, canTranscribe: () => free,
+      onConnected: (_call, _sid, options) => joins.push(options),
+      telephony: {
+        async dial(params) { dials.push(params); return "CAowner"; },
+        async update(sid, twiml) { updates.push(twiml); },
+        async hangup() {},
+      },
+    });
+    const attempt = controller.begin({ callSid: "CAcaller", direction: "outbound", hybrid: true }, { source: "hybrid" }).attempt_id;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(/Press one to accept with a transcript, two to decline, or three to accept without one\./.test(dials[0].twiml), offered);
+    if (digit === "1" && !transcribe) free = false;   // another call took the transcript meanwhile
+    const accepted = controller.onOwnerKey(digit, "CAowner");
+    if (!offered && digit === "3") {
+      assert.equal(accepted, dials[0].twiml, "a key that was not offered repeats the prompt");
+      continue;
+    }
+    assert.match(accepted, /<Conference/);
+    assert.equal(/with a transcript/.test(accepted), transcribe);
+    assert.equal(controller.onOwnerKey(digit, "CAowner"), accepted);
+    const join = (CallSid) => controller.onOwnerConferenceJoin({ StatusCallbackEvent: "participant-join", CallSid, ConferenceSid: "CF1" }, attempt);
+    join("CAowner");
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(/This call is being transcribed\.<\/Say><Dial>/.test(updates[0]), transcribe);
+    assert.deepEqual(joins, []);
+    join("CAcaller");
+    assert.deepEqual(joins, [{ transcribe }]);
+  }
 });

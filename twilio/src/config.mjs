@@ -65,6 +65,7 @@ export const config = {
     delegate: env.CALLWRIGHT_DELEGATE_MODEL || "gpt-5.6-terra",
     analysis: env.CALLWRIGHT_ANALYSIS_MODEL || "gpt-5.6-terra",
     voice: env.CALLWRIGHT_VOICE || "marin",
+    speech: env.CALLWRIGHT_SPEECH_MODEL || "gpt-audio-1.5",   // records the fixed lines around a pickup
   },
 
   port: Number(env.PORT || 8000),
@@ -99,6 +100,8 @@ export const config = {
   handoffTarget: (env.CALLWRIGHT_HANDOFF_TARGET || env.CALLWRIGHT_HANDOFF_NUMBER || env.CALLWRIGHT_OWNER_NUMBER || "").trim(),
   handoffNumber: normalizeE164(env.CALLWRIGHT_HANDOFF_TARGET || env.CALLWRIGHT_HANDOFF_NUMBER || env.CALLWRIGHT_OWNER_NUMBER || "") || "",
   handoffScreenFirst: env.CALLWRIGHT_HANDOFF_SCREEN_FIRST === "1",
+  // The assistant's voice for fixed pickup lines. "twilio" keeps Twilio's own.
+  handoffVoice: env.CALLWRIGHT_HANDOFF_VOICE?.trim().toLowerCase() === "twilio" ? "twilio" : "assistant",
   handoffSms: env.CALLWRIGHT_HANDOFF_SMS === "1",
   handoffLiveAppSid: env.CALLWRIGHT_LIVE_HANDOFF_APP_SID?.trim(),
   handoffLiveRouteKey: env.CALLWRIGHT_LIVE_HANDOFF_ROUTE_KEY?.trim(),
