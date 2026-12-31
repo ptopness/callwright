@@ -789,8 +789,9 @@ test("the provider passes the selected caller ID to Twilio, prompts with it, and
       t.mock.timers.tick(2000);
       await new Promise(setImmediate);
       await emit("session.output_audio.delta", "AAAAAA==");
-      assert.equal(send.mock.callCount(), 1);
-      assert.match(instructions.mock.calls.at(-1).arguments[1].content, /Respond now/);
+      // The reply to the greeting began behind the mute. It is played, not asked for again.
+      assert.equal(send.mock.callCount(), 2);
+      assert.equal(instructions.mock.callCount(), 0);
       await finishCall({ callSid: call_id });
     } finally {
       await provider.fastify.close();
