@@ -13,6 +13,13 @@ export const MENU_INQUIRY_INSTRUCTIONS =
 
 const QUIET_MS = 1700;
 const PICKUP_QUIET_MS = 250;
+// Room noise can keep the line from ever going quiet. No new words for this long will do.
+const PICKUP_TEXT_QUIET_MS = 1000;
+// A check that failed, or that new sound put in doubt, runs again on the same words.
+const PICKUP_RETRY_MS = 1000;
+const PICKUP_RETRIES = 2;
+// Sound that started after the last words may be more speech. Noise never gets words.
+const PICKUP_UNHEARD_MS = 2500;
 const PICKUP_SHARE = 0.2;   // of the request limit
 const EARLY_STABLE_MS = 300;
 const EARLY_QUIET_MS = 600;
@@ -170,6 +177,12 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let pickupPending;
   let pickupVersion = 0;
   let pickupChecks = 0;
+  let pickupRetries = 0;
+  let pickupRetryAt;
+  let pickupText = "";
+  let failedVersion;
+  // Sound after even a short gap, until words arrive for it. Zero when there is none.
+  let unheardAt = 0;
   let used = 0;
   let routeHistory = "";
   let autoHistory = "";
@@ -335,14 +348,30 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   // Observe only. Never consume spoken, open a keypad window, mute Live or
   // delay the ordinary decision. New words replace, rather than queue behind,
   // an obsolete snapshot once the outstanding check finishes.
+  // An ordinary call needs this only while a keypress keeps the voice muted. A
+  // person who answers then would otherwise hear nothing until a longer pause.
   function checkPickup(now) {
-    if (!auto || !call.onHuman || pickupPending || pickupVersion === transcriptVersion ||
-        pickupChecks >= requestLimit * PICKUP_SHARE || used >= requestWarning || !spoken.trim()) return;
+    const afterKey = attempts > 0 && quietUntil > now;
+    if (!auto || !(call.onHuman || afterKey) || pickupPending ||
+        (pickupVersion === transcriptVersion && !(pickupRetryAt <= now)) ||
+        pickupChecks >= requestLimit * PICKUP_SHARE || used >= requestWarning) return;
+    // The ordinary check takes over once it is quiet, and uses up the words. If it failed too,
+    // the retry works from its own copy.
+    const again = afterKey && !pending && pickupVersion === transcriptVersion && failedVersion === transcriptVersion;
+    const text = again ? pickupText : spoken;
+    if (!text.trim()) return;
     const quiet = now - Math.max(latestAudio, latestText);
-    if (quiet < PICKUP_QUIET_MS || quiet >= QUIET_MS || !pickupAllowed()) return;
+    const heard = !afterKey || !unheardAt;
+    const still = quiet >= (heard ? PICKUP_QUIET_MS : PICKUP_TEXT_QUIET_MS);
+    const paused = still || (afterKey && now - latestText >= PICKUP_TEXT_QUIET_MS &&
+      (heard || now - unheardAt >= PICKUP_UNHEARD_MS));
+    if (!paused || (quiet >= QUIET_MS && !again) || !pickupAllowed()) return;
+    if (pickupVersion !== transcriptVersion) pickupRetries = 0;
     pickupVersion = transcriptVersion;
+    pickupRetryAt = undefined;
     pickupChecks++;
-    pickupPending = evaluatePickup(now, revision, attempts, spoken).finally(() => { pickupPending = undefined; });
+    pickupText = text;
+    pickupPending = evaluatePickup(now, attempts, text, afterKey, still).finally(() => { pickupPending = undefined; });
   }
 
   function pickupAllowed() {
@@ -351,7 +380,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       (!attempts || call.playedTone === attempts);
   }
 
-  async function evaluatePickup(now, version, keysSent, transcript) {
+  async function evaluatePickup(now, keysSent, transcript, afterKey, still) {
+    const version = transcriptVersion, heard = revision, epoch = generation, turn = audioTurn;
     const details = { request: ++requestCount, mode, source: "early_pickup" };
     let action = "unknown", reason = "classifier_error";
     try {
@@ -361,14 +391,23 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       const result = await ask({ mode, humanOnly: true, transcript, handoffContext });
       action = result?.action === "human" ? "human" : "wait";
       const quote = typeof result?.quote === "string" ? result.quote.trim() : "";
-      if (version !== revision || keysSent !== attempts || !pickupAllowed()) reason = "stale";
+      // Noise that was already there does not undo a greeting. New sound may be a recording
+      // whose words are still to come, so look again.
+      if ((still || !afterKey ? heard !== revision : version !== transcriptVersion || turn !== audioTurn) ||
+          epoch !== generation || keysSent !== attempts || !pickupAllowed()) reason = "stale";
       else if (action !== "human") reason = "wait";
       else if (quote.length > 240 || !/\p{L}/u.test(quote)) reason = "ungrounded";
-      else reason = await apply(result, quote, transcript);
+      else if (!call.onHuman && !transcript.trimEnd().endsWith(quote)) reason = "ungrounded";
+      else reason = await apply(result, quote, transcript, { recovered: !call.onHuman });
     } catch {
       if (isActive()) onDecision("phone_menu.decision_failed");
     } finally {
       if (isActive()) onDecision("phone_menu.decision_result", { ...details, action, reason, elapsedMs: Date.now() - now });
+      if (afterKey && version === transcriptVersion && epoch === generation && pickupRetries < PICKUP_RETRIES &&
+          (reason === "classifier_error" || (action === "human" && reason === "stale"))) {
+        pickupRetries++;
+        pickupRetryAt = Date.now() + PICKUP_RETRY_MS;
+      }
     }
     return reason;
   }
@@ -383,6 +422,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     if (newRoute) {
       // A quiet gap alone does not settle a reply that nobody heard, or let
       // the tail of one that is still draining be heard.
+      pickupRetryAt = failedVersion = undefined;
+      pickupText = "";
       replySuppressed = false;
       restartReply = undefined;
       prepared = false;
@@ -950,6 +991,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         heldReply = undefined;
         invitation = undefined;
       }
+      if (now - latestAudio >= PICKUP_QUIET_MS) unheardAt ||= now;
       latestAudio = now;
       revision++;
     },
@@ -988,6 +1030,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       }
       if (!observeAfter) observeAfter = now + OBSERVE_INTERVAL_MS;
       latestText = now;
+      unheardAt = 0;
       if (routing) {
         candidateAnswer = undefined;
         transcriptTurn = audioTurn;
@@ -1528,7 +1571,10 @@ export function createMenuInspection({ call, information = false, isActive, onTo
           reason = await apply(result, quote, transcript, { send }) ?? (quote || action === "stop" ? action : "ungrounded");
         } catch {
           if (earlyController?.signal.aborted || observationController?.signal.aborted) reason = "stale";
-          else if (isActive()) onDecision("phone_menu.decision_failed");
+          else if (isActive()) {
+            failedVersion = requestedVersion;
+            onDecision("phone_menu.decision_failed");
+          }
         } finally {
           if (epoch === generation && endsOnLoop && menuActive && isActive() && !humanAt && !voicemail && replay?.complete &&
               (history === autoHistory || sameMenuReplay(history, autoHistory)) &&
