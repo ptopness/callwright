@@ -2,7 +2,7 @@ import { createKeypadSender } from "./keypad-action.mjs";
 import { createSilentNavigation } from "./ivr-v2/adapter.mjs";
 import { describeGoal } from "./goals.mjs";
 import { MENU_INPUT_MODES } from "./menu-decision.mjs";
-import { quotesKey, menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, returnsToMenu, stillOffered, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
+import { announcedKeys, quotesKey, menuReplay, menuRestarted, sameMenuReplay, continuesPass, consistentMapping, consistentPrintedKey, groundedOption, pinText, repeatedPass, canPressEarly, returnsToMenu, stillOffered, confirmedCycle, hasReturningPhrase, matchesInspectionPin, menuText } from "./phone-menu.mjs";
 
 export const MENU_INSPECT_INSTRUCTIONS =
   "Listen silently. When Callwright authorizes a reply, say only 'Hi, I’m an AI assistant. Sorry to bother you.' and then end the call.";
@@ -1169,6 +1169,8 @@ export function createMenuInspection({ call, information = false, isActive, onTo
       transport = { provider, streamSid, socket: provider.getWebSocket(call.callSid) };
       keypad.checkTransport();
       revision++;
+      // An option just ended. The next words may leave it unclear again.
+      if (heldPress && !pending && heldPress.check(heldPress.added)) pressHeld(now);
       if (draft && now - draft.at >= 150 && !pending) {
         nextCheck = 0;
         this.tick(now);
@@ -1566,8 +1568,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
             const same = !chars;
             // Going back to the opening of an earlier menu leaves this one.
             const check = words => returnsToMenu(previousMenu, inputText, words) ? false
-              : stillOffered(inputText, quote, result.keys, words);
-            const offered = !same && sameMenuReplay(history, latest) || check(added);
+              : stillOffered(inputText, quote, result.keys, words) ??
+                // Or the menu has already repeated and goes on word for word, past another key.
+                // Without a key it could be a person whose greeting begins like the menu.
+                ((announcedKeys(words).length > 0 && sameMenuReplay(history, history + words)) || undefined);
+            const offered = check(added);
             if (offered === false) {
               reason = "stale";
               return;

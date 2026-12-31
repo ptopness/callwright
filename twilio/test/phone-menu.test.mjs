@@ -104,7 +104,7 @@ test("a menu that takes speech or keys repeats as a whole, whatever part was quo
 
 test("an exact inspection doesn't take French or Italian, which its safety words don't cover", () => {
   for (const [quote, key] of [["Pour les urgences, tapez un.", "1"], ["Per emergenze, prema due.", "2"],
-    ["Pour les réservations, appuyez sur le 3.", "3"], ["Per informazioni, digiti 4.", "4"]]) {
+    ["Pour les réservations, appuyez sur le 3.", "3"], ["Per informazioni, digiti 4.", "4"], ["Pour les urgences, marque trois.", "3"]]) {
     assert.equal(validInspectionRoute(quote, key), false, quote);
   }
   assert.equal(validInspectionRoute("Für Reservierungen, wählen Sie drei.", "3"), true);
