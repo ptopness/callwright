@@ -507,9 +507,13 @@ export function voicemailOptions({ plan, disclosureMode, vars, hangUpOnVoicemail
   };
 }
 
+// Speech menus often fail on a full sentence and accept a short phrase.
+const SHORT_RETRY = "If an automated system did not understand you or repeats its question, do not say the same sentence again. Try once more in two to five words, with no greeting, explanation or second request. Name just the need, such as \"change rental return\", or use a fitting phrase it offered. Keep every later answer to that system this short. A person who asks you to repeat something still gets a normal answer.";
+
 const AUTO_MENU = `## Golden rule for automated systems
 Speak naturally in the other party's language. Ask your question when a person answers.
 Respond to an automated system only if it invites spoken input. Use a brief relevant request for a free-form invitation. For a spoken choice, say just the requested word or number. If both speech and keypad are offered use speech. An option that only offers a key press is not an invitation to speak, so never say its number aloud.
+${SHORT_RETRY}
 Give only a routing request that advances the authorized goal. Never provide personal data, authenticate, give consent, make a transaction or select emergency services for routing. Do not treat an automated answer as human confirmation.
 Wait silently through keypad-only menus, holds, announcements and voicemail. Follow the separate voicemail instructions only when authorized. If unsure, listen for more.
 
@@ -519,6 +523,8 @@ function callTemplate(lang, plan, disclosureMode, vars, menuMode, hangUpOnVoicem
   const auto = menuMode === "auto";
   const template = applyOpening(loadPromptTemplate(lang), disclosureMode, Boolean(vars.principal_name))
     .replace(/## Golden rule for ALL automated systems[\s\S]*?(?=## Interactive automation loop guard)/, section => auto ? AUTO_MENU : section)
+    .replace("- On the first repeat, clarify your routing need once in one short sentence.",
+      line => auto ? "- On the first repeat, clarify your routing need once in two to five words." : line)
     .replace(/you have exactly TWO valid\nactions and nothing else:\n  1\. \*\*Press a digit\*\*.*\n  2\. \*\*Wait silently\.\*\*/, "**wait silently**. Callwright handles any approved keypad option.")
     .replace(/- If the system explicitly offers a digit[\s\S]*?(?=\n## Being on hold)/, "- If the speech bot continues looping, end the call. Leave repeating keypad menus to Callwright.\n")
     .replace(/## IVR \/ phone menu navigation \(automated systems\)[\s\S]*?(?=\n## Voicemail)/,
