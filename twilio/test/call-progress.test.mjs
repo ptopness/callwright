@@ -46,7 +46,7 @@ test("a repeating passage is checked at once, and a queue message is let off", a
   assert.equal(await tick(103000, { loop: true }), "hangup.phone_menu_loop");
 });
 
-for (const [words, ends] of [[" Hi, this is Andrew.", false], [" Hi", false], [" Please stay", false], [" All agents are busy.", true]]) test("words heard during the deciding check, ends " + ends, async () => {
+for (const [words, ends] of [[" Hi, this is Andrew.", false], [" Hi", false], [" Please stay", false], [" All agents are busy. Please stay on the line", true]]) test("words heard during the deciding check, ends " + ends, async () => {
   let release;
   const { progress, checks, tick } = setup(["stuck", () => new Promise(r => { release = () => r("stuck"); }), "person"]);
   progress.hear(hold + hold, 1000);
@@ -89,15 +89,16 @@ test("a greeting after our own words or a key is new, even if one came there bef
 });
 
 test("a voice assistant that keeps asking the same ends the call, though we answer each time", async t => {
-  const prompt = " Sorry, I did not understand that. Please tell me in a few words what you are calling about.".split(/(?= )/);
-  for (const [seconds, answer] of [[8, 2000], [11, 1000], [20, 3000]]) {
+  const long = " Sorry, I did not understand that. Please tell me in a few words what you are calling about.", short = " Sorry, I did not get that.";
+  for (const [seconds, answer, words] of [[8, 2000, long], [11, 1000, long], [20, 3000, long], [5, 2000, short], [10, 1000, short]]) {
+    const prompt = words.split(/(?= )/);
     let ask;
     const { progress, tick } = setup([() => new Promise(resolve => { ask = resolve; })]);
     let ended, due;
     for (let ms = 500; ms < 15 * MINUTE && !ended; ms += 500) {
       const at = ms % (seconds * 1000) / 500;
       if (at < 9) progress.hear(prompt.slice(at * 2, at * 2 + 2).join(""), ms);
-      if (at === 11) progress.say("The hotel gym.", ms);
+      if (at === Math.min(11, seconds * 2 - 1)) progress.say("The hotel gym.", ms);
       const reason = await tick(ms);
       if (ask && due === undefined) due = ms + answer;
       if (ms >= due) { ask("stuck"); ask = due = undefined; await new Promise(setImmediate); }
@@ -111,6 +112,16 @@ test("a person whose first words start like the recording is not cut off", async
   const { progress, tick } = setup(["stuck", "stuck", "person"]);
   progress.hear(" Hello, you have reached the front desk. Please say what you need.", 1000);
   progress.say("The hotel gym.", 50000);
+  await tick(3 * MINUTE);
+  await tick(4 * MINUTE);
+  await tick(4 * MINUTE + 500);
+  progress.hear(" Hello", 4 * MINUTE + 1000);
+  for (let s = 2; s < 60; s++) assert.equal(await tick(4 * MINUTE + s * 1000), null);
+});
+
+test("a person who says hello between two passes of a recording is not cut off", async () => {
+  const { progress, tick } = setup(["stuck", "stuck", "person"]);
+  progress.hear(" Hello, you have reached the front desk. Please say what you need.".repeat(3), 1000);
   await tick(3 * MINUTE);
   await tick(4 * MINUTE);
   await tick(4 * MINUTE + 500);

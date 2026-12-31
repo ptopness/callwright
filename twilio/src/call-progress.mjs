@@ -35,15 +35,20 @@ const LONG = 30;
 // Are the words since the last check a recording heard before? They must follow the same
 // words as last time, or start one of their turns the same way. Matching them anywhere
 // would take "Hi" for part of "this". Turns end when we speak or press a key.
-// The first few words of a known turn may still be a person: "maybe".
+// A few known words may still be a person: "maybe".
 function compare(known, turns) {
   let result = "same";
   for (const { before, added } of turns) {
     if (!plain(added)) continue;
     const base = plain(before), all = plain(before + added);
-    if (base.length > LONG && all.startsWith(base) && known.some(turn => turn.includes(all.slice(base.length - LONG)))) continue;
+    if (base.length > LONG && all.startsWith(base) && known.some(turn => turn.includes(all.slice(base.length - LONG)))) {
+      if (all.length - base.length <= LONG) result = "maybe";
+      continue;
+    }
     if (!known.some(turn => turn.startsWith(all))) return "new";
-    if (all.length <= LONG) result = "maybe";
+    // A short prompt heard in full twice before is a repeat too, unless it could be a "Hello?".
+    const whole = all.split(" ").length > 2 && known.filter(turn => turn === all).length > 1;
+    if (all.length <= LONG && !whole) result = "maybe";
   }
   return result;
 }
