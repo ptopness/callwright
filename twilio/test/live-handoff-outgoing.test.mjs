@@ -18,14 +18,14 @@ const until = async (check, what) => {
   assert.fail("timed out: " + what);
 };
 
-for (const scenario of ["introduced", "assistant unavailable", "assistant late", "move refused", "owner leaves", "voicemail"]) test("the owner joins an outgoing call: " + scenario, { timeout: 20_000 }, async (t) => {
+for (const scenario of ["introduced", "assistant unavailable", "assistant late", "move refused", "owner leaves", "voicemail", "assistant drops"]) test("the owner joins an outgoing call: " + scenario, { timeout: 20_000 }, async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-outgoing-live-"));
   const owner = "+12025550111", business = "+12025550112", from = "+12025550113";
   Object.assign(process.env, { CALLWRIGHT_RESULTS_DIR: dir, CALLWRIGHT_ALLOWED_NUMBERS: [owner, business].join(","), OPENAI_API_KEY: "offline" });
   const { createGptLiveProvider } = await import("../src/provider.mjs");
   const secret = "test-auth", domain = "voice.example.test";
   // Saved calls outlive each run, so each scenario has its own call.
-  const callSid = sid("CA", { introduced: "a", "assistant unavailable": "b", "move refused": "c", "assistant late": "d", "owner leaves": "e", voicemail: "f" }[scenario]);
+  const callSid = sid("CA", { introduced: "a", "assistant unavailable": "b", "move refused": "c", "assistant late": "d", "owner leaves": "e", voicemail: "f", "assistant drops": "9" }[scenario]);
   const ownerSid = sid("CA", "2"), agent = sid("CA", "3"), participantSid = sid("CA", "8"), conference = sid("CF", "4");
   const firstStream = sid("MZ", "5"), roomStream = sid("MZ", "6"), key = "7".repeat(32);
   const dials = [], moves = [], participants = [], said = [], heard = [], transcriptions = [];
@@ -110,37 +110,51 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
   await until(() => dials.length, "the owner's phone to ring");
   assert.equal(dials[0].to, owner);
 
+  await event({ type: "session.output_transcript.delta", delta: "I'm calling on" });
+  await event({ type: "session.output_audio.delta", delta: "AAAAAA==" });
+  let second;
+  const arrive = async () => {
+    const answer = (await post("/handoff/live/agent?key=" + key, { CallSid: agent })).body;
+    second = await connect(new URL(answer.match(/<Stream url="([^"]+)"/)[1]).pathname);
+    frame(second, roomStream, "start", { start: { callSid: agent, streamSid: roomStream } });
+  };
+  const hears = !["assistant unavailable", "assistant late", "voicemail"].includes(scenario);
   if (scenario !== "assistant late") {   // the assistant is invited while Twilio checks who picked up
     await post(dials[0].statusCallback, { CallSid: ownerSid, CallStatus: "in-progress" });
     await until(() => participants.length, "the early invitation");
+    if (hears) { await arrive(); await sleep(50); }
   }
   if (scenario === "voicemail") {
     assert.match((await post(dials[0].url, { CallSid: ownerSid, AnsweredBy: "machine_start" })).body, /<Hangup/);
     await until(() => said.some((text) => /could not join the call/.test(text)), "the apology");
-    const answer = (await post("/handoff/live/agent?key=" + key, { CallSid: agent })).body;
-    const invited = await connect(new URL(answer.match(/<Stream url="([^"]+)"/)[1]).pathname);
-    const closed = once(invited, "close");
-    frame(invited, roomStream, "start", { start: { callSid: agent, streamSid: roomStream } });
-    await closed;   // the place is given up, and the call goes on
+    await arrive();
+    await once(second, "close");   // the place is given up, and the call goes on
     assert.equal(provider.isBusy(), true);
     return;
   }
   const picked = (await post(dials[0].url, { CallSid: ownerSid, AnsweredBy: "human" })).body;
-  assert.doesNotMatch(picked, /<Say|<Gather/, "nothing talks over the call they are listening to");
+  assert.doesNotMatch(picked, /<Gather/);
+  assert.equal(/<Say>Connecting you now/.test(picked), !hears, "a line fills the wait only if they can't hear the call");
   const roomUrl = picked.match(/statusCallback="([^"]+)"/)[1].replaceAll("&amp;", "&");
   for (const wanted of ["leave", "end", "announcement"]) assert.match(picked, new RegExp(`statusCallbackEvent="[^"]*${wanted}`));
   const room = (StatusCallbackEvent, CallSid = "", ParticipantLabel = "") => post(roomUrl, { ConferenceSid: conference, StatusCallbackEvent, CallSid, ParticipantLabel });
-  await event({ type: "session.output_transcript.delta", delta: "I'm calling on" });
-  await event({ type: "session.output_audio.delta", delta: "AAAAAA==" });
   await room("participant-join", ownerSid);
   await until(() => participants.length, "the assistant to be invited");
-  assert.equal(participants.length, 1);
+  await post(dials[0].statusCallback, { CallSid: ownerSid, CallStatus: "in-progress" });
   assert.equal(participants[0].endConferenceOnExit, false);
   assert.equal(participants[0].conferenceStatusCallback, roomUrl, "whoever joins first sets the callback for everyone");
   const callerMoves = () => moves.filter(({ id }) => id === callSid);
 
+  if (scenario === "assistant drops") {   // its phone line ends while its stream is still open
+    await room("participant-leave", agent, "agent");
+    await until(() => callerMoves().length, "the plain connection");
+    assert.match(callerMoves()[0].twiml, /<Say>Thanks for holding/);
+    return;
+  }
   if (scenario === "assistant unavailable" || scenario === "assistant late") {
     await until(() => callerMoves().length, "the plain connection");
+    await post(dials[0].statusCallback, { CallSid: ownerSid, CallStatus: "in-progress" });
+    assert.equal(participants.length, 1, "one invitation, even when it failed");
     assert.match(callerMoves()[0].twiml, /<Say>Thanks for holding\. Alex is on the line now\. This call is being transcribed\.<\/Say><Dial>/);
     await room("participant-join", callSid);
     assert.deepEqual(transcriptions, [ownerSid]);
@@ -151,21 +165,22 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
     assert.equal((await saved.promise).handoff.outcome, "bridged");
     return;
   }
-  const answer = (await post("/handoff/live/agent?key=" + key, { CallSid: agent })).body;
-  const second = await connect(new URL(answer.match(/<Stream url="([^"]+)"/)[1]).pathname);
-  frame(second, roomStream, "start", { start: { callSid: agent, streamSid: roomStream } });
   await until(() => first.frames.some((f) => f.event === "mark"), "the check that its sentence has played");
   await sleep(300);
   assert.equal(callerMoves().length, 0, "the assistant finishes its sentence first");
   // The owner already hears both sides, and is not heard.
   second.frames.length = heard.length = 0;
-  await event({ type: "session.output_audio.delta", delta: "gICA" });
-  frame(first, firstStream, "media", { media: { payload: "////" } });
-  await until(() => second.frames.some((f) => f.event === "media"), "the live call in the owner's ear");
-  assert.deepEqual(second.frames.filter((f) => f.event === "media"), [{ event: "media", streamSid: roomStream, media: { payload: "gICA" } }]);
+  const them = "sLCw", us = "wMDA", mixed = mixMulaw(Buffer.from(them, "base64"), Buffer.from(us, "base64")).toString("base64");
+  assert.equal([them, us].includes(mixed), false);
+  await event({ type: "session.output_audio.delta", delta: us });
+  frame(first, firstStream, "media", { media: { payload: "/////w==" } });
+  frame(first, firstStream, "media", { media: { payload: them } });
+  await until(() => second.frames.filter((f) => f.event === "media").length === 2, "the live call in the owner's ear");
+  // First what was still waiting to be played when they picked up, then both voices.
+  assert.deepEqual(second.frames.filter((f) => f.event === "media").map((f) => [f.streamSid, f.media.payload]), [[roomStream, "AAAAAA=="], [roomStream, mixed]]);
   frame(second, roomStream, "media", { media: { payload: "AAAA" } });
   await sleep(50);
-  assert.deepEqual(heard, ["////"], "only the other person reaches the assistant");
+  assert.deepEqual(heard, ["/////w==", them], "only the other person reaches the assistant");
   await until(() => callerMoves().length, "the other person to be moved");
   assert.equal(sessions, 1);
 

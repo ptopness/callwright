@@ -78,6 +78,7 @@ export function createHandoffController({
   let ownerTwiml = "";
   let acceptedTwiml = "";
   let arriving = null;   // the assistant's place, asked for while Twilio checks who picked up
+  let invitedFor = null, placeReady = false;   // one invitation per attempt, even when it fails
   let transcribeOffered = false;
   let transcribe = false;
   let callerBridgeXml = "";
@@ -253,14 +254,17 @@ export function createHandoffController({
   }
 
   function inviteAssistant() {
-    if (!assistant || arriving || state?.source !== "hybrid" || !callRef) return;
+    if (!assistant || invitedFor === state?.attemptId || state?.source !== "hybrid" || !callRef) return;
+    invitedFor = state.attemptId;
+    placeReady = false;
     const place = arriving = assistant.bring(callRef, conferenceName(state.attemptId), conferenceStatusUrl(state)).catch(() => null);
-    return place;
+    void place.then((seat) => { if (arriving === place) placeReady = Boolean(seat); });
   }
 
   function releaseAssistant() {
     void arriving?.then((seat) => seat?.leave());
     arriving = null;
+    placeReady = false;
   }
 
   function step(event) {
@@ -444,7 +448,8 @@ export function createHandoffController({
         apply(step({ type: "owner_key", digit, now: Date.now() }).commands);
         return hangup;
       }
-      const { commands } = step({ type: "owner_key", digit, transcribe: withTranscript, quiet: state.source === "hybrid" && Boolean(assistant), now: Date.now() });
+      // Quiet only if they will hear the call at once. Otherwise a spoken line fills the wait.
+      const { commands } = step({ type: "owner_key", digit, transcribe: withTranscript, quiet: placeReady, now: Date.now() });
       if (digit !== "1") return ownerTwiml;
       transcribe = withTranscript;
       pendingCallerBridge = {

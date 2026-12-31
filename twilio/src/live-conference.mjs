@@ -60,16 +60,19 @@ export function switchableMedia(first) {
 
 // Lets the owner hear the call before they are in it. Both voices go to their conference
 // through the assistant's stream there. Nothing goes the other way. The other person's
-// frames keep time: Twilio plays what the assistant sends at the same pace.
-export function listenIn(media, room, streamSid) {
-  let speech = Buffer.alloc(0);
+// frames keep time: Twilio plays what the assistant sends at the same pace. It follows the
+// call from the start, so it knows what is still waiting to be played.
+export function listenIn(media) {
+  let speech = Buffer.alloc(0), room, streamSid;
   const parse = (data) => { try { return JSON.parse(data.toString()); } catch { return {}; } };
   const heard = (data) => {
     const frame = parse(data);
-    if (frame.event !== "media" || !frame.media?.payload || room.readyState !== room.OPEN) return;
+    if (frame.event !== "media" || !frame.media?.payload) return;
     const voice = Buffer.from(frame.media.payload, "base64");
-    const payload = Buffer.from(mixMulaw(voice, speech)).toString("base64");
+    const playing = speech;
     speech = speech.subarray(voice.length);
+    if (!room || room.readyState !== room.OPEN) return;
+    const payload = Buffer.from(mixMulaw(voice, playing)).toString("base64");
     try { room.send(JSON.stringify({ event: "media", streamSid, media: { payload } })); } catch { /* it just closed */ }
   };
   const sent = (data) => {
@@ -79,7 +82,11 @@ export function listenIn(media, room, streamSid) {
   };
   media.on("message", heard);
   media.on("sent", sent);
-  return () => { media.off("message", heard); media.off("sent", sent); };
+  return {
+    start(socket, sid) { room = socket; streamSid = sid; },
+    pause() { room = null; },
+    stop() { room = null; media.off("message", heard); media.off("sent", sent); },
+  };
 }
 
 function mediaAsCaller(socket, room, onClose, onMark) {
@@ -439,6 +446,9 @@ export function createLiveConference({
     }
   }
 
-  return { attach, open, bringAssistant, introduce, onRoomEvent, callerTwiml: (room) => twiml(room, "caller"), ownerTwiml: (room) => twiml(room, "owner"),
+  // Before the assistant changes over, its place already gets conference events.
+  const outgoingRoom = (callSid) => current?.outgoing && current.parent === callSid && !current.finished ? current : null;
+
+  return { attach, open, bringAssistant, outgoingRoom, introduce, onRoomEvent, callerTwiml: (room) => twiml(room, "caller"), ownerTwiml: (room) => twiml(room, "owner"),
     finish, onModelEvent, tick };
 }

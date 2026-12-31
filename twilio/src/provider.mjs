@@ -1173,14 +1173,20 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     // A hybrid call's assistant may have to change streams later, without losing its session.
     const serveMedia = voiceChannel.handleWebSocketConnection;
     voiceChannel.handleWebSocketConnection = function (socket) {
-      if (active?.hybrid && !active.media && !active.ended && !active.finished) socket = active.media = switchableMedia(socket);
+      if (active?.hybrid && !active.media && !active.ended && !active.finished) {
+        socket = active.media = switchableMedia(socket);
+        active.listenIn = listenIn(socket);
+      }
       return serveMedia.call(this, socket);
     };
   }
   // The assistant's place in the conference of an outgoing call. take() reserves it, and the
   // assistant changes over when the other person's own stream ends. leave() gives it up.
   const assistantSeat = {
-    event: (body) => { if (active?.liveRoom?.outgoing) liveConference.onRoomEvent(active.liveRoom, body); },
+    event(body) {
+      const room = liveConference.outgoingRoom(active?.callSid);
+      if (room) liveConference.onRoomEvent(room, body);
+    },
     async bring(call, name, statusUrl) {
       if (!liveConference || !call.media || call.streamClosed) return null;
       const seat = await liveConference.bringAssistant({ parent: call.callSid, called: call.from, name, statusUrl });
@@ -1189,13 +1195,13 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       const metadata = voiceChannel.getConversationSession(call.callSid)?.metadata;
       const before = { socket: call.media.socket, streamSid: metadata?.streamSid };
       let taken = false, moved = false;
-      const stopListening = listenIn(call.media, media, room.streamSid);
+      call.listenIn.start(media, room.streamSid);
       return {
         room,
         take(conferenceSid) {
           room.sid = conferenceSid;
-          if (!metadata || room.finished || media.readyState !== media.OPEN || before.socket.readyState !== before.socket.OPEN) {
-            stopListening();
+          if (!metadata || room.finished || room.agentGone || media.readyState !== media.OPEN || before.socket.readyState !== before.socket.OPEN) {
+            call.listenIn.pause();
             liveConference.finish(room, Date.now());
             return false;
           }
@@ -1203,7 +1209,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           call.liveRoom = room;
           call.media.moveTo(media, () => {
             moved = true;
-            stopListening();
+            call.listenIn.stop();
             metadata.streamSid = room.streamSid;
             if (call.closingStreamSid) call.closingStreamSid = room.streamSid;
           });
@@ -1211,7 +1217,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         },
         arrive() { call.media.arrive(); },
         leave({ callerMoved = false } = {}) {
-          stopListening();
+          call.listenIn.pause();
           if (taken) {
             call.media.stay();
             // The stream's close is expected only if the other person did leave it.
