@@ -3885,5 +3885,9 @@ test("an option with the next number shows that the menu is still playing, unles
     [". Please hold while we transfer you. If you have an order press 2.", undefined],
     [". If you have an order press 2. Hello, this is Sam", undefined],
     [". If you have an order press 1.", false],
+    [". Press 2 for orders.", true], [". Press 2 for orders", undefined], [". Press 3 for orders.", undefined],
+    [". Press 2 if you have an existing order and would like to know when it will be ready for you to collect.", true],
+    [". Press 2 for orders, please hold while we transfer you.", undefined],
+    [". Press 2 to reach the parts desk.", undefined], [". Press 2 for orders. Hello, this is Sam", undefined],
   ]) assert.equal(stillOffered(menu, quote, "1", added), expected, added);
 });

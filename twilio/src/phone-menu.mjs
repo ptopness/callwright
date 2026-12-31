@@ -431,8 +431,8 @@ export function stillOffered(menu, quote, key, added) {
   const all = [...known, ...heard];
   const countsUp = i => {
     const option = heard[i], previous = all[known.length + i - 1];
-    return !option.keyFirst && previous && Number(option.key) === Number(previous.key) + 1 &&
-      /^\s*(?:[.!?。！？]|\p{Lu})/u.test(text.slice(previous.end)) && !corrects(option.sentences.at(-1));
+    return previous && !option.rest.includes(",") && Number(option.key) === Number(previous.key) + 1 &&
+      /^\s*(?:[.!?。！？]|\p{Lu})/u.test(text.slice(previous.end)) && !corrects(optionText(option));
   };
   const starts = new Set(known.map(({ sentences }) => menuText(sentences.at(-1)).split(" ")[0]));
   const restStarts = new Set(known.filter(option => option.keyFirst).map(({ rest }) => menuText(rest).split(" ")[0]));
@@ -442,7 +442,7 @@ export function stillOffered(menu, quote, key, added) {
   for (const [i, { sentences, keyFirst, ...option }] of heard.entries()) {
     if (!(like(sentences.at(-1), starts) || countsUp(i)) || !sentences.slice(0, -1).every(part => contains(said, pinText(part)))) return undefined;
     // The last one must have ended.
-    if (keyFirst && !(restLike(option) && (i < heard.length - 1 || option.end < text.length))) return undefined;
+    if (keyFirst && !((restLike(option) || countsUp(i)) && (i < heard.length - 1 || option.end < text.length))) return undefined;
   }
   // Nothing may follow the latest option. Even the menu's own first words could be a person.
   return !menuText(text.slice(heard.at(-1).end)) || undefined;
