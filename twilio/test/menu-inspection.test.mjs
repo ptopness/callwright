@@ -747,8 +747,8 @@ test("early hybrid pickup does not run on ordinary calls", async t => {
 // keypress, waited, said "Allo" twice and hung up 14.3 s after the key. No check ever ran.
 const parisMenu = "Hello and welcome to Hyatt Regency Paris Étoile. For any concierge request press 3. For any other request press 4.";
 const parisGreeting = "Hello Hyatt Regency Paris Étoile ici, bonjour, comment puis-je vous aider";
-async function pressedInParis(t, humanOnly, options) {
-  const call = { connectedAt: 1, callSid: "paris" };
+async function pressedInParis(t, humanOnly, { onHuman, ...options } = {}) {
+  const call = { connectedAt: 1, callSid: "paris", ...(onHuman && { onHuman }) };
   const r = replay(t, { mode: "auto", call, information: true, allowVoicemail: true, ...options, decide: x => x.humanOnly ? humanOnly(x)
     : x.transcript.includes("press 4") ? { action: "press", keys: "4", quote: "For any other request press 4.", destination: "any other request", inputMode: "keypad", route: "direct" }
       : { action: "wait" } });
@@ -763,6 +763,7 @@ async function pressedInParis(t, humanOnly, options) {
 
 for (const noisy of [false, true]) test("a person who answers during the mute after a keypress is answered, noisy=" + noisy, async t => {
   const r = await pressedInParis(t, x => ({ action: "human", quote: x.transcript.trim() }));
+  noise(t, r, 8000, 8900);
   r.hear(parisGreeting, 9000);
   // The voice model replied, but nobody could hear it.
   for (let ms = 9100; ms <= 10600; ms += 100) {
@@ -774,6 +775,19 @@ for (const noisy of [false, true]) test("a person who answers during the mute af
   assert.equal(r.speech.filter(x => /live person answered after a menu/.test(x)).length, 1);
   assert.equal(r.events.filter(e => e.source === "early_pickup" && e.reason === "human").length, 1);
   assert.deepEqual(r.frames, ["4"]);
+});
+
+for (const noisy of [false, true]) test("a call that must reach a person rings the owner during the mute after a keypress, noisy=" + noisy, async t => {
+  const rings = [];
+  const r = await pressedInParis(t, x => ({ action: "human", livePerson: true, quote: x.transcript.trim() }), { onHuman: info => rings.push(info) });
+  if (noisy) noise(t, r, 8000, 8900);
+  r.hear(parisGreeting, 9000);
+  for (let ms = 9100; ms <= 10600; ms += 100) {
+    if (noisy) noise(t, r, ms, ms);
+    if (ms % 500 === 0) await r.tick(ms);
+  }
+  assert.deepEqual(rings, [{ replyStarted: false, greeting: parisGreeting }]);
+  assert.equal(r.menu.speechAllowed, true);
 });
 
 test("a recording after a keypress stays muted and keeps its own menu check", async t => {
@@ -865,6 +879,53 @@ for (const resumed of ["a recording", "a noise"]) test("sound that starts during
   await r.tick(7000);
   await r.tick(7500);
   assert.equal(r.menu.answered, resumed === "a noise");
+});
+
+test("sound that resumes after half a second discards the greeting before it", async t => {
+  const check = Promise.withResolvers();
+  const r = await pressedInParis(t, x => x.transcript.includes("Tapez") ? { action: "wait" } : check.promise);
+  r.menu.audio(4950);
+  r.hear("Bonjour.", 5000);
+  await r.tick(5300);
+  assert.equal(r.requests.at(-1).humanOnly, true);
+  noise(t, r, 5500, 5600);
+  check.resolve({ action: "human", quote: "Bonjour." });
+  await r.tick(5700);
+  r.hear(" Tapez 1 pour les chambres.", 6000);
+  await r.tick(6500);
+  assert.equal(r.menu.answered, false);
+  assert.equal(r.menu.speechAllowed, false);
+});
+
+test("speech that has no words yet delays the person check, but endless noise does not stop it", async t => {
+  const r = await pressedInParis(t, x => ({ action: "human", quote: x.transcript.trim() }));
+  r.menu.audio(4950);
+  r.hear("Bonjour.", 5000);
+  const before = r.requests.length;
+  const wait = async (from, to) => { for (let ms = from; ms <= to; ms += 100) { noise(t, r, ms, ms); if (ms % 500 === 0) await r.tick(ms); } };
+  await wait(5700, 8000);
+  assert.equal(r.requests.length, before);
+  await wait(8100, 8500);
+  assert.equal(r.menu.answered, true);
+});
+
+test("a person is still found when both the fast and the ordinary check fail once", async t => {
+  const call = { connectedAt: 1, callSid: "paris" };
+  let fails = 0;
+  const r = replay(t, { mode: "auto", call, information: true, decide: x => {
+    if (x.transcript.includes("press 4")) return { action: "press", keys: "4", quote: "For any other request press 4.", destination: "any other request", inputMode: "keypad", route: "direct" };
+    if (++fails <= 2) throw Error("classifier offline");
+    return { action: "human", quote: x.transcript.trim() };
+  } });
+  r.hear(parisMenu);
+  await r.tick(2000);
+  await r.tick(2100);
+  call.playedTone = 1;
+  r.hear(parisGreeting, 5000);
+  for (let ms = 5500; ms <= 8000; ms += 500) await r.tick(ms);
+  assert.equal(fails, 3);
+  assert.equal(r.menu.answered, true);
+  assert.equal(r.menu.speechAllowed, true);
 });
 
 test("a muted reply still playing is stopped before the person is answered", async t => {
