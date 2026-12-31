@@ -58,7 +58,7 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   is sent when the new words end with a complete option and hold nothing but options worded like
   the earlier ones, options with the next number, or words the menu already said. It is dropped if they give its key to something
   else or return to an earlier menu. Otherwise the choice is `held`: sound that gets no words within
-  1.5 to 2.5 seconds is ignored, and other words wait for the next option or the next check. The
+  1.5 to 2.5 seconds is ignored, and other words wait for the next option or for the next check's answer, whichever comes first. The
   later result has source `held`.
   The last option of a menu needs no period or following words, but it must show its key.
   Automatic routing uses a single selector to recognize restricted actions. Explicit
