@@ -974,7 +974,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
     // The menu gave way to someone, or something, that Callwright answered.
     get answered() { return voicemail || humanAt !== 0; },
     // A chosen key is waiting to go out, or its delivery isn't settled yet.
-    get pressing() { return Boolean(heldPress) || keypad.sending; },
+    get pressing() { return (heldPress && !humanAt && Date.now() < heldPress.at + HELD_PRESS_MS) || keypad.sending; },
     // The caller of tick() found that a reported loop is no reason to hang up.
     dismissLoop() { pendingLoop = undefined; },
     get continueConversation() { return voicemail || (inquiry && !wrongNumber && humanAt !== 0); },

@@ -3877,6 +3877,15 @@ for (const [name, words, pressed] of [["a greeting", " Hilton Berlin, guten Tag"
   assert.deepEqual(r.frames, pressed ? ["3"] : []);
 });
 
+test("a held key that was never sent stops counting as on its way", async t => {
+  const r = await chosenDuringPause(t, berlin, berlinChoice);
+  assert.equal(r.menu.pressing, true);
+  // No tick clears it, as after an early pickup.
+  t.mock.timers.setTime(12000);
+  assert.equal(r.menu.pressing, false);
+  assert.deepEqual(r.frames, []);
+});
+
 test("a period on its own doesn't block a held key", async t => {
   const r = await chosenDuringPause(t, berlin, berlinChoice);
   r.hear(".", 3700);
