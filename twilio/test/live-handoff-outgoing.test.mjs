@@ -244,6 +244,8 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
   await room("participant-join", callSid);
   const intro = said.find((text) => /let you two talk/.test(text));
   assert.match(intro, /Alex has joined, and both people can hear you now/);
+  assert.match(intro, /First say to the person you called, exactly: "Thanks for holding\. Alex is on the line now\."/);
+  assert.match(intro, /starts with "Alex,", tell Alex who that person is/);
   assert.match(intro, /answer it as part of this/);
   assert.match(intro, /This call is being transcribed\. I'll let you two talk\./);
   frame(second, roomStream, "media", { media: { payload: "AAAA" } });
