@@ -71,6 +71,7 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   assert.equal(config.callOptions.timeLimit, 14400);
   assert.match(config.sessionConfig.instructions, /live person/);
   assert.match(config.sessionConfig.instructions, /still does not understand your short retry, ask for a representative/);
+  assert.match(config.sessionConfig.instructions, /Do not ask that person for a desk/);
   const send = delta => model.dispatchModelEvent(callSid, session, {type:"session.input_transcript.delta", delta});
   await model.dispatchModelEvent(callSid, session, { type: "session.started" });
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
