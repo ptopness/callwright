@@ -280,7 +280,7 @@ export function createLiveConference({
     const other = room.outgoing ? "the person you called" : "the caller";
     // One script. Given as separate sentences to two people, it paused between them.
     const introduction = `Call control: ${name || "the owner"} has joined, and both people can hear you now. The wait is over. Say this now as one continuous turn, with no pause between the sentences: ` +
-      `"${callerBridgeLine(name || "the person I'm calling for")} ${name ? `${name}, t` : "T"}his is [${other}]${transcribe ? " on this transcribed call" : ""}." ` +
+      `"${callerBridgeLine(name || (room.outgoing && "the person I'm calling for"))} ${name ? `${name}, t` : "T"}his is [${other}]${transcribe ? " on this transcribed call" : ""}." ` +
       `Replace the brackets with who they are, using only facts from this call. ` + (room.outgoing
         ? `If they gave their name, say it with their desk or business, such as "Sam from the front desk". If they gave no name, say only the desk or business, such as "the front desk". `
         : `If they gave their name or the reason for the call, say both briefly, such as "Sam, calling about Tuesday's appointment,". `) +
