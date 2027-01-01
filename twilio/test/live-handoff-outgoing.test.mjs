@@ -28,7 +28,7 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
   const callSid = sid("CA", { introduced: "a", "assistant unavailable": "b", "move refused": "c", "assistant late": "d", "owner leaves": "e", voicemail: "f", "assistant drops": "9", "assistant drops early": "0", "they hang up": "1" }[scenario]);
   const ownerSid = sid("CA", "2"), agent = sid("CA", "3"), participantSid = sid("CA", "8"), conference = sid("CF", "4");
   const firstStream = sid("MZ", "5"), roomStream = sid("MZ", "6"), key = "7".repeat(32);
-  const dials = [], moves = [], participants = [], said = [], heard = [], transcriptions = [];
+  const dials = [], moves = [], participants = [], said = [], heard = [], transcriptions = [], unmuted = [];
   const saved = Promise.withResolvers();
   const moving = Promise.withResolvers();
   let sessions = 0, model, name = "Alex Example";
@@ -48,11 +48,14 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
       },
       transcriptions: { async create() { transcriptions.push(id); return { sid: "GTtest" }; } },
     }), { async create(options) { dials.push(options); return { sid: ownerSid }; } }),
-    conferences: () => ({ async update() {}, participants: { async create(options) {
+    conferences: (place) => ({ async update() {}, participants: Object.assign((id) => ({ async update(change) {
+      if (unmuted.length === 0 && scenario === "introduced") { unmuted.push("refused"); throw Error("busy"); }
+      unmuted.push([place, id, change]);
+    } }), { async create(options) {
       participants.push(options);
       if (scenario === "assistant unavailable") throw Object.assign(Error("no capacity"), { status: 400 });
       return { callSid: participantSid };
-    } } }),
+    } }) }),
   }));
   t.mock.method(GPTLiveProvider.prototype, "connectModel", async function (id) { sessions++; model = { provider: this, id }; });
   t.mock.method(GPTLiveProvider.prototype, "modelSend", (_id, event) => {
@@ -151,6 +154,7 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
   const picked = (await post(dials[0].url, { CallSid: ownerSid, AnsweredBy: "human" })).body;
   assert.doesNotMatch(picked, /<Gather/);
   assert.equal(/<Say>Connecting you now/.test(picked), !hears, "a line fills the wait only if they can't hear the call");
+  assert.match(picked, /<Conference [^>]*muted="true"/, "the owner listens before they are introduced");
   const roomUrl = picked.match(/statusCallback="([^"]+)"/)[1].replaceAll("&amp;", "&");
   for (const wanted of ["leave", "end", "announcement"]) assert.match(picked, new RegExp(`statusCallbackEvent="[^"]*${wanted}`));
   const room = (StatusCallbackEvent, CallSid = "", ParticipantLabel = "") => post(roomUrl, { ConferenceSid: conference, StatusCallbackEvent, CallSid, ParticipantLabel });
@@ -173,7 +177,9 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
     await post(dials[0].statusCallback, { CallSid: ownerSid, CallStatus: "in-progress" });
     assert.equal(participants.length, 1, "one invitation, even when it failed");
     assert.match(callerMoves()[0].twiml, /<Say>Thanks for holding\. Alex is on the line now\. This call is being transcribed\.<\/Say><Dial>/);
+    assert.deepEqual(unmuted, []);
     await room("participant-join", callSid);
+    await until(() => unmuted.length, "the owner's microphone");   // the recorded line has named them
     assert.deepEqual(transcriptions, [ownerSid]);
     assert.equal(said.some((text) => /let you two talk/.test(text)), false);
     assert.deepEqual(moves.filter(({ id }) => id === participantSid), scenario === "assistant late" ? [{ id: participantSid, status: "completed" }] : []);
@@ -245,18 +251,29 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
   const intro = said.find((text) => /let you two talk/.test(text));
   assert.match(intro, /Alex has joined, and both people can hear you now/);
   assert.match(intro, /First say to the person you called, exactly: "Thanks for holding\. Alex is on the line now\."/);
-  assert.match(intro, /starts with "Alex,", tell Alex who that person is/);
+  assert.match(intro, /in this form and nothing more: "Alex, this is"/);
+  assert.match(intro, /If they gave their name, say it with their desk or business/);
+  assert.match(intro, /Do not thank them again/);
   assert.match(intro, /answer it as part of this/);
   assert.match(intro, /This call is being transcribed\. I'll let you two talk\./);
   frame(second, roomStream, "media", { media: { payload: "AAAA" } });
   await until(() => heard.at(-1) === "AAAA", "live audio after the introduction starts");
   await event({ type: "session.output_audio.delta", delta: "AAAAAA==" });
+  await sleep(50);
+  assert.deepEqual(unmuted, [], "the other person can't hear the owner before the introduction");
   await event({ type: "session.output_transcript.delta", delta: " behalf of Alex, who is on the line now. Alex, this is Maria. This call is being transcribed. I'll let you two talk." });
   await until(() => second.frames.some((f) => f.event === "media" && f.streamSid === roomStream), "speech in the conference");
+  const marks = () => second.frames.filter((f) => f.event === "mark");
+  await until(() => marks().length, "the check that the owner was announced");
+  await sleep(50);
+  assert.deepEqual(unmuted, [], "the words are still playing");
+  second.send(JSON.stringify(marks()[0]));
+  await until(() => unmuted.length > 1, "the owner's microphone, after one refusal");
+  assert.deepEqual(unmuted[1], [conference, ownerSid, { muted: false }]);
   assert.deepEqual(transcriptions, []);
-  await until(() => second.frames.some((f) => f.event === "mark"), "the goodbye");
+  await until(() => marks().length > 1, "the goodbye");
   const closed = once(second, "close");
-  second.send(JSON.stringify(second.frames.find((f) => f.event === "mark")));
+  second.send(JSON.stringify(marks()[1]));
   await closed;
   await room("participant-leave", agent, "agent");
   await until(() => transcriptions.length, "the transcript");

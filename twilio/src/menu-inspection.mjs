@@ -162,6 +162,7 @@ export function createMenuInspection({ call, information = false, isActive, onTo
   let transcriptVersion = 0;
   let incomingChars = 0;
   let lastAudibleChars = 0;
+  let replyAt = 0, replyTextStart = 0;   // the reply being heard now
   let pickupReplyStarted = false;
   let pickupGreeting = "";
   let considered = 0;
@@ -638,7 +639,9 @@ export function createMenuInspection({ call, information = false, isActive, onTo
 
   function resumeLiveReply(unheard = true) {
     resumeHuman = false;
-    if (call.onHuman) return call.onHuman({ replyStarted: pickupReplyStarted, greeting: pickupGreeting });
+    if (call.onHuman) return call.onHuman({ replyStarted: pickupReplyStarted, greeting: pickupGreeting,
+      // Only what they can have heard. Empty when unsure.
+      reply: pickupReplyStarted && lastMutedSpeech < replyAt ? (call.agentText || "").slice(replyTextStart) : "" });
     onDecision("phone_menu.speech_resumed");
     transport.provider.modelSend(call.callSid, {
       type: "session.commentary.append", delegation_id: null,
@@ -1077,7 +1080,11 @@ export function createMenuInspection({ call, information = false, isActive, onTo
         // Speech after a gap is a fresh reply, not the tail of the muted one.
         const now = Date.now();
         if (now - lastMutedSpeech >= SPEECH_GAP_MS) replySuppressed = false;
-        if (speechStart === undefined || now - lastSpeech >= SPEECH_GAP_MS) speechStart = incomingChars;
+        if (speechStart === undefined || now - lastSpeech >= SPEECH_GAP_MS) {
+          speechStart = incomingChars;
+          replyAt = now;
+          replyTextStart = (call.agentText || "").length;
+        }
         lastSpeechChars = incomingChars;
         lastSpeech = now;
         unansweredAt ||= now;

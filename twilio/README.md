@@ -404,7 +404,7 @@ caller speaks, so after the owner joins it can introduce both people in the same
 session, answer a short question, and exit after confirming its goodbye played. The two
 phones stay connected. On an outgoing `connect_on_human` call the assistant talks to the other person on
 their own line until you answer. It then moves into the conference with the same OpenAI session, so it
-still knows what was said, and introduces you. If it cannot get in within about five seconds, a short
+still knows what was said, and introduces you. You join muted, and are heard once it says that you are on the line. If it cannot get in within about five seconds, a short
 recorded line tells the other person that you are on, and you are connected without the introduction. Saved exact-number rules still ring before answer and use their
 immediate bridge. If the AI conference cannot start, the caller falls back to ordinary
 message-taking.

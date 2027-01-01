@@ -22,7 +22,7 @@ function hybridHoldInstruction(principalName) {
   const who = principalName || "the person you are calling for";
   return `You have reached the right person, so that part of your task is done. Do not ask for them, their desk or anyone else again, and do not repeat your request. ` +
     `They are holding while ${who} is being connected. ${who} cannot hear either of you yet. ` +
-    `If they speak, answer briefly, say you are connecting ${who}, and thank them for holding. Otherwise wait quietly. ` +
+    `If they speak, answer in a few words and say you are connecting ${who}. Do not thank them for holding, because you do that once ${who} joins. Otherwise wait quietly. ` +
     `Do not say goodbye or claim ${who} has joined until the system confirms it.`;
 }
 
@@ -44,9 +44,9 @@ export function pausedForMove(now, { since, lastAgentAt = 0, lastCallerAt = 0 })
   return now - since >= MOVE_WAIT_MS || (now - (lastAgentAt || 0) >= 800 && now - (lastCallerAt || 0) >= 1500);
 }
 
-export function handoffWaitLine(name, index) {
+export function handoffWaitLine(name, index, { thanks = true } = {}) {
   const who = String(name || "").trim() || "the person you asked for";
-  const lines = [`I'm still trying to reach ${who}.`, "Thanks for your patience.", "One more moment, please."];
+  const lines = [`I'm still trying to reach ${who}.`, thanks ? "Thanks for your patience." : "I'm still connecting you.", "One more moment, please."];
   return lines[index % lines.length];
 }
 
@@ -81,6 +81,12 @@ export function hybridHoldLine(principal, config, disclosureMode, { replyStarted
   if (!name) return disclose ? `Hi, I'm an AI assistant. ${request}` : undefined;
   const intro = disclose ? "I'm an AI assistant calling" : "I'm calling";
   return `Hi, ${intro} on behalf of ${name}. ${request}`;
+}
+
+// What a call that connects the owner opens with, whoever answers.
+export function hybridOpening(principal, config, disclosureMode) {
+  return hybridHoldLine(principal, config, disclosureMode) ||
+    `Hi. ${hybridHoldLine(principal, config, disclosureMode, { replyStarted: true })}`;
 }
 
 export function handoffLineSpoken(text, name) {
@@ -118,24 +124,26 @@ export function conferenceName(attemptId) {
 }
 
 // Both people. No hold music, no beep. Leaving the caller's stream is what drops the assistant.
-function conferenceAttrs({ statusCallback } = {}) {
+// A muted owner hears the call and is not heard until they are introduced.
+function conferenceAttrs({ statusCallback, muted } = {}) {
   const attrs = [`beep="false"`, `startConferenceOnEnter="true"`, `endConferenceOnExit="true"`, `waitUrl=""`];
+  if (muted) attrs.push(`muted="true"`);
   if (statusCallback) {
     attrs.push(`statusCallback="${xmlEscape(statusCallback)}"`, `statusCallbackEvent="join leave end announcement"`, `statusCallbackMethod="POST"`);
   }
   return attrs.join(" ");
 }
 
-export function conferenceTwiml(name, { statusCallback } = {}) {
-  return `<?xml version="1.0" encoding="UTF-8"?><Response><Dial><Conference ${conferenceAttrs({ statusCallback })}>${xmlEscape(name)}</Conference></Dial></Response>`;
+export function conferenceTwiml(name, { statusCallback, muted } = {}) {
+  return `<?xml version="1.0" encoding="UTF-8"?><Response><Dial><Conference ${conferenceAttrs({ statusCallback, muted })}>${xmlEscape(name)}</Conference></Dial></Response>`;
 }
 
 // Spoken only when the realtime session cannot. A line that is not the final
 // conference redirect must keep the call up: Twilio hangs up when the document ends.
-export function fallbackSayTwiml(line, { conferenceName: name, holdUrl, statusCallback } = {}) {
+export function fallbackSayTwiml(line, { conferenceName: name, holdUrl, statusCallback, muted } = {}) {
   const say = `<Say>${xmlEscape(line)}</Say>`;
   const rest = name
-    ? `<Dial><Conference ${conferenceAttrs({ statusCallback })}>${xmlEscape(name)}</Conference></Dial>`
+    ? `<Dial><Conference ${conferenceAttrs({ statusCallback, muted })}>${xmlEscape(name)}</Conference></Dial>`
     : `<Redirect method="POST">${xmlEscape(holdUrl || "")}</Redirect>`;
   return `<?xml version="1.0" encoding="UTF-8"?><Response>${say}${rest}</Response>`;
 }
@@ -224,7 +232,7 @@ export function callerBridgeLine(name, transcribe) {
 
 // The owner's key press returns their TwiML. The caller moves only once the
 // conference confirms the owner joined.
-function bridge(state, now, { transcribe, quiet }) {
+function bridge(state, now, { transcribe, quiet, muted }) {
   const name = conferenceName(state.attemptId);
   const statusCallback = conferenceStatusUrl(state);
   const line = callerBridgeLine(state.principalName, transcribe);
@@ -232,8 +240,8 @@ function bridge(state, now, { transcribe, quiet }) {
     state: { ...state, phase: "bridging", bridgeStartedAt: now },
     commands: [
       // Quiet: the owner hears the call itself while they wait, so nothing talks over it.
-      { type: "owner_twiml", bridge: true, twiml: quiet ? conferenceTwiml(name, { statusCallback })
-        : fallbackSayTwiml(ownerConnectingLine(transcribe), { conferenceName: name, statusCallback }) },
+      { type: "owner_twiml", bridge: true, twiml: quiet ? conferenceTwiml(name, { statusCallback, muted })
+        : fallbackSayTwiml(ownerConnectingLine(transcribe), { conferenceName: name, statusCallback, muted }) },
       { type: "caller_twiml", twiml: fallbackSayTwiml(line, { conferenceName: name, statusCallback }), bridge: true, fallback: true, line },
     ],
   };
@@ -302,6 +310,8 @@ export function reduceHandoff(state, event) {
       lastComfortAt: now,
     };
     const commands = [];
+    const guidance = `Guidance for the rest of the hold, never to be read aloud: ${hybridHoldInstruction(state.principalName)}`;
+    if (event.alreadySpoken && state.source === "hybrid") commands.push({ type: "caller_instruction", content: guidance });
     if (!event.alreadySpoken) {
       const line = state.source === "hybrid" && event.hybridOpening;
       const spoken = speak(next, line || connectingLine(state.principalName));
@@ -309,7 +319,10 @@ export function reduceHandoff(state, event) {
       // One message for the hold line and what follows it. GPT-Live can speak
       // commentary aloud, so a second message here cut off or continued the line.
       if (state.source === "hybrid") for (const cmd of spoken.commands) {
-        if (cmd.type === "commentary") cmd.content += ` Guidance for the rest of the hold, never to be read aloud: ${hybridHoldInstruction(state.principalName)}`;
+        if (cmd.type !== "commentary") continue;
+        // It is already talking to them, and may be asking this right now.
+        if (event.replyStarted) cmd.content = `If you have not asked this person to hold yet: ${cmd.content} If you have, or are asking now, say nothing more.`;
+        cmd.content += " " + guidance;
       }
       commands.push(...spoken.commands);
     }
@@ -439,7 +452,8 @@ export function reduceHandoff(state, event) {
       const quiet = event.quietForMs ?? 0;
       const sinceComfort = state.lastComfortAt == null ? Infinity : now - state.lastComfortAt;
       if (quiet >= timing.comfortMs && sinceComfort >= timing.comfortMs) {
-        const line = handoffWaitLine(state.principalName, state.comfortIndex);
+        const line = handoffWaitLine(state.principalName, state.comfortIndex,
+          { thanks: state.source !== "hybrid" });
         let next = { ...state, comfortIndex: state.comfortIndex + 1, lastComfortAt: now };
         const spoken = speak(next, line);
         next = { ...spoken.state, comfortIndex: next.comfortIndex, lastComfortAt: now, phase: "ringing" };
