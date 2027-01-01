@@ -18,17 +18,17 @@ const until = async (check, what) => {
   assert.fail("timed out: " + what);
 };
 
-for (const scenario of ["introduced", "assistant unavailable", "assistant late", "move refused", "owner leaves", "voicemail", "assistant drops", "assistant drops early", "they hang up"]) test("the owner joins an outgoing call: " + scenario, { timeout: 20_000 }, async (t) => {
+for (const scenario of ["introduced", "introduction cut off", "no transcript", "assistant unavailable", "assistant late", "move refused", "owner leaves", "voicemail", "assistant drops", "assistant drops early", "they hang up"]) test("the owner joins an outgoing call: " + scenario, { timeout: 20_000 }, async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-outgoing-live-"));
   const owner = "+12025550111", business = "+12025550112", from = "+12025550113";
-  Object.assign(process.env, { CALLWRIGHT_RESULTS_DIR: dir, CALLWRIGHT_ALLOWED_NUMBERS: [owner, business].join(","), OPENAI_API_KEY: "offline" });
+  Object.assign(process.env, { CALLWRIGHT_MAX_CALLS_PER_HOUR: "100", CALLWRIGHT_RESULTS_DIR: dir, CALLWRIGHT_ALLOWED_NUMBERS: [owner, business].join(","), OPENAI_API_KEY: "offline" });
   const { createGptLiveProvider } = await import("../src/provider.mjs");
   const secret = "test-auth", domain = "voice.example.test";
   // Saved calls outlive each run, so each scenario has its own call.
-  const callSid = sid("CA", { introduced: "a", "assistant unavailable": "b", "move refused": "c", "assistant late": "d", "owner leaves": "e", voicemail: "f", "assistant drops": "9", "assistant drops early": "0", "they hang up": "1" }[scenario]);
+  const callSid = sid("CA", { introduced: "a", "introduction cut off": "7", "no transcript": "6", "assistant unavailable": "b", "move refused": "c", "assistant late": "d", "owner leaves": "e", voicemail: "f", "assistant drops": "9", "assistant drops early": "0", "they hang up": "1" }[scenario]);
   const ownerSid = sid("CA", "2"), agent = sid("CA", "3"), participantSid = sid("CA", "8"), conference = sid("CF", "4");
   const firstStream = sid("MZ", "5"), roomStream = sid("MZ", "6"), key = "7".repeat(32);
-  const dials = [], moves = [], participants = [], said = [], heard = [], transcriptions = [], unmuted = [];
+  const dials = [], moves = [], participants = [], said = [], heard = [], transcriptions = [], unmuted = [], announced = [];
   const saved = Promise.withResolvers();
   const moving = Promise.withResolvers();
   let sessions = 0, model, name = "Alex Example";
@@ -48,7 +48,7 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
       },
       transcriptions: { async create() { transcriptions.push(id); return { sid: "GTtest" }; } },
     }), { async create(options) { dials.push(options); return { sid: ownerSid }; } }),
-    conferences: (place) => ({ async update() {}, participants: Object.assign((id) => ({ async update(change) {
+    conferences: (place) => ({ async update(change) { announced.push(change); }, participants: Object.assign((id) => ({ async update(change) {
       if (unmuted.length === 0 && scenario === "introduced") { unmuted.push("refused"); throw Error("busy"); }
       unmuted.push([place, id, change]);
     } }), { async create(options) {
@@ -98,7 +98,7 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
   };
   const frame = (socket, streamSid, event, extra) => socket.send(JSON.stringify({ event, streamSid, ...extra }));
 
-  await provider.placeCall({ dialTo: business, placedBy: "grok", hybrid: true, job: {
+  await provider.placeCall({ dialTo: business, placedBy: "grok", hybrid: true, withTranscript: scenario !== "no transcript", job: {
     call_type: "general_inquiry", target: { business_name: "Lending", phone_number: business },
     scenario_details: { opening_disclosure: "on_request" }, principal: name ? { name } : {},
     request: { summary: "Connect me with lending.", opening_ask: "May I speak with lending?" } } });
@@ -181,7 +181,7 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
     await room("participant-join", callSid);
     await until(() => unmuted.length, "the owner's microphone");   // the recorded line has named them
     assert.deepEqual(transcriptions, [ownerSid]);
-    assert.equal(said.some((text) => /let you two talk/.test(text)), false);
+    assert.equal(said.some((text) => /one continuous turn/.test(text)), false);
     assert.deepEqual(moves.filter(({ id }) => id === participantSid), scenario === "assistant late" ? [{ id: participantSid, status: "completed" }] : []);
     first.close();
     await post(callerMoves()[0].statusCallback, { CallSid: callSid, CallStatus: "completed" });
@@ -246,35 +246,82 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
   frame(second, roomStream, "media", { media: { payload: "AAAA" } });
   await until(() => heard.length, "audio from the conference");
   assert.equal(heard[0], "////", "the owner alone in the room is not mistaken for the other person");
-  assert.equal(said.some((text) => /let you two talk/.test(text)), false);
+  assert.equal(said.some((text) => /one continuous turn/.test(text)), false);
   await room("participant-join", callSid);
-  const intro = said.find((text) => /let you two talk/.test(text));
+  const intro = said.find((text) => /one continuous turn/.test(text));
   assert.match(intro, /Alex has joined, and both people can hear you now/);
-  assert.match(intro, /First say to the person you called, exactly: "Thanks for holding\. Alex is on the line now\."/);
-  assert.match(intro, /in this form and nothing more: "Alex, this is"/);
+  assert.match(intro, /one continuous turn/);
+  if (scenario === "introduction cut off" || scenario === "no transcript") {
+    const cut = scenario === "introduction cut off";
+    assert.equal(/on this transcribed call/.test(intro), cut);
+    await event({ type: "session.output_audio.delta", delta: "AAAAAA==" });
+    await event({ type: "session.output_transcript.delta", delta: "Thanks for holding. Alex is on the line now. Alex, this is Maria in lending" + (cut ? " on this" : ".") });
+    const answered = new Set();
+    const closed = once(second, "close");
+    const echo = setInterval(() => {   // Twilio returns each mark once it has played
+      for (const f of second.frames) if (f.event === "mark" && !answered.has(f)) { answered.add(f); second.send(JSON.stringify(f)); }
+    }, 20);
+    await closed;
+    clearInterval(echo);
+    await room("participant-leave", agent, "agent");
+    await until(() => unmuted.length, "the owner's microphone");
+    assert.deepEqual(unmuted, [[conference, ownerSid, { muted: false }]]);
+    await sleep(50);
+    assert.deepEqual(transcriptions, []);
+    assert.equal(announced.length, cut ? 1 : 0);
+    if (cut) {
+      assert.match((await post(new URL(announced[0].announceUrl).pathname, { ConferenceSid: conference })).body, /This call is being transcribed/);
+      assert.deepEqual(transcriptions, [], "not before the recorded notice has played");
+      await room("announcement-end");
+      await until(() => transcriptions.length, "the transcript");
+    }
+    await post(callerMoves()[0].statusCallback, { CallSid: callSid, CallStatus: "completed" });
+    await saved.promise;
+    return;
+  }
+  assert.match(intro, /"Thanks for holding\. Alex is on the line now\. Alex, this is \[the person you called\] on this transcribed call\."/);
   assert.match(intro, /If they gave their name, say it with their desk or business/);
-  assert.match(intro, /Do not thank them again/);
-  assert.match(intro, /answer it as part of this/);
-  assert.match(intro, /This call is being transcribed\. I'll let you two talk\./);
+  assert.match(intro, /asked you something you have not answered yet/);
+  heard.length = 0;
   frame(second, roomStream, "media", { media: { payload: "AAAA" } });
-  await until(() => heard.at(-1) === "AAAA", "live audio after the introduction starts");
+  await until(() => heard.length, "audio during the introduction");
+  assert.deepEqual(heard, ["////"], "someone talking over the introduction does not cut it off");
   await event({ type: "session.output_audio.delta", delta: "AAAAAA==" });
   await sleep(50);
   assert.deepEqual(unmuted, [], "the other person can't hear the owner before the introduction");
-  await event({ type: "session.output_transcript.delta", delta: " behalf of Alex, who is on the line now. Alex, this is Maria. This call is being transcribed. I'll let you two talk." });
+  await event({ type: "session.output_transcript.delta", delta: " behalf of Alex. Alex is on the line now. Alex, this is Maria from lending" });
+  await sleep(50);
+  assert.equal(second.frames.some((f) => f.event === "mark"), false, "not before the notice");
+  await event({ type: "session.output_transcript.delta", delta: " on this transcribed call." });
+  for (let i = 0; i < 5; i++) {   // the text came first, and the sound is still on its way
+    await sleep(100);
+    await event({ type: "session.output_audio.delta", delta: "AAAAAA==" });
+  }
+  assert.equal(second.frames.some((f) => f.event === "mark"), false, "not while it is still speaking");
   await until(() => second.frames.some((f) => f.event === "media" && f.streamSid === roomStream), "speech in the conference");
   const marks = () => second.frames.filter((f) => f.event === "mark");
-  await until(() => marks().length, "the check that the owner was announced");
+  await until(() => marks().length, "the check that the introduction has played");
+  const early = marks()[0];
+  await event({ type: "session.output_audio.delta", delta: "AAAAAA==" });   // more sound, after the check went out
+  second.send(JSON.stringify(early));
   await sleep(50);
   assert.deepEqual(unmuted, [], "the words are still playing");
-  second.send(JSON.stringify(marks()[0]));
+  await until(() => marks().length > 1, "a new check");
+  second.send(JSON.stringify(marks()[1]));
   await until(() => unmuted.length > 1, "the owner's microphone, after one refusal");
   assert.deepEqual(unmuted[1], [conference, ownerSid, { muted: false }]);
   assert.deepEqual(transcriptions, []);
-  await until(() => marks().length > 1, "the goodbye");
+  await until(() => marks().length > 2, "the goodbye");
+  const sounds = () => second.frames.filter((f) => f.event === "media").length, before = sounds();
+  await event({ type: "session.output_audio.delta", delta: "AAAAAA==" });
+  await until(() => sounds() > before, "sound that comes after its text");
+  second.send(JSON.stringify(marks()[2]));
+  await until(() => marks().length > 3, "a later check that it has played");
+  assert.equal(second.readyState, second.OPEN, "the assistant stays until then");
   const closed = once(second, "close");
-  second.send(JSON.stringify(marks()[1]));
+  second.send(JSON.stringify(marks()[3]));
   await closed;
+  assert.deepEqual(transcriptions, []);
   await room("participant-leave", agent, "agent");
   await until(() => transcriptions.length, "the transcript");
   assert.deepEqual(transcriptions, [ownerSid]);
@@ -283,7 +330,7 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
   await post(callerMoves()[0].statusCallback, { CallSid: callSid, CallStatus: "completed" });
   const record = await saved.promise;
   assert.equal(record.handoff.outcome, "bridged");
-  assert.match(record.transcript.map(({ text }) => text).join(" "), /Maria in lending.*I'm calling on behalf of Alex.*let you two talk/);
+  assert.match(record.transcript.map(({ text }) => text).join(" "), /Maria in lending.*I'm calling on behalf of Alex.*on this transcribed call/);
   assert.equal(provider.isBusy(), false);
 });
 

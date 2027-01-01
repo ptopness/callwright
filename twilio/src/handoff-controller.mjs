@@ -11,7 +11,7 @@ import { ownerBrief, ownerScreenTwiml, pressKeyLine } from "./handoff-brief.mjs"
 import { twilioVoice } from "./voice-clips.mjs";
 import { ownerAlert } from "./handoff-sms.mjs";
 
-const UNMUTE_LIMIT_MS = 8000;
+const UNMUTE_LIMIT_MS = 15_000;
 export const OWNER_STATUS_PATH = "/handoff/owner-status";
 
 function defaultTelephony({ accountSid, apiKey, apiSecret }) {
@@ -69,7 +69,7 @@ export function createHandoffController({
   let state = null;
   let ownerSid = null;
   let room;
-  // The owner joined muted. They are heard once the other person knows they are there.
+  // The owner joined muted. They are heard once the introduction is over.
   // Staying muted would ruin the call, so this keeps trying.
   function unmuteOwner() {
     if (!room?.muted || room.unmuting || !ownerSid) return;
@@ -582,8 +582,8 @@ export function createHandoffController({
         }
         if (callRef === caller) caller.handoffBridging = true;
         apply(step({ type: "bridge_ok", now: Date.now() }).commands);
-        // In case Twilio never reports that they joined, or nothing is said about the owner.
-        setTimeout(() => { if (state?.attemptId === attemptId) unmuteOwner(); }, UNMUTE_LIMIT_MS).unref();
+        // In case Twilio never reports that they joined. Once it has, the introduction has its own limit.
+        setTimeout(() => { if (state?.attemptId === attemptId && !room?.connected) unmuteOwner(); }, UNMUTE_LIMIT_MS).unref();
       })();
     },
     onCallerLeaving() {

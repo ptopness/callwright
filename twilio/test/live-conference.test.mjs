@@ -50,8 +50,8 @@ test("screened wait updates follow quiet audio and stop when the ring resolves",
   assert.equal(messages.length, 4, "no further updates after a timeout");
 });
 
-const NOTICE = " This call is being transcribed.";
-for (const [digit, spoken] of [["3", ""], ["1", NOTICE], ["1", " This call is being"]]) test(`screening rings the owner in parallel and the original AI session leaves both phones connected, key ${digit}, notice "${spoken}"`, { timeout: 8000 }, async (t) => {
+const NOTICE = " on this transcribed call";
+for (const [digit, spoken] of [["3", ""], ["1", NOTICE], ["1", " on this trans"]]) test(`screening rings the owner in parallel and the original AI session leaves both phones connected, key ${digit}, notice "${spoken}"`, { timeout: 8000 }, async (t) => {
   if (digit === "1") await new Promise((resolve) => setTimeout(resolve, 1500));   // the shared text rate limit
   const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-live-conference-"));
   process.env.CALLWRIGHT_RESULTS_DIR = dir;
@@ -170,7 +170,7 @@ for (const [digit, spoken] of [["3", ""], ["1", NOTICE], ["1", " This call is be
   const screen = new URL(dials[0].url).pathname;
   assert.match((await post(screen, { CallSid: owner })).body, /name is Cathy.*an appointment.*or three to accept without one/);
   await event("participant-join", "owner", owner);
-  const introCount = () => modelEvents.filter(({ content }) => content?.includes("the owner has joined")).length;
+  const introCount = () => modelEvents.filter(({ content }) => content?.includes("Alex has joined")).length;
   assert.equal(introCount(), 0, "joining must be confirmed after the owner presses 1");
   const accept = await post(screen.replace(/screen$/, "accept"), { CallSid: owner, Digits: digit });
   assert.match(accept.body, /participantLabel="owner"/);
@@ -178,10 +178,15 @@ for (const [digit, spoken] of [["3", ""], ["1", NOTICE], ["1", " This call is be
   await event("participant-join", "owner", owner, joinedAt);
   await event("participant-join", "owner", owner, joinedAt);
   assert.equal(introCount(), 1);
-  const intro = modelEvents.find(({ content }) => content?.includes("the owner has joined"));
-  assert.match(intro.content, /Introduce the caller to the owner once/);
-  assert.equal(intro.content.includes("Say exactly: This call is being transcribed. I'll let you two talk."), digit === "1");
-  assert.match(intro.content, /A hello or greeting is not a request to repeat the introduction/);
+  const intro = modelEvents.find(({ content }) => content?.includes("Alex has joined"));
+  assert.ok(intro.content.includes(`"Thanks for holding. Alex is on the line now. Alex, this is [the caller]${digit === "1" ? NOTICE : ""}."`), intro.content);
+  const talk = async () => {
+    const from = modelEvents.length;
+    socket.send(JSON.stringify({ event: "media", streamSid: stream, media: { payload: "AAAA" } }));
+    for (let i = 0; i < 100 && !modelEvents.slice(from).some((e) => e.audio); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    return modelEvents.slice(from).filter((e) => e.audio).map((e) => e.audio);
+  };
+  assert.deepEqual(await talk(), ["////"], "talking over the introduction does not cut it off");
   assert.equal(updates.length, 0, "neither call leg should be redirected after joining");
 
   const marked = Promise.withResolvers();
@@ -191,7 +196,7 @@ for (const [digit, spoken] of [["3", ""], ["1", NOTICE], ["1", " This call is be
   });
   await model.provider.dispatchModelEvent(caller, model.session, { type: "session.output_audio.delta", delta: Buffer.alloc(160).toString("base64") });
   await model.provider.dispatchModelEvent(caller, model.session, {
-    type: "session.output_transcript.delta", delta: `Alex, this is Cathy calling about an appointment.${spoken} I'll let you two talk.`,
+    type: "session.output_transcript.delta", delta: `Thanks for holding. Alex is on the line now. Alex, this is Cathy, calling about an appointment,${spoken}.`,
   });
   const mark = await marked.promise;
   assert.equal(socket.readyState, socket.OPEN);
@@ -228,7 +233,7 @@ for (const [digit, spoken] of [["3", ""], ["1", NOTICE], ["1", " This call is be
   assert.equal(record.handoff.outcome, "bridged");
   assert.equal(record.handoff.duration_seconds, 8);
   assert.match(record.transcript.map(({ text }) => text).join(" "), /Cathy.*appointment/i);
-  assert.match(record.transcript.at(-1)?.text, /I'll let you two talk/);
+  assert.match(record.transcript.at(-1)?.text, /this is Cathy, calling about/);
   assert.equal(appProvider.isBusy(), false);
   if (spoken !== NOTICE) return;
 
