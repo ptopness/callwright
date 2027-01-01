@@ -1197,6 +1197,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (!liveConference || !call.media || call.streamClosed) return null;
       const seat = await liveConference.bringAssistant({ parent: call.callSid, called: call.from, name, statusUrl });
       if (!seat) return null;
+      note("handoff.assistant_ready", {}, call);
       const { room, media } = seat;
       const metadata = voiceChannel.getConversationSession(call.callSid)?.metadata;
       const before = { socket: call.media.socket, streamSid: metadata?.streamSid };

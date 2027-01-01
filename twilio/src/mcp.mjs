@@ -126,8 +126,17 @@ function endReason(events) {
   for (const { evt } of events) {
     if (evt === "hangup.request_failed") reason = undefined;
     else if (evt?.startsWith("hangup.") && evt !== "hangup.armed") reason = evt.slice(7);
+    else if (evt === "handoff.voicemail" || evt === "handoff.blocked") reason = evt.replace(".", "_");
   }
   return reason;
+}
+
+// When each part of connecting the owner happened, in milliseconds from the start of the call.
+function handoffSteps(r) {
+  const from = r.events?.findIndex(e => e.evt === "handoff.human_confirmed") ?? -1;
+  if (from < 0) return undefined;
+  return r.events.slice(from).filter(({ evt }) => /^(handoff\.|call\.|voice\.|hangup\.|amd$)/.test(evt) && evt !== "call.progress")
+    .slice(0, 40).map(({ t, evt, status, answeredBy }) => ({ at_ms: Date.parse(t) - Date.parse(r.startedAt), step: evt, status, answered_by: answeredBy }));
 }
 
 export function toOutcome(r, { smsReadEnabled = false } = {}) {
@@ -155,6 +164,7 @@ export function toOutcome(r, { smsReadEnabled = false } = {}) {
     answered_by: r.answeredBy,
     audio_warning: outboundAudioWarning(r, analysis),
     handoff: r.handoff,
+    handoff_steps: handoffSteps(r),
     started_at: r.startedAt,
     ended_at: r.endedAt,
     outcome: analysis?.outcome ?? null,

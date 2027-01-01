@@ -18,14 +18,14 @@ const until = async (check, what) => {
   assert.fail("timed out: " + what);
 };
 
-for (const scenario of ["introduced", "assistant unavailable", "assistant late", "move refused", "owner leaves", "voicemail", "assistant drops", "assistant drops early"]) test("the owner joins an outgoing call: " + scenario, { timeout: 20_000 }, async (t) => {
+for (const scenario of ["introduced", "assistant unavailable", "assistant late", "move refused", "owner leaves", "voicemail", "assistant drops", "assistant drops early", "they hang up"]) test("the owner joins an outgoing call: " + scenario, { timeout: 20_000 }, async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "callwright-outgoing-live-"));
   const owner = "+12025550111", business = "+12025550112", from = "+12025550113";
   Object.assign(process.env, { CALLWRIGHT_RESULTS_DIR: dir, CALLWRIGHT_ALLOWED_NUMBERS: [owner, business].join(","), OPENAI_API_KEY: "offline" });
   const { createGptLiveProvider } = await import("../src/provider.mjs");
   const secret = "test-auth", domain = "voice.example.test";
   // Saved calls outlive each run, so each scenario has its own call.
-  const callSid = sid("CA", { introduced: "a", "assistant unavailable": "b", "move refused": "c", "assistant late": "d", "owner leaves": "e", voicemail: "f", "assistant drops": "9", "assistant drops early": "0" }[scenario]);
+  const callSid = sid("CA", { introduced: "a", "assistant unavailable": "b", "move refused": "c", "assistant late": "d", "owner leaves": "e", voicemail: "f", "assistant drops": "9", "assistant drops early": "0", "they hang up": "1" }[scenario]);
   const ownerSid = sid("CA", "2"), agent = sid("CA", "3"), participantSid = sid("CA", "8"), conference = sid("CF", "4");
   const firstStream = sid("MZ", "5"), roomStream = sid("MZ", "6"), key = "7".repeat(32);
   const dials = [], moves = [], participants = [], said = [], heard = [], transcriptions = [];
@@ -131,6 +131,21 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
     await arrive();
     await once(second, "close");   // the place is given up, and the call goes on
     assert.equal(provider.isBusy(), true);
+    return;
+  }
+  if (scenario === "they hang up") {   // while Twilio is still checking who picked up
+    const left = once(second, "close");
+    frame(first, firstStream, "stop");
+    const record = await saved.promise;
+    await left;
+    assert.match((await post(dials[0].url, { CallSid: ownerSid, AnsweredBy: "human" })).body, /<Say>Sorry, the call ended before I could connect you/);
+    assert.equal(record.handoff.outcome, "ended_before_connected");
+    const { toOutcome } = await import("../src/mcp.mjs");
+    const result = toOutcome(record), steps = result.handoff_steps.map(({ step }) => step);
+    for (const step of ["handoff.human_confirmed", "handoff.owner_answered", "handoff.assistant_ready", "call.ended"]) assert.ok(steps.includes(step), step);
+    assert.ok(result.handoff_steps.every(({ at_ms }) => at_ms >= 0));
+    assert.equal(result.end_reason, undefined, "Callwright did not end it");
+    assert.equal(provider.isBusy(), false);
     return;
   }
   const picked = (await post(dials[0].url, { CallSid: ownerSid, AnsweredBy: "human" })).body;

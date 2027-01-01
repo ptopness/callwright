@@ -148,6 +148,10 @@ confirmed Tuesday 3 PM; your calendar says 2 PM."
   A hang-up that failed is not listed there. `voice_connection_lost` means the connection to OpenAI
   closed during the call, which ends it. With no `end_reason`, the other side or the carrier ended the call.
 
+  On a `connect_on_human` call, `handoff_steps` lists when each part of connecting you happened. If the call ends
+  before you are connected, the handoff outcome is `ended_before_connected`, and if you had picked up you hear
+  that the call ended. `no_answer` means you didn't pick up.
+
   V2 uses the configured delegate model, the existing DTMF sender and matching playback
   marks. Each call has 300 seconds, 12 keys and 180 model requests, with a warning at 144.
   After the first key, a read with newer words can start 2 seconds after a slow one, up to 3 at once.
