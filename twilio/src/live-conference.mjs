@@ -361,9 +361,13 @@ export function createLiveConference({
     }
     if (event.type === "error" && !room.ready) void fallback(room);
     if (!room.ownerJoinedAt) return false;
+    if (room.departureMark && event.type === "session.output_audio.delta" && isSpeech(event.delta)) {
+      room.departureMark = null;   // the text came first, and this is still the introduction
+    }
     if (room.departureMark && ["session.output_audio.delta", "session.output_transcript.delta"].includes(event.type)) return true;
     if (event.type === "session.output_transcript.delta") {
       room.finalSpeech = (room.finalSpeech + (event.delta || "")).slice(-1200);
+      room.lastSpeech = Date.now();   // its sound may still be on the way
       if (room.onIntroduced && !room.introducedCheck &&
           (room.transcribe ? SPOKEN_NOTICE : /\bon the line\b.*\bthis is\b[^.!?]+[.!?]/is).test(room.finalSpeech)) {
         room.introducedCheck = setTimeout(() => releaseOwner(room), 100).unref();
