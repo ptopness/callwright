@@ -401,10 +401,11 @@ Set the application's SID as `CALLWRIGHT_LIVE_HANDOFF_APP_SID` and the URL's key
 The Twilio account needs capacity for four concurrent Voice call legs. The caller and owner
 each use one leg, and the TwiML application uses two. The AI joins the conference before the
 caller speaks, so after the owner joins it can introduce both people in the same live OpenAI
-session, answer a short question, and exit after confirming its goodbye played. The two
+session and exit after confirming that the introduction played. It hears nothing while it does, so
+neither person can cut it off. The two
 phones stay connected. On an outgoing `connect_on_human` call the assistant talks to the other person on
 their own line until you answer. It then moves into the conference with the same OpenAI session, so it
-still knows what was said, and introduces you. You join muted until it says "I'll let you two talk", so nothing talks over the introduction. If it cannot get in within about five seconds, a short
+still knows what was said, and introduces you. You join muted until the introduction ends, so the other person hears all of it. If it cannot get in within about five seconds, a short
 recorded line tells the other person that you are on, and you are connected without the introduction. Saved exact-number rules still ring before answer and use their
 immediate bridge. If the AI conference cannot start, the caller falls back to ordinary
 message-taking.
@@ -482,13 +483,13 @@ outside Callwright are accessible.
 When Callwright rings you to join an incoming call, 1 connects you with a transcript of your
 conversation, 2 declines, and 3 connects you without a transcript. With 1, the other person hears "This call is
 being transcribed" before transcription starts. On an outgoing call there is normally no key: the
-transcript is on unless you turned it off when placing the call, and the assistant says the notice as it
-leaves. A caller with a saved callback rule, who rings you
+transcript is on unless you turned it off when placing the call, and the assistant says "on this transcribed
+call" when it introduces you. A caller with a saved callback rule, who rings you
 directly, also hears it just before joining. They hear ringing for a moment longer
 than with key 3 while Callwright moves both phones into a conference. If Twilio
 refuses that move, you are connected as with key 3, without a transcript. On a
-screened incoming call, too, the assistant says it to both of you at the end of its
-introduction, and transcription starts once the assistant has left. If it was cut
+screened incoming call, too, the assistant ends its introduction with
+"on this transcribed call", and transcription starts once the assistant has left. If it was cut
 off or did not say the whole sentence, Twilio says it instead. In that case, if
 Twilio does not confirm that the notice played, nothing is transcribed and the
 call continues.

@@ -181,7 +181,7 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
     await room("participant-join", callSid);
     await until(() => unmuted.length, "the owner's microphone");   // the recorded line has named them
     assert.deepEqual(transcriptions, [ownerSid]);
-    assert.equal(said.some((text) => /let you two talk/.test(text)), false);
+    assert.equal(said.some((text) => /one continuous turn/.test(text)), false);
     assert.deepEqual(moves.filter(({ id }) => id === participantSid), scenario === "assistant late" ? [{ id: participantSid, status: "completed" }] : []);
     first.close();
     await post(callerMoves()[0].statusCallback, { CallSid: callSid, CallStatus: "completed" });
@@ -246,12 +246,12 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
   frame(second, roomStream, "media", { media: { payload: "AAAA" } });
   await until(() => heard.length, "audio from the conference");
   assert.equal(heard[0], "////", "the owner alone in the room is not mistaken for the other person");
-  assert.equal(said.some((text) => /let you two talk/.test(text)), false);
+  assert.equal(said.some((text) => /one continuous turn/.test(text)), false);
   await room("participant-join", callSid);
-  const intro = said.find((text) => /let you two talk/.test(text));
+  const intro = said.find((text) => /one continuous turn/.test(text));
   assert.match(intro, /Alex has joined, and both people can hear you now/);
   assert.match(intro, /one continuous turn/);
-  assert.match(intro, /"Thanks for holding\. Alex is on the line now\. Alex, this is \[the person you called\]\. This call is being transcribed\. I'll let you two talk\."/);
+  assert.match(intro, /"Thanks for holding\. Alex is on the line now\. Alex, this is \[the person you called\] on this transcribed call\."/);
   assert.match(intro, /If they gave their name, say it with their desk or business/);
   assert.match(intro, /asked you something you have not answered yet/);
   heard.length = 0;
@@ -261,10 +261,10 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
   await event({ type: "session.output_audio.delta", delta: "AAAAAA==" });
   await sleep(50);
   assert.deepEqual(unmuted, [], "the other person can't hear the owner before the introduction");
-  await event({ type: "session.output_transcript.delta", delta: " behalf of Alex. Alex is on the line now. Alex, this is Maria. This call is being transcribed." });
+  await event({ type: "session.output_transcript.delta", delta: " behalf of Alex. Alex is on the line now. Alex, this is Maria from lending" });
   await sleep(50);
   assert.equal(second.frames.some((f) => f.event === "mark"), false, "not before the notice");
-  await event({ type: "session.output_transcript.delta", delta: " I'll let you two talk." });
+  await event({ type: "session.output_transcript.delta", delta: " on this transcribed call." });
   await until(() => second.frames.some((f) => f.event === "media" && f.streamSid === roomStream), "speech in the conference");
   const marks = () => second.frames.filter((f) => f.event === "mark");
   await until(() => marks().length, "the check that the introduction has played");
@@ -286,7 +286,7 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
   await post(callerMoves()[0].statusCallback, { CallSid: callSid, CallStatus: "completed" });
   const record = await saved.promise;
   assert.equal(record.handoff.outcome, "bridged");
-  assert.match(record.transcript.map(({ text }) => text).join(" "), /Maria in lending.*I'm calling on behalf of Alex.*let you two talk/);
+  assert.match(record.transcript.map(({ text }) => text).join(" "), /Maria in lending.*I'm calling on behalf of Alex.*on this transcribed call/);
   assert.equal(provider.isBusy(), false);
 });
 

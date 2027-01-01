@@ -11,10 +11,13 @@ const CALL_SID = /^CA[0-9a-f]{32}$/i;
 const CONF_SID = /^CF[0-9a-f]{32}$/i;
 const APP_SID = /^AP[0-9a-f]{32}$/i;
 const TERMINAL_QUIET_MS = 700;
-// An outgoing introduction takes about 7 seconds. After this, Twilio gives the notice instead.
+// An introduction that did not end as scripted is over after this long a silence.
+const UNSURE_QUIET_MS = 1500;
+// An introduction takes about 6 seconds. After this, Twilio gives the notice instead.
 const INTRODUCTION_LIMIT_MS = 15_000;
-// The whole notice, then the goodbye. A notice that was cut short does not match.
-const NOTICE_THEN_GOODBYE = /\bthis call is being transcribed\b.*\b(?:i['’]ll|i will) let you two talk[.!]?\s*$/i;
+// The introduction ends on the notice. One that was cut short does not match.
+const SPOKEN_NOTICE = /\bon this transcribed call\b/i;
+const NAMED_BOTH = /\bon the line\b.*\bthis is\b/is;
 
 export function liveConferenceSettings(appSid, routeKey) {
   return APP_SID.test(appSid || "") && /^[0-9a-f]{32}$/i.test(routeKey || "") ? { appSid, routeKey } : null;
@@ -115,9 +118,10 @@ function mediaAsCaller(socket, room, onClose, onMark) {
     }
     if (frame.streamSid !== room.streamSid || frame.event === "start") return;
     if (frame.event === "mark") onMark(room, frame.mark?.name);
-    // Here the assistant only introduces two people and leaves. It hears silence, so it can't
-    // take the owner for the person it was talking to, and a voice can't cut the introduction off.
-    if (frame.event === "media" && room.outgoing) {
+    // Once the owner is in, the assistant only introduces two people and leaves. It hears
+    // silence, so a voice can't cut that off. On an outgoing call the owner is here first, and
+    // it must not take them for the person it was talking to.
+    if (frame.event === "media" && (room.outgoing || room.ownerJoinedAt)) {
       frame.media.payload = Buffer.alloc(Buffer.from(frame.media.payload || "", "base64").length, 0xff).toString("base64");
       data = Buffer.from(JSON.stringify(frame));
     }
@@ -269,19 +273,17 @@ export function createLiveConference({
       room.agentDetached = true;
       return agentLeft(room);
     }
-    const who = ownerName || "the person you are calling for";
-    const goodbye = (transcribe ? TRANSCRIPTION_NOTICE + " " : "") + "I'll let you two talk.";
-    const introduction = room.outgoing
-      // One script. Given as separate sentences to two people, it paused between them.
-      ? `Call control: ${who} has joined, and both people can hear you now. The wait is over. Say this now as one continuous turn, with no pause between the sentences: ` +
-        `"${callerBridgeLine(ownerName || "the person I'm calling for")} ${ownerName ? `${ownerName}, t` : "T"}his is [the person you called]. ${goodbye}" ` +
-        `Replace the brackets with who they are, using only facts from this call. If they gave their name, say it with their desk or business, such as "Sam at the front desk". If they gave no name, say only the desk or business, such as "the front desk". ` +
-        `Only if they asked you something you have not answered yet, such as a name or the reason for the call, or told you something ${who} needs to know, add one short sentence right after that. ` +
-        `Do not wait for a reply, thank them again, ask for anyone, or ask them to hold. Keep sensitive details private, and respect anything the other person asked to keep private. Then stay silent.`
-      : "Call control: the owner has joined and both people can hear you. Introduce the caller to the owner once, in one short sentence, using facts the caller actually shared. Include one useful, non-sensitive detail if they gave one." +
-        " Keep sensitive details private, and respect anything the caller asked to keep private. A hello or greeting is not a request to repeat the introduction. Answer a brief direct follow-up if asked; otherwise finish the introduction and hand the conversation over in the same turn. Say exactly: " +
-        goodbye + " Then stay silent.";
-    room.departureTimeout = setTimeout(() => detach(room, false), room.outgoing ? INTRODUCTION_LIMIT_MS : 35_000).unref();
+    const name = room.outgoing ? ownerName : principalName;
+    const other = room.outgoing ? "the person you called" : "the caller";
+    // One script. Given as separate sentences to two people, it paused between them.
+    const introduction = `Call control: ${name || "the owner"} has joined, and both people can hear you now. The wait is over. Say this now as one continuous turn, with no pause between the sentences: ` +
+      `"${callerBridgeLine(name || "the person I'm calling for")} ${name ? `${name}, t` : "T"}his is [${other}]${transcribe ? " on this transcribed call" : ""}." ` +
+      `Replace the brackets with who they are, using only facts from this call. ` + (room.outgoing
+        ? `If they gave their name, say it with their desk or business, such as "Sam from the front desk". If they gave no name, say only the desk or business, such as "the front desk". `
+        : `If they gave their name or the reason for the call, say both briefly, such as "Sam, calling about Tuesday's appointment,". `) +
+      `If they asked you something you have not answered yet, answer it in one short sentence before you start. ` +
+      `Do not wait for a reply, thank them again, ask for anyone, or ask them to hold. Keep sensitive details private, and respect anything ${other} asked to keep private. Then stay silent. You leave the call.`;
+    room.departureTimeout = setTimeout(() => detach(room, false), INTRODUCTION_LIMIT_MS).unref();
     if (room.socket?.readyState === room.socket?.OPEN && room.streamSid) {
       instruct(room.parent, introduction);
     }
@@ -308,9 +310,10 @@ export function createLiveConference({
     clearTimeout(room.departureTimeout);
     // The mark comes back only after everything the assistant said has played.
     room.noticeSpoken = Boolean(played && room.transcribe &&
-      NOTICE_THEN_GOODBYE.test(room.finalSpeech.replace(/\s+/g, " ")));
+      SPOKEN_NOTICE.test(room.finalSpeech.replace(/\s+/g, " ")));
     note("agent_departed", room, { goodbye_played: played, notice_spoken: room.noticeSpoken });
     onAgentDeparture?.(room);
+    introduced(room);
     // Only the agent's app leg gets Hangup. Its conference participant has
     // endConferenceOnExit=false, so the two phones stay connected.
     room.socket?.close();
@@ -344,9 +347,9 @@ export function createLiveConference({
     if (room.departureMark && ["session.output_audio.delta", "session.output_transcript.delta"].includes(event.type)) return true;
     if (event.type === "session.output_transcript.delta") {
       room.finalSpeech = (room.finalSpeech + (event.delta || "")).slice(-1200);
-      // The owner is heard from the goodbye on, so the names and the notice reach both people whole.
+      // The owner is heard once the introduction is over, so it reaches both people whole.
       // The mark comes back once what was sent so far has played.
-      if (room.onIntroduced && !room.introducedMark && /\blet you two talk\b/i.test(room.finalSpeech)) {
+      if (room.onIntroduced && !room.introducedMark && (room.transcribe ? SPOKEN_NOTICE : /\bon the line\b.*\bthis is\b[^.!?]+[.!?]/is).test(room.finalSpeech)) {
         room.introducedMark = randomUUID();
         try {
           room.socket.send(JSON.stringify({ event: "mark", streamSid: room.streamSid, mark: { name: room.introducedMark } }));
@@ -379,8 +382,8 @@ export function createLiveConference({
     }
     if (!room.ownerJoinedAt || room.agentDetached || room.departureMark ||
         !room.streamSid || room.socket?.readyState !== room.socket?.OPEN ||
-        now - room.lastSpeech < TERMINAL_QUIET_MS ||
-        !/\b(?:i['’]ll|i will) let you two talk[.!]?\s*$/i.test(room.finalSpeech)) return;
+        now - room.lastSpeech < (SPOKEN_NOTICE.test(room.finalSpeech) ? TERMINAL_QUIET_MS : UNSURE_QUIET_MS) ||
+        !NAMED_BOTH.test(room.finalSpeech)) return;
     room.departureMark = randomUUID();
     try {
       room.socket.send(JSON.stringify({ event: "mark", streamSid: room.streamSid, mark: { name: room.departureMark } }));
