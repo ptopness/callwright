@@ -582,8 +582,8 @@ export function createHandoffController({
         }
         if (callRef === caller) caller.handoffBridging = true;
         apply(step({ type: "bridge_ok", now: Date.now() }).commands);
-        // In case Twilio never reports that they joined, or nothing is said about the owner.
-        setTimeout(() => { if (state?.attemptId === attemptId) unmuteOwner(); }, UNMUTE_LIMIT_MS).unref();
+        // In case Twilio never reports that they joined. Once it has, the introduction has its own limit.
+        setTimeout(() => { if (state?.attemptId === attemptId && !room?.connected) unmuteOwner(); }, UNMUTE_LIMIT_MS).unref();
       })();
     },
     onCallerLeaving() {

@@ -265,6 +265,11 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
   await sleep(50);
   assert.equal(second.frames.some((f) => f.event === "mark"), false, "not before the notice");
   await event({ type: "session.output_transcript.delta", delta: " on this transcribed call." });
+  for (let i = 0; i < 5; i++) {   // the text came first, and the sound is still on its way
+    await sleep(100);
+    await event({ type: "session.output_audio.delta", delta: "AAAAAA==" });
+  }
+  assert.equal(second.frames.some((f) => f.event === "mark"), false, "not while it is still speaking");
   await until(() => second.frames.some((f) => f.event === "media" && f.streamSid === roomStream), "speech in the conference");
   const marks = () => second.frames.filter((f) => f.event === "mark");
   await until(() => marks().length, "the check that the introduction has played");

@@ -11,6 +11,7 @@ const CALL_SID = /^CA[0-9a-f]{32}$/i;
 const CONF_SID = /^CF[0-9a-f]{32}$/i;
 const APP_SID = /^AP[0-9a-f]{32}$/i;
 const TERMINAL_QUIET_MS = 700;
+const RELEASE_QUIET_MS = 300;
 // An introduction that did not end as scripted is over after this long a silence.
 const UNSURE_QUIET_MS = 1500;
 // An introduction takes about 6 seconds. After this, Twilio gives the notice instead.
@@ -195,6 +196,7 @@ export function createLiveConference({
     if (room.outgoing) {
       room.arrived.resolve(null);
       clearTimeout(room.departureTimeout);
+      introduced(room);
       if (room.socket) room.socket.close();
       else cancelAgent(room);
       return;
@@ -260,7 +262,8 @@ export function createLiveConference({
   // Both people are in the conference with the assistant. It introduces them and leaves.
   // Incoming and outgoing calls share this. Only who is introduced to whom differs.
   function introduce(room, at, { ownerSid, transcribe, ownerName, onIntroduced } = {}) {
-    if (room.ownerJoinedAt || room.finished) return;
+    if (room.finished) return onIntroduced?.();
+    if (room.ownerJoinedAt) return;
     room.ownerJoinedAt = at;
     room.ownerSid = ownerSid;
     room.transcribe = transcribe;
@@ -336,6 +339,20 @@ export function createLiveConference({
     if (room.departureMark && room.departureMark === name) detach(room, true);
   }
 
+  // The owner is heard once the introduction is over, so it reaches both people whole. Its
+  // text can come before its sound. Wait for the sound to stop, then for it to have played.
+  function releaseOwner(room) {
+    if (!room.onIntroduced) return;
+    if (Date.now() - room.lastSpeech < RELEASE_QUIET_MS) {
+      room.introducedCheck = setTimeout(() => releaseOwner(room), 50).unref();
+      return;
+    }
+    room.introducedMark = randomUUID();
+    try {
+      room.socket.send(JSON.stringify({ event: "mark", streamSid: room.streamSid, mark: { name: room.introducedMark } }));
+    } catch { introduced(room); }
+  }
+
   function onModelEvent(room, event) {
     if (!room || room.fallingBack || room.finished) return false;
     if (event.type === "session.started") {
@@ -347,13 +364,9 @@ export function createLiveConference({
     if (room.departureMark && ["session.output_audio.delta", "session.output_transcript.delta"].includes(event.type)) return true;
     if (event.type === "session.output_transcript.delta") {
       room.finalSpeech = (room.finalSpeech + (event.delta || "")).slice(-1200);
-      // The owner is heard once the introduction is over, so it reaches both people whole.
-      // The mark comes back once what was sent so far has played.
-      if (room.onIntroduced && !room.introducedMark && (room.transcribe ? SPOKEN_NOTICE : /\bon the line\b.*\bthis is\b[^.!?]+[.!?]/is).test(room.finalSpeech)) {
-        room.introducedMark = randomUUID();
-        try {
-          room.socket.send(JSON.stringify({ event: "mark", streamSid: room.streamSid, mark: { name: room.introducedMark } }));
-        } catch { introduced(room); }
+      if (room.onIntroduced && !room.introducedCheck &&
+          (room.transcribe ? SPOKEN_NOTICE : /\bon the line\b.*\bthis is\b[^.!?]+[.!?]/is).test(room.finalSpeech)) {
+        room.introducedCheck = setTimeout(() => releaseOwner(room), 100).unref();
       }
     }
     if (event.type === "session.output_audio.delta" && isSpeech(event.delta)) room.lastSpeech = Date.now();
