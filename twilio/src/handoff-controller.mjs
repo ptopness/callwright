@@ -4,7 +4,7 @@
 import twilio from "twilio";
 import { randomUUID } from "node:crypto";
 import {
-  CALLER_HOLD_PATH, callerBridgeLine, callerHoldTwiml, conferenceName, conferenceStatusUrl, conferenceTwiml, containsSay, ownerConnectingLine, fallbackSayTwiml,
+  CALLER_HOLD_PATH, CALL_ENDED_LINE, callEndedTwiml, callerBridgeLine, callerHoldTwiml, conferenceName, conferenceStatusUrl, conferenceTwiml, containsSay, ownerConnectingLine, fallbackSayTwiml,
   handoffLineSpoken, handoffSnapshot, initialHandoffState, reduceHandoff, suppressInboundIdle,
 } from "./handoff.mjs";
 import { ownerBrief, ownerScreenTwiml, pressKeyLine } from "./handoff-brief.mjs";
@@ -78,6 +78,8 @@ export function createHandoffController({
   let ownerTwiml = "";
   let acceptedTwiml = "";
   let arriving = null;   // the assistant's place, asked for while Twilio checks who picked up
+  let promptedFor = null;   // the attempt whose owner already has instructions from us
+  const endedEarly = new Set();   // attempts whose owner is to hear that the call ended
   let invitedFor = null, readyPlace = null;   // one invitation per attempt, even when it fails
   let transcribeOffered = false;
   let transcribe = false;
@@ -122,7 +124,13 @@ export function createHandoffController({
         return;
       }
       if (!phone) return;
+      const tell = cmd.tell && endedEarly.has(state.attemptId);
+      // Twilio is still checking who answered, and asks what to do next.
+      if (tell && promptedFor !== state.attemptId) return;
       await afterLeg(sid, async () => {
+        try {
+          if (tell) return await phone.update(sid, voice.render(callEndedTwiml()));
+        } catch { /* hang up instead */ }
         try { await phone.hangup(sid); } catch { /* already gone */ }
       });
       return;
@@ -201,7 +209,8 @@ export function createHandoffController({
     // hanging up the owner, or their Dial ends with no TwiML left to run.
     const staleAttempt = attemptId && state?.attemptId && state.attemptId !== attemptId && state.callSid === caller?.callSid;
     if (caller && callerMoved && !staleAttempt) await restoreCallerStream(caller);
-    if (ownerLeg && phone) await afterLeg(ownerLeg, async () => {
+    // That owner is hearing why the call ended, and their line ends after it.
+    if (ownerLeg && phone && !endedEarly.has(attemptId)) await afterLeg(ownerLeg, async () => {
       try { await phone.hangup(ownerLeg); } catch { /* already gone */ }
     });
   }
@@ -279,6 +288,12 @@ export function createHandoffController({
     return result;
   }
 
+  function ownerAnswered() {
+    if (state.phase !== "ringing") return;
+    log("handoff.owner_answered", { attemptId: state.attemptId });
+    apply(step({ type: "owner_answered", now: Date.now() }).commands);
+  }
+
   function inProgress() {
     return state && !["idle", "bridged", "resumed", "failed"].includes(state.phase);
   }
@@ -302,7 +317,7 @@ export function createHandoffController({
     // The owner asked for a hybrid call, so it needs no brief and no key.
     const direct = state.source === "hybrid";
     const brief = direct ? "" : ownerBrief({ screening, evidence: state.rule?.evidence, label: state.rule?.label });
-    voice.prepare(...(direct ? [] : [brief, pressKeyLine(transcribeOffered)]), [false, ...(transcribeOffered ? [true] : [])]
+    voice.prepare(...(direct ? [] : [brief, pressKeyLine(transcribeOffered)]), ...(direct ? [CALL_ENDED_LINE] : []), [false, ...(transcribeOffered ? [true] : [])]
       .flatMap((withTranscript) => [ownerConnectingLine(withTranscript), callerBridgeLine(state.principalName, withTranscript)]));
     ownerTwiml = ownerScreenTwiml({
       brief,
@@ -333,6 +348,7 @@ export function createHandoffController({
         log("handoff.owner_dialed", { attemptId });
         return;
       }
+      if (endedEarly.has(attemptId)) return;   // they picked up already, and hear why it ended
       if (state?.attemptId !== attemptId || !inProgress()) {
         await afterLeg(sid, async () => {
           try { await phone.hangup(sid); } catch { /* caller already left, or a newer attempt replaced this one */ }
@@ -465,6 +481,7 @@ export function createHandoffController({
     async onOwnerPickup(params = {}) {
       const hangup = "<Response><Hangup/></Response>";
       const attemptId = state?.attemptId;
+      log("handoff.owner_checked", { attemptId: attemptId || null, answeredBy: params.AnsweredBy || null });
       if (/^(machine|fax)/.test(params.AnsweredBy || "")) {
         log("handoff.owner_voicemail", { attemptId: state?.attemptId || null });
         apply(step({ type: "owner_voicemail", now: Date.now() }).commands);
@@ -472,7 +489,10 @@ export function createHandoffController({
       }
       // The call is being hung up. If Twilio refuses that, the owner can still join.
       if (callRef?.hangingUp) await callRef.hangingUp;
+      if (endedEarly.has(attemptId)) return params.AnsweredBy === "human" ? callEndedTwiml() : hangup;
       if (callRef?.refuseOwner || state?.attemptId !== attemptId) return hangup;
+      ownerAnswered();   // this can come before Twilio's own "answered" callback
+      promptedFor = attemptId;
       // Someone who picks up without speaking and a slow voicemail look the same to
       // Twilio ("unknown"), so only then is there a key to press.
       return this.onOwnerKey(params.AnsweredBy === "human" ? "1" : "", params.CallSid);
@@ -493,6 +513,7 @@ export function createHandoffController({
       if (state?.attemptId !== attemptId || state?.phase !== "bridging") return;
       pendingCallerBridge = null;
       step({ type: "owner_joined", now: Date.now() });
+      log("handoff.owner_waiting", { attemptId });
       const { ownerLeg, caller, callerCmd } = pending;
       const joinedAt = Date.now();
       void (async () => {
@@ -532,7 +553,11 @@ export function createHandoffController({
     },
     onCallerLeaving() {
       if (!state || !inProgress()) return;
-      apply(step({ type: "caller_left", now: Date.now() }).commands);
+      // Someone who was asked for a key may be a slow voicemail, so nothing is said to it.
+      const askedForKey = state.phase === "screening" && promptedFor === state.attemptId;
+      const { commands } = step({ type: "caller_left", now: Date.now() });
+      if (!askedForKey && commands.some((cmd) => cmd.tell)) endedEarly.add(state.attemptId);
+      apply(commands);
     },
     onCallerStatus(params = {}, attemptId = "") {
       const callSid = String(params.CallSid || "");
@@ -541,6 +566,12 @@ export function createHandoffController({
       const status = String(params.CallStatus || "");
       if (!/^(completed|busy|failed|no-answer|canceled)$/.test(status)) return;
       if (state && inProgress() && callSid === state.callSid) this.onCallerLeaving();
+      // Twilio agreed to move them, but they were gone before they joined.
+      else if (state?.source === "hybrid" && state.phase === "bridged" && callSid === state.callSid && !room?.connected) {
+        endedEarly.add(state.attemptId);
+        state = { ...state, phase: "resumed", outcome: "ended_before_connected" };
+        apply([{ type: "hangup_owner", tell: true }]);
+      }
       onCallerCompleted?.({ callSid, status });
     },
     clear() {
@@ -579,7 +610,7 @@ export function createHandoffController({
       if (params.CallSid && !ownerSid) ownerSid = params.CallSid;
       const now = Date.now();
       if (status === "answered" || status === "in-progress") {
-        apply(step({ type: "owner_answered", now }).commands);
+        ownerAnswered();
         inviteAssistant();
         return;
       }
@@ -607,6 +638,9 @@ export function createHandoffController({
         }
         const waiting = attemptId && attemptId === state?.attemptId && inProgress();
         if (waiting && state.source === "hybrid") return reply.type("text/xml").send(voice.render(await this.onOwnerPickup(req.body || {})));
+        if (endedEarly.has(attemptId) && req.body?.AnsweredBy === "human") {
+          return reply.type("text/xml").send(voice.render(callEndedTwiml()));
+        }
         return reply.type("text/xml").send(waiting ? voice.render(ownerTwiml) : "<Response><Hangup/></Response>");
       });
       fastify.post("/handoff/owner-digit", async (req, reply) => {

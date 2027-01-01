@@ -112,7 +112,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   };
   function publishRealtime() {
     const view = realtime.snapshot();
-    if (!view?.terminal || view.attempt_id === reportedAttempt) return;
+    if (!view?.terminal) return;
+    if (view.attempt_id === reportedAttempt) {   // already announced, but the saved outcome can still be corrected
+      if (active?.callSid === view.call_id) active.handoff = view;
+      return;
+    }
     reportedAttempt = view.attempt_id;
     if (view.outcome !== "bridged" && active?.handoffRule?.id) handoff?.release?.(active.handoffRule.id);
     handoff?.noteRealtime?.(view.call_id, view.outcome);
@@ -1197,6 +1201,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (!liveConference || !call.media || call.streamClosed) return null;
       const seat = await liveConference.bringAssistant({ parent: call.callSid, called: call.from, name, statusUrl });
       if (!seat) return null;
+      note("handoff.assistant_ready", {}, call);
       const { room, media } = seat;
       const metadata = voiceChannel.getConversationSession(call.callSid)?.metadata;
       const before = { socket: call.media.socket, streamSid: metadata?.streamSid };
@@ -1622,7 +1627,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (hybrid) {
         if (!notetaker || !placedBy || mode !== "auto" || wrongNumber || sameNumber(dialTo, notetaker.owner))
           throw Error("Hybrid requires automatic routing and a configured owner.");
-        brief.instructions += "\nYour task is to reach a live person for the user. Navigate menus and hold. If a bot still does not understand your short retry, ask for a representative. If it asks for more information, give the reason in two to five words. If uncertain, ask a brief clarifying question. For a live person, wait for the exact opening from call control instead of using the ordinary opening or transfer greeting. Say that line once. Do not leave voicemail, book, or complete the transaction yourself.";
+        brief.instructions += "\nYour task is to reach a live person for the user. Navigate menus and hold. If a bot still does not understand your short retry, ask for a representative. If it asks for more information, give the reason in two to five words. If uncertain, ask a brief clarifying question. For a live person, wait for the exact opening from call control instead of using the ordinary opening or transfer greeting. Say that line once. The first live person to answer is the one you need. Do not ask that person for a desk, a department or anyone else. If you have already started to speak when they answer, say only that you are calling, and for whom if the brief allows it. Do not leave voicemail, book, or complete the transaction yourself.";
       }
       const voiceConfig = information ? liveSessionConfig(config.models, brief.instructions, [inquiryEnd, transfer])
         : navigate || pin ? liveSessionConfig(config.models, MENU_NAVIGATE_INSTRUCTIONS, [])

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import twilio from "twilio";
 import { inboundInstructions } from "../src/inbound.mjs";
 import {
   conferenceTwiml, connectingLine, containsSay, fallbackSayTwiml,
@@ -810,6 +811,70 @@ test("a call the owner asked for connects them on pickup, asks for a key when un
     assert.deepEqual(hungup, joins ? [] : ["CAowner"]);
     assert.equal(said.some((text) => /could not join the call/.test(text)), !joins);
   }
+});
+
+test("an owner who picked up hears that the call ended before they were connected", async () => {
+  const ENDED = /^<Response><Say>Sorry, the call ended before I could connect you\.<\/Say><Hangup\/><\/Response>$/;
+  // How far the owner had come when the other person was gone.
+  for (const reached of ["ringing", "being checked", "asked for a key", "joining", "joined", "moved"]) {
+    const updates = [], hungup = [];
+    const controller = createHandoffController({
+      enabled: true, principalName: "Phil", ownerNumber: "+15550001111", fromNumber: "+15550009999",
+      publicDomain: "voice.example.test", authToken: "test-auth", timing,
+      telephony: { async dial() { return "CAowner"; }, async update(sid, twiml) { updates.push([sid, twiml]); }, async hangup(sid) { hungup.push(sid); } },
+    });
+    const attempt = controller.begin({ callSid: "CAcaller", direction: "outbound", hybrid: true }, { source: "hybrid" }).attempt_id;
+    await new Promise((resolve) => setImmediate(resolve));
+    // The pickup request can come before the "answered" callback.
+    if (reached === "being checked") controller.onOwnerStatus({ CallStatus: "in-progress", CallSid: "CAowner" }, attempt);
+    if (reached === "asked for a key") assert.match(await controller.onOwnerPickup({ AnsweredBy: "unknown", CallSid: "CAowner" }), /<Gather/);
+    if (["joining", "joined", "moved"].includes(reached)) assert.match(await controller.onOwnerPickup({ AnsweredBy: "human", CallSid: "CAowner" }), /<Conference/);
+    if (["joined", "moved"].includes(reached)) controller.onOwnerConferenceJoin({ StatusCallbackEvent: "participant-join", CallSid: "CAowner", ConferenceSid: "CF1" }, attempt);
+    if (reached === "moved") {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(controller.snapshot().outcome, "bridged");
+      assert.equal(updates.shift()[0], "CAcaller");
+      controller.onCallerStatus({ CallSid: "CAcaller", CallStatus: "completed" }, attempt);
+    } else controller.onCallerLeaving();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(controller.snapshot().outcome, "ended_before_connected", "the owner did not miss the call");
+    assert.deepEqual(hungup, ["ringing", "asked for a key"].includes(reached) ? ["CAowner"] : [], reached);
+    if (reached === "being checked") {
+      assert.deepEqual(updates, [], "Twilio is about to ask what to do");
+      let handler;
+      await controller.attach({ post(path, run) { if (path === "/handoff/owner-prompt") handler = run; }, get() {} });
+      controller.clear();   // the call is saved before Twilio asks
+      const ask = async (AnsweredBy) => {
+        const url = `https://voice.example.test/handoff/owner-prompt?attempt=${attempt}`, body = { AnsweredBy, CallSid: "CAowner" };
+        let sent;
+        const reply = { code() { return reply; }, type() { return reply; }, send(text) { sent = text; return reply; } };
+        await handler({ query: { attempt }, body, headers: { "x-twilio-signature": twilio.getExpectedTwilioSignature("test-auth", url, body) } }, reply);
+        return sent;
+      };
+      assert.match(await ask("human"), ENDED);
+      assert.equal(await ask("machine_start"), "<Response><Hangup/></Response>", "nothing is left on their voicemail");
+      assert.equal(await ask("unknown"), "<Response><Hangup/></Response>", "it could be a slow voicemail");
+    } else if (reached.startsWith("join") || reached === "moved") {
+      assert.equal(updates.length, 1, reached);
+      assert.equal(updates[0][0], "CAowner");
+      assert.match(updates[0][1], ENDED);
+    }
+  }
+});
+
+test("an owner who picked up before Twilio confirmed the dial still hears that the call ended", async () => {
+  const dialed = Promise.withResolvers(), hungup = [];
+  const controller = createHandoffController({
+    enabled: true, principalName: "Phil", ownerNumber: "+15550001111", fromNumber: "+15550009999", publicDomain: "voice.example.test", timing,
+    telephony: { dial: () => dialed.promise, async update() {}, async hangup(sid) { hungup.push(sid); } },
+  });
+  const attempt = controller.begin({ callSid: "CAcaller", direction: "outbound", hybrid: true }, { source: "hybrid" }).attempt_id;
+  controller.onOwnerStatus({ CallStatus: "in-progress", CallSid: "CAowner" }, attempt);
+  controller.onCallerLeaving();
+  dialed.resolve("CAowner");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(hungup, []);
+  assert.match(await controller.onOwnerPickup({ AnsweredBy: "human", CallSid: "CAowner" }), /the call ended before/);
 });
 
 test("the other person is moved only at a pause, with a limit", () => {

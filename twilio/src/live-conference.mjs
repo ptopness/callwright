@@ -5,7 +5,7 @@ import twilio from "twilio";
 import { isSpeech, mixMulaw } from "./audio.mjs";
 import { TRANSCRIPTION_NOTICE } from "./handoff-brief.mjs";
 import { twilioVoice } from "./voice-clips.mjs";
-import { HANDOFF_WAIT_MS, handoffWaitLine } from "./handoff.mjs";
+import { callerBridgeLine, HANDOFF_WAIT_MS, handoffWaitLine } from "./handoff.mjs";
 
 const CALL_SID = /^CA[0-9a-f]{32}$/i;
 const CONF_SID = /^CF[0-9a-f]{32}$/i;
@@ -268,7 +268,8 @@ export function createLiveConference({
     }
     const who = ownerName || "the person you are calling for";
     const introduction = room.outgoing
-      ? `Call control: ${who} has joined, and both people can hear you now. The wait is over. In one or two short sentences, tell the person you called that ${who} is on the line, and tell ${who} who that person is and what you have already told or asked them, using only facts from this call. If they asked you something you have not answered yet, such as a name or the reason for the call, answer it as part of this. Do not ask for anyone, and do not ask them to hold.`
+      ? `Call control: ${who} has joined, and both people can hear you now. The wait is over. First say to the person you called, exactly: "${callerBridgeLine(ownerName || "the person I'm calling for")}" ` +
+        `Then, in one short sentence${ownerName ? ` that starts with "${ownerName},"` : ""}, tell ${who} who that person is and anything they told you or asked you, using only facts from this call. If they asked you something you have not answered yet, such as a name or the reason for the call, answer it as part of this. Do not ask for anyone, and do not ask them to hold.`
       : "Call control: the owner has joined and both people can hear you. Introduce the caller to the owner once, in one short sentence, using facts the caller actually shared. Include one useful, non-sensitive detail if they gave one.";
     room.departureTimeout = setTimeout(() => detach(room, false), 35_000).unref();
     if (room.socket?.readyState === room.socket?.OPEN && room.streamSid) {

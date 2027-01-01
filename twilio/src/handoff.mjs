@@ -209,6 +209,9 @@ function freeze(state, now) {
   };
 }
 
+export const CALL_ENDED_LINE = "Sorry, the call ended before I could connect you.";
+export const callEndedTwiml = () => `<Response><Say>${CALL_ENDED_LINE}</Say><Hangup/></Response>`;
+
 export function ownerConnectingLine(transcribe) {
   return transcribe ? "Connecting you now, with a transcript." : "Connecting you now.";
 }
@@ -329,7 +332,9 @@ export function reduceHandoff(state, event) {
   }
 
   if (event.type === "caller_left") {
-    return { state: freeze({ ...state, phase: "resumed", outcome: state.outcome || "no_answer" }, now), commands: [{ type: "hangup_owner" }] };
+    const early = state.source === "hybrid";   // nobody can say yet who ended it, only that the owner didn't miss it
+    return { state: freeze({ ...state, phase: "resumed", outcome: state.outcome || (early ? "ended_before_connected" : "no_answer") }, now),
+      commands: [{ type: "hangup_owner", ...(early && state.phase !== "ringing" && { tell: true }) }] };
   }
 
   // The media websocket closed. The telephone call is still up unless caller_left
