@@ -135,8 +135,11 @@ function endReason(events) {
 function handoffSteps(r) {
   const from = r.events?.findIndex(e => e.evt === "handoff.human_confirmed") ?? -1;
   if (from < 0) return undefined;
-  return r.events.slice(from).filter(({ evt }) => /^(handoff\.|call\.|voice\.|hangup\.|amd$)/.test(evt) && evt !== "call.progress")
-    .slice(0, 40).map(({ t, evt, status, answeredBy }) => ({ at_ms: Date.parse(t) - Date.parse(r.startedAt), step: evt, status, answered_by: answeredBy }));
+  const events = r.events.slice(from);
+  // A call whose own stream closed earlier is saved without this step.
+  if (r.endedAt && !events.some(({ evt }) => evt === "call.ended")) events.push({ t: r.endedAt, evt: "call.ended" });
+  return events.filter(({ evt }) => /^(handoff\.|call\.|voice\.|hangup\.|amd$)/.test(evt) && evt !== "call.progress")
+    .map(({ t, evt, status, answeredBy }) => ({ at_ms: Date.parse(t) - Date.parse(r.startedAt), step: evt, status, answered_by: answeredBy }));
 }
 
 export function toOutcome(r, { smsReadEnabled = false } = {}) {

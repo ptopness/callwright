@@ -112,7 +112,11 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
   };
   function publishRealtime() {
     const view = realtime.snapshot();
-    if (!view?.terminal || view.attempt_id === reportedAttempt) return;
+    if (!view?.terminal) return;
+    if (view.attempt_id === reportedAttempt) {   // already announced, but the saved outcome can still be corrected
+      if (active?.callSid === view.call_id) active.handoff = view;
+      return;
+    }
     reportedAttempt = view.attempt_id;
     if (view.outcome !== "bridged" && active?.handoffRule?.id) handoff?.release?.(active.handoffRule.id);
     handoff?.noteRealtime?.(view.call_id, view.outcome);
