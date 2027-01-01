@@ -252,6 +252,7 @@ for (const scenario of ["introduced", "assistant unavailable", "assistant late",
   assert.match(intro, /Alex has joined, and both people can hear you now/);
   assert.match(intro, /First say to the person you called, exactly: "Thanks for holding\. Alex is on the line now\."/);
   assert.match(intro, /in this form and nothing more: "Alex, this is"/);
+  assert.match(intro, /If they gave their name, say it with their desk or business/);
   assert.match(intro, /Do not thank them again/);
   assert.match(intro, /answer it as part of this/);
   assert.match(intro, /This call is being transcribed\. I'll let you two talk\./);

@@ -270,7 +270,7 @@ export function createLiveConference({
     const who = ownerName || "the person you are calling for";
     const introduction = room.outgoing
       ? `Call control: ${who} has joined, and both people can hear you now. The wait is over. First say to the person you called, exactly: "${callerBridgeLine(ownerName || "the person I'm calling for")}" ` +
-        `Then say to ${who}, in this form and nothing more: "${ownerName ? `${ownerName}, t` : "T"}his is" and who that person is, such as their name or their desk, using only facts from this call. ` +
+        `Then say to ${who}, in this form and nothing more: "${ownerName ? `${ownerName}, t` : "T"}his is" and who that person is, using only facts from this call. If they gave their name, say it with their desk or business, such as "Sam at the front desk". If they gave no name, say only the desk or business, such as "the front desk". ` +
         `Add one short sentence only if they told you something ${who} needs to know. Do not thank them again. If they asked you something you have not answered yet, such as a name or the reason for the call, answer it as part of this. Do not ask for anyone, and do not ask them to hold.`
       : "Call control: the owner has joined and both people can hear you. Introduce the caller to the owner once, in one short sentence, using facts the caller actually shared. Include one useful, non-sensitive detail if they gave one.";
     room.departureTimeout = setTimeout(() => detach(room, false), 35_000).unref();
