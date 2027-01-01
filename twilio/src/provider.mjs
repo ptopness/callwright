@@ -1317,7 +1317,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       // The assistant introduces them first. Notes and any transcript start once it has left.
       if (seat) {
         seat.arrive();
-        return liveConference.introduce(seat.room, Date.now(), { ownerSid, transcribe, ownerName, onNamed: unmuteOwner });
+        return liveConference.introduce(seat.room, Date.now(), { ownerSid, transcribe, ownerName, onIntroduced: unmuteOwner });
       }
       attachNotes(call, ownerSid);
       if (call && transcribe) transcribeForOwner(call.callSid);
@@ -1690,7 +1690,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           call.ownerAttempt = { to, startedAt: new Date().toISOString() };
           call.handoffRule = { label: call.job.business_name, evidence: job.request.summary };
           call.reachedPerson = introducedAs(greeting, call.job.business_name);
-          call.hybridOpening = hybridHoldLine(job.principal, config, brief.disclosureMode, { replyStarted });
+          call.hybridOpening = replyStarted ? hybridHoldLine(job.principal, config, brief.disclosureMode, { replyStarted })
+            : hybridOpening(job.principal, config, brief.disclosureMode);
           note("handoff.human_confirmed", { replyStarted }, call);
           // The voice often answers them before this check does, with the same line.
           const asked = replyStarted && /\b(?:could|can|would) you (?:please )?hold\b/i.test(reply);
