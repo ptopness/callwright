@@ -44,9 +44,9 @@ export function pausedForMove(now, { since, lastAgentAt = 0, lastCallerAt = 0 })
   return now - since >= MOVE_WAIT_MS || (now - (lastAgentAt || 0) >= 800 && now - (lastCallerAt || 0) >= 1500);
 }
 
-export function handoffWaitLine(name, index) {
+export function handoffWaitLine(name, index, { thanks = true } = {}) {
   const who = String(name || "").trim() || "the person you asked for";
-  const lines = [`I'm still trying to reach ${who}.`, "Thanks for your patience.", "One more moment, please."];
+  const lines = [`I'm still trying to reach ${who}.`, thanks ? "Thanks for your patience." : "I'm still connecting you.", "One more moment, please."];
   return lines[index % lines.length];
 }
 
@@ -81,6 +81,12 @@ export function hybridHoldLine(principal, config, disclosureMode, { replyStarted
   if (!name) return disclose ? `Hi, I'm an AI assistant. ${request}` : undefined;
   const intro = disclose ? "I'm an AI assistant calling" : "I'm calling";
   return `Hi, ${intro} on behalf of ${name}. ${request}`;
+}
+
+// What a call that connects the owner opens with, whoever answers.
+export function hybridOpening(principal, config, disclosureMode) {
+  return hybridHoldLine(principal, config, disclosureMode) ||
+    `Hi. ${hybridHoldLine(principal, config, disclosureMode, { replyStarted: true })}`;
 }
 
 export function handoffLineSpoken(text, name) {
@@ -446,7 +452,8 @@ export function reduceHandoff(state, event) {
       const quiet = event.quietForMs ?? 0;
       const sinceComfort = state.lastComfortAt == null ? Infinity : now - state.lastComfortAt;
       if (quiet >= timing.comfortMs && sinceComfort >= timing.comfortMs) {
-        const line = handoffWaitLine(state.principalName, state.comfortIndex);
+        const line = handoffWaitLine(state.principalName, state.comfortIndex,
+          { thanks: state.source !== "hybrid" });
         let next = { ...state, comfortIndex: state.comfortIndex + 1, lastComfortAt: now };
         const spoken = speak(next, line);
         next = { ...spoken.state, comfortIndex: next.comfortIndex, lastComfortAt: now, phase: "ringing" };

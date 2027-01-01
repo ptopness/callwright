@@ -15,7 +15,7 @@ import { CALL_LANGUAGES, assertLanguageSupported, callLanguage, outboundDisclosu
 import { outboundAudioWarning } from "./amd.mjs";
 import { checkDial, dialPolicy } from "./guard.mjs";
 import { outboundMenuMode } from "./phone-menu.mjs";
-import { hybridHoldLine } from "./handoff.mjs";
+import { hybridOpening } from "./handoff.mjs";
 import { dialHistory, listCalls, listSms, listCallbacksFor, listTextsFor, maskNumber, extractCode, sameNumber, RESULTS_DIR } from "./store.mjs";
 import { withDefaultCallback } from "./callback.mjs";
 import { resolveCallerId } from "./caller-id.mjs";
@@ -519,9 +519,9 @@ export function buildMcpServer({ provider, config, client = "local" }) {
         readbackLines.push("Hybrid: ring " + notes.owner + " once for a live person. " + (withTranscript === false || speak
           ? "Say hello to be connected (press 1 only if asked). No transcript, " + (speak ? "because it works only in English." : "as requested.")
           : "Say hello to be connected (press 1 only if asked). The call is then transcribed (the other person is told).") + " No voicemail. Optional Start Notes only after everyone agrees.");
-        const opening = hybridHoldLine(job.principal, config, outboundDisclosureMode(job, { lang, speak }));
-        if (opening) readbackLines.push(`At human handoff: "${opening}"`);
-        readbackLines.push("If already speaking to the person, skip the introduction and ask them to hold.");
+        const opening = hybridOpening(job.principal, config, outboundDisclosureMode(job, { lang, speak }));
+        readbackLines = readbackLines.map((line) => !line.startsWith("Opens with:") ? line
+          : `Opens with:  "${opening}"${speak && speak !== "en" ? " (said in the language of the call)" : ""}`);
       }
       if (!confirm) {
         return text({

@@ -11,7 +11,7 @@ import { ownerBrief, ownerScreenTwiml, pressKeyLine } from "./handoff-brief.mjs"
 import { twilioVoice } from "./voice-clips.mjs";
 import { ownerAlert } from "./handoff-sms.mjs";
 
-const UNMUTE_LIMIT_MS = 6000;
+const UNMUTE_LIMIT_MS = 8000;
 export const OWNER_STATUS_PATH = "/handoff/owner-status";
 
 function defaultTelephony({ accountSid, apiKey, apiSecret }) {
@@ -72,21 +72,23 @@ export function createHandoffController({
   // The owner joined muted. They are heard once the other person knows they are there.
   // Staying muted would ruin the call, so this keeps trying.
   function unmuteOwner() {
-    if (!room?.muted || !ownerSid) return;
-    room.muted = false;
-    const place = room.sid, sid = ownerSid, attemptId = state?.attemptId;
+    if (!room?.muted || room.unmuting || !ownerSid) return;
+    room.unmuting = true;
+    const current = room, place = room.sid, sid = ownerSid, attemptId = state?.attemptId;
     void (async () => {
-      for (let tries = 1; tries <= 8; tries++) {
+      for (let tries = 1; tries <= 120 && room === current && ownerSid === sid; tries++) {
         try {
           await phone.unmute(place, sid);
+          current.muted = false;
           log("handoff.owner_unmuted", { attemptId });
           return;
         } catch (error) {
           if (error?.status === 404) return;   // they already left
           log("handoff.unmute_failed", { attemptId, tries });
-          await new Promise((resolve) => setTimeout(resolve, 250 * tries));
+          await new Promise((resolve) => setTimeout(resolve, Math.min(250 * tries, 5000)).unref());
         }
       }
+      current.unmuting = false;
     })();
   }
   function notifyConnected() {

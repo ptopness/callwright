@@ -22,7 +22,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createCallbackHandoff, createHandoffRuleStore, registerHandoffRoutes } from "./handoff-callback.mjs";
 import { createHandoffController } from "./handoff-controller.mjs";
 import { createHandoffSms, introducedAs, ownerAlert } from "./handoff-sms.mjs";
-import { callerBridgeLine, fallbackEndTwiml, ownerConnectingLine, handoffIdleAnchor, hybridHoldLine, MOVE_WAIT_MS, pausedForMove, spokenOwnerName } from "./handoff.mjs";
+import { callerBridgeLine, fallbackEndTwiml, ownerConnectingLine, handoffIdleAnchor, hybridHoldLine, hybridOpening, MOVE_WAIT_MS, pausedForMove, spokenOwnerName } from "./handoff.mjs";
 import { createWarmHandoff } from "./warm-handoff.mjs";
 import { createVoiceClips, twilioVoice } from "./voice-clips.mjs";
 import { pressKeyLine, TRANSCRIPTION_NOTICE } from "./handoff-brief.mjs";
@@ -1631,8 +1631,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (hybrid) {
         if (!notetaker || !placedBy || mode !== "auto" || wrongNumber || sameNumber(dialTo, notetaker.owner))
           throw Error("Hybrid requires automatic routing and a configured owner.");
-        brief.instructions = withHoldOpening(brief.instructions, hybridHoldLine(job.principal, config, brief.disclosureMode) ||
-          `Hi. ${hybridHoldLine(job.principal, config, brief.disclosureMode, { replyStarted: true })}`);
+        brief.instructions = withHoldOpening(brief.instructions, hybridOpening(job.principal, config, brief.disclosureMode),
+          { onRequest: brief.disclosureMode === "on_request", language: CALL_LANGUAGES[speak]?.name });
         brief.instructions += "\nYour task is to reach a live person for the user. Navigate menus and hold. If a bot still does not understand your short retry, ask for a representative. If it asks for more information, give the reason in two to five words. If uncertain, ask a brief clarifying question. To a live person, say only the opening above, once. Call control tells you when the user is being connected. Do not ask that person for a desk, a department or anyone else. Do not leave voicemail, book, or complete the transaction yourself.";
       }
       const voiceConfig = information ? liveSessionConfig(config.models, brief.instructions, [inquiryEnd, transfer])
@@ -1682,7 +1682,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       };
       if (mode) {
         const call = active;
-        if (hybrid) call.onHuman = ({ replyStarted, greeting }) => {
+        if (hybrid) call.onHuman = ({ replyStarted, greeting, reply = "" }) => {
           if (call !== active || call.ownerAttempt || call.refuseOwner || call.ended || call.inquiryClosed || call.ending || call.finished || call.voicemailAt) return;
           const to = notetaker.owner;
           const guard = checkDial(to, { history: [...dialHistory(), { to: dialTo, startedAt: call.startedAt }] });
@@ -1693,7 +1693,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           call.hybridOpening = hybridHoldLine(job.principal, config, brief.disclosureMode, { replyStarted });
           note("handoff.human_confirmed", { replyStarted }, call);
           // The voice often answers them before this check does, with the same line.
-          const asked = replyStarted && /\bhold\b/i.test((call.agentText || "").slice(-160));
+          const asked = replyStarted && /\b(?:could|can|would) you (?:please )?hold\b/i.test(reply);
           realtime.begin(call, { source: "hybrid", replyStarted, alreadySpoken: asked });
         };
         const menu = createMenuInspection({

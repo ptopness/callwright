@@ -6,7 +6,7 @@ import path from "node:path";
 import { GPTLiveProvider, TACConfig, VoiceChannel } from "twilio-agent-connect";
 import { hyatt } from "./fixtures/hyatt.mjs";
 
-for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "both, with a transcript"], [false, "owner only"], [false, "after losing the stream"]]) test("hybrid rings once and asks to hold after Hyatt pickup, early reply=" + earlyReply + (joins ? ", joined: " + joins : ""), {timeout: 20000}, async t => {
+for (const [earlyReply, joins] of [[true], ["asks to hold"], [false], [false, "both"], [false, "both, with a transcript"], [false, "owner only"], [false, "after losing the stream"]]) test("hybrid rings once and asks to hold after Hyatt pickup, early reply=" + earlyReply + (joins ? ", joined: " + joins : ""), {timeout: 20000}, async t => {
   const greeting = "This is Maria, good afternoon";
   const owner = "+12025550111", hotel = "+12025550112", from = "+12025550113";
   process.env.CALLWRIGHT_RESULTS_DIR = mkdtempSync(path.join(tmpdir(), "hybrid-"));
@@ -74,7 +74,9 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   assert.match(config.sessionConfig.instructions, /Do not ask that person for a desk/);
   // Whoever answers is asked to hold, and is not asked for reception first.
   assert.match(config.sessionConfig.instructions, /say exactly: "Hi, I'm calling on behalf of Alex Example\. Could you hold for just a moment while I bring him on the line\?"/);
+  assert.match(config.sessionConfig.instructions, /If asked whether you are AI, automated, or human, say clearly that you are an AI assistant/);
   assert.doesNotMatch(config.sessionConfig.instructions, /based on: May I speak with reception/);
+  const hold = "Hi, I'm calling on behalf of Alex Example. Could you hold for just a moment while I bring him on the line?";
   const send = delta => model.dispatchModelEvent(callSid, session, {type:"session.input_transcript.delta", delta});
   await model.dispatchModelEvent(callSid, session, { type: "session.started" });
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -83,13 +85,14 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   assert.equal(dials.length, 0);
   assert.ok(request.text.format.schema.required.includes("livePerson"));
   const audio = delta => model.dispatchModelEvent(callSid, session, { type: "session.output_audio.delta", delta });
+  if (earlyReply) await model.dispatchModelEvent(callSid, session, { type: "session.output_transcript.delta", delta: "Could you hold on? " });   // said to the bot, not to the person
   await audio("AAAAAA=="); // A spoken response to the bot is not a human greeting.
   await wait(800);
   await send("Please wait for the next available agent, or press This is Maria, good");
   await audio(earlyReply ? "AAAAAA==" : "/////w==");
   await send(" afternoon");
   if (earlyReply) await model.dispatchModelEvent(callSid, session, {
-    type: "session.output_transcript.delta", delta: "Hi, I'm calling on behalf of Alex Example. Could I speak with someone at the front desk, please?",
+    type: "session.output_transcript.delta", delta: earlyReply === true ? "Hi, I'm calling on behalf of Alex Example. Could I speak with someone at the front desk, please?" : hold,
   });
   // The 500 ms poll must detect this even with no simulated Twilio media
   // frames. The regular settled decision needs 1700 ms before it can run.
@@ -97,9 +100,8 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   assert.deepEqual(request.text.format.schema.properties.action.enum, ["human", "wait"]);
   assert.deepEqual(dials.map(x => [x.from, x.to]), [[from, owner]]);
   assert.equal(provider.realtimeHandoff.snapshot().source, "hybrid");
-  const hold = "Hi, I'm calling on behalf of Alex Example. Could you hold for just a moment while I bring him on the line?";
   const expected = earlyReply ? "Could you hold for just a moment while I bring him on the line?" : hold;
-  assert.equal(messages.filter(msg => msg?.includes(`"${expected}"`)).length, 1);
+  assert.equal(messages.filter(msg => msg?.includes(`"${expected}"`)).length, earlyReply === "asks to hold" ? 0 : 1);
   if (earlyReply) assert.doesNotMatch(messages.join(" "), /calling on behalf of/);
   assert.doesNotMatch(messages.join(" "), /Connecting you to/);
   assert.doesNotMatch(config.sessionConfig.instructions, /ask them to stay on while you connect/);

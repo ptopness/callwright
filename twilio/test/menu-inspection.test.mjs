@@ -339,7 +339,7 @@ for (const timing of ["earlier", "during", "pending", "muted"]) test("Hyatt pick
   decision.resolve({ action: "human", livePerson: true, quote: "Front desk, good afternoon" });
   await r.tick(3000);
   await r.tick(3900);
-  assert.deepEqual(pickups, [{ replyStarted: timing === "during" || timing === "pending", greeting: "Front desk, good afternoon" }]);
+  assert.deepEqual(pickups, [{ replyStarted: timing === "during" || timing === "pending", greeting: "Front desk, good afternoon", reply: "" }]);
 });
 
 test("hybrid pickup after a muted menu leaves the opening to the handoff", async t => {
@@ -413,7 +413,7 @@ test("early hybrid pickup follows hold after 250 ms quiet, without muting or rep
   early.resolve(confirmedPickup);
   await r.tick(3500);
   await r.tick(5500);
-  assert.deepEqual(r.rings, [{ replyStarted: true, greeting: pickup }]);
+  assert.deepEqual(r.rings, [{ replyStarted: true, greeting: pickup, reply: "" }]);
   assert.equal(r.requests.length, 2);
   assert.deepEqual(r.frames, []);
   assert.equal(r.events.some(e => e.source === "early_pickup" && e.reason === "human"), true);
@@ -621,7 +621,7 @@ for (const noisy of [false, true]) test("a call that must reach a person rings t
     if (noisy) noise(t, r, ms, ms);
     if (ms % 500 === 0) await r.tick(ms);
   }
-  assert.deepEqual(rings, [{ replyStarted: false, greeting: parisGreeting }]);
+  assert.deepEqual(rings, [{ replyStarted: false, greeting: parisGreeting, reply: "" }]);
   assert.equal(r.menu.onMachine, false);
 });
 

@@ -69,11 +69,14 @@ Do it early in the call, before you wrap up, and only once; never repeat it.`;
 const OPENING_SECTION = /## Mandatory opening \(only when the first interactive party is human\)[\s\S]*?(?=\n## )/;
 // On a call that connects the owner, whoever answers is asked to hold. The ordinary opening
 // would first ask the front desk for the front desk.
-export function withHoldOpening(instructions, line) {
+export function withHoldOpening(instructions, line, { onRequest = false, language } = {}) {
+  const identity = onRequest ? ON_REQUEST_IDENTITY
+    : "Never claim or imply that you are human. If asked whether you are AI, automated, or human, say clearly that you are an AI assistant.";
   const section = `## Mandatory opening (only when the first interactive party is human) — say this once, then wait
-To a live person, say exactly: "${line}"
+To a live person, ${language ? `say this in ${language}` : "say exactly"}: "${line}"
 Then stop and wait quietly. This replaces every other opening in this brief, also after a menu, a virtual receptionist or a transfer.
 Whoever answers is the person you need. Never ask them for a person, desk or department, and do not tell them your goal or request. Those are only for automated systems.
+${identity}
 `;
   return OPENING_SECTION.test(instructions) ? instructions.replace(OPENING_SECTION, () => section) : `${section}\n${instructions}`;
 }

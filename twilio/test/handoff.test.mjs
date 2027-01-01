@@ -1,5 +1,7 @@
 // Warm handoff: the realtime voice keeps the caller company, Twilio speaks the
 // owner's private brief, and <Say> reaches the caller only on a fallback command.
+import { withHoldOpening } from "../src/brief.mjs";
+import { handoffWaitLine } from "../src/handoff.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -875,6 +877,21 @@ test("an owner who picked up before Twilio confirmed the dial still hears that t
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(hungup, []);
   assert.match(await controller.onOwnerPickup({ AnsweredBy: "human", CallSid: "CAowner" }), /the call ended before/);
+});
+
+test("a call for the owner thanks the other person only once", () => {
+  const lines = (options) => [0, 1, 2].map((i) => handoffWaitLine("Phil", i, options)).join(" ");
+  assert.match(lines(), /Thanks/);
+  assert.doesNotMatch(lines({ thanks: false }), /Thanks/);
+});
+
+test("the hold opening keeps the identity rule and the language of the call", () => {
+  const brief = "## Mandatory opening (only when the first interactive party is human)\nAsk for the desk.\n## Next";
+  const german = withHoldOpening(brief, "Could you hold?", { language: "German" });
+  assert.match(german, /say this in German: "Could you hold\?"/);
+  assert.match(german, /Never claim or imply that you are human/);
+  assert.doesNotMatch(german, /Ask for the desk/);
+  assert.match(withHoldOpening(brief, "Could you hold?", { onRequest: true }), /Do not volunteer that you are AI\. If asked/);
 });
 
 test("a voice that already asked them to hold is not told to ask again", () => {

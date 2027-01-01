@@ -322,6 +322,7 @@ export function createLiveConference({
   }
 
   function mark(room, name) {
+    if (room.namedMark && room.namedMark === name) named(room);
     if (room.departureMark && room.departureMark === name) detach(room, true);
   }
 
@@ -336,7 +337,13 @@ export function createLiveConference({
     if (room.departureMark && ["session.output_audio.delta", "session.output_transcript.delta"].includes(event.type)) return true;
     if (event.type === "session.output_transcript.delta") {
       room.finalSpeech = (room.finalSpeech + (event.delta || "")).slice(-1200);
-      if (/\bon the line\b/i.test(room.finalSpeech)) named(room);
+      // The text can run ahead of the sound. The mark comes back once the words have played.
+      if (room.onNamed && !room.namedMark && /\bis on the line now\b[.!,]?\s+\S/i.test(room.finalSpeech)) {
+        room.namedMark = randomUUID();
+        try {
+          room.socket.send(JSON.stringify({ event: "mark", streamSid: room.streamSid, mark: { name: room.namedMark } }));
+        } catch { named(room); }
+      }
     }
     if (event.type === "session.output_audio.delta" && isSpeech(event.delta)) room.lastSpeech = Date.now();
     return false;
