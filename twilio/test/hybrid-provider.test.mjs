@@ -72,6 +72,9 @@ for (const [earlyReply, joins] of [[true], [false], [false, "both"], [false, "bo
   assert.match(config.sessionConfig.instructions, /live person/);
   assert.match(config.sessionConfig.instructions, /still does not understand your short retry, ask for a representative/);
   assert.match(config.sessionConfig.instructions, /Do not ask that person for a desk/);
+  // Whoever answers is asked to hold, and is not asked for reception first.
+  assert.match(config.sessionConfig.instructions, /say exactly: "Hi, I'm calling on behalf of Alex Example\. Could you hold for just a moment while I bring him on the line\?"/);
+  assert.doesNotMatch(config.sessionConfig.instructions, /based on: May I speak with reception/);
   const send = delta => model.dispatchModelEvent(callSid, session, {type:"session.input_transcript.delta", delta});
   await model.dispatchModelEvent(callSid, session, { type: "session.started" });
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));

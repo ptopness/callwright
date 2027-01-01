@@ -11,6 +11,7 @@ import { ownerBrief, ownerScreenTwiml, pressKeyLine } from "./handoff-brief.mjs"
 import { twilioVoice } from "./voice-clips.mjs";
 import { ownerAlert } from "./handoff-sms.mjs";
 
+const UNMUTE_LIMIT_MS = 6000;
 export const OWNER_STATUS_PATH = "/handoff/owner-status";
 
 function defaultTelephony({ accountSid, apiKey, apiSecret }) {
@@ -25,6 +26,9 @@ function defaultTelephony({ accountSid, apiKey, apiSecret }) {
     },
     async hangup(sid) {
       await client.calls(sid).update({ status: "completed" });
+    },
+    async unmute(conferenceSid, sid) {
+      await client.conferences(conferenceSid).participants(sid).update({ muted: false });
     },
   };
 }
@@ -65,13 +69,34 @@ export function createHandoffController({
   let state = null;
   let ownerSid = null;
   let room;
+  // The owner joined muted. They are heard once the other person knows they are there.
+  // Staying muted would ruin the call, so this keeps trying.
+  function unmuteOwner() {
+    if (!room?.muted || !ownerSid) return;
+    room.muted = false;
+    const place = room.sid, sid = ownerSid, attemptId = state?.attemptId;
+    void (async () => {
+      for (let tries = 1; tries <= 8; tries++) {
+        try {
+          await phone.unmute(place, sid);
+          log("handoff.owner_unmuted", { attemptId });
+          return;
+        } catch (error) {
+          if (error?.status === 404) return;   // they already left
+          log("handoff.unmute_failed", { attemptId, tries });
+          await new Promise((resolve) => setTimeout(resolve, 250 * tries));
+        }
+      }
+    })();
+  }
   function notifyConnected() {
     if (!room || room.connected || state?.phase !== "bridged" || !ownerSid ||
         !room.legs.has(ownerSid) || !room.legs.has(state.callSid)) return;
     room.connected = true;
+    if (!room.seat) unmuteOwner();   // nobody introduces them, a recorded line already did
     // If Twilio could not get the recorded notice, the other person did not hear it.
     onConnected?.(callRef, ownerSid, { transcribe: transcribe && voice.fetched(callerBridgeXml),
-      ...(room.seat && { seat: room.seat, ownerName: callRef?.ownerName }) });
+      ...(room.seat && { seat: room.seat, ownerName: callRef?.ownerName, unmuteOwner }) });
   }
   let callRef = null;
   let resumedAtMs = 0;
@@ -288,6 +313,8 @@ export function createHandoffController({
     return result;
   }
 
+  const joinsMuted = () => state?.source === "hybrid" && Boolean(phone?.unmute);
+
   function ownerAnswered() {
     if (state.phase !== "ringing") return;
     log("handoff.owner_answered", { attemptId: state.attemptId });
@@ -368,7 +395,7 @@ export function createHandoffController({
     }
   }
 
-  function begin(call, { source, alreadySpoken = false, ruleId = null, idempotencyKey = null, screening } = {}) {
+  function begin(call, { source, alreadySpoken = false, replyStarted = false, ruleId = null, idempotencyKey = null, screening } = {}) {
     if (!enabled) return { status: "disabled" };
     if (!call?.callSid) return { status: "not_in_progress" };
     const retryable = state && (state.phase === "resumed" || state.phase === "failed");
@@ -383,7 +410,7 @@ export function createHandoffController({
       attemptId, callSid: call.callSid, principalName: call.hybrid ? call.ownerName || "the person I'm calling for" : principalName, source, ruleId,
       rule: call.handoffRule || null, realtimeAlive: true, holdUrl, timing,
     });
-    apply(step({ type: "start", now: Date.now(), alreadySpoken, hybridOpening: call.hybridOpening }).commands);
+    apply(step({ type: "start", now: Date.now(), alreadySpoken, replyStarted, hybridOpening: call.hybridOpening }).commands);
     if (idempotencyKey) idempotency.set(idempotencyKey, attemptId);
     void dial(attemptId, screening);
     return snapshot();
@@ -465,7 +492,7 @@ export function createHandoffController({
         return hangup;
       }
       // Quiet only if they will hear the call at once. Otherwise a spoken line fills the wait.
-      const { commands } = step({ type: "owner_key", digit, transcribe: withTranscript, quiet: Boolean(readyPlace?.usable()), now: Date.now() });
+      const { commands } = step({ type: "owner_key", digit, transcribe: withTranscript, quiet: Boolean(readyPlace?.usable()), muted: joinsMuted(), now: Date.now() });
       if (digit !== "1") return ownerTwiml;
       transcribe = withTranscript;
       pendingCallerBridge = {
@@ -501,7 +528,7 @@ export function createHandoffController({
       if (attemptId !== state?.attemptId || !["bridging", "bridged"].includes(state.phase)) return;
       if (params.StatusCallbackEvent === "participant-join" && params.ConferenceSid &&
           (params.CallSid === ownerSid || params.CallSid === state.callSid)) {
-        room ??= { sid: params.ConferenceSid, legs: new Set() };
+        room ??= { sid: params.ConferenceSid, legs: new Set(), muted: joinsMuted() };
         if (room.sid !== params.ConferenceSid) return;
         room.legs.add(params.CallSid);
         notifyConnected();
@@ -549,6 +576,8 @@ export function createHandoffController({
         }
         if (callRef === caller) caller.handoffBridging = true;
         apply(step({ type: "bridge_ok", now: Date.now() }).commands);
+        // In case Twilio never reports that they joined, or nothing is said about the owner.
+        setTimeout(() => { if (state?.attemptId === attemptId) unmuteOwner(); }, UNMUTE_LIMIT_MS).unref();
       })();
     },
     onCallerLeaving() {

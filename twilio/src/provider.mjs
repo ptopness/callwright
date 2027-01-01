@@ -30,7 +30,7 @@ import { createLiveConference, listenIn, liveConferenceSettings, switchableMedia
 import { createNotetaker } from "./notetaker.mjs";
 import { assertVoiceAccess } from "./voice-access.mjs";
 
-import { buildBrief, CALL_LANGUAGES, menuLanguageRule, speakReminder, voicemailOptions } from "./brief.mjs";
+import { buildBrief, CALL_LANGUAGES, menuLanguageRule, speakReminder, voicemailOptions, withHoldOpening } from "./brief.mjs";
 import { analyzeCall, analyzeInbound } from "./analyze.mjs";
 import {
   inboundInstructions, inboundGreetingInstruction, callerIdInstruction,
@@ -1311,12 +1311,12 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     },
-    onConnected: (call, ownerSid, { transcribe, seat, ownerName } = {}) => {
+    onConnected: (call, ownerSid, { transcribe, seat, ownerName, unmuteOwner } = {}) => {
       if (call) call.ownerJoined = true;   // both people are in the conference
       // The assistant introduces them first. Notes and any transcript start once it has left.
       if (seat) {
         seat.arrive();
-        return liveConference.introduce(seat.room, Date.now(), { ownerSid, transcribe, ownerName });
+        return liveConference.introduce(seat.room, Date.now(), { ownerSid, transcribe, ownerName, onNamed: unmuteOwner });
       }
       attachNotes(call, ownerSid);
       if (call && transcribe) transcribeForOwner(call.callSid);
@@ -1351,6 +1351,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       },
       async hangup(sid) {
         await phone().calls(sid).update({ status: "completed" });
+      },
+      async unmute(conferenceSid, sid) {
+        await phone().conferences(conferenceSid).participants(sid).update({ muted: false });
       },
     },
   });
@@ -1627,7 +1630,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
       if (hybrid) {
         if (!notetaker || !placedBy || mode !== "auto" || wrongNumber || sameNumber(dialTo, notetaker.owner))
           throw Error("Hybrid requires automatic routing and a configured owner.");
-        brief.instructions += "\nYour task is to reach a live person for the user. Navigate menus and hold. If a bot still does not understand your short retry, ask for a representative. If it asks for more information, give the reason in two to five words. If uncertain, ask a brief clarifying question. For a live person, wait for the exact opening from call control instead of using the ordinary opening or transfer greeting. Say that line once. The first live person to answer is the one you need. Do not ask that person for a desk, a department or anyone else. If you have already started to speak when they answer, say only that you are calling, and for whom if the brief allows it. Do not leave voicemail, book, or complete the transaction yourself.";
+        brief.instructions = withHoldOpening(brief.instructions, hybridHoldLine(job.principal, config, brief.disclosureMode) ||
+          `Hi. ${hybridHoldLine(job.principal, config, brief.disclosureMode, { replyStarted: true })}`);
+        brief.instructions += "\nYour task is to reach a live person for the user. Navigate menus and hold. If a bot still does not understand your short retry, ask for a representative. If it asks for more information, give the reason in two to five words. If uncertain, ask a brief clarifying question. To a live person, say only the opening above, once. Call control tells you when the user is being connected. Do not ask that person for a desk, a department or anyone else. Do not leave voicemail, book, or complete the transaction yourself.";
       }
       const voiceConfig = information ? liveSessionConfig(config.models, brief.instructions, [inquiryEnd, transfer])
         : navigate || pin ? liveSessionConfig(config.models, MENU_NAVIGATE_INSTRUCTIONS, [])
@@ -1686,7 +1691,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
           call.reachedPerson = introducedAs(greeting, call.job.business_name);
           call.hybridOpening = hybridHoldLine(job.principal, config, brief.disclosureMode, { replyStarted });
           note("handoff.human_confirmed", { replyStarted }, call);
-          realtime.begin(call, { source: "hybrid" });
+          // The voice often answers them before this check does, with the same line.
+          const asked = replyStarted && /\bhold\b/i.test((call.agentText || "").slice(-160));
+          realtime.begin(call, { source: "hybrid", replyStarted, alreadySpoken: asked });
         };
         const menu = createMenuInspection({
           call,

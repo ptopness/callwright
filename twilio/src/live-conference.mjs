@@ -253,7 +253,7 @@ export function createLiveConference({
 
   // Both people are in the conference with the assistant. It introduces them and leaves.
   // Incoming and outgoing calls share this. Only who is introduced to whom differs.
-  function introduce(room, at, { ownerSid, transcribe, ownerName } = {}) {
+  function introduce(room, at, { ownerSid, transcribe, ownerName, onNamed } = {}) {
     if (room.ownerJoinedAt || room.finished) return;
     room.ownerJoinedAt = at;
     room.ownerSid = ownerSid;
@@ -262,6 +262,7 @@ export function createLiveConference({
     note("owner_joined", room);
     room.finalSpeech = "";
     room.lastSpeech = Date.now();
+    room.onNamed = onNamed;
     if (room.agentGone) {   // its line dropped while the other person was being moved
       room.agentDetached = true;
       return agentLeft(room);
@@ -269,7 +270,8 @@ export function createLiveConference({
     const who = ownerName || "the person you are calling for";
     const introduction = room.outgoing
       ? `Call control: ${who} has joined, and both people can hear you now. The wait is over. First say to the person you called, exactly: "${callerBridgeLine(ownerName || "the person I'm calling for")}" ` +
-        `Then, in one short sentence${ownerName ? ` that starts with "${ownerName},"` : ""}, tell ${who} who that person is and anything they told you or asked you, using only facts from this call. If they asked you something you have not answered yet, such as a name or the reason for the call, answer it as part of this. Do not ask for anyone, and do not ask them to hold.`
+        `Then say to ${who}, in this form and nothing more: "${ownerName ? `${ownerName}, t` : "T"}his is" and who that person is, such as their name or their desk, using only facts from this call. ` +
+        `Add one short sentence only if they told you something ${who} needs to know. Do not thank them again. If they asked you something you have not answered yet, such as a name or the reason for the call, answer it as part of this. Do not ask for anyone, and do not ask them to hold.`
       : "Call control: the owner has joined and both people can hear you. Introduce the caller to the owner once, in one short sentence, using facts the caller actually shared. Include one useful, non-sensitive detail if they gave one.";
     room.departureTimeout = setTimeout(() => detach(room, false), 35_000).unref();
     if (room.socket?.readyState === room.socket?.OPEN && room.streamSid) {
@@ -278,7 +280,15 @@ export function createLiveConference({
     }
   }
 
+  // The other person has been told who is there, or nobody is left to tell them.
+  function named(room) {
+    const onNamed = room.onNamed;
+    room.onNamed = null;
+    onNamed?.();
+  }
+
   function agentLeft(room) {
+    named(room);
     room.agentLeft = true;
     onConnected?.(room, room.ownerSid);
     if (room.noticeSpoken) onTranscriptionNotice?.(room);
@@ -326,6 +336,7 @@ export function createLiveConference({
     if (room.departureMark && ["session.output_audio.delta", "session.output_transcript.delta"].includes(event.type)) return true;
     if (event.type === "session.output_transcript.delta") {
       room.finalSpeech = (room.finalSpeech + (event.delta || "")).slice(-1200);
+      if (/\bon the line\b/i.test(room.finalSpeech)) named(room);
     }
     if (event.type === "session.output_audio.delta" && isSpeech(event.delta)) room.lastSpeech = Date.now();
     return false;

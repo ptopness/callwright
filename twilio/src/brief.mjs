@@ -67,6 +67,17 @@ Do it early in the call, before you wrap up, and only once; never repeat it.`;
 // New order: greeting + short disclosure, then the question LAST.
 // Applied to the template before {{vars}} are filled; English only (headings must match).
 const OPENING_SECTION = /## Mandatory opening \(only when the first interactive party is human\)[\s\S]*?(?=\n## )/;
+// On a call that connects the owner, whoever answers is asked to hold. The ordinary opening
+// would first ask the front desk for the front desk.
+export function withHoldOpening(instructions, line) {
+  const section = `## Mandatory opening (only when the first interactive party is human) — say this once, then wait
+To a live person, say exactly: "${line}"
+Then stop and wait quietly. This replaces every other opening in this brief, also after a menu, a virtual receptionist or a transfer.
+Whoever answers is the person you need. Never ask them for a person, desk or department, and do not tell them your goal or request. Those are only for automated systems.
+`;
+  return OPENING_SECTION.test(instructions) ? instructions.replace(OPENING_SECTION, () => section) : `${section}\n${instructions}`;
+}
+
 function onRequestGreeting(named) {
   return named ? "Hi, I'm calling on behalf of {{principal_name}}." : "Hi,";
 }

@@ -877,6 +877,18 @@ test("an owner who picked up before Twilio confirmed the dial still hears that t
   assert.match(await controller.onOwnerPickup({ AnsweredBy: "human", CallSid: "CAowner" }), /the call ended before/);
 });
 
+test("a voice that already asked them to hold is not told to ask again", () => {
+  const start = (event) => reduceHandoff(initialHandoffState({ attemptId: "a", callSid: "CAcaller", principalName: "Phil", source: "hybrid" }),
+    { type: "start", now: 0, hybridOpening: "Could you hold?", ...event }).commands;
+  const [asked, ...rest] = start({ alreadySpoken: true, replyStarted: true });
+  assert.equal(rest.length, 0);
+  assert.equal(asked.type, "caller_instruction");
+  assert.doesNotMatch(asked.content, /Say exactly/);
+  assert.match(asked.content, /never to be read aloud: You have reached the right person/);
+  assert.match(start({ replyStarted: true })[0].content, /^If you have not asked this person to hold yet: Say exactly: "Could you hold\?"/);
+  assert.match(start({})[0].content, /^Say exactly: "Could you hold\?"/);
+});
+
 test("the other person is moved only at a pause, with a limit", () => {
   const since = 100_000;
   assert.equal(pausedForMove(since, { since }), true);
