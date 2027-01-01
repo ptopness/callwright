@@ -1063,6 +1063,7 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
     if (call.menuObserver) await call.menuObserver.settleKeypadSend();
     if (call.navigationProposals?.length) record.navigationProposals = call.navigationProposals;
     if (call.navigationDiscardedAnswers?.length) record.navigationDiscardedAnswers = call.navigationDiscardedAnswers;
+    if (call.handoff) record.handoff = call.handoff;   // it can be corrected during the analysis
     const file = saveCall(record);
     log(`[callwright] result written: ${file}`);
     if (onCallFinished) { try { onCallFinished(record); } catch { /* never affect call handling */ } }

@@ -105,6 +105,10 @@ export function createHandoffController({
   let arriving = null;   // the assistant's place, asked for while Twilio checks who picked up
   let promptedFor = null;   // the attempt whose owner already has instructions from us
   const endedEarly = new Set();   // attempts whose owner is to hear that the call ended
+  function endEarly(attemptId) {
+    endedEarly.add(attemptId);
+    if (endedEarly.size > 20) endedEarly.delete(endedEarly.values().next().value);   // only late callbacks need these
+  }
   let invitedFor = null, readyPlace = null;   // one invitation per attempt, even when it fails
   let transcribeOffered = false;
   let transcribe = false;
@@ -585,7 +589,7 @@ export function createHandoffController({
       // Someone who was asked for a key may be a slow voicemail, so nothing is said to it.
       const askedForKey = state.phase === "screening" && promptedFor === state.attemptId;
       const { commands } = step({ type: "caller_left", now: Date.now() });
-      if (!askedForKey && commands.some((cmd) => cmd.tell)) endedEarly.add(state.attemptId);
+      if (!askedForKey && commands.some((cmd) => cmd.tell)) endEarly(state.attemptId);
       apply(commands);
     },
     onCallerStatus(params = {}, attemptId = "") {
@@ -597,7 +601,7 @@ export function createHandoffController({
       if (state && inProgress() && callSid === state.callSid) this.onCallerLeaving();
       // Twilio agreed to move them, but they were gone before they joined.
       else if (state?.source === "hybrid" && state.phase === "bridged" && callSid === state.callSid && !room?.connected) {
-        endedEarly.add(state.attemptId);
+        endEarly(state.attemptId);
         state = { ...state, phase: "resumed", outcome: "ended_before_connected" };
         apply([{ type: "hangup_owner", tell: true }]);
       }
