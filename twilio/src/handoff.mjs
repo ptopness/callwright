@@ -57,7 +57,13 @@ export const DEFAULT_HANDOFF_TIMING = {
   comfortMs: HANDOFF_WAIT_MS,
   // Owner accepted, but has not joined the conference.
   joinTimeoutMs: 8000,
+  // The voice was already answering when the person was confirmed. Check once it is
+  // quiet whether it asked them to hold. An instruction sent mid-sentence breaks it off.
+  askQuietMs: 1000,
+  askLimitMs: 5000,
 };
+
+export const askedToHold = text => /\b(?:could|can|would) you (?:please )?hold\b/i.test(text || "");
 
 export function connectingLine(name) {
   const who = String(name || "").trim() || "them";
@@ -263,6 +269,7 @@ export function initialHandoffState({
     startedAt: null,
     lastComfortAt: null,
     comfortIndex: 0,
+    pendingAsk: null,
     holdUrl,
     callerOffStream: false,
     screeningStartedAt: null,
@@ -311,17 +318,17 @@ export function reduceHandoff(state, event) {
     };
     const commands = [];
     const guidance = `Guidance for the rest of the hold, never to be read aloud: ${hybridHoldInstruction(state.principalName)}`;
-    if (event.alreadySpoken && state.source === "hybrid") commands.push({ type: "caller_instruction", content: guidance });
-    if (!event.alreadySpoken) {
-      const line = state.source === "hybrid" && event.hybridOpening;
+    const line = state.source === "hybrid" && event.hybridOpening;
+    const replying = state.source === "hybrid" && event.replyStarted && next.realtimeAlive && !next.callerOffStream;
+    if (state.source === "hybrid" && (event.alreadySpoken || replying)) commands.push({ type: "caller_instruction", content: guidance });
+    if (replying && !event.alreadySpoken) next.pendingAsk = line || connectingLine(state.principalName);
+    if (!event.alreadySpoken && !replying) {
       const spoken = speak(next, line || connectingLine(state.principalName));
       next = spoken.state;
       // One message for the hold line and what follows it. GPT-Live can speak
       // commentary aloud, so a second message here cut off or continued the line.
       if (state.source === "hybrid") for (const cmd of spoken.commands) {
         if (cmd.type !== "commentary") continue;
-        // It is already talking to them, and may be asking this right now.
-        if (event.replyStarted) cmd.content = `If you have not asked this person to hold yet: ${cmd.content} If you have, or are asking now, say nothing more.`;
         cmd.content += " " + guidance;
       }
       commands.push(...spoken.commands);
@@ -432,6 +439,8 @@ export function reduceHandoff(state, event) {
     return resume(state, now, outcome, why);
   }
 
+  if (event.type === "asked_to_hold") return { state: { ...state, pendingAsk: null }, commands: [] };
+
   if (event.type === "tick") {
     const timing = state.timing;
     if (state.phase === "bridging") {
@@ -447,6 +456,14 @@ export function reduceHandoff(state, event) {
       if (state.screeningStartedAt != null && now - state.screeningStartedAt >= timing.acceptTimeoutMs) {
         return resume(state, now, "declined", "didn't accept the call");
       }
+    }
+    if (state.pendingAsk && (state.phase === "ringing" || state.phase === "screening") &&
+        ((event.quietForMs ?? 0) >= timing.askQuietMs || now - state.startedAt >= timing.askLimitMs)) {
+      const line = state.pendingAsk;
+      const next = { ...state, pendingAsk: null, lastComfortAt: now };
+      if (!state.realtimeAlive || state.callerOffStream) return { state: next, commands: [] };
+      return { state: next, commands: [{ type: "commentary", line,
+        content: `If you have not asked this person to hold yet: ${speakExactly(line)} If you have, say nothing more.` }] };
     }
     if (state.phase === "ringing") {
       const quiet = event.quietForMs ?? 0;

@@ -5,7 +5,7 @@ import twilio from "twilio";
 import { randomUUID } from "node:crypto";
 import {
   CALLER_HOLD_PATH, CALL_ENDED_LINE, callEndedTwiml, callerBridgeLine, callerHoldTwiml, conferenceName, conferenceStatusUrl, conferenceTwiml, containsSay, ownerConnectingLine, fallbackSayTwiml,
-  handoffLineSpoken, handoffSnapshot, initialHandoffState, reduceHandoff, suppressInboundIdle,
+  askedToHold, handoffLineSpoken, handoffSnapshot, initialHandoffState, reduceHandoff, suppressInboundIdle,
 } from "./handoff.mjs";
 import { ownerBrief, ownerScreenTwiml, pressKeyLine } from "./handoff-brief.mjs";
 import { twilioVoice } from "./voice-clips.mjs";
@@ -68,6 +68,7 @@ export function createHandoffController({
   const holdUrl = publicDomain ? `https://${publicDomain}${CALLER_HOLD_PATH}` : "";
   let state = null;
   let ownerSid = null;
+  let replySoFar = { text: "", from: 0 };
   let room;
   // The owner joined muted. They are heard once the introduction is over.
   // Staying muted would ruin the call, so this keeps trying.
@@ -401,7 +402,7 @@ export function createHandoffController({
     }
   }
 
-  function begin(call, { source, alreadySpoken = false, replyStarted = false, ruleId = null, idempotencyKey = null, screening } = {}) {
+  function begin(call, { source, alreadySpoken = false, replyStarted = false, reply = "", ruleId = null, idempotencyKey = null, screening } = {}) {
     if (!enabled) return { status: "disabled" };
     if (!call?.callSid) return { status: "not_in_progress" };
     const retryable = state && (state.phase === "resumed" || state.phase === "failed");
@@ -412,6 +413,7 @@ export function createHandoffController({
     resumedAtMs = 0;
     room = null;
     ownerSid = null;
+    replySoFar = { text: reply, from: (call.agentText || "").length };
     state = initialHandoffState({
       attemptId, callSid: call.callSid, principalName: call.hybrid ? call.ownerName || "the person I'm calling for" : principalName, source, ruleId,
       rule: call.handoffRule || null, realtimeAlive: true, holdUrl, timing,
@@ -459,7 +461,10 @@ export function createHandoffController({
     onAgentText(call, text) {
       if (!enabled || (call?.direction !== "inbound" && !call?.hybrid)) return;
       if (!callRef || callRef.callSid === call.callSid) callRef = call;
-      if (state?.callSid === call.callSid && inProgress()) return;
+      if (state?.callSid === call.callSid && inProgress()) {
+        if (state.pendingAsk && askedToHold(replySoFar.text + text.slice(replySoFar.from))) step({ type: "asked_to_hold" });
+        return;
+      }
       // Screen-first rings only after the screened tool. A spoken connecting line must not dial.
       if (screenFirst || call.hybrid) return;
       // The cumulative transcript still contains the first connecting line after a miss.

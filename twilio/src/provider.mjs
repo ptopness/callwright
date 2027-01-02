@@ -22,7 +22,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createCallbackHandoff, createHandoffRuleStore, registerHandoffRoutes } from "./handoff-callback.mjs";
 import { createHandoffController } from "./handoff-controller.mjs";
 import { createHandoffSms, introducedAs, ownerAlert } from "./handoff-sms.mjs";
-import { callerBridgeLine, fallbackEndTwiml, ownerConnectingLine, handoffIdleAnchor, hybridHoldLine, hybridOpening, MOVE_WAIT_MS, pausedForMove, spokenOwnerName } from "./handoff.mjs";
+import { askedToHold, callerBridgeLine, fallbackEndTwiml, ownerConnectingLine, handoffIdleAnchor, hybridHoldLine, hybridOpening, MOVE_WAIT_MS, pausedForMove, spokenOwnerName } from "./handoff.mjs";
 import { createWarmHandoff } from "./warm-handoff.mjs";
 import { createVoiceClips, twilioVoice } from "./voice-clips.mjs";
 import { pressKeyLine, TRANSCRIPTION_NOTICE } from "./handoff-brief.mjs";
@@ -1694,8 +1694,8 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
             : hybridOpening(job.principal, config, brief.disclosureMode);
           note("handoff.human_confirmed", { replyStarted }, call);
           // The voice often answers them before this check does, with the same line.
-          const asked = replyStarted && /\b(?:could|can|would) you (?:please )?hold\b/i.test(reply);
-          realtime.begin(call, { source: "hybrid", replyStarted, alreadySpoken: asked });
+          const asked = replyStarted && askedToHold(reply);
+          realtime.begin(call, { source: "hybrid", replyStarted, reply, alreadySpoken: asked });
         };
         const menu = createMenuInspection({
           call,

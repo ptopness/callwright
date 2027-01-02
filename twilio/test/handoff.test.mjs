@@ -902,8 +902,43 @@ test("a voice that already asked them to hold is not told to ask again", () => {
   assert.equal(asked.type, "caller_instruction");
   assert.doesNotMatch(asked.content, /Say exactly/);
   assert.match(asked.content, /never to be read aloud: You have reached the right person/);
-  assert.match(start({ replyStarted: true })[0].content, /^If you have not asked this person to hold yet: Say exactly: "Could you hold\?"/);
   assert.match(start({})[0].content, /^Say exactly: "Could you hold\?"/);
+});
+
+test("a voice that is still answering is left to finish before it is told to ask", () => {
+  const begin = () => reduceHandoff(initialHandoffState({ attemptId: "a", callSid: "CAcaller", principalName: "Phil", source: "hybrid" }),
+    { type: "start", now: 0, hybridOpening: "Could you hold?", replyStarted: true });
+  const tick = (state, now, quietForMs) => reduceHandoff(state, { type: "tick", now, quietForMs });
+  const { state, commands } = begin();
+  assert.deepEqual(commands.map(c => c.type), ["caller_instruction"]);
+  assert.doesNotMatch(commands[0].content, /Say exactly/);
+  assert.deepEqual(tick(state, 900, 200).commands, [], "still talking");
+  const ask = tick(state, 1500, 1000);
+  assert.match(ask.commands[0].content, /^If you have not asked this person to hold yet: Say exactly: "Could you hold\?"/);
+  assert.deepEqual(tick(ask.state, 3000, 2500).commands, [], "only once");
+  assert.equal(tick(state, 5000, 0).commands.length, 1, "no later than the limit");
+  const answered = reduceHandoff(state, { type: "owner_answered", now: 800 }).state;
+  assert.equal(tick(answered, 1500, 1000).commands.length, 1, "also once the owner picked up");
+  const asked = reduceHandoff(state, { type: "asked_to_hold" }).state;
+  assert.deepEqual(tick(asked, 1500, 1000).commands, []);
+});
+
+test("a hold request finished after the person is confirmed is not repeated", () => {
+  for (const [rest, asks] of [[" Could you hold for just a moment while I bring him on the line?", 0], [" How are you?", 1]]) {
+    const sent = [], silent = [];
+    const call = { callSid: "CAcaller", direction: "outbound", hybrid: true, hybridOpening: "Could you hold?", agentText: "Could you hold on? Hi, I'm calling on behalf of Phil." };
+    const controller = createHandoffController({
+      enabled: true, principalName: "Phil", ownerNumber: "+15550001111", fromNumber: "+15550009999", publicDomain: "voice.example.test",
+      telephony: { async dial() { return "CAowner"; }, async update() {}, async hangup() {} }, timing,
+      modelSend: (_, content) => sent.push(content), modelInstruct: (_, content) => silent.push(content),
+    });
+    controller.begin(call, { source: "hybrid", replyStarted: true, reply: "Hi, I'm calling on behalf of Phil." });
+    assert.equal(silent.length, 1);
+    for (const word of rest.split(/(?= )/)) controller.onAgentText(call, call.agentText += word);
+    controller.tick(Date.now() + 1500);
+    assert.equal(sent.length, asks, sent.join());
+    controller.clear();
+  }
 });
 
 test("the other person is moved only at a pause, with a limit", () => {
