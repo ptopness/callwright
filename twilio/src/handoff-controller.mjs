@@ -5,8 +5,9 @@ import twilio from "twilio";
 import { randomUUID } from "node:crypto";
 import {
   CALLER_HOLD_PATH, CALL_ENDED_LINE, callEndedTwiml, callerBridgeLine, callerHoldTwiml, conferenceName, conferenceStatusUrl, conferenceTwiml, containsSay, ownerConnectingLine, fallbackSayTwiml,
-  handoffLineSpoken, handoffSnapshot, initialHandoffState, reduceHandoff, suppressInboundIdle,
+  askedToHold, handoffLineSpoken, handoffSnapshot, initialHandoffState, reduceHandoff, suppressInboundIdle,
 } from "./handoff.mjs";
+import { hasDisclosed } from "./disclosure.mjs";
 import { ownerBrief, ownerScreenTwiml, pressKeyLine } from "./handoff-brief.mjs";
 import { twilioVoice } from "./voice-clips.mjs";
 import { ownerAlert } from "./handoff-sms.mjs";
@@ -68,6 +69,7 @@ export function createHandoffController({
   const holdUrl = publicDomain ? `https://${publicDomain}${CALLER_HOLD_PATH}` : "";
   let state = null;
   let ownerSid = null;
+  let replySoFar = { text: "", from: 0, at: 0, disclose: false };   // to the person who just answered
   let room;
   // The owner joined muted. They are heard once the introduction is over.
   // Staying muted would ruin the call, so this keeps trying.
@@ -401,7 +403,13 @@ export function createHandoffController({
     }
   }
 
-  function begin(call, { source, alreadySpoken = false, replyStarted = false, ruleId = null, idempotencyKey = null, screening } = {}) {
+  function checkReply(text) {
+    if (!state.pendingAsk && !state.pendingDisclosure) return;
+    const said = replySoFar.text + text.slice(replySoFar.from);
+    if (askedToHold(said)) step({ type: "asked_to_hold", undisclosed: replySoFar.disclose && !hasDisclosed(said) });
+  }
+
+  function begin(call, { source, alreadySpoken = false, replyStarted = false, reply = "", disclose = false, ruleId = null, idempotencyKey = null, screening } = {}) {
     if (!enabled) return { status: "disabled" };
     if (!call?.callSid) return { status: "not_in_progress" };
     const retryable = state && (state.phase === "resumed" || state.phase === "failed");
@@ -412,11 +420,13 @@ export function createHandoffController({
     resumedAtMs = 0;
     room = null;
     ownerSid = null;
+    replySoFar = { text: reply, from: (call.agentText || "").length, at: 0, disclose };
     state = initialHandoffState({
       attemptId, callSid: call.callSid, principalName: call.hybrid ? call.ownerName || "the person I'm calling for" : principalName, source, ruleId,
       rule: call.handoffRule || null, realtimeAlive: true, holdUrl, timing,
     });
     apply(step({ type: "start", now: Date.now(), alreadySpoken, replyStarted, hybridOpening: call.hybridOpening }).commands);
+    checkReply(call.agentText || "");
     if (idempotencyKey) idempotency.set(idempotencyKey, attemptId);
     void dial(attemptId, screening);
     return snapshot();
@@ -459,7 +469,11 @@ export function createHandoffController({
     onAgentText(call, text) {
       if (!enabled || (call?.direction !== "inbound" && !call?.hybrid)) return;
       if (!callRef || callRef.callSid === call.callSid) callRef = call;
-      if (state?.callSid === call.callSid && inProgress()) return;
+      if (state?.callSid === call.callSid && inProgress()) {
+        replySoFar.at = Date.now();
+        checkReply(text);
+        return;
+      }
       // Screen-first rings only after the screened tool. A spoken connecting line must not dial.
       if (screenFirst || call.hybrid) return;
       // The cumulative transcript still contains the first connecting line after a miss.
@@ -474,7 +488,7 @@ export function createHandoffController({
     },
     tick(now, { lastAgentAudioAt = null, lastCallerAt = null } = {}) {
       if (!state || !inProgress()) return;
-      const since = Math.max(lastAgentAudioAt || 0, lastCallerAt || 0, state.startedAt || now);
+      const since = Math.max(lastAgentAudioAt || 0, lastCallerAt || 0, replySoFar.at, state.startedAt || now);
       apply(step({ type: "tick", now, quietForMs: now - since }).commands);
     },
     // The TwiML for the owner's leg after a key press on the private brief.

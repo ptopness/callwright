@@ -73,6 +73,7 @@ export function withHoldOpening(instructions, line, { onRequest = false, languag
   const identity = onRequest ? ON_REQUEST_IDENTITY
     : "Never claim or imply that you are human. If asked whether you are AI, automated, or human, say clearly that you are an AI assistant.";
   const section = `## Mandatory opening (only when the first interactive party is human) — say this once, then wait
+Let a live person finish their greeting before you start, even if they pause in the middle of it.
 To a live person, ${language ? `say this in ${language}` : "say exactly"}: "${line}"
 Then stop and wait quietly. This replaces every other opening in this brief, also after a menu, a virtual receptionist or a transfer.
 Whoever answers is the person you need. Never ask them for a person, desk or department, and do not tell them your goal or request. Those are only for automated systems.

@@ -456,6 +456,8 @@ for the owner and `CALLWRIGHT_OWNER_OBJECT_PRONOUN` (default `them`).
 Anonymous calls omit the name. After an audible response to a confirmed
 voice menu, hybrid calls can answer follow-up questions on that route.
 After 250 ms of quiet, a hybrid call can ask Terra whether a person answered.
+If the assistant was already answering them by then, it is left to finish, and is told to ask
+them to hold only if it has not asked after two quiet seconds (six seconds at most).
 Only one early check runs at a time. It cannot send digits or mute speech.
 New speech, a keypress or a voicemail signal invalidates a pending result.
 The normal menu detector continues independently. Early checks use at most

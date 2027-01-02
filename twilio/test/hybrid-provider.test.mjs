@@ -100,6 +100,8 @@ for (const [earlyReply, joins] of [[true], ["asks to hold"], [false], [false, "b
   assert.deepEqual(request.text.format.schema.properties.action.enum, ["human", "wait"]);
   assert.deepEqual(dials.map(x => [x.from, x.to]), [[from, owner]]);
   assert.equal(provider.realtimeHandoff.snapshot().source, "hybrid");
+  // A reply under way is left to finish before the assistant is told to ask them to hold.
+  if (earlyReply === true) await wait(2200);
   const expected = earlyReply ? "Could you hold for just a moment while I bring him on the line?" : hold;
   assert.equal(messages.filter(msg => msg?.includes(`"${expected}"`)).length, earlyReply === "asks to hold" ? 0 : 1);
   if (earlyReply) assert.doesNotMatch(messages.join(" "), /calling on behalf of/);

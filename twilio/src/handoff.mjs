@@ -57,7 +57,16 @@ export const DEFAULT_HANDOFF_TIMING = {
   comfortMs: HANDOFF_WAIT_MS,
   // Owner accepted, but has not joined the conference.
   joinTimeoutMs: 8000,
+  // The voice was already answering when the person was confirmed. Check once it is
+  // quiet whether it asked them to hold. An instruction sent mid-sentence breaks it off,
+  // and its transcript runs behind its audio.
+  askQuietMs: 2000,
+  askLimitMs: 6000,
 };
+
+const ASKED_TO_HOLD = /\b(?:could|can|would) you (?:please )?hold\b/i;
+const ASKED_TO_HOLD_DE = /(?<!\p{L})(?:k[öo]nnt?en|w[üu]rden) Sie\b[^.?!]*(?<!\p{L})(?:warten|dranbleiben|gedulden|am Apparat bleiben|in der Leitung bleiben)(?!\p{L})/iu;
+export const askedToHold = text => ASKED_TO_HOLD.test(text || "") || ASKED_TO_HOLD_DE.test(text || "");
 
 export function connectingLine(name) {
   const who = String(name || "").trim() || "them";
@@ -263,6 +272,8 @@ export function initialHandoffState({
     startedAt: null,
     lastComfortAt: null,
     comfortIndex: 0,
+    pendingAsk: null,
+    pendingDisclosure: false,   // asked, but without the required AI disclosure
     holdUrl,
     callerOffStream: false,
     screeningStartedAt: null,
@@ -311,17 +322,17 @@ export function reduceHandoff(state, event) {
     };
     const commands = [];
     const guidance = `Guidance for the rest of the hold, never to be read aloud: ${hybridHoldInstruction(state.principalName)}`;
-    if (event.alreadySpoken && state.source === "hybrid") commands.push({ type: "caller_instruction", content: guidance });
-    if (!event.alreadySpoken) {
-      const line = state.source === "hybrid" && event.hybridOpening;
+    const line = state.source === "hybrid" && event.hybridOpening;
+    const replying = state.source === "hybrid" && event.replyStarted && next.realtimeAlive && !next.callerOffStream;
+    if (state.source === "hybrid" && (event.alreadySpoken || replying)) commands.push({ type: "caller_instruction", content: guidance });
+    if (replying && !event.alreadySpoken) next.pendingAsk = line || connectingLine(state.principalName);
+    if (!event.alreadySpoken && !replying) {
       const spoken = speak(next, line || connectingLine(state.principalName));
       next = spoken.state;
       // One message for the hold line and what follows it. GPT-Live can speak
       // commentary aloud, so a second message here cut off or continued the line.
       if (state.source === "hybrid") for (const cmd of spoken.commands) {
         if (cmd.type !== "commentary") continue;
-        // It is already talking to them, and may be asking this right now.
-        if (event.replyStarted) cmd.content = `If you have not asked this person to hold yet: ${cmd.content} If you have, or are asking now, say nothing more.`;
         cmd.content += " " + guidance;
       }
       commands.push(...spoken.commands);
@@ -432,6 +443,8 @@ export function reduceHandoff(state, event) {
     return resume(state, now, outcome, why);
   }
 
+  if (event.type === "asked_to_hold") return { state: { ...state, pendingAsk: null, pendingDisclosure: Boolean(event.undisclosed) }, commands: [] };
+
   if (event.type === "tick") {
     const timing = state.timing;
     if (state.phase === "bridging") {
@@ -447,6 +460,17 @@ export function reduceHandoff(state, event) {
       if (state.screeningStartedAt != null && now - state.screeningStartedAt >= timing.acceptTimeoutMs) {
         return resume(state, now, "declined", "didn't accept the call");
       }
+    }
+    if ((state.pendingAsk || state.pendingDisclosure) && (state.phase === "ringing" || state.phase === "screening") &&
+        ((event.quietForMs ?? 0) >= timing.askQuietMs || now - state.startedAt >= timing.askLimitMs)) {
+      const line = state.pendingAsk || "I'm an AI assistant.";
+      const next = { ...state, pendingAsk: null, pendingDisclosure: false, lastComfortAt: now };
+      if (state.callerOffStream) return { state: next, commands: [] };
+      const spoken = speak(next, line);
+      const missing = state.pendingAsk ? /AI assistant/.test(line)
+        ? "both asked this person to hold and told them that you are an AI assistant" : "asked this person to hold" : "told this person that you are an AI assistant";
+      for (const cmd of spoken.commands) if (cmd.type === "commentary") cmd.content = `If you have not ${missing} yet: ${cmd.content} If you have, say nothing more.`;
+      return spoken;
     }
     if (state.phase === "ringing") {
       const quiet = event.quietForMs ?? 0;
