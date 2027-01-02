@@ -923,6 +923,8 @@ test("a voice that is still answering is left to finish before it is told to ask
   assert.deepEqual(tick(asked, 2500, 2000).commands, []);
   const undisclosed = reduceHandoff(state, { type: "asked_to_hold", undisclosed: true }).state;
   assert.match(tick(undisclosed, 2500, 2000).commands[0].content, /are an AI assistant yet: Say exactly: "I'm an AI assistant\."/);
+  const both = tick({ ...state, pendingAsk: "I'm an AI assistant. Could you hold?" }, 6000, 0).commands[0].content;
+  assert.match(both, /^If you have not both asked this person to hold and told them that you are an AI assistant yet: /, "a late transcript cannot hide a missing disclosure");
   const lost = tick({ ...state, realtimeAlive: false }, 2500, 2000).commands;
   assert.match(lost[0].twiml, /<Say[^>]*>Could you hold\?/);
 });

@@ -467,7 +467,8 @@ export function reduceHandoff(state, event) {
       const next = { ...state, pendingAsk: null, pendingDisclosure: false, lastComfortAt: now };
       if (state.callerOffStream) return { state: next, commands: [] };
       const spoken = speak(next, line);
-      const missing = state.pendingAsk ? "asked this person to hold" : "told this person that you are an AI assistant";
+      const missing = state.pendingAsk ? /AI assistant/.test(line)
+        ? "both asked this person to hold and told them that you are an AI assistant" : "asked this person to hold" : "told this person that you are an AI assistant";
       for (const cmd of spoken.commands) if (cmd.type === "commentary") cmd.content = `If you have not ${missing} yet: ${cmd.content} If you have, say nothing more.`;
       return spoken;
     }
