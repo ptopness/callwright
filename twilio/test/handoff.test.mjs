@@ -913,18 +913,25 @@ test("a voice that is still answering is left to finish before it is told to ask
   assert.deepEqual(commands.map(c => c.type), ["caller_instruction"]);
   assert.doesNotMatch(commands[0].content, /Say exactly/);
   assert.deepEqual(tick(state, 900, 200).commands, [], "still talking");
-  const ask = tick(state, 1500, 1000);
+  const ask = tick(state, 2500, 2000);
   assert.match(ask.commands[0].content, /^If you have not asked this person to hold yet: Say exactly: "Could you hold\?"/);
-  assert.deepEqual(tick(ask.state, 3000, 2500).commands, [], "only once");
-  assert.equal(tick(state, 5000, 0).commands.length, 1, "no later than the limit");
+  assert.deepEqual(tick(ask.state, 5000, 2500).commands, [], "only once");
+  assert.equal(tick(state, 6000, 0).commands.length, 1, "no later than the limit");
   const answered = reduceHandoff(state, { type: "owner_answered", now: 800 }).state;
-  assert.equal(tick(answered, 1500, 1000).commands.length, 1, "also once the owner picked up");
+  assert.equal(tick(answered, 2500, 2000).commands.length, 1, "also once the owner picked up");
   const asked = reduceHandoff(state, { type: "asked_to_hold" }).state;
-  assert.deepEqual(tick(asked, 1500, 1000).commands, []);
+  assert.deepEqual(tick(asked, 2500, 2000).commands, []);
+  const undisclosed = reduceHandoff(state, { type: "asked_to_hold", undisclosed: true }).state;
+  assert.match(tick(undisclosed, 2500, 2000).commands[0].content, /are an AI assistant yet: Say exactly: "I'm an AI assistant\."/);
+  const lost = tick({ ...state, realtimeAlive: false }, 2500, 2000).commands;
+  assert.match(lost[0].twiml, /<Say[^>]*>Could you hold\?/);
 });
 
 test("a hold request finished after the person is confirmed is not repeated", () => {
-  for (const [rest, asks] of [[" Could you hold for just a moment while I bring him on the line?", 0], [" How are you?", 1]]) {
+  const hold = " Could you hold for just a moment while I bring him on the line?";
+  for (const [rest, expected, disclose] of [[hold], [" How are you?", /asked this person to hold/],
+    [" Könnten Sie bitte einen Moment warten?"], [hold, /told this person that you are an AI/, true],
+    [" I'm an AI assistant." + hold, undefined, true]]) {
     const sent = [], silent = [];
     const call = { callSid: "CAcaller", direction: "outbound", hybrid: true, hybridOpening: "Could you hold?", agentText: "Could you hold on? Hi, I'm calling on behalf of Phil." };
     const controller = createHandoffController({
@@ -932,11 +939,14 @@ test("a hold request finished after the person is confirmed is not repeated", ()
       telephony: { async dial() { return "CAowner"; }, async update() {}, async hangup() {} }, timing,
       modelSend: (_, content) => sent.push(content), modelInstruct: (_, content) => silent.push(content),
     });
-    controller.begin(call, { source: "hybrid", replyStarted: true, reply: "Hi, I'm calling on behalf of Phil." });
+    controller.begin(call, { source: "hybrid", replyStarted: true, reply: "Hi, I'm calling on behalf of Phil.", disclose });
     assert.equal(silent.length, 1);
     for (const word of rest.split(/(?= )/)) controller.onAgentText(call, call.agentText += word);
     controller.tick(Date.now() + 1500);
-    assert.equal(sent.length, asks, sent.join());
+    assert.deepEqual(sent, []);
+    controller.tick(Date.now() + 2500);
+    assert.equal(sent.length, expected ? 1 : 0, sent.join());
+    if (expected) assert.match(sent[0], expected);
     controller.clear();
   }
 });

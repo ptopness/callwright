@@ -58,12 +58,15 @@ export const DEFAULT_HANDOFF_TIMING = {
   // Owner accepted, but has not joined the conference.
   joinTimeoutMs: 8000,
   // The voice was already answering when the person was confirmed. Check once it is
-  // quiet whether it asked them to hold. An instruction sent mid-sentence breaks it off.
-  askQuietMs: 1000,
-  askLimitMs: 5000,
+  // quiet whether it asked them to hold. An instruction sent mid-sentence breaks it off,
+  // and its transcript runs behind its audio.
+  askQuietMs: 2000,
+  askLimitMs: 6000,
 };
 
-export const askedToHold = text => /\b(?:could|can|would) you (?:please )?hold\b/i.test(text || "");
+const ASKED_TO_HOLD = /\b(?:could|can|would) you (?:please )?hold\b/i;
+const ASKED_TO_HOLD_DE = /(?<!\p{L})(?:k[öo]nnt?en|w[üu]rden) Sie\b[^.?!]*(?<!\p{L})(?:warten|dranbleiben|gedulden|am Apparat bleiben|in der Leitung bleiben)(?!\p{L})/iu;
+export const askedToHold = text => ASKED_TO_HOLD.test(text || "") || ASKED_TO_HOLD_DE.test(text || "");
 
 export function connectingLine(name) {
   const who = String(name || "").trim() || "them";
@@ -270,6 +273,7 @@ export function initialHandoffState({
     lastComfortAt: null,
     comfortIndex: 0,
     pendingAsk: null,
+    pendingDisclosure: false,   // asked, but without the required AI disclosure
     holdUrl,
     callerOffStream: false,
     screeningStartedAt: null,
@@ -439,7 +443,7 @@ export function reduceHandoff(state, event) {
     return resume(state, now, outcome, why);
   }
 
-  if (event.type === "asked_to_hold") return { state: { ...state, pendingAsk: null }, commands: [] };
+  if (event.type === "asked_to_hold") return { state: { ...state, pendingAsk: null, pendingDisclosure: Boolean(event.undisclosed) }, commands: [] };
 
   if (event.type === "tick") {
     const timing = state.timing;
@@ -457,13 +461,15 @@ export function reduceHandoff(state, event) {
         return resume(state, now, "declined", "didn't accept the call");
       }
     }
-    if (state.pendingAsk && (state.phase === "ringing" || state.phase === "screening") &&
+    if ((state.pendingAsk || state.pendingDisclosure) && (state.phase === "ringing" || state.phase === "screening") &&
         ((event.quietForMs ?? 0) >= timing.askQuietMs || now - state.startedAt >= timing.askLimitMs)) {
-      const line = state.pendingAsk;
-      const next = { ...state, pendingAsk: null, lastComfortAt: now };
-      if (!state.realtimeAlive || state.callerOffStream) return { state: next, commands: [] };
-      return { state: next, commands: [{ type: "commentary", line,
-        content: `If you have not asked this person to hold yet: ${speakExactly(line)} If you have, say nothing more.` }] };
+      const line = state.pendingAsk || "I'm an AI assistant.";
+      const next = { ...state, pendingAsk: null, pendingDisclosure: false, lastComfortAt: now };
+      if (state.callerOffStream) return { state: next, commands: [] };
+      const spoken = speak(next, line);
+      const missing = state.pendingAsk ? "asked this person to hold" : "told this person that you are an AI assistant";
+      for (const cmd of spoken.commands) if (cmd.type === "commentary") cmd.content = `If you have not ${missing} yet: ${cmd.content} If you have, say nothing more.`;
+      return spoken;
     }
     if (state.phase === "ringing") {
       const quiet = event.quietForMs ?? 0;

@@ -58,7 +58,7 @@ import {
 import { createCallProgress, judgeProgress } from "./call-progress.mjs";
 import { classifyAmd, outboundAudioWarning, voicemailInstruction, menuInstruction } from "./amd.mjs";
 import { KEYPAD_TEST_NUMBER, findPromptDigit, inspectionPin, outboundMenuMode, phoneKeypadRoute, queuedKeypadTones } from "./phone-menu.mjs";
-import { disclosureNudgeDue, DISCLOSURE_NUDGE } from "./disclosure.mjs";
+import { disclosureNudgeDue, DISCLOSURE_NUDGE, hasDisclosed } from "./disclosure.mjs";
 
 const HANGUP_DELAY_MS = Number(process.env.CALLWRIGHT_HANGUP_DELAY_MS || 2500);
 // 3 s: on test calls the callee hung up ~3 s after the last "bye"; 5 s was too slow.
@@ -1694,8 +1694,9 @@ export async function createGptLiveProvider(config, { log = console.log, onCallF
             : hybridOpening(job.principal, config, brief.disclosureMode);
           note("handoff.human_confirmed", { replyStarted }, call);
           // The voice often answers them before this check does, with the same line.
-          const asked = replyStarted && askedToHold(reply);
-          realtime.begin(call, { source: "hybrid", replyStarted, reply, alreadySpoken: asked });
+          const disclose = brief.disclosureMode !== "on_request";
+          const asked = replyStarted && askedToHold(reply) && (!disclose || hasDisclosed(reply));
+          realtime.begin(call, { source: "hybrid", replyStarted, reply, disclose, alreadySpoken: asked });
         };
         const menu = createMenuInspection({
           call,
